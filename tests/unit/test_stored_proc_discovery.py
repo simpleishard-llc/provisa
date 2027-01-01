@@ -21,6 +21,7 @@ from provisa.api.admin.introspect import (
     classify_routine,
     native_routines,
 )
+from provisa.core.procedure import ProcedureParameter
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import PYFORMAT
 from tests.bound_statements import handed
@@ -90,6 +91,7 @@ async def test_native_routines_set_returning_function():
             ["customer_id", "since"],
             ["integer", "date"],
             "Orders for a customer",
+            [],  # proargmodes: NULL where every argument is an IN one
         )
     ]
     result = await native_routines("src1", "postgresql", "public", _pool(rows))
@@ -108,7 +110,7 @@ async def test_native_routines_set_returning_function():
 @pytest.mark.asyncio
 async def test_native_routines_void_procedure():
     # A procedure with no args → side-effecting mutation, no arguments.
-    rows = [("public", "purge_stale", "p", "v", False, [], [], None)]
+    rows = [("public", "purge_stale", "p", "v", False, [], [], None, [])]
     result = await native_routines("src1", "postgresql", "public", _pool(rows))
     assert len(result) == 1
     r = result[0]
@@ -119,14 +121,110 @@ async def test_native_routines_void_procedure():
 
 @pytest.mark.asyncio
 async def test_native_routines_unnamed_args_get_positional_names():
-    rows = [("public", "add", "f", "i", False, [], ["integer", "integer"], None)]
+    rows = [("public", "add", "f", "i", False, [], ["integer", "integer"], None, [])]
     result = await native_routines("src1", "postgresql", "public", _pool(rows))
     assert [a.name for a in result[0].arguments] == ["arg1", "arg2"]
 
 
 @pytest.mark.asyncio
+async def test_an_out_argument_before_an_in_one_keeps_each_its_own_name():
+    """REQ-205: proargnames and proargmodes align with every argument, the OUT ones included."""
+    row = ("public", "close_order", "p", "v", False, ["total", "order_id", "note"])
+    row += (["numeric", "integer", "text"], None, ["o", "i", "b"])
+    (r,) = await native_routines("src1", "postgresql", "public", _pool([row]))
+    assert r.procedure == (
+        ProcedureParameter("total", "out", "numeric"),
+        ProcedureParameter("order_id", "in", "integer"),
+        ProcedureParameter("note", "inout", "text"),
+    )
+    assert [(a.name, a.type) for a in r.arguments] == [("order_id", "Int"), ("note", "String")]
+
+
+@pytest.mark.asyncio
+async def test_a_function_of_postgresql_is_no_procedure():
+    rows = [("public", "add", "f", "i", False, ["a"], ["integer"], None, [])]
+    (r,) = await native_routines("src1", "postgresql", "public", _pool(rows))
+    assert r.procedure is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source_type,dialect,rows,parameters",
+    [
+        (
+            "sqlserver",
+            "tsql",
+            [
+                ("p1", "close_order", None, "@order_id", "IN", "int", None, 10, 0),
+                ("p1", "close_order", None, "@note", "INOUT", "nvarchar", 50, None, None),
+                ("p1", "close_order", None, "@total", "INOUT", "decimal", None, 10, 2),
+            ],
+            [
+                ("order_id", "in", "int"),
+                ("note", "inout", "nvarchar(50)"),
+                ("total", "inout", "decimal(10, 2)"),
+            ],
+        ),
+        *(
+            (
+                source_type,
+                "mysql",
+                [
+                    ("close_order", "close_order", "", "order_id", "IN", "int", None, 10, 0),
+                    ("close_order", "close_order", "", "total", "OUT", "double", None, 22, None),
+                ],
+                [("order_id", "in", "int"), ("total", "out", "double")],
+            )
+            for source_type in ("mysql", "mariadb")
+        ),
+        (
+            "oracle",
+            "oracle",
+            [
+                (71, "close_order", None, "ORDER_ID", "IN", "NUMBER", None, None, None),
+                (71, "close_order", None, "NOTE", "IN/OUT", "VARCHAR2", None, None, None),
+            ],
+            [("ORDER_ID", "in", "NUMBER"), ("NOTE", "inout", "VARCHAR2")],
+        ),
+    ],
+)
+async def test_a_relational_source_lists_its_procedures(source_type, dialect, rows, parameters):
+    """REQ-205: each source's own catalog, one row per parameter; a procedure with none has one
+    row all the same."""
+    rows = [*rows, ("other", "purge", "Purges.", None, None, None, None, None, None)]
+    pool = _pool(rows)
+    pool.dialect_for.return_value = dialect
+    close, purge = await native_routines("src1", source_type, "shop", pool)
+    assert close.routine_name == "close_order"
+    assert close.kind == "mutation"
+    assert close.procedure == tuple(ProcedureParameter(*p) for p in parameters)
+    assert [a.name for a in close.arguments] == [n for n, mode, _t in parameters if mode != "out"]
+    assert (purge.routine_name, purge.procedure, purge.description) == ("purge", (), "Purges.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url_is_jdbc", [False, True])
+async def test_db2_lists_its_procedures_through_either_url(monkeypatch, url_is_jdbc):
+    """REQ-205: Db2 is reached by a JDBC source, whose catalog is read by SQL at a SQLAlchemy URL
+    and by the driver's metadata at a jdbc: one."""
+    row = ("SQL1", "CLOSE_ORDER", None, "TOTAL", "O" if not url_is_jdbc else "OUT", "INTEGER")
+    rows = [(*row, None, None, None)]
+    driver = MagicMock(is_jdbc=url_is_jdbc, is_sql_server=False)
+    driver.procedure_parameters = AsyncMock(return_value=rows)
+    monkeypatch.setattr("provisa.api.admin.introspect._jdbc_source_driver", lambda *_a: driver)
+    pool = _pool(rows)
+    pool.dialect_for.return_value = "db2"
+    (r,) = await native_routines("src1", "jdbc", "SHOP", pool)
+    assert (r.routine_name, r.procedure) == (
+        "CLOSE_ORDER",
+        (ProcedureParameter("TOTAL", "out", "INTEGER"),),
+    )
+    assert pool.execute.called is not url_is_jdbc
+
+
+@pytest.mark.asyncio
 async def test_native_routines_unsupported_vendor_returns_none():
-    assert await native_routines("src1", "mysql", "db", _pool([])) is None
+    assert await native_routines("src1", "sqlite", "main", _pool([])) is None
 
 
 @pytest.mark.asyncio

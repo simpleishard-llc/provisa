@@ -45,6 +45,8 @@
     "policy_hidden": "Oculto",
     "policy_optional": "Opcional",
     "policy_required": "Obrigatório",
+    "sensitiveLabel": "Dados sensíveis",
+    "sensitiveDesc": "Uma coluna com esta tag é uma coluna sensível. Alterar a forma como é ocultada exige o direito sensitive_data. Ativar ou desativar esta opção exige esse direito em todos os domínios.",
     "requiredLabel": "Obrigatória",
     "requiredDesc": "Todo objeto dos tipos indicados em «Aplica-se a» deve ter esta tag. Um objeto sem ela aparece como ausente no relatório de tags.",
     "createButton": "Criar tag",

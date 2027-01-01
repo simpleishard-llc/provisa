@@ -184,7 +184,7 @@ class TestBolt:
         monkeypatch.setattr(BoltSession, "_authenticate", staticmethod(_authenticated))
 
         async def _holds(_state, _identity, _org_id=None):
-            return SignIn("analyst", ["analyst"], None)
+            return SignIn("analyst", ["analyst"], None, ("analyst",))
 
         monkeypatch.setattr(BoltSession, "_holds", staticmethod(_holds))
         assert await session._resolve_user("bearer", "", "token") == ("u1", ["analyst"])

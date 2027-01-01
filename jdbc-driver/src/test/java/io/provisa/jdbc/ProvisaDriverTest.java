@@ -17,6 +17,11 @@ class ProvisaDriverTest {
     }
 
     @Test
+    void acceptsAnHttpsAddress() {
+        assertTrue(driver.acceptsURL("jdbc:provisa:https://prod.example.com"));
+    }
+
+    @Test
     void rejectsNullUrl() {
         assertFalse(driver.acceptsURL(null));
     }
@@ -34,7 +39,8 @@ class ProvisaDriverTest {
     @Test
     void propertyInfoListsTheConnectionProperties() {
         DriverPropertyInfo[] props = driver.getPropertyInfo("jdbc:provisa://localhost:8001", new Properties());
-        assertEquals(4, props.length);
+        assertEquals(5, props.length);
+        assertEquals("flight_tls", props[4].name);
         assertEquals("flight_port", props[3].name);
         assertEquals("role", props[2].name);
     }

@@ -32,7 +32,8 @@ export function WorkSurfaceHeader({
   open?: ReactNode;
   /** The surface's state, shown as a chip in the middle of the row. */
   status: WorkSurfaceStatus;
-  /** The primary action, at the right of the row. */
+  /** The primary action, at the right of the row. Several wider than its share of the row go on to
+   *  a second line. */
   action: ReactNode;
 }) {
   return (
@@ -49,7 +50,6 @@ export function WorkSurfaceHeader({
       <Group
         className="page-actions"
         gap="xs"
-        wrap="nowrap"
         justify="flex-end"
         style={{ gridColumn: 3 }}
         data-testid="work-surface-action"

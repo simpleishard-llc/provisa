@@ -66,7 +66,7 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-Ao ser carregada, a configuração é recusada, nomeando o problema, se as regiões não se encaixam. Uma região precisa nomear um armazenamento declarado para cada papel. Seus `replicas` e `views` precisam ser o mesmo armazenamento, e seu armazenamento de motor precisa nomear um `kind` de motor. Com mais de uma região de plataforma, um arquivo de motor embutido é recusado porque as outras regiões não conseguem alcançá-lo.
+Ao ser carregada, a configuração é recusada, nomeando o problema, se as regiões não se encaixam. Uma região precisa nomear um armazenamento declarado para cada papel. Seus `replicas` e `views` precisam ser o mesmo armazenamento, e seu armazenamento de motor precisa nomear um `kind` de motor. Com mais de uma região de plataforma, um motor ClickHouse embutido é recusado porque as outras regiões não conseguem alcançá-lo.
 
 Várias regiões podem compartilhar o mesmo banco de dados ou armazenamento de objetos. Todo esquema e toda chave que uma região guarda leva a região, então os armazenamentos não colidem.
 

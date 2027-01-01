@@ -55,7 +55,7 @@ Tutte le origini condividono un insieme comune di campi.
 | `password` | `""` | Supporta i riferimenti a credenziali `${env:VAR}` e `${secret:NAME}`; vedere [Segreti](secrets.md) |
 | `path` | `null` | Percorso file o URI per origini basate su file |
 | `base_url` | `null` | URL base per origini API |
-| `pool_min` / `pool_max` | `1` / `10` | Il minimo e il massimo di connessioni che ogni processo worker mantiene verso questa origine; vedere [Connessioni a un'origine](how-to-scale.md#connections-to-a-source) |
+| `pool_min` / `pool_max` | `1` / `10` | Il minor numero e il maggior numero di connessioni che ogni processo worker mantiene verso questa origine; vedere [Connessioni a un'origine](how-to-scale.md#connections-to-a-source) |
 | `cache_enabled` | `true` | Attiva/disattiva la cache per tutte le tabelle di questa origine |
 | `cache_ttl` | `null` | Secondi; `null` eredita il default globale; `-1` non scade mai |
 | `federation_hints` | `{}` | Parametri estesi per connettore (dict[str,str]); vedi riferimento tipi sotto. Contiene anche gli hint del motore `join`, `reorder` e `broadcast_size`, le uniche chiavi inviate alla sessione del motore. Ogni altra chiave è un'impostazione per il driver o il connettore della sorgente, quindi una proprietà di sessione grezza del motore qui non ha effetto. |
@@ -111,7 +111,7 @@ Tutte le origini condividono un insieme comune di campi.
 | `neo4j` | [UNVERIFIED end-to-end mapping] | |
 | `sparql` | [UNVERIFIED end-to-end mapping] | |
 | **File** | | |
-| `sqlite` | `path` | Passa sempre attraverso il motore (nessun pool diretto) |
+| `sqlite` | `path` | Un file locale viene letto direttamente; il motore esegue i join con altre origini, le letture di un file remoto e le istruzioni a cui il file risponderebbe diversamente |
 | `csv` | `path` | |
 | `parquet` | `path` | |
 | `files` | `path` (directory) | Crawler glob; espone CSV/Parquet/XLSX/JSON come tabelle |
@@ -318,7 +318,7 @@ sources:
 
 #### Hive / Hive S3
 
-`host` e `port` puntano al metastore Thrift di Hive (porta predefinita 9083). Per `hive`, impostate `mapping["storage"]` per scegliere il backend dell'object store. Una chiave obbligatoria mancante fallisce in modo evidente, senza valore di ripiego.
+`host` e `port` puntano al metastore Hive Thrift (porta predefinita 9083). Per `hive`, impostate `mapping["storage"]` per scegliere l'object store. Lo storage S3 richiede un endpoint, entrambe le chiavi di accesso e una regione. Lo storage Azure richiede lo storage account e una chiave di accesso oppure un token SAS. Se ne manca uno, Trino non può collegare l'origine, e l'errore indica che cosa serve allo storage.
 
 `hive_s3` è un tipo distinto che dichiara sempre storage S3; non serve `mapping.storage`.
 
@@ -651,7 +651,7 @@ Questo previene collisioni di nomi quando domini diversi hanno tabelle con lo st
 
 ### Inflessione {: #inflection }
 
-Le forme singolari e plurali in tutta l'autorità di naming (campi di relazione, alias, termini di glossario) vengono da una ricerca in un dizionario inglese. Una parola che il dizionario conosce prende la sua forma del dizionario (`person` diventa `people`, `loss` diventa `losses`). Una parola che non è nel dizionario prende una forma basata su regole.
+Le forme singolari e plurali nei nomi (campi di relazione, alias, termini di glossario) vengono da una ricerca in un dizionario inglese. Una parola che il dizionario conosce prende la sua forma del dizionario (`person` diventa `people`, `loss` diventa `losses`). Una parola che non è nel dizionario prende una forma basata su regole.
 
 Dove un nome ha più di un plurale accettato, vince quello formato regolarmente (`schema` diventa `schemas`, `index` diventa `indexes`, `maximum` diventa `maximums`). La frequenza della parola decide solo tra forme irregolari quando nessuna forma regolare è accettata. Dove sono accettati sia il plurale zero sia un plurale regolare, vince il plurale zero (`fish` resta `fish`, `salmon` resta `salmon`).
 
@@ -663,7 +663,7 @@ Regole regex applicate ai nomi delle tabelle nella generazione dei nomi di campo
 
 ### Tabella dei nomi {: #names-table }
 
-Dopo ogni build del modello, Provisa materializza una meta tabella `model_names`: il nome rivolto al client di ogni oggetto del modello su ogni superficie (nomi di vincoli SQL, GraphQL, Cypher, proto e PostgreSQL) insieme a eventuali problemi di naming prodotti dalla convenzione (collisioni, parole riservate, troncamenti). Interrogatela come qualsiasi altra meta tabella:
+Dopo ogni build del modello, Provisa materializza una meta tabella `model_names`. Contiene il nome di ogni oggetto del modello in SQL, GraphQL, Cypher, proto e nei vincoli PostgreSQL, insieme a eventuali problemi di naming prodotti dalla convenzione (collisioni, parole riservate, troncamenti). Interrogatela come qualsiasi altra meta tabella:
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem
@@ -725,7 +725,7 @@ tables:
 
 Il `visible_to` di una colonna è un elenco di ammissione: i ruoli che vi sono nominati leggono la colonna, e così ogni ruolo costruito su uno di essi. Un elenco vuoto non ammette alcun ruolo. Una colonna registrata senza elenco parte con il ruolo che la registra e con i ruoli di lettura predefiniti della vostra organizzazione.
 
-I ruoli di lettura predefiniti sono un'impostazione dell'organizzazione. Viewer è il predefinito, quindi ogni ruolo costruito su Viewer legge una nuova colonna finché non togliete Viewer dal suo elenco. Per cambiare l'impostazione, aprite **Admin → Domains → Settings → Default read roles** e scegliete ruoli della vostra organizzazione; un ruolo che non esiste viene rifiutato per nome. L'impostazione si applica alle colonne registrate dopo averla salvata. Le colonne già registrate conservano i loro elenchi.
+I ruoli di lettura predefiniti sono un'impostazione dell'organizzazione. Viewer è il predefinito, quindi ogni ruolo costruito su Viewer legge una nuova colonna finché non togliete Viewer dal suo elenco. Per cambiare l'impostazione, aprite **Admin → Domains → Settings → Default read roles** e scegliete ruoli della vostra organizzazione; un ruolo che non esiste viene rifiutato. L'impostazione si applica alle colonne registrate dopo averla salvata. Le colonne già registrate conservano i loro elenchi.
 
 Gli elenchi di scrittura partono vuoti. Per impostazione predefinita una tabella non ha alcuna restrizione di scrittura, quindi nessun ruolo può scriverci. Un'autorizzazione dà a un ruolo un'operazione (`insert`, `update` o `delete`) sulla tabella. Una tabella contiene al massimo un'autorizzazione per ruolo e operazione.
 
@@ -736,7 +736,7 @@ Gli elenchi di scrittura partono vuoti. Per impostazione predefinita una tabella
 | `check` | Ciò che ogni riga scritta da un `INSERT`, o lasciata da un `UPDATE`, deve soddisfare: un predicato SQL. Un'autorizzazione `delete` non ne ha. |
 | `presets` | Colonne che l'autorizzazione imposta da sé. L'istruzione non può fornirle, quindi una colonna con preset non compare anche in `columns`. |
 
-Se si omette `rows` o `check`, l'autorizzazione prende il filtro di righe in lettura del ruolo sulla tabella, quindi un ruolo scrive le righe che legge, salvo diversa indicazione dell'autorizzazione. `"TRUE"` significa ogni riga. Le vecchie chiavi `writable_by` della colonna e `column_presets` della tabella vengono rifiutate per nome; la configurazione non si carica finché non sono sostituite da `write_grants`.
+Se si omette `rows` o `check`, l'autorizzazione prende il filtro di righe in lettura del ruolo sulla tabella, quindi un ruolo scrive le righe che legge, salvo diversa indicazione dell'autorizzazione. `"TRUE"` significa ogni riga. Le vecchie chiavi `writable_by` della colonna e `column_presets` della tabella vengono rifiutate; la configurazione non si carica finché non sono sostituite da `write_grants`.
 
 Ogni scrittura su ogni superficie viene ammessa in quest'ordine: il ruolo detiene il diritto `write`; il ruolo detiene un'autorizzazione per l'operazione sulla tabella; ogni colonna scritta dall'istruzione è nell'autorizzazione; i preset dell'autorizzazione vengono aggiunti all'istruzione; il predicato `rows` viene combinato con AND nel `WHERE` di un `UPDATE` o `DELETE`; e `check` viene valutato sulle nuove righe prima che venga inviato qualcosa alla sorgente. Un'istruzione che `check` non può decidere viene rifiutata. Le colonne dell'autorizzazione decidono anche quali campi di mutazione GraphQL offre a un ruolo: un campo per ogni operazione per cui ha un'autorizzazione, con esattamente quelle colonne.
 
@@ -852,14 +852,14 @@ Un ruolo senza capability non può fare nulla, letture comprese, e non esegue al
 | `glossary_read` | Legge il glossario aziendale. |
 | `data_product_read` | Vede i data product. |
 | `usage` | Esegue query sui dati governati. |
-| `chat` | Usare le chat di Provisa, che consumano il modello di IA dell'organizzazione. Gli altri client di IA non ne hanno bisogno. |
+| `chat` | Usare le chat di Provisa, che consumano il modello di IA dell'organizzazione. Gli altri client IA non hanno bisogno di questo diritto. |
 | `query_development` | Usa le funzionalità di sviluppo delle query. Leggere i dati non la richiede. |
 | `full_results` | Ottiene risultati completi invece di un campione. |
 | `write` | Scrive dati, dove il ruolo ha una restrizione di scrittura. |
 | `command_execution` | Esegue i comandi assegnati al ruolo, nei domini che elenca. Da sola, non legge alcun dato. I comandi di catalogo in sola lettura del dominio meta richiedono invece `catalog_read`. |
 | `no_aggregations` | Toglie al ruolo le query di aggregazione. |
 | `create_view` | Crea viste. |
-| `materialize_view` | Creare una vista materializzata, materializzare una vista o modificare la query di una vista materializzata, in ogni dominio a cui la vista appartiene o da cui legge. Una vista materializzata mantiene solo le proprie regole, quindi chi ha questo diritto può sottrarre dati alle regole delle tabelle lette. Senza questo diritto il salvataggio diventa una richiesta, decisa da chi lo possiede. |
+| `materialize_view` | Creare una vista materializzata, rendere materializzata una vista o cambiare la query di una vista materializzata, in ogni dominio in cui la vista si trova o che legge. Una vista materializzata conserva solo le proprie regole, quindi chi ha questo diritto può svincolare i dati dalle regole delle tabelle che legge. Senza questo diritto il salvataggio diventa una richiesta, decisa da qualcuno che lo detiene. |
 | `approve_view` | Approva viste. |
 | `create_relationship` | Definisce relazioni tra tabelle. |
 | `approve_relationship` | Approva relazioni. |
@@ -876,6 +876,7 @@ Un ruolo senza capability non può fare nulla, letture comprese, e non esegue al
 | `glossary_rw` | Modifica il glossario entro i domini del ruolo. |
 | `org_glossary_rw` | Modifica qualsiasi termine di glossario dell'organizzazione. |
 | `data_product_rw` | Crea, modifica ed elimina data product. |
+| `agent_rw` | Creare, modificare ed eliminare agenti. |
 | `dq_read` | Legge i controlli di qualità dei dati e i loro risultati. |
 | `dq_rw` | Gestisce controlli, aspettative e promesse di qualità dei dati. |
 | `org_settings` | Legge e cambia le impostazioni dell'organizzazione. |
@@ -1023,7 +1024,7 @@ Un istante risponde la versione di ogni chiave in vigore allora. Un intervallo r
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_recorded => '2026-10-01T00:00:00') AS e
 ```
 
-Ogni versione registrata dopo quel momento resta fuori, e l'as-of sceglie poi la versione in vigore al proprio momento. Con `as_recorded` da solo, la lettura risponde la versione di ogni chiave in vigore come registrato allora. Prende un istante, non un intervallo.
+Ogni versione registrata dopo quel momento resta fuori, e l'as-of sceglie poi la versione in vigore al proprio momento. Con `as_recorded` da solo, la lettura risponde la versione di ogni chiave in vigore come registrato allora. Prende un solo istante.
 
 **Dove vanno gli argomenti.** Ogni riferimento porta il proprio momento, così un'istruzione può leggere una vista in due momenti tramite due riferimenti, e un riferimento senza argomenti legge lo stato attuale. Un momento può anche essere un valore vincolato, `(as_recorded => $1)`, con il valore inviato nei `params` della richiesta. Solo una relazione che conserva le sue versioni prende gli argomenti: una tabella o vista con storico, e una tabella Iceberg o Delta, che viaggia per i suoi snapshot e quindi prende solo `as_recorded` (lo snapshot in vigore in quel momento). Qualsiasi altra relazione, un momento malformato, un intervallo dato ad `as_recorded` o `as_of` su una tabella Iceberg o Delta viene rifiutato con HTTP 400, nominando la relazione.
 
@@ -1107,7 +1108,7 @@ Una vista nomina il suo calendario con queste chiavi. Una voce sotto `tables:` l
 | `allowed_lateness` | Secondi dopo la chiusura di una finestra in cui la build attende l'input confermato in ritardo (predefinito 0) |
 | `expected_events` | Gli input che devono essere aggiornati fino alla chiusura della finestra. Se omesso, ogni input che la vista legge; `[]`, nessuno. |
 
-Una vista che nomina un calendario che nessuna configurazione né `createCalendar` ha dichiarato viene rifiutata per nome all'avvio del ciclo degli eventi: `unknown calendar 'ledger'; registered: [...]`.
+Una vista che nomina un calendario che nessuna configurazione né `createCalendar` ha dichiarato viene rifiutata all'avvio del ciclo degli eventi: `unknown calendar 'ledger'; registered: [...]`.
 
 **Costruire un giorno lavorativo.** L'argomento `window` della mutation `refreshMv`, una data, costruisce la vista sigillata alla chiusura di quel giorno lavorativo:
 
@@ -1129,6 +1130,7 @@ Sia le viste `materialize: true` che `materialize: false` espongono il proprio t
 cache:
   enabled: true
   redis_url: ${env:REDIS_URL}
+  redis_headroom_percent: 10    # share of Redis maxmemory cache writes leave free
   default_ttl: 300
 ```
 
@@ -1181,6 +1183,55 @@ L'indicazione accetta solo dati più vecchi in cambio di velocità. Non rende ma
 
 Una scrittura invalida ogni voce di cache che l'organizzazione che scrive detiene per le tabelle scritte; le voci di un'altra organizzazione per la stessa tabella restano intatte. Se l'invalidazione fallisce, la richiesta fallisce invece di lasciare voci obsolete.
 
+### Dimensionare Redis per risposte GraphQL di grandi dimensioni {: #size-redis-for-large-graphql-answers }
+
+Una risposta GraphQL su HTTP viene trasmessa in streaming a qualsiasi dimensione. Man mano che le righe arrivano dal motore, Provisa scrive l'elenco di ogni campo radice nel Redis indicato da `cache.redis_url`, come righe di JSON. Una volta scritti tutti gli elenchi, il corpo esce da Redis come un normale documento GraphQL. Provisa tiene un solo batch di righe alla volta, quindi la sua memoria resta costante. È in Redis che conta la dimensione della risposta.
+
+Questo avviene per ogni elenco GraphQL, anche con `cache.enabled: false`, quindi GraphQL su HTTP richiede che Redis sia raggiungibile. La cache decide per quanto tempo restano gli elenchi. Quando la richiesta ha attivato la cache, vivono quanto la voce di cache, e un hit viene trasmesso a partire da essi. Senza l'attivazione, Provisa li elimina alla fine del corpo. Gli elenchi lasciati da un server fermatosi a metà scadono dopo 10 minuti.
+
+Una risposta occupa in Redis circa la dimensione del suo corpo JSON non compresso. Per misurarne una:
+
+```bash
+curl -s -H 'Content-Type: application/json' -H 'X-Provisa-Role: analyst' \
+  -d '{"query": "{ orders { id amount } }"}' \
+  http://localhost:8001/data/graphql | wc -c
+```
+
+Sommate ciò che Redis contiene nel momento di massima attività:
+
+| Che cosa | Memoria |
+| --- | --- |
+| Risposte in cache | La dimensione di ogni risposta conservata nello stesso momento. Ogni combinazione distinta di query, ruolo e valori di sicurezza a livello di riga è una voce a sé finché non termina il suo TTL |
+| Risposte in corso di invio | La dimensione di ogni risposta in corso, in cache o no |
+| Tutto il resto in questo Redis | Hot table, risultati in cache delle altre superfici, contatori dei rate limit e query persistite |
+
+Dieci report in cache da 200 MB e quattro esportazioni senza cache da 500 MB in esecuzione insieme richiedono circa 4 GB, più l'ultima riga della tabella.
+
+**Impostate `maxmemory`.** Provisa legge questa impostazione di Redis prima di ogni scrittura. Tenetela al di sotto della memoria che l'host o il container di Redis ha davvero. A `0`, il valore predefinito di Redis sugli host a 64 bit, Provisa non vede alcun limite, e una risposta abbastanza grande può crescere finché il sistema operativo non termina Redis.
+
+Il Redis fornito con Provisa imposta `maxmemory` al 75% del limite di memoria del container. Il resto serve a ciò che Redis usa oltre ai dati, come la riscrittura del suo file append-only. Alzate il limite e `maxmemory` lo segue:
+
+| Installazione | Impostazione | Limite predefinito |
+| --- | --- | --- |
+| Chart Helm | `redis.resources.limits.memory` | 512 MiB |
+| Docker Compose (`docker-compose.core.yml`) | `PROVISA_REDIS_MEMORY_MB` | 1024 MiB |
+
+Su un Redis gestito da voi, impostate `maxmemory` nella sua configurazione.
+
+**Impostate `maxmemory-policy` su `noeviction`.** È il valore predefinito di Redis, e il Redis fornito lo imposta. Qualsiasi altra policy permette a Redis di scartare chiavi su cui Provisa fa ancora affidamento: le righe di una risposta in corso di invio, o l'indice che dice quali voci di cache una scrittura deve invalidare. Con `noeviction` un Redis pieno rifiuta le scritture finché le voci non scadono o vengono invalidate, quindi Provisa smette di mettere in cache prima di quel punto.
+
+**Margine.** Alcune richieste non possono essere eseguite se Redis non registra qualcosa: una conteggiata nel rate limit di un ruolo, o una che prende un permesso su un'origine con `max_live_concurrency`. Provisa tiene libero il 10% di `maxmemory` per queste scritture. Risultati in cache, hot table, query persistite ed elenchi di una risposta in corso di invio vengono scritti solo finché Redis resta sotto il restante 90%. Oltre quella soglia, la scrittura in cache viene saltata e la richiesta riceve risposta senza di essa. Impostate la quota con `cache.redis_headroom_percent` (da 1 a 90) o `PROVISA_REDIS_HEADROOM_PERCENT`. Alzatela se più processi Provisa scrivono grandi risultati nello stesso momento, perché ogni processo vede solo le proprie scritture in corso. Se altre applicazioni usano questo Redis, possono comunque riempire il margine.
+
+**Che cosa accade oltre il limite.** Quando il batch successivo entrerebbe nel margine, Provisa smette di scrivere in Redis e trasmette le righe rimanenti direttamente dal motore. Il client riceve comunque l'intera risposta. Non viene messa in cache, quindi la stessa richiesta esegue di nuovo la query, e nessun'altra voce viene espulsa per farle posto. A quel punto il corpo è già iniziato. Se la query fallisce dopo quel punto, la risposta mantiene lo stato `200` e riporta l'errore in `errors`, alla fine del documento.
+
+**Per risposte grandi e regolari, usate un Redis remoto e scalatelo in verticale.** Eseguite Redis su un host proprio o come servizio gestito, e spostatelo su un nodo più grande man mano che il totale cresce. Provisa usa un solo endpoint Redis, quindi il limite è la memoria di quel nodo. Altre istanze di Provisa non lo alzano.
+
+**Per una risposta grande occasionale, basta lo swap.** Date all'host Redis spazio di swap e impostate `maxmemory` sopra la sua RAM ma entro la RAM più lo swap. Redis esegue i comandi uno alla volta, quindi un comando che attende una pagina finita in swap ritarda ogni altra chiamata. Rate limit, hot table e hit di cache rallentano tutti mentre la risposta grande viene scritta e letta. Aggiungete RAM se succede spesso.
+
+Senza `cache.redis_url`, o con `PROVISA_REDIS_EMBEDDED` impostato, lo store gira dentro il processo Provisa e non ha `maxmemory`. Le risposte grandi usano allora la memoria di quel processo. Configurate un server Redis prima di servirle.
+
+La query `cacheStats` nell'[API GraphQL di amministrazione](admin-graphql.md#cache) riporta `usedMemoryBytes`, `maxMemoryBytes`, `evictedKeys` e `skippedWrites`. `skippedWrites` conta le scritture in cache saltate per mancanza di spazio, da parte di ogni processo Provisa su questo Redis. Se continua a salire, i risultati vengono inviati senza essere messi in cache, e Redis ha bisogno di più memoria.
+
 ## Freschezza e carico: chi decide {: #freshness-and-load-who-decides }
 
 Tre parti incidono su quanto è recente un risultato e su quanto carico una query impone ai sistemi a monte.
@@ -1189,7 +1240,7 @@ Tre parti incidono su quanto è recente un risultato e su quanto carico una quer
 - **L'operatore.** Protegge la piattaforma, Provisa stessa, dalla contropressione. Quando una sorgente non può proteggersi, l'operatore protegge anche lei. Le impostazioni stanno su sorgenti e tabelle: `load_protected`, `replicate`, i `federation_hints` della sorgente, la soglia di reindirizzamento dei risultati grandi, il cluster Kafka su cui scrivono i sink e il watermark registrato di ogni tabella.
 - **L'utente finale.** Bilancia velocità e attualità, una richiesta alla volta.
 
-Le impostazioni dell'operatore sono il pavimento. Una richiesta può spostarsi sopra di esso, verso dati più vecchi o meno carico; attivare la cache delle risposte è l'esempio tipico. Non può mai scendere sotto. Un suggerimento di richiesta che lo farebbe viene rifiutato con un errore che nomina l'impostazione dell'operatore, senza essere applicato né ignorato in silenzio.
+Le impostazioni dell'operatore sono il pavimento. Una richiesta può spostarsi sopra di esso, verso dati più vecchi o meno carico; attivare la cache delle risposte è l'esempio tipico. Non può mai scendere sotto. Un suggerimento di richiesta che lo farebbe viene rifiutato con un errore che nomina l'impostazione dell'operatore.
 
 | Input della richiesta | Cosa può fare | Rifiutato quando |
 | --- | --- | --- |
@@ -1220,6 +1271,95 @@ Solo Always è una garanzia. Never e i valori Hot sono al meglio delle possibili
 Il vincolo si valuta sulle tabelle lette da un'istruzione. Un'istruzione che non legge alcuna tabella servita da una replica mantiene il percorso diretto anche quando la sua origine ha altre tabelle replicate.
 
 Una replica è indicizzata sulla chiave primaria dichiarata e sulle colonne su cui si uniscono le relazioni dichiarate, con indici costruiti dopo il caricamento. Dove questi indici accelerano i join, dove conservare le repliche e come scegliere la loro freschezza è in [Replicas](replicas.md).
+
+### Replica a livello di riga {: #row-level-replication }
+
+Una tabella molto grande si presta male a una replica dell'intera tabella: la copia è lenta da costruire, occupa molto spazio, e la maggior parte potrebbe non essere mai letta. Impostate `row_materialize: true` su una tabella simile e Provisa copia solo le righe che le query chiedono.
+
+```yaml
+tables:
+  - source_id: orders-db
+    domain_id: sales
+    schema: shop
+    table: orders
+    row_materialize: true
+    cache_ttl: 300
+    columns:
+      - name: order_id
+        data_type: bigint
+        is_primary_key: true
+        visible_to: [analyst]
+      - name: region
+        data_type: varchar
+        visible_to: [analyst]
+      - name: amount
+        data_type: decimal(12,2)
+        visible_to: [analyst]
+```
+
+Nella UI di amministrazione è **Replicate row by row**, nel modulo di modifica della tabella. Il modulo lo offre quando il tipo dell'origine può recuperare righe per chiave.
+
+La prima query sull'ordine 42 legge quella riga dall'origine e la memorizza. Le query successive sull'ordine 42 leggono la riga memorizzata finché non scade il suo TTL. Nulla viene copiato in anticipo.
+
+#### Che cosa deve dichiarare la tabella {: #what-the-table-must-declare }
+
+- **Una chiave primaria.** Contrassegnate la colonna con `is_primary_key: true`. Provisa si fida della chiave che dichiarate e non cerca duplicati nell'origine.
+- **Un `cache_ttl`**, sulla tabella o sulla sua origine. Il valore predefinito globale non conta.
+- **Un'origine che possa recuperare righe per chiave.** Vedere la tabella in [Quali filtri accetta ogni origine](#which-filters-each-source-accepts).
+
+`row_materialize` non può essere combinato con `materialize: true`. Una tabella che viola una di queste regole viene rifiutata al caricamento della configurazione e al salvataggio della tabella.
+
+#### Quando si applica {: #when-it-applies }
+
+La replica a livello di riga è per un'origine che il motore non può collegare. [Che cosa cambia un motore](engines.md#what-an-engine-changes) elenca ciò che ogni motore collega. Dove il motore può collegare l'origine, legge la tabella live e ignora `row_materialize`.
+
+Anche una query su una singola origine che Provisa invia direttamente al driver di quell'origine legge live. Le righe memorizzate servono le query eseguite dal motore, come un join con una tabella di un'altra origine.
+
+#### Ogni query ha bisogno di un filtro {: #every-query-needs-a-filter }
+
+Quando il motore esegue una query che legge la tabella, la query deve restringerla in uno di tre modi:
+
+- **Per chiave.** `order_id = 42`, `order_id IN (42, 43)`, o più uguaglianze di questo tipo unite da `OR`. Una chiave di più colonne richiede un valore per ogni colonna.
+- **Con un join.** `FROM customers c JOIN orders o ON o.customer_id = c.id`. Provisa determina di quali valori di `customer_id` ha bisogno il join e recupera quegli ordini. La tabella con replica a livello di riga è quella nominata dopo `JOIN`, vi compare una sola volta, la sua condizione `ON` è una sola uguaglianza tra due colonne, e la sua chiave primaria è una sola colonna. Una tabella simile nominata dopo `FROM` richiede un filtro proprio. Un `LIMIT` su un join del genere non riduce ciò che viene recuperato. Un `RIGHT` o `FULL JOIN` che ha bisogno di ogni riga della tabella viene rifiutato finché non aggiungete un filtro su di essa.
+- **Per un'altra colonna.** `region = 'east' AND amount > 100`. Il confronto è con un letterale o un parametro associato, usando `=`, `<>`, `<`, `<=`, `>`, `>=`, `IN`, `BETWEEN`, `LIKE` o `IS NULL`, combinati con `AND`, `OR` e `NOT`.
+
+Il filtro va nel `SELECT` che nomina la tabella. Un filtro in una query esterna o annidata non conta.
+
+Una query senza filtro viene rifiutata prima di essere eseguita, su ogni protocollo. HTTP restituisce lo stato 400 con il codice `data.row_level_filter_required`:
+
+```text
+Table 'orders' is replicated row by row because it is large, so it is not read whole: add a filter on its columns, or join it on its key to a relation that is filtered.
+```
+
+Un filtro può comunque corrispondere alla maggior parte della tabella. Provisa recupera allora tutte quelle righe, a batch, entro il limite di tempo della richiesta.
+
+Una vista materializzata non può leggere una tabella con replica a livello di riga, perché la tabella contiene solo le righe che le query hanno chiesto.
+
+#### Quali filtri accetta ogni origine {: #which-filters-each-source-accepts }
+
+| Origine | Per chiave o join | Per un'altra colonna |
+| --- | --- | --- |
+| Database SQL e data warehouse letti con il proprio driver, come MySQL, Oracle, SQL Server, Snowflake e BigQuery | Sì | Sì |
+| PostgreSQL tramite PgBouncer | Sì | No |
+| Cassandra, Cosmos DB, Druid, Elasticsearch, Kafka, MongoDB, Neo4j, Pinot | Sì | No |
+| Redis | Sì, ma ogni recupero scorre tutte le chiavi della tabella | No |
+| Delta Lake, Hive, Iceberg | Sì | No |
+| File, SharePoint, Splunk, Salesforce, ServiceNow, Jira, CloudOps | Sì | No |
+| GraphQL remoto, gRPC remoto, OpenAPI | Per la sua chiave, quando la chiave è una sola colonna e l'API ha un'operazione che restituisce righe per un elenco di chiavi | No |
+
+Un filtro che l'origine non può applicare viene rifiutato con il codice `data.row_level_filter_not_pushable`. Filtrate invece sulla chiave.
+
+#### Aggiornamento dei dati {: #freshness }
+
+Una riga recuperata per chiave, o con un join sulla chiave, ha una propria età. Una query riusa una riga memorizzata finché è più recente del TTL di chi legge, cioè il più lungo tra il `cache_ttl` della tabella e il `role_ttl` del ruolo. Una riga più vecchia viene recuperata di nuovo, e solo quella. Una chiave che l'origine non ha più viene rimossa dallo store.
+
+Un join su qualsiasi altra colonna procede per valore. Con `JOIN orders o ON o.customer_id = c.id`, la prima query che ha bisogno del cliente 5 recupera tutti gli ordini del cliente 5, e la loro età è quella di quel recupero. Un ordine del cliente 5 già memorizzato, perché una query lo ha chiesto per chiave, non sostituisce gli altri. Quando il recupero è più vecchio del TTL, tutti gli ordini del cliente 5 vengono recuperati di nuovo e sostituiti insieme. Un ordine che nell'origine è passato nel frattempo al cliente 6 resta nello store con il suo nuovo valore, quindi non manca dagli ordini del cliente 6.
+
+Le righe recuperate con un altro filtro condividono l'età di quel recupero. Lo stesso filtro con gli stessi valori riceve risposta dallo store finché non scade il TTL; un filtro diverso va all'origine, anche quando seleziona in parte le stesse righe. Recuperare di nuovo un filtro sostituisce in un solo passo tutte le righe che seleziona, quindi chi legge vede o il vecchio insieme o il nuovo.
+
+Su un'origine Kafka, o su una tabella con `change_signal: debezium` o `change_signal: kafka`, una modifica a una riga memorizzata fa sì che Provisa recuperi di nuovo quella riga in background. Le letture per chiave, e i join sulla chiave, continuano quindi a usare una riga memorizzata anche dopo la scadenza del suo TTL. Una modifica a una riga che nessuno ha chiesto viene ignorata. Per questo i join e i filtri su altre colonne seguono ancora il TTL.
+
+Con qualsiasi altro segnale di modifica, ogni lettura segue il TTL. Questo comprende `change_signal: native` su MongoDB, Cosmos DB e PostgreSQL: da quei feed Provisa ricava che la tabella è cambiata, non quale riga.
 
 ### Replicazione hot {: #hot-replication }
 
@@ -1397,7 +1537,7 @@ L'argomento `distinct_on` seleziona la prima riga per ciascun valore distinto de
 
 Compila in `SELECT DISTINCT ON (region) ...` su PostgreSQL. Su un dialetto senza `DISTINCT ON`, Provisa scrive lo stesso risultato con una window function, un polyfill del comportamento di PostgreSQL. Le [pagine dei polyfill](conformance/polyfill/index.md) elencano i polyfill di ogni motore.
 
-## Preset delle restrizioni di scrittura {: #write-grant-presets }
+## Preset delle restrizioni di scrittura {: #write-restriction-presets }
 
 Una restrizione di scrittura imposta da sé alcune colonne in insert e update. I preset sono dichiarati nell'elenco `presets` dell'autorizzazione, per ruolo e operazione.
 
@@ -1771,8 +1911,6 @@ PROVISA_ENGINE=mysql
 PROVISA_ENGINE_URL="mysql+pymysql://user:pass@host:3306/db"
 ```
 
-Lo store di materializzazione è di default `TENANT_DATABASE_URL`.
-
 Alcuni di questi database richiedono un dialetto SQLAlchemy e un driver che l'installazione di base lascia fuori. Ognuno viene fornito come extra pip con il nome della sua chiave di motore, e `all-drivers` li installa tutti:
 
 | Chiave motore | Installazione | `PROVISA_ENGINE_URL` di esempio |
@@ -1787,6 +1925,8 @@ Alcuni di questi database richiedono un dialetto SQLAlchemy e un driver che l'in
 | `vertica` | `pip install 'provisa[vertica]'` | `vertica+vertica_python://user:pass@host:5433/db` |
 
 Firebird richiede anche la libreria client Firebird sull'host. Se manca l'extra per la chiave selezionata, la costruzione del motore fallisce con un errore che nomina il comando da eseguire, per esempio `the 'vertica' federation engine needs the 'vertica' extra (module 'sqla_vertica_python' is not installed): pip install 'provisa[vertica]'`. L'elenco dei motori di federazione nella UI di amministrazione mostra quella chiave come non disponibile, con lo stesso suggerimento.
+
+Lo store di materializzazione è di default `TENANT_DATABASE_URL`.
 
 ### Store di materializzazione {: #materialization-store }
 
@@ -1844,6 +1984,7 @@ Per le origini Google Cloud, impostate `GOOGLE_APPLICATION_CREDENTIALS` sul perc
 | `PROVISA_CONFIG` | `config/provisa.yaml` | Percorso del file di configurazione |
 | `TENANT_DATABASE_URL` | `postgresql+psycopg://provisa:provisa@localhost:5432/provisa` | URI dello store control-plane (SQLAlchemy async); accetta `sqlite+pysqlite://…` / `duckdb://…` per lo store desktop embedded |
 | `PLATFORM_DATABASE_URL` | — | URI del registro platform (directory tenant, registro motori); richiesto all'avvio, nessun fallback |
+| `PROVISA_REDIS_HEADROOM_PERCENT` | `10` | Quota del `maxmemory` di Redis, in percentuale, che le scritture in cache lasciano libera; imposta `cache.redis_headroom_percent` quando non è salvato alcun valore |
 | `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` usa fakeredis embedded invece di un server Redis, senza Docker |
 | `PG_HOST` | `localhost` | Host PostgreSQL |
 | `PG_PORT` | `5432` | Porta PostgreSQL |
@@ -1856,7 +1997,7 @@ Per le origini Google Cloud, impostate `GOOGLE_APPLICATION_CREDENTIALS` sul perc
 | `PROVISA_DATA_DIR` | `~/.provisa` | Directory dati per lo store DuckDB embedded |
 | `TRINO_HOST` | `localhost` | Host del coordinator Trino |
 | `TRINO_PORT` | `8080` | Porta HTTP del coordinator Trino |
-| `PROVISA_ENGINE_FILES_GID` | `1000` | Gruppo con cui Trino legge i suoi file segreti (le impostazioni SASL di una sorgente Kafka, la chiave client di un host di codice) quando Provisa non gira né come root né come utente di Trino, come un'app nativa accanto al container di Trino. L'utente di Provisa deve farne parte, altrimenti il file viene rifiutato per nome. |
+| `PROVISA_ENGINE_FILES_GID` | `1000` | Gruppo con cui Trino legge i suoi file segreti (le impostazioni SASL di una sorgente Kafka, la chiave client di un host di codice) quando Provisa non gira né come root né come utente di Trino, come un'app nativa accanto al container di Trino. L'utente di Provisa deve farne parte, altrimenti il file viene rifiutato. |
 | `PROVISA_PG_ENGINE_FILES_GID` | `999` | Lo stesso, per il server di un motore Postgres che legge la chiave client di un host di codice |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | Percorso al JSON di chiave service-account GCP (motore/origine BigQuery) |
 | `GOOGLE_CLOUD_PROJECT` | — | Progetto GCP di default (BigQuery; sovrascritto dall'URL) |
@@ -1873,6 +2014,7 @@ Per le origini Google Cloud, impostate `GOOGLE_APPLICATION_CREDENTIALS` sul perc
 | `GRPC_PORT` | `50051` | Porta del server gRPC Protobuf di Provisa |
 | `PROVISA_REDIRECT_ENABLED` | `false` | Abilita il redirect a soglia lato server |
 | `PROVISA_REDIRECT_THRESHOLD` | `100000` | Soglia di default sul conteggio righe |
+| `PROVISA_EXACT_DECIMALS` | `false` | Scrivere un decimale in JSON come stringa delle sue cifre esatte; non impostato o `false`, come numero. Imposta `responses.exact_decimals` quando non è salvato alcun valore. Vedere [Impostazioni di runtime](admin.md#runtime-settings) |
 | `PROVISA_REDIRECT_FORMAT` | `parquet` | Formato di redirect di default |
 | `PROVISA_REDIRECT_BUCKET` | `provisa-results` | Bucket S3 per i risultati redirect |
 | `PROVISA_REDIRECT_ENDPOINT` | — | URL dell'endpoint compatibile S3 |

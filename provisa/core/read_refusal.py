@@ -31,6 +31,9 @@ class ReadRefused(RuntimeError):
     the refusal and ``params`` what it is about (the table, and what is wrong with it)."""
 
     code: str = "query.read_refused"
+    #: What HTTP answers: the statement is good and may be sent again, unless a refusal says
+    #: that the statement is what has to change (400).
+    status: int = 503
     params: dict[str, str]
 
 
@@ -43,3 +46,16 @@ class SourceUnavailable(ReadRefused):
     def __init__(self, source: str) -> None:
         super().__init__(f"The source {source} could not answer. Try again shortly.")
         self.params = {"source": source}
+
+
+class FreshnessUnknown(ReadRefused):
+    """The command that answers for a table's freshness failed, answered late or answered outside
+    its contract (REQ-858). Whether the table is fresh is then not known: a read that waits on its
+    freshness is refused with the command's error, and nothing is rebuilt for it."""
+
+    code = "query.freshness_unknown"
+
+    def __init__(self, table: str, reason: str) -> None:
+        self.reason = reason
+        self.params = {"table": table, "reason": reason}
+        super().__init__(f"whether {table} is fresh is not known: {reason}")

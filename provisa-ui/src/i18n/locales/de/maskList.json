@@ -13,6 +13,8 @@
     "replace": "Ersetzung",
     "value": "Konstanter Wert",
     "valuePlaceholder": "Wert (leer für NULL)",
+    "copied_masks": "Masken kopiert von {{columns}}. Sie gehören jetzt der Sicht: Ihr Eigentümer kann sie ändern.",
+    "copied_readers": "Einschränkung kopiert von {{columns}}. Sie gehört jetzt der Sicht: Ihr Eigentümer kann sie ändern.",
     "readsNull": "Wird als NULL gelesen: Diese Spalte ist kein Text, daher kann eine konstante Maske nur NULL sein.",
     "notTextConstant": "Diese Spalte ist kein Text: Eine konstante Maske wird als NULL gelesen, daher kann nur NULL (leer) gespeichert werden.",
     "precision": "Genauigkeit",

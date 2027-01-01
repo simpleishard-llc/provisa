@@ -17,8 +17,8 @@ Tome una entidad llamada `company`, alimentada por una tabla `accounts` del domi
 | Tablas de origen | El suyo propio | Sus registros. Provisa los lee y no cambia nada en ellos. |
 | Tabla de vínculos, una por dominio | `<domain>_entity_links`, en ese dominio | Una fila por cada nombre, identificador o clave por el que se empareja un registro de origen, con el `hub_key` de su registro |
 | Hub, uno por entidad | El nombre de la entidad, en el dominio Entidades | Una fila y un `hub_key` por cada cosa real |
-| Tabla de valores, una por entidad | `<entity>__values`, en el dominio Entidades | Los nombres, identificadores y valores de atributo que se conservan para cada fila del hub |
-| Registro maestro, uno por entidad | `<entity>__golden`, en el dominio Entidades | Una fila por registro en servicio, con una columna por cada tipo de identificador y cada atributo. Es una vista del hub y de la tabla de valores y no almacena nada |
+| Tabla de valores, una por entidad | `<entity>__values`, en el dominio Entidades | Los nombres, identificadores y valores de atributo que se conservan para cada fila del hub, y las tablas de origen con una fila emparejada con ella |
+| Registro maestro, uno por entidad | `<entity>__golden`, en el dominio Entidades | Una fila por registro en servicio, con sus orígenes y una columna por cada tipo de identificador y cada atributo. Es una vista del hub y de la tabla de valores y no almacena nada |
 | Registros maestros adoptados | El nombre que usted les dé, en el dominio que los adopta | Las mismas filas, almacenadas en una vista materializada propiedad del dominio |
 | Tabla de crosswalk de MDM canónica, solo con un MDM externo | Su vista o tabla, en su dominio | Las decisiones del MDM: qué registros de origen son la misma cosa |
 
@@ -62,6 +62,8 @@ La consulta SQL que se abre desde la relación de una tabla de origen con el hub
 - `first_seen`, `last_seen` y `retired` del hub.
 
 Las columnas maestras están vacías para una fila cuyo registro está retirado o excluido. Las columnas del hub siguen mostrando sus fechas y si está retirado.
+
+La columna `sources` del registro maestro lista las tablas que tienen una fila emparejada con el registro, como `accounts, vendors`. Una tabla se lista aunque no se haya elegido ninguno de sus valores. Un documento que solo menciona la entidad no se lista. En `<entity>__golden` cada lector ve solo las tablas de las que puede leer una columna vinculada. Una vista adoptada almacena la lista completa, así que su propietario decide quién puede leer esa columna.
 
 Un rol ve una relación solo cuando puede leer ambos extremos y la tabla de vínculos, y a través del registro maestro solo lee los nombres y valores que puede leer en el hub y en la tabla de valores.
 

@@ -27,10 +27,10 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import Any, Awaitable, Callable
 
-from provisa.core.statement_warnings import ServerWarning
+from provisa.core.statement_warnings import ServerWarning, collecting_apart
 
 #: Each counter, as the Bolt summary's ``stats`` names it.
 STATS_KEYS = {
@@ -110,6 +110,25 @@ def counting_apart() -> Generator[Counters]:
         _open.reset(token)
 
 
+_judging: ContextVar[bool] = ContextVar("provisa_cypher_judging", default=False)
+
+
+def judging() -> bool:
+    """Whether the statement now made is only judged: a write is admitted and not done."""
+    return _judging.get()
+
+
+@contextmanager
+def only_judged() -> Generator[None]:
+    """What is run in it is judged (:func:`judging`), and counts and warns of nothing."""
+    token = _judging.set(True)
+    try:
+        with counting_apart(), collecting_apart():
+            yield
+    finally:
+        _judging.reset(token)
+
+
 def count(**by: int) -> None:
     """Add ``by`` (counter name -> rows) to the statement's counters. A write no surface counts
     (no collector open) is told to no one."""
@@ -118,6 +137,13 @@ def count(**by: int) -> None:
         return
     for name, n in by.items():
         setattr(found, name, getattr(found, name) + n)
+
+
+def standing() -> Counters | None:
+    """The statement's counters as they stand, to compare with what they are later; None where no
+    surface counts."""
+    found = _open.get()
+    return None if found is None else replace(found, unknown=list(found.unknown))
 
 
 def unknown(reason: str) -> None:

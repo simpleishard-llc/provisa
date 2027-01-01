@@ -66,7 +66,7 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-Au chargement, la configuration est refusée, en nommant le problème, si les régions ne tiennent pas ensemble. Une région doit nommer un magasin déclaré pour chaque rôle. Ses `replicas` et `views` doivent être le même magasin, et son magasin de moteur doit nommer un `kind` de moteur. Avec plus d'une région de plateforme, un fichier de moteur embarqué est refusé parce que les autres régions ne peuvent pas l'atteindre.
+Au chargement, la configuration est refusée, en nommant le problème, si les régions ne tiennent pas ensemble. Une région doit nommer un magasin déclaré pour chaque rôle. Ses `replicas` et `views` doivent être le même magasin, et son magasin de moteur doit nommer un `kind` de moteur. Avec plus d'une région de plateforme, un moteur ClickHouse embarqué est refusé parce que les autres régions ne peuvent pas l'atteindre.
 
 Plusieurs régions peuvent partager la même base de données ou le même stockage objet. Chaque schéma et chaque clé qu'une région conserve porte la région, si bien que les magasins n'entrent pas en collision.
 

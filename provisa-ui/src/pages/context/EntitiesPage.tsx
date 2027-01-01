@@ -14,6 +14,7 @@ import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { Alert, Code, Group, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Plus } from "lucide-react";
+import { commaSeparated, entityName } from "../../components/entityName";
 import { PageLoading } from "../../components/PageLoading";
 import {
   fetchEntities,
@@ -492,7 +493,10 @@ function EntitiesTab({
                   <Table.Td>{e.owner ?? ""}</Table.Td>
                   <Table.Td>
                     <Text fz="sm">
-                      {feedingText(t, e)}
+                      {commaSeparated([
+                        ...feedingDomains(e.sources).map((d) => entityName("domain", d)),
+                        ...(e.text_type === null ? [] : [t("entitiesPage.textSource")]),
+                      ])}
                       {tableCountText(t, e)}
                     </Text>
                     {e.hidden_sources > 0 && (

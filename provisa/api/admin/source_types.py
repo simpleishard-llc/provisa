@@ -708,6 +708,7 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _PORT,
         _in("database"),
         _hint("use_https", choices=("true", "false"), note="left out, plain http"),
+        _hint("reach", note="'scan' reads it live through its built-in code; left out, a copy"),
         _USER,
         _PASSWORD,
     ),
@@ -719,6 +720,7 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _map("auth", choices=SPARQL_AUTH_KINDS, note="left out, none"),
         _in("password", secret=True, when="auth=bearer|basic", note="the token or password"),
         _in("username", when="auth=basic"),
+        _hint("reach", note="'scan' reads it live through its built-in code; left out, a copy"),
     ),
     "files": (
         _in(

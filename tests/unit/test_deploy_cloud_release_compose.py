@@ -154,6 +154,7 @@ def test_the_run_is_recorded_where_the_startup_script_and_the_wait_read_it():
 # ---- release_configure: the checkout's compose reaches the slot before its stack is restarted ----
 
 _STAND_INS = [
+    "convert_control_db",
     "wait_for_startup",
     "preflight_plugin",
     "push_engine_env",

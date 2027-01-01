@@ -44,6 +44,7 @@ vi.mock("../../../hooks/useTagQueries", async (importOriginal) => ({
         reasonPolicy: "required",
         expiresPolicy: "hidden",
         paramPolicy: "none",
+        sensitive: false,
         requiresCitation: false,
         required: false,
         allowedDomains: [],

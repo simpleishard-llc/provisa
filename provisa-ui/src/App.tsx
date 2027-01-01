@@ -48,7 +48,6 @@ import { ServerStartingBanner } from "./components/ServerStartingBanner";
 import { TitleTooltips } from "./components/TitleTooltips";
 import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModal";
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
-import { LicenseBadge } from "./components/LicenseBadge";
 import { ChatPanel } from "./components/ChatPanel";
 import { InlinePollyStatus } from "./components/InlinePolly";
 import { TraceDetailsHost } from "./components/telemetry/TraceDetailsHost";
@@ -930,10 +929,10 @@ function App() {
                                             </CapabilityGate>
                                           }
                                         />
-                                        {/* REQ-1327: an import writes objects of several layers, so any one of
+                                        {/* REQ-1327: a migration writes objects of several layers, so any one of
                                     their rights opens the page; applying checks each one's own. */}
                                         <Route
-                                          path="/admin/import"
+                                          path="/admin/migrations"
                                           element={
                                             <CapabilityGate
                                               {...IMPORT_SURFACE}
@@ -1004,10 +1003,6 @@ function App() {
                                 <InlinePollyStatus />
                               </div>
                               <TraceDetailsHost />
-                              {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial
-                    nag: visible from day one whenever unlicensed, never gates anything. A row of
-                    the shell below the page, so no page's content can sit under it. */}
-                              <LicenseBadge />
                             </TourProvider>
                           </PollyProvider>
                         </RouteDomainFilterProvider>

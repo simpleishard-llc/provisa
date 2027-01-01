@@ -11,7 +11,7 @@
 # docker-compose.yml in this directory brings up its database.
 #
 # An outfitter's storefront app ran on Hasura v2. Its metadata export (hasura/metadata) was imported
-# through Admin > Import: the tables, their custom names, every relationship, the roles with their
+# through Admin > Migrations: the tables, their custom names, every relationship, the roles with their
 # row rules, column lists and write permissions, the action, the cron and the event trigger below
 # are the import's output, as the import wrote them (tests/unit/test_hasura_migration_demo_config.py
 # checks they match). So are the names the app's queries use (REQ-627): the store's source serves

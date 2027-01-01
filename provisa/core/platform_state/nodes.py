@@ -21,10 +21,11 @@ from __future__ import annotations
 import os
 import socket
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import ColumnElement, delete, select, update
 
 from provisa.core import process_mode, process_region, settings_registry
 from provisa.core.regions import DEFAULT_REGION
@@ -85,19 +86,31 @@ async def unregister(db: "Database") -> None:
 async def live(db: "Database", *, now: datetime | None = None) -> list[dict[str, Any]]:
     """The nodes now in the cluster, oldest first. A node's ``region`` is listed only when the
     platform declares regions (REQ-1922: with none, region is never shown)."""
-    since = (now or _now()) - STALE_AFTER
     async with db.acquire() as conn:
         rows = (
             await conn.execute_core(
-                select(cluster_nodes)
-                .where(cluster_nodes.c.last_seen >= since)
-                .order_by(cluster_nodes.c.started_at, cluster_nodes.c.node_id)
+                select(cluster_nodes).where(beating(now)).order_by(*OLDEST_FIRST)
             )
         ).fetchall()
+    return listed(rows)
+
+
+#: The order of the node list.
+OLDEST_FIRST = (cluster_nodes.c.started_at, cluster_nodes.c.node_id)
+
+
+def beating(now: datetime | None = None) -> ColumnElement[bool]:
+    """Whether a row is a node now in the cluster."""
+    return cluster_nodes.c.last_seen >= (now or _now()) - STALE_AFTER
+
+
+def listed(rows: Iterable[Any]) -> list[dict[str, Any]]:
+    """The nodes in ``rows``, each a row holding every column of ``cluster_nodes``, as
+    :func:`live` lists them."""
     shows_region = process_region.region() != DEFAULT_REGION
     out = []
     for row in rows:
-        node = dict(row._mapping)
+        node = {column.name: row._mapping[column] for column in cluster_nodes.c}
         if not shows_region:
             node.pop("region")
         out.append(node)

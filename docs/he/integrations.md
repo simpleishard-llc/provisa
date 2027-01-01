@@ -81,13 +81,47 @@ engine = create_engine("postgresql+asyncpg://alice:secret@localhost:5433/provisa
 
 הורידו את [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (תמיד הגרסה האחרונה) והוסיפו אותו לנתיב מנהלי ההתקן של הכלי שלכם.
 
-כתובת JDBC:
+כתובת ה-JDBC מציינת את כתובת ה-HTTP של השרת. אם לשרת יש כתובת `https://`, כתבו אותה אחרי `jdbc:provisa:`:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
 
+הצורה השנייה היא HTTP לא מוצפן. ללא פורט בכתובת, הדרייבר מניח ש-Flight נמצא ב-8815.
+
+| תכונה | ברירת מחדל | תיאור |
+| ----------- | --------- | ------------- |
+| `user`, `password` | אין | הכניסה שלכם ל-Provisa |
+| `role` | אין | התפקיד לפעול בו; השמיטו אותו כדי ש-Provisa תגזור את התפקיד מהזהות שלכם |
+| `flight_port` | הפורט שליד פורט ה-HTTP | הפורט של Arrow Flight. הגדירו אותו כשהכתובת נוקבת בפורט כמו 443 |
+| `flight_tls` | לפי הכתובת | האם Flight משתמש ב-TLS, `true` או `false`; כתובת https פירושה TLS |
+
+הגדירו את `role`, `flight_port` ו-`flight_tls` כתכונות חיבור או בכתובת: `jdbc:provisa:https://<host>:443?flight_port=8815`.
+
 האימות משתמש בתכונות `user` / `password` הסטנדרטיות של JDBC. הדרייבר מחליף אותן בטוקן סשן ושולח אותו עם כל בקשה; כניסה שנדחתה מכשילה את החיבור עם הסטטוס והסיבה של השרת. Provisa גוזרת את התפקיד מהזהות שנכנסה. התכונה האופציונלית `role` (או `?role=` בכתובת) מבקשת לפעול בתפקיד אחד שהמשתמש מחזיק, או בקבוצה של תפקידים כאלה מופרדים בפסיקים; תפקיד שאין למשתמש נדחה. בפריסה ללא ספק אימות אין כניסה, ושם המשתמש מתקבל כתפקיד המבוקש.
+
+### Flight על TLS {: #flight-over-tls }
+
+טוקן הסשן שלכם עובר בחיבור ה-Flight, ולכן הדרייבר מצפין את החיבור הזה בכל פעם שהכתובת היא https. הוא בודק את האישור ואת שם המארח של השרת לפני שהוא שולח כל דבר אחר.
+
+אם האישור לא עובר את הבדיקה, או שפורט ה-Flight לא מגיש TLS, פתיחת החיבור נכשלת עם הסיבה. הדרייבר לא מנסה שוב בלי TLS. אם דבר לא מאזין בפורט ה-Flight, השאילתות הולכות לכתובת ה-https.
+
+הגדירו `flight_tls=false` כש-API ב-https עומד לפני פורט Flight לא מוצפן ברשת פרטית, או `flight_tls=true` כשרק פורט ה-Flight מגיש TLS.
+
+שרת שהאישור שלו מגיע מרשות פרטית, או חתום עצמית, צריך שהרשות הזו תהיה במאגר האמון של סביבת הריצה של Java שהכלי שלכם רץ עליה. ייבאו אותה למאגר אמון:
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+אחר כך נקבו במאגר באפשרויות ה-Java של הכלי שלכם. מאגר אחד מכסה גם את הכניסה וגם את Flight, והוא בא במקום רשימת הרשויות הציבוריות של סביבת הריצה עצמה:
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### הגדרת כלי BI {: #bi-tool-setup }
 
@@ -95,14 +129,14 @@ jdbc:provisa://<host>:8815
 
 1. Manage → Drivers → Install Provisa JDBC
 2. Connect → Other Databases (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. הזינו את שם המשתמש והסיסמה כאשר תתבקשו
 
 **DBeaver** (נתיב JDBC; נתיב pgwire מופיע למעלה)
 
 1. Database → New Connection → JDBC
 2. Driver: הוסיפו את `provisa-jdbc.jar`
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. הזינו את שם המשתמש והסיסמה בלשונית Authentication
 
 **Power BI.** השתמשו בשער ODBC עם הגשר Provisa JDBC-ODBC (כלול במתקין).
@@ -124,7 +158,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -137,6 +171,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 ראו [docs/python-client.md](python-client.md) להתייחסות מלאה כולל DB-API 2.0, dialect של SQLAlchemy, ו-ADBC.
+
+### Cypher
+
+אותן קריאות מקבלות Cypher. [ייצוא תוצאות Cypher גדולות עם Arrow Flight](cypher-over-flight.md) מתאר את פקודת הקסם של המחברת, פרמטרים של שאילתה, tickets גולמיים, קריאה אצווה אחר אצווה, ואיך צומת או נתיב נראים ב-Arrow.
 
 ### Python (PyArrow גולמי) {: #python-raw-pyarrow }
 

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import pytest
@@ -21,6 +22,8 @@ from provisa.compiler import naming as _naming
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.context import build_context
 from provisa.mv.models import MVDefinition, MVStatus
+from tests.unit.test_materialized_view_own_rules import _publish
+from tests.unit.test_stored_view_readers import STORED, model  # noqa: F401
 
 
 scenarios("../features/REQ-196.feature")
@@ -311,86 +314,61 @@ def _verify_query_rewritten_to_mv(shared_data):
 
 
 # ---------------------------------------------------------------------------
-# REQ-199 — view auto-materialization with TTL-aware staleness fallback
+# REQ-199 — view auto-materialization: a stale view is served from its stored rows (REQ-1922)
 # ---------------------------------------------------------------------------
+
+_VIEW_READ = "SELECT id, customer_name FROM sales.customer"
+
+
+def _read_view(model, shared_data) -> list[tuple]:  # noqa: F811
+    """The analyst's read of the view through the one pipeline, on DuckDB: its rows, with the
+    statement that ran kept in ``shared_data["ran"]``."""
+    from provisa.pgwire import _pipeline
+
+    async def _go() -> list[tuple]:
+        plan = await _pipeline._govern_and_route(_VIEW_READ, "analyst")
+        shared_data["ran"] = plan.physical_sql
+        return sorted((await model.engine.read(plan)).rows)
+
+    return asyncio.run(_go())
 
 
 @given("an expensive view eligible for auto-materialization")
-def _expensive_view_eligible(shared_data):
-    # An expensive computed view registered with a configurable TTL (refresh_interval). It
-    # starts STALE -- never refreshed -- so the registry offers it to no query yet.
-    from provisa.mv.registry import MVRegistry
-
-    registry = MVRegistry()
-    ttl_seconds = 3600  # default TTL per materialized_views.default_ttl
-    mv = MVDefinition(
-        id="autoview1",
-        source_tables=["expensive_view"],
-        target_catalog="iceberg",
-        target_schema="analytics_mv",
-        refresh_interval=ttl_seconds,
-        status=MVStatus.STALE,
-        last_refresh_at=None,
-    )
-    registry.register(mv)
-    assert registry.get_fresh() == [], "a never-refreshed view must not be offered to queries"
-    assert mv.refresh_interval == ttl_seconds
-    assert mv.is_fresh_at(time.time()) is False, "a never-refreshed MV must not be considered fresh"
-
-    shared_data["registry"] = registry
+def _expensive_view_eligible(model, shared_data, monkeypatch):  # noqa: F811
+    # Each of the view's stored names ends in "(stored)", so its rows say where they came from.
+    mv = _publish(model, monkeypatch)
+    mv.refresh_interval = 3600  # materialized_views.default_ttl
+    mv.status = MVStatus.STALE
+    assert [m.id for m in model.state.mv_registry.get_due_for_refresh()] == [mv.id]
     shared_data["mv"] = mv
-    shared_data["ttl_seconds"] = ttl_seconds
 
 
 @when("the background loop refreshes it and a query targets that view")
-def _background_loop_refresh_and_query(shared_data):
-    mv: MVDefinition = shared_data["mv"]
-
-    # Background loop refreshes the MV: status -> FRESH, last_refresh_at = now.
-    refresh_time = time.time()
-    mv.status = MVStatus.FRESH
-    mv.last_refresh_at = refresh_time
-    mv.row_count = 1000
-
-    # A query right after the refresh is offered the view.
-    fresh = shared_data["registry"].get_fresh()
-    assert [m.id for m in fresh] == [mv.id], f"the refreshed view is not offered: {fresh}"
-    matched = fresh[0]
-
-    # Freshness evaluated within the TTL window -- the MV is serveable.
-    shared_data["uses_mv_when_fresh"] = matched.is_fresh_at(refresh_time + 10)
-    # A later query past the TTL boundary.
-    shared_data["uses_mv_when_stale"] = matched.is_fresh_at(
-        refresh_time + shared_data["ttl_seconds"] + 1
-    )
-    shared_data["matched_mv"] = matched
-    shared_data["refresh_time"] = refresh_time
+def _background_loop_refresh_and_query(model, shared_data):  # noqa: F811
+    mv = shared_data["mv"]
+    model.state.mv_registry.mark_refreshed(mv.id, 2, mv.definition)
+    assert mv.is_fresh_at(time.time())
+    shared_data["fresh_rows"] = _read_view(model, shared_data)
 
 
-@then("the query uses the MV; if the MV is stale, it falls back to live execution")
-def _verify_mv_use_and_stale_fallback(shared_data):
-    mv: MVDefinition = shared_data["matched_mv"]
+@then(
+    "the query uses the MV; if the MV is stale, it is served from its stored rows as they are, "
+    "never from a live read (REQ-1922, amended 2026-12-27)"
+)
+def _verify_stale_view_served_from_stored_rows(model, shared_data):  # noqa: F811
+    mv = shared_data["mv"]
+    assert shared_data["fresh_rows"] == STORED
+    # The source moves on, so a live read would answer otherwise than the stored rows.
+    model.engine.con.execute("INSERT INTO pg.public.people VALUES (9, 'Cy')")
 
-    # 1. After a fresh refresh and within TTL, the query uses the MV.
-    assert shared_data["uses_mv_when_fresh"] is True, (
-        "query should use the MV when it is fresh and within its TTL"
-    )
+    def _expired() -> None:
+        mv.last_refresh_at = time.time() - mv.refresh_interval - 1
 
-    # 2. Once the TTL elapses, the MV is no longer serveable — the query must
-    #    fall back to live execution (designed REQ-199 exception to fail-fast).
-    assert shared_data["uses_mv_when_stale"] is False, (
-        "a stale MV (TTL elapsed) must fall back to live execution, not be served"
-    )
+    def _marked_stale() -> None:
+        mv.status = MVStatus.STALE
 
-    # 3. The status enum and TTL gate together drive serveability — a DISABLED MV
-    #    is never served regardless of recency.
-    mv.status = MVStatus.DISABLED
-    assert mv.is_fresh_at(shared_data["refresh_time"] + 1) is False, (
-        "a DISABLED MV must never be served, even within its TTL window"
-    )
-
-    # 4. Restoring FRESH status within TTL makes it serveable again.
-    mv.status = MVStatus.FRESH
-    assert mv.is_fresh_at(shared_data["refresh_time"] + 5) is True, (
-        "a FRESH MV within its TTL must be serveable"
-    )
+    for went_stale in (_expired, _marked_stale):
+        went_stale()
+        assert not mv.is_fresh_at(time.time())
+        assert _read_view(model, shared_data) == STORED, shared_data["ran"]
+        assert "people" not in shared_data["ran"], shared_data["ran"]

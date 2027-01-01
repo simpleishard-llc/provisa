@@ -282,7 +282,7 @@ export function EntityAliasReview() {
             />
             {review.hidden_count > 0 && (
               <Text fz="xs" c="dimmed" data-testid="entity-alias-review-hidden">
-                {t("entitiesPage.hiddenSources", { count: review.hidden_count })}
+                {t("entitiesPage.aliasReview.hidden", { count: review.hidden_count })}
               </Text>
             )}
           </>

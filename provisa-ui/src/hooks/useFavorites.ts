@@ -12,10 +12,11 @@
 // the list from the server, and a favorite kept, renamed or removed in one (the star, the graph
 // page's tab, the Favorites dialog) changes in the others.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createFavorite,
   deleteFavorite,
+  fetchFavorite,
   fetchFavorites,
   renameFavorite,
   type Favorite,
@@ -81,4 +82,49 @@ export function useFavorites(): { favorites: Favorite[] | null; error: string } 
   }, []);
 
   return { favorites, error };
+}
+
+/** What each diagram of `favorites` on `page` keeps, by favorite id; null until every one is read.
+ *  `page` is null for what is no diagram, which reads none. `keep` holds the state of one just kept. */
+export function useDiagramStates(
+  favorites: Favorite[] | null,
+  page: string | null,
+): {
+  states: Map<number, unknown> | null;
+  error: string;
+  keep: (id: number, state: unknown) => void;
+} {
+  const [read, setRead] = useState<Map<number, unknown>>(new Map());
+  const [error, setError] = useState("");
+  const ids = useMemo(
+    () =>
+      favorites === null || page === null
+        ? []
+        : favorites
+            .filter((f) => f.kind === "diagram" && f.objectId === page && f.available)
+            .map((f) => f.id),
+    [favorites, page],
+  );
+  const keep = useCallback(
+    (id: number, state: unknown) => setRead((held) => new Map(held).set(id, state)),
+    [],
+  );
+  const missing = ids.filter((id) => !read.has(id)).join(",");
+  useEffect(() => {
+    if (missing === "") return;
+    let live = true;
+    Promise.all(missing.split(",").map((id) => fetchFavorite(Number(id)))).then(
+      (opened) => {
+        if (live)
+          setRead((held) => new Map([...held, ...opened.map((f) => [f.id, f.state] as const)]));
+      },
+      (e: unknown) => {
+        if (live) setError(e instanceof Error ? e.message : String(e));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [missing]);
+  return { states: favorites === null || missing !== "" ? null : read, error, keep };
 }

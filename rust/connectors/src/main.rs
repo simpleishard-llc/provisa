@@ -26,7 +26,13 @@ mod host;
 #[cfg(unix)]
 mod http;
 #[cfg(unix)]
+mod iso;
+#[cfg(unix)]
+mod isoformat;
+#[cfg(unix)]
 mod key;
+#[cfg(unix)]
+mod neo4j;
 #[cfg(unix)]
 mod openapi;
 #[cfg(unix)]
@@ -45,6 +51,8 @@ mod rows;
 mod secret;
 #[cfg(unix)]
 mod served;
+#[cfg(unix)]
+mod sparql;
 #[cfg(unix)]
 mod trino;
 #[cfg(unix)]

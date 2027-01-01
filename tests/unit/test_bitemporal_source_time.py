@@ -145,17 +145,41 @@ def test_an_as_of_is_a_point_or_a_range_and_nothing_else():
         AsOf.from_key("TIMESTAMP '2026-01-01'; DROP TABLE x")
 
 
-def test_a_bitemporal_view_answers_its_read_columns_granted_as_its_clock_column():
+def test_a_bitemporal_view_answers_its_read_columns_granted_as_the_times_they_are_read_from():
     cols = with_read_columns(
-        [{"name": "id", "visible_to": ["a"]}, {"name": "updated_at", "visible_to": ["a", "b"]}],
-        ["id"],
+        [
+            {"name": "id", "visible_to": ["a"]},
+            {"name": "effective_at", "visible_to": ["a"]},
+            {"name": "updated_at", "visible_to": ["a", "b"]},
+        ],
+        "effective_at",
         "updated_at",
     )
-    added = {c["name"]: c["visible_to"] for c in cols[2:]}
-    assert added == {"source_from": ["a", "b"], "source_to": ["a", "b"], "recorded_at": ["a", "b"]}
+    added = {c["name"]: c["visible_to"] for c in cols[3:]}
+    assert added == {"source_from": ["a"], "source_to": ["a"], "recorded_at": ["a", "b"]}
     # named already: kept as given
-    again = with_read_columns(cols, ["id"], "updated_at")
+    again = with_read_columns(cols, "effective_at", "updated_at")
     assert [c["name"] for c in again] == [c["name"] for c in cols]
+
+
+def test_its_read_columns_are_masked_as_the_times_they_are_read_from():
+    month = {"to": ["a"], "mask": {"type": "truncate", "precision": "month"}}
+    fixed = {"to": None, "mask": {"type": "constant", "value": "x"}}
+    cols = with_read_columns(
+        [
+            {"name": "effective_at", "visible_to": ["a"], "masks": [month, fixed]},
+            {"name": "updated_at", "visible_to": ["a"]},
+        ],
+        "effective_at",
+        "updated_at",
+    )
+    masks = {c["name"]: c.get("masks") for c in cols[2:]}
+    whole = {"to": None, "mask": {"type": "constant", "value": None}}
+    assert masks == {
+        "source_from": [month, whole],
+        "source_to": [month, whole],
+        "recorded_at": None,
+    }
 
 
 def test_a_config_view_gains_them_and_names_its_key():

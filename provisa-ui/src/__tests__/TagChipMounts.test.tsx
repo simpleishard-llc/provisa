@@ -20,6 +20,9 @@ import type { GlossaryTermDetail } from "../api/glossary";
 import type { LibraryDocument, LibraryDocumentDetail } from "../api/referenceLibrary";
 import { lifecycleProps } from "../pages/data-products/__tests__/lifecycleProps";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 // The chip itself is TagControlGovernedObjects.test's; here, which object each mount names.
 vi.mock("../components/TagControl", () => ({
   TagControl: (props: Record<string, unknown>) => (

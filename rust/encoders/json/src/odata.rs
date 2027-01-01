@@ -184,7 +184,7 @@ fn py_type(p: &P) -> &'static str {
         P::Dec(_) | P::DecSpecial(_) => "Decimal",
         P::Date(_) | P::InfDate(_) => "date",
         P::Dt(_) | P::InfDt(..) => "datetime",
-        P::Time(_) => "time",
+        P::Time(_) | P::TimeTz(..) => "time",
         P::Td(_) => "timedelta",
         P::Iv(..) => "interval",
         P::Mdn(..) => "MonthDayNano",
@@ -651,7 +651,9 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
 /// 64 bits, a lone surrogate or nesting past orjson's limit raise.
 fn orjson_default_str(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
     match p {
-        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Uuid(_) | P::InfDate(_) | P::InfDt(..) => pywrite::write(out, p, depth)?,
+        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Uuid(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..) => {
+            pywrite::write(out, p, depth)?
+        }
         P::Int(i) => {
             if *i < i64::MIN as i128 || *i > u64::MAX as i128 {
                 return err("JSONEncodeError: Integer exceeds 64-bit range");

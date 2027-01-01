@@ -12,10 +12,11 @@
 // has got, how fast, how its last run ended, the model and its service, and, for a caller who
 // manages the column, run now, pause and resume.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Badge, Group, Stack, Table, Text, Title } from "@mantine/core";
 import { Pause, Play, RefreshCw } from "lucide-react";
+import { entityName } from "../entityName";
 import {
   useManageTextEmbedding,
   useTextEmbeddings,
@@ -60,7 +61,7 @@ function Detail({
   color = "dimmed",
   testId,
 }: {
-  text: string | null;
+  text: ReactNode;
   color?: string;
   testId?: string;
 }) {
@@ -195,7 +196,7 @@ export function EmbeddedColumns({ search }: { search: string }) {
                               </EntityLink>
                               .{e.columnName}
                             </span>
-                            <Detail text={e.domainId} />
+                            <Detail text={entityName("domain", e.domainId)} />
                           </Stack>
                         </Table.Td>
                         <Table.Td>

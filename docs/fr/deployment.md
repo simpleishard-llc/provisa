@@ -32,7 +32,7 @@ Chaque chemin de production a besoin des artefacts Provisa avant que le moindre 
 
 **Extensions DuckDB et bundles de connecteurs.** Chaque installeur fonctionne de la même façon : il reste léger, et une seule commande d'étape, `python -m provisa.runtime_deps.stage_assets [home]`, place les extensions DuckDB et les bundles de connecteurs (file, SharePoint, Salesforce, ServiceNow, Jira, CloudOps, Splunk, GovData) dans des répertoires locaux à l'extérieur de l'application installée. Elle s'exécute une fois, à l'installation ou au premier lancement, sur les installations macOS, Windows, Linux et `pip` ; l'image de conteneur est construite avec ces assets à l'intérieur. DuckDB et les connecteurs ne téléchargent jamais rien à l'exécution : une extension ou un bundle manquant échoue en nommant l'élément et cette commande.
 
-Les assets proviennent de dépôts de paquets qu'un proxy Artifactory d'entreprise propose en général. Les extensions DuckDB du cœur sont les projets `duckdb-extension-*` sur PyPI et les extensions communautaires sont les parties de version de `provisa-duckdb-ext`, récupérées avec `pip download` depuis l'index pour lequel pip est configuré (`pip.conf`, `PIP_INDEX_URL`). Les bundles de connecteurs sont des artefacts Maven (`io.simpleishard:pgwire-<connector>-<platform>` et les fichiers `pgwire-shared-<platform>` qu'ils ont en commun) récupérés depuis `PROVISA_MAVEN_REPOSITORY`, sinon le miroir de `central` dans `~/.m2/settings.xml`, sinon Maven Central.
+Les assets proviennent de dépôts de paquets qu'un proxy Artifactory d'entreprise propose en général. Les extensions DuckDB sont les parties de version de `provisa-duckdb-ext` sur PyPI, récupérées avec `pip download` depuis l'index pour lequel pip est configuré (`pip.conf`, `PIP_INDEX_URL`). Les bundles de connecteurs sont des artefacts Maven (`io.simpleishard:pgwire-<connector>-<platform>` et les fichiers `pgwire-shared-<platform>` qu'ils ont en commun) récupérés depuis `PROVISA_MAVEN_REPOSITORY`, sinon le miroir de `central` dans `~/.m2/settings.xml`, sinon Maven Central.
 
 `python -m provisa.federation.duckdb_extensions` et `python -m provisa.runtime_deps.pgwire_bundles` vérifient une installation et nomment tout ce qui manque. Une extension déclarée par un [connecteur personnalisé](sources.md#custom-connectors) n'est pas déployée ; placez-la vous-même dans `PROVISA_DUCKDB_EXT_DIR`. Une source MotherDuck a besoin que son service soit joignable : l'extension demande à `api.motherduck.com` sa construction au chargement.
 
@@ -635,7 +635,8 @@ Remarque : l'AppImage Provisa ne peut pas tourner dans un pod Kubernetes. Il lui
 ### Liste de vérification des prérequis {: #prerequisites-checklist_1 }
 
 - [ ] Kubernetes 1.26+, Helm 3.12+
-- [ ] Classe de stockage prenant en charge les PVC `ReadWriteOnce` (pour les services à état dans le cluster)
+- [ ] Classe de stockage prenant en charge les PVC `ReadWriteOnce` (pour les services à état dans le cluster, et pour le dossier des lacunes du journal d'audit avec un seul réplica d'API)
+- [ ] Avec plus d'un réplica d'API (`replicaCount` supérieur à 1, la valeur par défaut, ou `hpa.enabled`) : une classe de stockage prenant en charge les PVC `ReadWriteMany` et les verrous de fichiers entre nœuds, comme NFSv4, pour le dossier des lacunes du journal d'audit. Nommez-la dans `provisa.auditGaps.volume.storageClass`, ou définissez `provisa.auditGaps.volume.enabled=false` pour fonctionner sans ce dossier
 - [ ] Images disponibles pour le cluster (registre public ou interne)
 - [ ] Endpoint PostgreSQL + identifiants (si externe)
 - [ ] Endpoint Redis + identifiants (si externe)

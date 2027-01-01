@@ -24,6 +24,8 @@
       "odata": "Sehen Sie, wo sich ein OData-Client verbindet, und lesen Sie die Entitätsmengen, die diese Bereitstellung Ihrer Rolle liefert.",
       "openapi": "Lesen Sie die OpenAPI-Beschreibung der REST-API für Ihre Rolle und probieren Sie ihre Operationen aus.",
       "explore": "Stellen Sie einem KI-Assistenten Fragen, die er über die MCP-Werkzeuge von Provisa aus kontrollierten Daten beantwortet.",
+      "agents": "Öffnen Sie einen Agenten, den Sie verwenden dürfen, oder kopieren Sie seine Adresse für einen MCP-Client.",
+      "agent": "Fragen Sie einen Agenten, der seine eigenen Domänen, Befehle und Anweisungen kennt.",
       "python": "Führen Sie Python im Browser gegen die Daten aus, die Ihre Rolle lesen kann.",
       "notebook": "Arbeiten Sie in einem Jupyter-Notebook, das die Daten liest, die Ihre Rolle lesen kann.",
       "contextHealth": "Sehen Sie den Zustand der Kontextschicht auf einen Blick und genehmigen Sie die Begriffe, die auf Prüfung warten.",
@@ -61,12 +63,10 @@
       "security": "Legen Sie die Verschlüsselung der Bereitstellung und die Anbieter fest, mit denen sich Personen anmelden.",
       "orgSecrets": "Speichern Sie die Secrets der Organisation unter einem Namen. Ein Wert geht hinein und kommt nie wieder heraus.",
       "mySecrets": "Speichern Sie Ihre eigenen Secrets unter einem Namen, für die Quellen und Schlüssel, die Sie verbinden.",
-      "import": "Importieren Sie eine Hasura-v2- oder Hasura-DDN-Konfiguration in das Modell.",
+      "migrations": "Wandeln Sie ein Projekt eines anderen Produkts einmalig in das Modell um. Derzeit können Hasura v2 und Hasura DDN migriert werden.",
       "tags": "Definieren Sie die Tags, die kennzeichnen, was ein Objekt ist, was es regelt und wo es in seinem Workflow und Lebenszyklus steht.",
       "contextEntities": "Sehen Sie die aus gekennzeichneten Spalten gebauten Entitäten und erstellen Sie eine aus einem Glossarbegriff.",
-      "contextSearch": "Stellen Sie eine Frage an alle Texte, die Sie lesen dürfen, in Tabellen und Dokumenten zugleich.",
-      "agents": "Öffnen Sie einen Agenten, den Sie verwenden dürfen, oder kopieren Sie seine Adresse für einen MCP-Client.",
-      "agent": "Fragen Sie einen Agenten, der seine eigenen Domänen, Befehle und Anweisungen kennt."
+      "contextSearch": "Stellen Sie eine Frage an alle Texte, die Sie lesen dürfen, in Tabellen und Dokumenten zugleich."
     }
   }
 }

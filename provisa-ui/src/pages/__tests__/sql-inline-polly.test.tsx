@@ -23,6 +23,10 @@ import userEvent from "@testing-library/user-event";
 import { Fragment } from "react";
 import { EditorView } from "@codemirror/view";
 
+vi.mock("../../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/favorites")>()),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] })),
+}));
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
   useSearchParams: () => [new URLSearchParams(), vi.fn()],

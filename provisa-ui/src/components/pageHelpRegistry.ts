@@ -304,7 +304,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     docs: "secrets/#two-vaults-one-service",
     placement: "title",
   },
-  "/admin/import": { purpose: p("import"), docs: "import/", placement: "title" },
+  "/admin/migrations": { purpose: p("migrations"), docs: "import/", placement: "title" },
   "/admin/tags": {
     purpose: p("tags"),
     more: ["tagsTab.purposeBody", "tagsTab.purposeAdd"],

@@ -10,7 +10,7 @@ You make an entity from a glossary term. The [Ontology](ontology.md#entity-setti
 
 Take an entity named `company`, fed by an `accounts` table in the `crm` domain and a `vendors` table in the `erp` domain. The `sales` domain has adopted its golden records.
 
-![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record and the view adopted from it by the same hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills the link tables](images/entity-model.svg)
+![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record and the view adopted from it by the same hub_key. A key map joins the two link tables on hub_key and relates the accounts and vendors tables. An optional canonical MDM crosswalk table, drawn dashed, fills the link tables](images/entity-model.svg)
 
 | Table | Name | What it holds |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ Take an entity named `company`, fed by an `accounts` table in the `crm` domain a
 | Hub, one per entity | The entity's name, in the Entities domain | One row and one `hub_key` per real thing |
 | Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row, and the source tables with a row matched to it |
 | Golden record, one per entity | `<entity>__golden`, in the Entities domain | One row per record in service, with its sources and a column for each identifier kind and attribute. It is a view of the hub and the values table and stores nothing |
+| Key map, one per two domains that ground the same entity | `<domain>__<domain>__entity_pairs`, in the first of the two by name | One row per pair of matched source values, with their `hub_key`. The relationships between the two domains' tables go through it. It is a view of the two link tables and stores nothing. Only readers of both link tables can see it |
 | Adopted golden records | The name you give them, in the domain that adopts them | The same rows, stored in a materialized view the domain owns |
 | Canonical MDM crosswalk table, only with an external MDM | Your view or table, in your domain | The MDM's decisions: which source records are the same thing |
 
@@ -79,6 +80,8 @@ Some evidence is too weak to merge on. Set a fuzzy-match threshold and similar n
 
 Different identifiers keep records apart. When two records of one domain hold different values of the same identifier kind, they stay separate whatever else they share, a master id included. **Context Health** lists each pair under **Identifier conflicts**.
 
+Two kinds of merge wait for a steward. One would make a record of more rows than the entity's **Merge size limit**, which is 1,000 rows unless you change it. The other would gather different identifiers of one kind from one domain, more than any single row there holds. The rows stay apart, and **Context Health** lists the merge under **Merges held for review**. **Release** merges the rows at the next refresh, and **Keep apart** leaves them separate. The choice holds at every refresh, and you can change it. A release never joins two rows listed under **Identifier conflicts**.
+
 Each link keeps the evidence that placed it, in its `rung` column:
 
 | `rung` | The link was placed by |
@@ -101,6 +104,7 @@ Provisa's governance of entities is limited. It covers the rules that decide a m
 | Rank [canonical sources](ontology.md#closed-entities-and-canonical-sources) | The highest-ranked source linked to a record gives its name |
 | Close an entity | Only canonical sources create records. Other rows link to one or stay unmatched |
 | Add [aliases](ontology.md#alias-columns), and names that never match | The next refresh applies them |
+| Release a held merge, or keep its rows apart | The next refresh applies it, and so does every one after |
 | Exclude a link or a whole record | It stays out on every refresh until the exclusion is reversed |
 
 The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an AI client made over MCP.

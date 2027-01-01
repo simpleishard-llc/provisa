@@ -18,6 +18,9 @@ relations' own names nothing outside it can name."""
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
+
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
@@ -75,6 +78,33 @@ def put_in_place(item: exp.Expr, relation: exp.Expr) -> None:  # REQ-039
     the joins written on ``item`` moved onto it. SQLGlot writes no joins after a VALUES or a
     LATERAL: they stand on a derived table that reads the VALUES, under its name, or on parentheses
     about the LATERAL."""
+    relation, joins = _taking_joins(item, relation)
+    item.replace(relation)
+    if joins:
+        relation.set("joins", joins)
+
+
+def joins_kept(rewrite: Callable[[exp.Expr], exp.Expr]) -> Callable[[exp.Expr], exp.Expr]:
+    """``rewrite``, a step of SQLGlot's ``transform``, with the joins written on a FROM item it
+    replaces rewritten too and moved onto what it writes (:func:`put_in_place`): ``transform`` does
+    not go into what a step put in a node's place."""
+
+    @functools.wraps(rewrite)
+    def kept(node: exp.Expr) -> exp.Expr:
+        written = rewrite(node)
+        if written is node or not isinstance(node, (exp.Table, exp.Lateral)) or not _joins(node):
+            return written
+        for join in _joins(node):  # where they stand: a step reads what is around a name
+            join.transform(kept, copy=False)
+        relation, joins = _taking_joins(node, written)
+        relation.set("joins", joins)
+        return relation
+
+    return kept
+
+
+def _taking_joins(item: exp.Expr, relation: exp.Expr) -> tuple[exp.Expr, list[exp.Join]]:
+    """The joins written on ``item``, taken off it, and ``relation`` as they can stand on it."""
     joins = _joins(item)
     item.set("joins", None)
     if joins and isinstance(relation, exp.Values):
@@ -83,9 +113,7 @@ def put_in_place(item: exp.Expr, relation: exp.Expr) -> None:  # REQ-039
         relation = exp.Subquery(this=read, alias=exp.TableAlias(this=name))
     elif joins and isinstance(relation, exp.Lateral):
         relation = exp.Subquery(this=relation)
-    item.replace(relation)
-    if joins:
-        relation.set("joins", joins)
+    return relation, joins
 
 
 def groups_left(tree: exp.Expr) -> list[exp.Subquery]:

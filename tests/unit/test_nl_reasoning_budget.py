@@ -19,8 +19,9 @@ Source: provisa/llm/client.py (ProvisaLLMClient), provisa/api/data/endpoint_dev.
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -75,7 +76,8 @@ def _select_tables(endpoint: _FakeOpenAIEndpoint) -> set[str]:
     from provisa.api.data.endpoint_dev import _run_table_selection
 
     nodes = {"Orders": SimpleNamespace(domain_id="sales", table_name="orders", parameters=())}
-    with patch.dict("sys.modules", {"aisuite": endpoint.module()}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "aisuite", endpoint.module())
         return asyncio.run(
             _run_table_selection(
                 nodes,
@@ -90,7 +92,8 @@ def _select_tables(endpoint: _FakeOpenAIEndpoint) -> set[str]:
 
 def _generate(endpoint: _FakeOpenAIEndpoint) -> tuple[str | None, str | None]:
     llm = ProvisaLLMClient("sql_generation", config=_CONFIG, api_keys=_KEYS)
-    with patch.dict("sys.modules", {"aisuite": endpoint.module()}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "aisuite", endpoint.module())
         return asyncio.run(
             generation_loop(
                 "how many orders?",

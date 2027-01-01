@@ -40,7 +40,7 @@ REQ-1915) or refuse it by name; until a type's translation is built, a non-key f
 refused by name here.
 """
 
-# Requirements: REQ-1915, REQ-1865, REQ-1907, REQ-1922
+# Requirements: REQ-1915, REQ-1865, REQ-1907, REQ-1922, REQ-2087
 
 from __future__ import annotations
 
@@ -50,6 +50,8 @@ import tempfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NoReturn
+
+from provisa.security.source_errors import source_errors
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -156,15 +158,17 @@ async def spool_filtered_rows(
     writer = None
     rows = 0
     try:
-        async for batch in reader.batches(BATCH_ROWS):
-            request_deadline.check()
-            admitted = admit_rows(state, table, pa.Table.from_batches([batch]))
-            for part in admitted.to_batches():
-                stamped = stamped_rows(part, columns, fetched_at, reap)
-                if writer is None:
-                    writer = pa.ipc.new_file(path, stamped.schema)
-                writer.write_batch(stamped)
-                rows += stamped.num_rows
+        # REQ-2087: each batch is made of the source's rows, which no rule of the role has read.
+        with source_errors(statement, of_a_role=True):
+            async for batch in reader.batches(BATCH_ROWS):
+                request_deadline.check()
+                admitted = admit_rows(state, table, pa.Table.from_batches([batch]))
+                for part in admitted.to_batches():
+                    stamped = stamped_rows(part, columns, fetched_at, reap)
+                    if writer is None:
+                        writer = pa.ipc.new_file(path, stamped.schema)
+                    writer.write_batch(stamped)
+                    rows += stamped.num_rows
         if writer is None:
             # No row matched: the file still carries the replica's columns, so the replace that
             # follows clears the filter's rows and records the fetch.
@@ -283,65 +287,69 @@ async def replace_filtered_rows(
 
     predicate = where.sql(dialect="postgres")
     digest = filter_hash(predicate)
-    if _is_duckdb_store(backend, state):
-        runtime = _duckdb_runtime(backend, state)
-        runtime.ensure_materialize_attached()
-        full = list(columns) + [(_ROW_CACHED_AT, "timestamp"), (_ROW_EXPIRES_AT, "timestamp")]
-        return runtime._store_broker.replace_filtered_rows(
-            schema,
-            table,
-            full,
-            pk_columns,
-            where=where.copy(),
-            spool_path=spool_path,
-            refetched=[stamped_rows(part, columns, fetched_at, reap) for part in refetched],
-            asked=asked,
-            filter_hash=digest,
-            filter_sql=predicate,
-            fetched_at=fetched_at.replace(tzinfo=None),
-        )
-
-    import pyarrow as pa
-    from sqlalchemy import text
-    from sqlalchemy.schema import CreateTable
-
-    from provisa.federation import store_writer
-    from provisa.federation.replica_guard import require_store_replica_table
-
-    dsn = engine.engine.materialize_store()
-    dialect = _store_dialect(dsn)
-    record = _record_table(schema, table, dialect)
-    where_sql = where.sql(dialect=dialect)
-    stamps = {_ROW_CACHED_AT, _ROW_EXPIRES_AT}
-
-    def batches() -> Iterator[list[dict]]:
-        with pa.memory_map(spool_path) as source:
-            reader = pa.ipc.open_file(source)
-            for index in range(reader.num_record_batches):
-                yield [
-                    {k: v for k, v in row.items() if k not in stamps}
-                    for row in reader.get_batch(index).to_pylist()
-                ]
-        for part in refetched:
-            yield part.to_pylist()
-
-    async with store_writer.store_connection(dsn) as conn:
-        await require_store_replica_table(conn, schema, table, action="write the row-level replica")
-        async with conn.transaction():
-            await conn.execute_core(CreateTable(cache_table, if_not_exists=True))
-            await _ensure_record_table(conn, schema, record)
-            return await replace_fetched(
-                conn,
-                cache_table,
+    # REQ-2087: the rows are not yet read by the role's rules.
+    with source_errors(of_a_role=True):
+        if _is_duckdb_store(backend, state):
+            runtime = _duckdb_runtime(backend, state)
+            runtime.ensure_materialize_attached()
+            full = list(columns) + [(_ROW_CACHED_AT, "timestamp"), (_ROW_EXPIRES_AT, "timestamp")]
+            return runtime._store_broker.replace_filtered_rows(
+                schema,
+                table,
+                full,
                 pk_columns,
-                selected=[text(where_sql)],
-                batches=batches,
+                where=where.copy(),
+                spool_path=spool_path,
+                refetched=[stamped_rows(part, columns, fetched_at, reap) for part in refetched],
                 asked=asked,
-                record=record,
-                recorded=[(digest, predicate)],
-                fetched_at=fetched_at,
-                reap_horizon=reap,
+                filter_hash=digest,
+                filter_sql=predicate,
+                fetched_at=fetched_at.replace(tzinfo=None),
             )
+
+        import pyarrow as pa
+        from sqlalchemy import text
+        from sqlalchemy.schema import CreateTable
+
+        from provisa.federation import store_writer
+        from provisa.federation.replica_guard import require_store_replica_table
+
+        dsn = engine.engine.materialize_store()
+        dialect = _store_dialect(dsn)
+        record = _record_table(schema, table, dialect)
+        where_sql = where.sql(dialect=dialect)
+        stamps = {_ROW_CACHED_AT, _ROW_EXPIRES_AT}
+
+        def batches() -> Iterator[list[dict]]:
+            with pa.memory_map(spool_path) as source:
+                reader = pa.ipc.open_file(source)
+                for index in range(reader.num_record_batches):
+                    yield [
+                        {k: v for k, v in row.items() if k not in stamps}
+                        for row in reader.get_batch(index).to_pylist()
+                    ]
+            for part in refetched:
+                yield part.to_pylist()
+
+        async with store_writer.store_connection(dsn) as conn:
+            await require_store_replica_table(
+                conn, schema, table, action="write the row-level replica"
+            )
+            async with conn.transaction():
+                await conn.execute_core(CreateTable(cache_table, if_not_exists=True))
+                await _ensure_record_table(conn, schema, record)
+                return await replace_fetched(
+                    conn,
+                    cache_table,
+                    pk_columns,
+                    selected=[text(where_sql)],
+                    batches=batches,
+                    asked=asked,
+                    record=record,
+                    recorded=[(digest, predicate)],
+                    fetched_at=fetched_at,
+                    reap_horizon=reap,
+                )
 
 
 async def record_fetched(

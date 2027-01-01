@@ -54,14 +54,13 @@ to a UNION ALL of all matching directed forward and backward relationship joins
 derived from the semantic layer. Every relationship is directional; the
 bidirectional form is syntactic sugar that expands to both directions.
 
-REQ-576: When shortestPath endpoints have different node types and no
-self-referential relationship exists in the schema, the translator emits a flat
-JOIN chain (structurally shortest schema path) rather than a recursive CTE with
-ORDER BY hops. Hops are not tracked in this code path.
+REQ-576: Between two labels, shortestPath gives, for each pair of ends, one path of
+the fewest relationships that exists in the data. Every route the model allows within
+the hop limit is a candidate. Where the model allows one route and it gives one row a
+pair, it is a plain join.
 
-REQ-577: When multiple schema paths of equal hop count connect the same start
-and end node types, all matching paths are emitted as UNION ALL branches.
-Row-level deduplication across branches is not performed.
+REQ-577: Several routes of equal length compete for each pair of ends: shortestPath
+gives one row a pair, allShortestPaths every tie.
 
 REQ-750: Cypher graph variables (nodes, edges, paths) returned in the RETURN
 clause are serialized as JSON objects with canonical shape. Nodes include id,
@@ -94,8 +93,13 @@ the relevant node type and relationships that originate from it.
 from __future__ import annotations
 
 
+import json
+
+import duckdb
 import pytest
+import sqlglot
 from pytest_bdd import given, when, then, scenarios
+from sqlglot import exp
 
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import (
@@ -116,6 +120,8 @@ from provisa.gql.assembler import (
 )
 from provisa.cypher.params import bind_params, CypherParamError
 from provisa.api.rest.cypher_router import _detect_procedure, _handle_procedure
+from provisa.transpiler.transpile import transpile
+from tests.unit.shortest_path_graphs import Graph, answered, label_map
 
 
 scenarios("../features/REQ-345.feature")
@@ -229,6 +235,20 @@ def _translate(query: str, label_map: CypherLabelMap, params: dict | None = None
     if hasattr(sql_ast, "sql"):
         return sql_ast.sql(dialect="trino")
     return str(sql_ast)
+
+
+def _paths_on_rows(
+    con: duckdb.DuckDBPyConnection, query: str, lm: CypherLabelMap
+) -> list[tuple[str, str, int, tuple[str, ...]]]:
+    """What ``query`` answers over ``con``'s rows, sorted: it returns a.name, b.name, length(p), p.
+    Each path is told by the types of its relationships."""
+    sql_ast, _, graph_vars = cypher_to_sql(parse_cypher(query), lm, {})
+    sql = apply_graph_rewrites(sql_ast, graph_vars, lm).sql(dialect="postgres")
+    rows = con.execute(transpile(sql, "duckdb", generated=True)).fetchall()
+    return sorted(
+        (start, end, length, tuple(edge["type"] for edge in json.loads(path)["edges"]))
+        for start, end, length, path in rows
+    )
 
 
 def _translate_full(query: str, label_map: CypherLabelMap, params: dict | None = None):
@@ -580,48 +600,46 @@ def _make_bidirectional_label_map() -> CypherLabelMap:
     )
 
 
-def _make_heterogeneous_shortest_path_label_map() -> CypherLabelMap:
-    """Label map for REQ-576: heterogeneous shortestPath with no self-referential rel."""
-    person_meta = NodeMapping(
-        label="Person",
-        type_name="Person",
-        domain_label=None,
-        table_label="Person",
-        table_id=1,
-        source_id="pg-main",
-        id_column="id",
-        pk_columns=[],
-        catalog_name="postgresql",
-        schema_name="public",
-        table_name="persons",
-        properties={"name": "name", "age": "age", "company_id": "company_id"},
-    )
-    company_meta = NodeMapping(
-        label="Company",
-        type_name="Company",
-        domain_label=None,
-        table_label="Company",
-        table_id=2,
-        source_id="pg-main",
-        id_column="id",
-        pk_columns=[],
-        catalog_name="postgresql",
-        schema_name="public",
-        table_name="companies",
-        properties={"name": "name", "founded": "founded"},
-    )
-    works_at_rel = RelationshipMapping(
-        rel_type="WORKS_AT",
-        source_label="Person",
-        target_label="Company",
-        join_source_column="company_id",
-        join_target_column="id",
-        field_name="works_at",
-    )
-    return CypherLabelMap(
-        nodes={"Person": person_meta, "Company": company_meta},
-        relationships={"WORKS_AT": works_at_rel},
-    )
+def _make_two_route_label_map() -> CypherLabelMap:
+    """Label map for REQ-576: Person to Company by a two-hop route, through Team, and by a
+    three-hop route, through City and Region. Each relationship is a foreign key."""
+    keys = {
+        "Person": {"MEMBER_OF": "Team", "LIVES_IN": "City"},
+        "Team": {"PART_OF": "Company"},
+        "City": {"LOCATED_IN": "Region"},
+        "Region": {"SERVED_BY": "Company"},
+        "Company": {},
+    }
+    nodes = {
+        label: NodeMapping(
+            label=label,
+            type_name=label,
+            domain_label=None,
+            table_label=label,
+            table_id=n,
+            source_id="pg-main",
+            id_column="id",
+            pk_columns=[],
+            catalog_name="postgresql",
+            schema_name="public",
+            table_name=label.lower(),
+            properties={"name": "name"},
+        )
+        for n, label in enumerate(keys, 1)
+    }
+    rels = {
+        rel_type: RelationshipMapping(
+            rel_type=rel_type,
+            source_label=source,
+            target_label=target,
+            join_source_column=f"{target.lower()}_id",
+            join_target_column="id",
+            field_name=rel_type.lower(),
+        )
+        for source, named in keys.items()
+        for rel_type, target in named.items()
+    }
+    return CypherLabelMap(nodes=nodes, relationships=rels)
 
 
 def _make_graph_var_label_map() -> CypherLabelMap:
@@ -1252,55 +1270,114 @@ def then_bidirectional_union_all(shared_data: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# REQ-576 — heterogeneous shortestPath -> flat JOIN chain (no recursive CTE)
+# REQ-576 — between two labels, the shortest path of the data for each pair of ends
 # ---------------------------------------------------------------------------
 
 
-@given("a shortestPath query between two different node types with a unique schema path")
-def given_heterogeneous_shortest_path(shared_data: dict) -> None:
-    shared_data["label_map"] = _make_heterogeneous_shortest_path_label_map()
-    shared_data["cypher_query"] = (
-        "MATCH p = shortestPath((a:Person)-[:WORKS_AT*..5]->(b:Company)) RETURN p"
+@given(
+    "two labels joined by a two-hop route and by a three-hop route, "
+    "and a pair of nodes joined only by the longer one"
+)
+def given_two_routes(shared_data: dict) -> None:
+    shared_data["label_map"] = _make_two_route_label_map()
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS postgresql")
+    con.execute("CREATE SCHEMA postgresql.public")
+    for table, columns, rows in (
+        ("company", "id INT, name TEXT", "(1, 'Acme')"),
+        ("team", "id INT, name TEXT, company_id INT", "(1, 'Core', 1)"),
+        ("region", "id INT, name TEXT, company_id INT", "(1, 'North', 1)"),
+        ("city", "id INT, name TEXT, region_id INT", "(1, 'Oslo', 1)"),
+        (
+            "person",
+            "id INT, name TEXT, team_id INT, city_id INT",
+            "(1, 'both', 1, 1), (2, 'longer', NULL, 1), (3, 'neither', NULL, NULL)",
+        ),
+    ):
+        con.execute(f"CREATE TABLE postgresql.public.{table} ({columns})")
+        con.execute(f"INSERT INTO postgresql.public.{table} VALUES {rows}")
+    shared_data["con"] = con
+
+
+@when("shortestPath is asked between the two labels")
+def when_shortest_between_labels(shared_data: dict) -> None:
+    shared_data["paths"] = _paths_on_rows(
+        shared_data["con"],
+        "MATCH p = shortestPath((a:Person)-[*..5]->(b:Company)) "
+        "RETURN a.name, b.name, length(p), p",
+        shared_data["label_map"],
     )
 
 
-@then("it emits a flat JOIN chain instead of a recursive CTE")
-def then_flat_join_chain(shared_data: dict) -> None:
-    assert shared_data["error"] is None
-    upper = shared_data["sql"].upper()
+@then(
+    "that pair is answered with its three-hop path, and a pair joined by both with its two-hop path"
+)
+def then_each_pair_has_its_shortest(shared_data: dict) -> None:
+    longer = ("LIVES_IN", "LOCATED_IN", "SERVED_BY")
+    assert shared_data["paths"] == [
+        ("both", "Acme", 2, ("MEMBER_OF", "PART_OF")),
+        ("longer", "Acme", 3, longer),
+    ]
+    # Where the model allows one route, of one row a pair, it is a plain join.
+    only = "MATCH p = shortestPath((a:Person)-[:MEMBER_OF*..5]->(b:Team)) RETURN p"
+    upper = _translate(only, shared_data["label_map"]).upper()
     assert "JOIN" in upper
-    # Heterogeneous endpoints with no self-referential rel -> no recursion.
     assert "WITH RECURSIVE" not in upper
-    assert "persons" in shared_data["sql"]
-    assert "companies" in shared_data["sql"]
+    assert "PERSON" in upper
+    assert "TEAM" in upper
 
 
 # ---------------------------------------------------------------------------
-# REQ-577 — multiple equal-hop schema paths -> UNION ALL branches
+# REQ-577 — routes of equal length: one row a pair, or every tie
 # ---------------------------------------------------------------------------
 
 
-@given("multiple schema paths of equal hop count between the same node types")
+_TIED = "MATCH p = {}((a:Person)-[*..3]->(b:Company)) RETURN a.name, b.name, length(p), p"
+
+
+@given("two routes of equal hop count that both join the same pair of nodes")
 def given_multi_path(shared_data: dict) -> None:
     shared_data["label_map"] = _make_multi_path_label_map()
-    shared_data["cypher_query"] = "MATCH p = shortestPath((a:Person)-[*..3]->(b:Company)) RETURN p"
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS postgresql")
+    con.execute("CREATE SCHEMA postgresql.public")
+    con.execute("CREATE TABLE postgresql.public.companies (id INT, name TEXT)")
+    con.execute("INSERT INTO postgresql.public.companies VALUES (1, 'Acme'), (2, 'Brio')")
+    con.execute(
+        "CREATE TABLE postgresql.public.persons "
+        "(id INT, name TEXT, age INT, company_id INT, managed_company_id INT)"
+    )
+    con.execute(
+        "INSERT INTO postgresql.public.persons VALUES (1, 'tied', 40, 1, 1), (2, 'apart', 50, 1, 2)"
+    )
+    shared_data["con"] = con
 
 
-@when("the translator processes a shortestPath query")
-def when_translator_processes_shortest_path(shared_data: dict) -> None:
-    when_translator_processes(shared_data)
+@when("shortestPath is asked, one row is answered for the pair")
+def when_shortest_one_row_a_pair(shared_data: dict) -> None:
+    paths = _paths_on_rows(
+        shared_data["con"], _TIED.format("shortestPath"), shared_data["label_map"]
+    )
+    assert [path[:3] for path in paths] == [
+        ("apart", "Acme", 1),
+        ("apart", "Brio", 1),
+        ("tied", "Acme", 1),
+    ]
+    assert [path[3] for path in paths[:2]] == [("WORKS_AT",), ("MANAGES",)]
+    assert paths[2][3] in (("WORKS_AT",), ("MANAGES",))
 
 
-@then("all matching paths are emitted as UNION ALL branches without deduplication")
-def then_all_paths_union_all(shared_data: dict) -> None:
-    assert shared_data["error"] is None
-    upper = shared_data["sql"].upper()
-    assert "UNION ALL" in upper
-    # Both relationship join columns appear -> both schema paths emitted.
-    assert "company_id" in shared_data["sql"]
-    assert "managed_company_id" in shared_data["sql"]
-    # No DISTINCT / dedup across branches.
-    assert "DISTINCT" not in upper
+@when("when allShortestPaths is asked, one row is answered for each of the two")
+def when_all_shortest_every_tie(shared_data: dict) -> None:
+    paths = _paths_on_rows(
+        shared_data["con"], _TIED.format("allShortestPaths"), shared_data["label_map"]
+    )
+    assert paths == [
+        ("apart", "Acme", 1, ("WORKS_AT",)),
+        ("apart", "Brio", 1, ("MANAGES",)),
+        ("tied", "Acme", 1, ("MANAGES",)),
+        ("tied", "Acme", 1, ("WORKS_AT",)),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -1702,27 +1779,46 @@ def then_length_hops(shared_data: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
-# REQ-767 — recursive shortestPath -> ORDER BY hops LIMIT 1
+# REQ-767 — recursive shortestPath: the fewest hops for each pair of ends, no LIMIT 1
 # ---------------------------------------------------------------------------
 
 
 @given("a Cypher query MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person))")
 def given_recursive_shortest_path(shared_data: dict) -> None:
-    shared_data["label_map"] = _make_path_object_label_map()
+    shared_data["label_map"] = label_map()
     shared_data["cypher_query"] = (
-        "MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN a.name, b.name"
+        "MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) "
+        "RETURN a.id, b.id, length(p), p"
     )
 
 
-@then("it emits a WITH RECURSIVE CTE with ORDER BY hops LIMIT 1")
-def then_recursive_order_by_hops(shared_data: dict) -> None:
+@then(
+    "it emits a WITH RECURSIVE CTE and keeps the path of the fewest hops "
+    "for each pair of ends, with no LIMIT 1"
+)
+def then_fewest_hops_for_each_pair(shared_data: dict) -> None:
     assert shared_data["error"] is None
-    sql = shared_data["sql"]
-    upper = sql.upper()
-    assert "WITH RECURSIVE" in upper
-    assert "ORDER BY" in upper
-    assert "hops" in sql.lower()
-    assert "LIMIT 1" in upper
+    assert "WITH RECURSIVE" in shared_data["sql"].upper()
+    tree = sqlglot.parse_one(shared_data["sql"], read="trino")
+    assert not list(tree.find_all(exp.Limit, exp.Fetch))
+    (numbered,) = [w for w in tree.find_all(exp.Window) if isinstance(w.this, exp.RowNumber)]
+    assert [c.name.lower() for c in numbered.args["partition_by"]] == [
+        "src_id",
+        "cur_type",
+        "cur_id",
+    ]
+    assert numbered.args["order"].expressions[0].this.name.lower() == "hops"
+
+    # 1 to 3 both straight and by 2, 4 to 6 only by 5: each pair has a path, and its shortest.
+    links = ((1, 2), (2, 3), (1, 3), (4, 5), (5, 6))
+    people = dict.fromkeys(range(1, 7))
+    graph = Graph(0, tuple(("KNOWS", a, b) for a, b in links), people, {1: None})
+    paths = answered(graph.tables(), shared_data["cypher_query"])
+    expected = {pair: pair for pair in links} | {(4, 6): (4, 5, 6)}
+    assert {pair: list(found.elements()) for pair, found in paths.items()} == {
+        pair: [(tuple(("Person", i) for i in way), ("KNOWS",) * (len(way) - 1))]
+        for pair, way in expected.items()
+    }
 
 
 # ---------------------------------------------------------------------------

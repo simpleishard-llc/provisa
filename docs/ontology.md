@@ -46,7 +46,7 @@ Remove the identifier tag and the column leaves the Class. A Property can then h
 
 Instances from different tables are distinct by default. Provisa derives same entity automatically for any relationship that is one-to-one, direct, identity kind, grounded on the same Class at both ends, and joined on a key of each table. You confirm the kind; the same-entity fact follows.
 
-The Relationships detail shows same entity as a read-only derived property. It names the condition that is not met when a one-to-one relationship does not qualify — a different Class on one end, or a kind other than identity.
+The Relationships detail shows same entity as a read-only derived property. It names the condition that is not met when a one-to-one relationship does not qualify, such as a different Class on one end or a kind other than identity.
 
 A Class grounded in several tables where same-entity relationships don't connect them all is flagged under **To review** as *unlinked tables*.
 
@@ -232,10 +232,10 @@ Every registered relationship has a kind. Provisa suggests one from the relation
 | --- | --- | --- |
 | **Identity** | The referencing column names the same thing as the referenced column. A crosswalk, an is-equal mapping, or a foreign key where the referencing row _is_ that entity. | Equivalence — symmetric and transitive. A chain of identity relationships names one thing. Query planning and natural language treat the join as one subject. |
 | **Lookup** | Many-to-one onto the referenced table's key; the referenced row describes a value of the referencing row. A status-code table, a country reference table. | The referenced row's columns become attributes of the referencing entity; the join never multiplies rows. |
-| **Hierarchical** | The one side is the parent and the many side is the child, whichever way the foreign key is declared. Many-to-many hierarchies are junction-backed. Every hierarchy is transitive and acyclic; many-to-one hierarchies are also single-parent. | Ancestors and descendants at any depth. A one-to-one relationship cannot be hierarchical and is refused by name. |
+| **Hierarchical** | The one side is the parent and the many side is the child, whichever way the foreign key is declared. Many-to-many hierarchies are junction-backed. Every hierarchy is transitive and acyclic; many-to-one hierarchies are also single-parent. | Ancestors and descendants at any depth. A one-to-one relationship cannot be hierarchical and is refused. |
 | **Related** | Two different things, with no structural implication beyond the edge. | Nothing beyond the join itself. |
 
-Cardinality tells Provisa which kind to suggest. A one-to-one referencing column proposes identity — the rows describe the same thing in two places. A many-to-one column, a self-join, and every junction or shared-dimension proposal suggest related or hierarchical. Discovery always proposes a kind; every existing relationship without one is given its suggested kind at startup, unconfirmed.
+Cardinality tells Provisa which kind to suggest. A one-to-one referencing column proposes identity, since the rows describe the same thing in two places. A many-to-one column, a self-join, and every junction or shared-dimension proposal suggest related or hierarchical. Discovery always proposes a kind; every existing relationship without one is given its suggested kind at startup, unconfirmed.
 
 The kind checks run when you open Context Health and on a schedule. They look for relationships whose kind conflicts with the data: a lookup key that repeats or is missing, a hierarchy with cycles or a child with two parents in a many-to-one hierarchy, and table relationships named identically that disagree on kind. Each finding names the relationship.
 
@@ -250,7 +250,7 @@ A hierarchical or lookup table relationship between two grounded tables proposes
 | Related | None. The term's page lists the relationship itself |
 | Identity | None — it resolves to one subject |
 
-However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship — the kind does it.
+However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship. The kind does that.
 
 `RELATED_TO` is for a person to state, or for an import to bring in. No table relationship proposes it.
 
@@ -613,7 +613,7 @@ Approving, retiring and binding a term each change what reaches data. Before any
 **Edit** opens the whole term as one form. Save applies every change together.
 
 - **Rename** the term to change its wording without moving its columns. A term's name must be unique within each of its domains; creating or renaming a term is refused only when another term with the same name already belongs to one of its domains. Two terms may carry the same name when they belong to different domains.
-- **Add a definition** by typing one, or click the AI draft button to generate a starting point. The assistant is given each bound column's description and type, its table's name and description, and a few sample values read as you through the governed path—masks and redaction applied, none for a sensitive column. It is also given the definitions of related terms that have one. The draft defines the business concept, not the column, and it isn't saved until you save the form. Where a bound column's table cannot be read for samples—its source is unreachable, or your role cannot read it—the assistant drafts without that table's samples and names the tables that gave none.
+- **Add a definition** by typing one, or click the AI draft button to generate a starting point. The assistant is given each bound column's description and type, its table's name and description, and a few sample values read as you through the governed path, with masks and redaction applied and none for a sensitive column. It is also given the definitions of related terms that have one. The draft defines the business concept, not the column, and it isn't saved until you save the form. Where a bound column's table cannot be read for samples—its source is unreachable, or your role cannot read it—the assistant drafts without that table's samples and names the tables that gave none.
 - **Claim columns** to move columns from other terms onto this one, or pick **Move to term** beside one of its own columns. Each column belongs to one term. Key columns follow their Class and can't be moved. A Class claims identifier-tagged columns instead, under **Claim identifier columns**, as [Identifier columns a Class claims](#identifier-columns-a-class-claims) describes.
 - **Ground tables** on a Class, or remove them.
 - **Mark PII** on a Property.
@@ -717,9 +717,9 @@ The same statements are rows of `ontology._axioms` in SQL, and the kind-of pairs
 
 The domain filter, in the top bar of every query surface, selects the domains a session works in. It has two distinct effects depending on how you reference objects.
 
-A wildcard — a Cypher node or relationship pattern with no label or type, a variable-length path (`[*]` or `[*1..n]`), a SPARQL triple with an unbound predicate or class, a search, or a schema or catalog listing — reaches only the objects in your selected domains (system domains included). Whatever your role may read in other domains stays out of scope.
+A wildcard reaches only the objects in your selected domains (system domains included). Whatever your role may read in other domains stays out of scope. Wildcards are a Cypher node or relationship pattern with no label or type, a variable-length path (`[*]` or `[*1..n]`), a SPARQL triple with an unbound predicate or class, a search, and a schema or catalog listing.
 
-An explicit reference — a named label, relationship type, table, column, class or predicate — reaches whatever your role may read, regardless of which domains are selected. The filter never widens access; it only narrows what wildcards reach.
+An explicit reference (a named label, relationship type, table, column, class or predicate) reaches whatever your role may read, regardless of which domains are selected. The filter never widens access; it only narrows what wildcards reach.
 
 A query the product generates contains no wildcards. When you open a view as a query, or when Polly or the natural-language surface writes one, every label, relationship type, table and predicate is expanded from the view or the filter at generation time. The query returns the same result for anyone whose role can read those names, whatever their domain filter is set to.
 

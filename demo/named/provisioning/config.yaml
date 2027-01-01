@@ -261,6 +261,8 @@ rls_rules:
 - {description: "Data science builds features from product orders: service orders are not its to see.", table_id: view_order_margins, role_id: data_science, filter: "category <> 'services'"}
 relationships:
 - {id: order-to-product, relation_kind: related, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: sku, target_table_id: products, target_column: sku}
+# A materialized view is a table of its own (REQ-603, REQ-1922): close_by_category joins it along this.
+- {id: margin-to-product, relation_kind: related, alias: EARNED_ON, graphql_alias: sold_product, cardinality: many-to-one, source_table_id: view_order_margins, source_column: sku, target_table_id: products, target_column: sku}
 - {id: stock-to-product, relation_kind: identity, alias: STOCK_OF, cardinality: one-to-one, source_table_id: inventory, source_column: sku, target_table_id: products, target_column: sku}
 - {id: price-to-product, relation_kind: identity, alias: PRICE_OF, cardinality: one-to-one, source_table_id: prices, source_column: sku, target_table_id: products, target_column: sku}
 - {id: pull-to-notice, relation_kind: related, alias: ANSWERS, cardinality: many-to-one, source_table_id: pulls, source_column: notice_id, target_table_id: notices, target_column: notice_id}

@@ -16,7 +16,7 @@ Without it nothing is stored and the save waits as a request, which a holder of 
 domains decides. The control plane is real; only the build of the view and of the schemas is not.
 """
 
-# Requirements: REQ-2516, REQ-434, REQ-1327, REQ-1318
+# Requirements: REQ-2516, REQ-434, REQ-1327, REQ-1318, REQ-1922
 
 from __future__ import annotations
 
@@ -31,7 +31,13 @@ from provisa.api.admin.schema_mutation import Mutation
 from provisa.api.admin.types import ColumnInput, TableInput
 from provisa.api.errors import ApiError
 from provisa.core.models import DERIVED_SOURCE_ID
-from provisa.core.schema_org import creation_requests, domains, registered_tables, sources
+from provisa.core.schema_org import (
+    creation_requests,
+    domains,
+    registered_tables,
+    sources,
+    table_columns,
+)
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from tests.unit.table_version import as_read
 from tests.unit.test_table_save_atomic import _served, plane  # noqa: F401 -- fixtures
@@ -95,11 +101,18 @@ async def org(plane, monkeypatch):  # noqa: F811 -- the fixture
         await conn.execute_core(insert(domains).values(id="finance"))
         await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         for name, domain in (("orders", "sales"), ("ledger", "finance")):
-            await conn.execute_core(
-                insert(registered_tables).values(
-                    source_id="pg", domain_id=domain, schema_name="public", table_name=name
-                )
+            made = await conn.execute_core(
+                insert(registered_tables)
+                .values(source_id="pg", domain_id=domain, schema_name="public", table_name=name)
+                .returning(registered_tables.c.id)
             )
+            table_id = made.scalar_one()
+            for column in ("id", "status"):
+                await conn.execute_core(
+                    insert(table_columns).values(
+                        table_id=table_id, domain_id=domain, column_name=column, visible_to=[]
+                    )
+                )
     return plane
 
 
@@ -336,32 +349,119 @@ async def test_a_plain_view_beneath_is_read_through(org):
     await _waiting(org, "create", ["finance", "sales"])
 
 
-async def test_a_materialized_view_beneath_is_read_through(org):
-    """It is judged by its sources, so the right is asked in their domains too."""
-    beneath = await _register(
-        "org_admin",
-        table_name="v_ledger",
-        view_sql="SELECT id FROM finance.ledger",
-        materialize=True,
-    )
-    assert beneath.success, beneath.message
-    over = "SELECT id, status FROM views.v_ledger"
-    result = await _register("sales_materializer", materialize=True, view_sql=over)
-    assert result.code == QUEUED, result.message
-    assert await _stored(org) is None
-    await _waiting(org, "create", ["finance", "sales"])
+OVER_FINANCE = "SELECT id FROM finance.ledger"
+
+
+async def _materialized_over_finance(
+    org, name: str, *, older: bool = False, sql: str = OVER_FINANCE
+) -> None:
+    """Materialized view ``name`` of sales over ``finance.ledger``; ``older``: made before a view
+    had rules of its own, so judged by its sources still (REQ-1922)."""
+    saved = await _register("org_admin", table_name=name, view_sql=sql, materialize=True)
+    assert saved.success, saved.message
+    if older:
+        async with org.acquire() as conn:
+            of_view = select(registered_tables.c.id).where(registered_tables.c.table_name == name)
+            await conn.execute_core(
+                update(table_columns)
+                .where(table_columns.c.table_id.in_(of_view))
+                .values(rules_from=None)
+            )
+
+
+async def _told(org, reads: str) -> bool:
+    """What a form is told of a sales holder's save of a view reading ``reads``."""
     async with org.acquire() as conn:
-        told = await _right().becomes_request(
+        return await _right().becomes_request(
             conn,
             _identity("sales_materializer"),
             appmod.state,
             domain_id="sales",
             view_sql=None,
             view_metrics=None,
-            reads=["views.v_ledger"],
+            reads=[reads],
             table_id=None,
         )
-    assert told is True
+
+
+async def test_an_older_materialized_view_beneath_is_read_through(org):
+    """It is judged by its sources, so the right is asked in their domains too."""
+    await _materialized_over_finance(org, "v_ledger", older=True)
+    over = "SELECT id, status FROM views.v_ledger"
+    result = await _register("sales_materializer", materialize=True, view_sql=over)
+    assert result.code == QUEUED, result.message
+    assert await _stored(org) is None
+    await _waiting(org, "create", ["finance", "sales"])
+    assert await _told(org, "views.v_ledger") is True
+
+
+async def test_a_materialized_view_beneath_with_its_own_rules_stands_for_itself(org):
+    """REQ-1922: it is severed from its sources' rules, so nothing is asked in their domains."""
+    await _materialized_over_finance(org, "v_ledger")
+    over = "SELECT id, status FROM views.v_ledger"
+    async with org.acquire() as conn:
+        assert await _right().domains_behind(conn, over) == {"sales"}
+    assert await _told(org, "views.v_ledger") is False
+    result = await _register("sales_materializer", materialize=True, view_sql=over)
+    assert result.success and result.code != QUEUED, result.message
+    assert (await _stored(org))["materialize"]
+
+
+async def test_a_materialized_view_applying_a_transform_beneath_is_read_through(org):
+    """REQ-2131: one is judged by its sources, declared materialized or not."""
+    from provisa.codesource.columns import COLUMN_TRANSFORM
+    from provisa.core.schema_org import tracked_functions
+
+    applying = "SELECT id, label(id) AS status FROM finance.ledger"
+    await _materialized_over_finance(org, "v_ledger", sql=applying)
+    async with org.acquire() as conn:
+        await conn.execute_core(
+            insert(tracked_functions).values(
+                name="label", domain_id="sales", impl_kind=COLUMN_TRANSFORM
+            )
+        )
+        behind = await _right().domains_behind(conn, "SELECT id FROM views.v_ledger")
+    assert behind == {"finance", "sales"}
+
+
+async def test_a_view_with_its_own_rules_made_plain_is_read_through_again(org):
+    """REQ-1922: a plain view is judged by its sources."""
+    await _materialized_over_finance(org, "v_ledger")
+    made = await _update(
+        org,
+        "org_admin",
+        table_name="v_ledger",
+        view_sql=OVER_FINANCE,
+        materialize=False,
+    )
+    assert made.success and not (await _stored(org, "v_ledger"))["materialize"], made.message
+    async with org.acquire() as conn:
+        behind = await _right().domains_behind(conn, "SELECT id FROM views.v_ledger")
+    assert behind == {"finance", "sales"}
+
+
+@pytest.mark.parametrize(
+    ("declared", "asks"),
+    [({"materialize": True}, False), ({"materialize": False}, True)],
+)
+async def test_an_import_over_a_view_with_its_own_rules_asks_as_it_declares_that_one(
+    org, declared, asks
+):
+    """Stated as it stands it keeps its rules; made plain it is judged by its sources."""
+    from provisa.core.config_loader import parse_config_dict
+
+    await _materialized_over_finance(org, "v_ledger")
+    raw = _config(materialize=True, view_sql="SELECT id FROM views.v_ledger")
+    beneath = {"table": "v_ledger", "view_sql": OVER_FINANCE, **declared}
+    raw["tables"].append({**raw["tables"][0], **beneath})
+    async with org.acquire() as conn:
+        refusal = await _right().config_refusal(
+            conn, _identity("sales_materializer"), appmod.state, parse_config_dict(raw)
+        )
+    if asks:
+        assert refusal is not None and "v_new (finance, sales)" in refusal.message
+    else:
+        assert refusal is None
 
 
 async def test_a_domains_library_table_beneath_stands_for_its_own_domain(org):

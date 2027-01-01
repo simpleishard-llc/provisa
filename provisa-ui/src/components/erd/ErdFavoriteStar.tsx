@@ -42,8 +42,8 @@ export function ErdFavoriteStar({
   showWithdrawn: boolean;
   /** No table is drawn: there is nothing to keep. */
   empty: boolean;
-  /** Reads the diagram as it stands (useErdSavedLayouts). */
-  diagramState: (settings: DiagramSettings) => ErdDiagramState;
+  /** Reads the diagram as it stands, null while it is not drawn (useErdSavedLayouts). */
+  diagramState: (settings: DiagramSettings) => ErdDiagramState | null;
 }) {
   const { t } = useTranslation();
   const { checkedDomains } = useDomainFilter();
@@ -51,17 +51,18 @@ export function ErdFavoriteStar({
   return (
     <FavoriteButton
       label={filter.trim() || t(PAGE_NAMES[page])}
-      target={() => ({
+      target={{
         kind: "diagram",
         objectId: page,
-        state: diagramState({
-          filter,
-          panel,
-          showWithdrawn,
-          includeParameterized,
-          tickedDomains: [...checkedDomains],
-        }),
-      })}
+        read: () =>
+          diagramState({
+            filter,
+            panel,
+            showWithdrawn,
+            includeParameterized,
+            tickedDomains: [...checkedDomains],
+          }),
+      }}
       disabled={empty}
       data-testid="erd-favorite"
     />

@@ -11,6 +11,7 @@
 // REQ-2115: Polly's read_screen reports the route, the open editor from its own state, the visible
 // labelled fields (a password as dots) and each result grid's columns and row count, never rows.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
@@ -30,6 +31,8 @@ const ctx: ClientToolContext = {
   presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
+  refusals: new RefusedChanges(),
+  refusedBefore: String,
   changed: vi.fn(),
 };
 

@@ -267,12 +267,12 @@ async def test_a_models_table_probes_its_run_results(state, db, document):
     state.dbt_model_tables = tables
 
     source = SimpleNamespace(id=WAREHOUSE, type="duckdb")
-    table = SimpleNamespace(schema_name="analytics", table_name="customer_orders")
+    table = SimpleNamespace(schema_name="analytics", table_name="customer_orders", probe_type=None)
     transport = source_transport(state, {}, source, table)
     assert transport is not None
     assert await transport() == await _token(db)
 
-    other = SimpleNamespace(schema_name="analytics", table_name="not_a_model")
+    other = SimpleNamespace(schema_name="analytics", table_name="not_a_model", probe_type=None)
     assert source_transport(state, {}, source, other) is None
 
 

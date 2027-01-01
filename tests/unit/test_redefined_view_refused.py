@@ -247,7 +247,20 @@ async def test_rows_nothing_says_the_definition_of_are_refused(
     mv = _store_alone(readers, monkeypatch, "sales.customer", CUSTOMER_SQL, "stored")
     mv.status, mv.settled = MVStatus.STALE, None  # as a view just registered
     _model_built(readers)
-    await _refused(readers, "sql", "customer")
+    started: list[str] = []
+
+    def starts(work: Any, *, name: str) -> None:
+        work.close()
+        started.append(name)
+
+    monkeypatch.setattr("provisa.core.connection_loop.spawn_background", starts)
+    monkeypatch.setattr("provisa.mv.view_rebuild._ASKED", set())
+    for _ in range(2):
+        with pytest.raises(ReadRefused, match="'customer' has not been built yet") as refused:
+            await _read(readers, "sql", "analyst", "customer")
+        assert refused.value.code == "data.view_not_built"
+        assert refused.value.params == {"view": "customer"}
+    assert started == [f"first: build of {mv.id}"]  # by the read refused, once
 
 
 # --- the rebuild ----------------------------------------------------------------------------------

@@ -117,7 +117,7 @@ A Debezium topic is read in one of two encodings, and each message says which it
 
 Avro messages are decoded with the schema their id names, fetched from the registry once and kept. A topic whose schema has evolved is read correctly, because every message names the schema that wrote it. Protobuf and JSON Schema topics are not read.
 
-An Avro message is never read as JSON. Each way of failing to read one is refused by name:
+An Avro message is never read as JSON. Each way of failing to read one is refused:
 
 | Situation | Refusal |
 |---|---|

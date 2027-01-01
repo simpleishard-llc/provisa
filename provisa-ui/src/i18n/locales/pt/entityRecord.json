@@ -24,13 +24,17 @@
     "key": "Chave",
     "keyUnavailable": "Chave não disponível para você",
     "matchedBy": "Associado por",
-    "rung": {
-      "locator": "Localizador de linha",
+    "rule": {
+      "identity_relationship": "Relação de identidade",
       "identifier": "Identificador",
       "key": "Chave autoritativa",
       "name": "Correspondência de nome",
-      "probabilistic": "Correspondência probabilística"
+      "alias": "Correspondência de alias",
+      "surrogate": "Chave substituta"
     },
+    "heldIn": "“{{value}}” em",
+    "equalTo": "corresponde a “{{value}}” em",
+    "equalsMore": "e mais {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, pontuação {{score}}",
     "stewardsAlias": "“{{alias}}” é um alias de “{{canonical}}” definido por um steward",

@@ -1067,7 +1067,9 @@ describe("GlossaryTab", () => {
 
     fireEvent.click(within(chips).getByTestId("glossary-finding-0"));
     fireEvent.click(screen.getByTestId("glossary-finding-fix-mark-orders-deals")); // REQ-2141
-    expect(navigateTo).toHaveBeenCalledWith("/relationships?relationship=orders-deals&edit=1");
+    expect(navigateTo).toHaveBeenCalledWith(
+      "/relationships?relationship=orders-deals&section=meaning&edit=1",
+    );
 
     fireEvent.click(within(chips).getByTestId("glossary-finding-1"));
     fireEvent.click(screen.getByTestId("glossary-finding-fix-unmark-pii"));

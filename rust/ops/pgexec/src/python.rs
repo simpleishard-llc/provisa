@@ -14,7 +14,7 @@ use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::PyBytes;
 
-use crate::exchange::{drive, Run, Turn};
+use crate::exchange::{drive, Exchange, Run, Turn};
 use crate::lender::{self, Grant, Refused};
 use crate::libpq::{libpq, status};
 use crate::stop::{GRACE, LAST_ROWS};
@@ -82,11 +82,14 @@ pub struct PySession(pub Arc<Session>);
 
 #[pymethods]
 impl PySession {
-    /// `prepared_max`: the most statements the connection keeps prepared.
+    /// `prepared_max`: the most statements the connection keeps prepared. `wipe`: what is sent as
+    /// each borrower gives the connection back, to undo all it may have left there.
     #[new]
-    fn new(pgconn: &Bound<'_, PyAny>, facts: &PyFacts, prepared_max: usize) -> PyResult<Self> {
+    #[pyo3(signature = (pgconn, facts, prepared_max, wipe=None))]
+    fn new(pgconn: &Bound<'_, PyAny>, facts: &PyFacts, prepared_max: usize, wipe: Option<&str>) -> PyResult<Self> {
         let pq = libpq().map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
-        let session = Session::new(pq, address(pgconn)?, facts.0.clone(), prepared_max);
+        let wipe = wipe.map(CString::new).transpose()?;
+        let session = Session::new(pq, address(pgconn)?, facts.0.clone(), prepared_max, wipe);
         Ok(Self(Arc::new(session)))
     }
 
@@ -94,6 +97,12 @@ impl PySession {
     #[getter]
     fn discarded(&self) -> bool {
         self.0.discarded()
+    }
+
+    /// Waits for the wipe sent as the connection was last given back, before it goes to psycopg's
+    /// pool, which closes a connection the server still answers.
+    fn settle(&self, py: Python<'_>) {
+        py.allow_threads(|| Exchange::settle(&self.0));
     }
 
     /// Runs `statement` (`$n` placeholders) and gives psycopg's `PGresult` of it, the first when
@@ -408,6 +417,9 @@ impl PyLender {
     /// seconds psycopg's pool keeps it for. True when the caller is to give it to psycopg's pool,
     /// and then call `returned`.
     fn give_back(&self, held: Py<PyAny>, session: Py<PySession>, keep: bool, expires_in: f64) -> bool {
+        if keep {
+            session.get().0.wipe(); // before another may be lent it
+        }
         let after = if keep && !session.get().0.discarded() { After::Keep } else { After::Discard };
         let expires = Instant::now() + Duration::from_secs_f64(expires_in.max(0.0));
         let lent = Lent { owner: Owner { held, session }, expires };

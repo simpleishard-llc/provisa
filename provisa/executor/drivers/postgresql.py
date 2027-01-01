@@ -88,6 +88,7 @@ if TYPE_CHECKING:
 
     from provisa._encoders import pgexec
     from provisa.pgwire.pg_passthrough import BorrowedPgConnection
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 log = logging.getLogger(__name__)
 
@@ -1033,6 +1034,24 @@ class _RowFetcher:
         return [dict(zip(names, row, strict=True)) for row in self._held.rows(res)]
 
 
+#: REQ-2404: what a statement may call by its name alone that the database defines itself: each
+#: function's name, and NULL for an operator. PostgreSQL's own have an oid under 16384
+#: (FirstNormalObjectId). Left out: the functions of the extensions Provisa creates, and every
+#: extension's operators, which are the extension's code and not the database's.
+_OWN_NAMES = """
+SELECT p.proname::text AS name FROM pg_proc p
+WHERE p.oid >= 16384 AND pg_function_is_visible(p.oid) AND NOT EXISTS (
+    SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+    WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+      AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+      AND e.extname = ANY(%(p1)s))
+UNION ALL
+SELECT NULL FROM pg_operator o
+WHERE o.oid >= 16384 AND pg_operator_is_visible(o.oid) AND NOT EXISTS (
+    SELECT FROM pg_depend d
+    WHERE d.classid = 'pg_operator'::regclass AND d.objid = o.oid AND d.deptype = 'e')
+"""
+
 #: REQ-2167: a table's columns filled from a sequence -- an identity column, a serial one, or one
 #: whose default calls nextval -- with their places among its live columns. The table is named as
 #: an INSERT names it, resolved on the same search path.
@@ -1088,10 +1107,16 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         weakref.WeakValueDictionary()
     )
 
-    def __init__(self, use_pgbouncer: bool = False) -> None:
+    def __init__(self, use_pgbouncer: bool = False, *, wipe: str | None = None) -> None:
+        """``wipe``: SQL sent as each connection is given back, by whichever path read on it, to
+        undo what a statement may have left there; the next reader's statement follows it."""
+        self._wipe = wipe
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
         # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
         self._lender: pgexec.Lender[_Held] | None = None
+        # How many answers may keep a connection while their clients take the rows at their own
+        # pace: at most half of them, so the next read finds one (REQ-2404).
+        self.half_read = threading.BoundedSemaphore(0)
         # A shrink is scheduled (_shrink_later): at most one waits at a time.
         self._shrink_due = False
         # Reentrant: a stream collected while it is held gives its connection back (_release).
@@ -1158,6 +1183,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         """Lend ``pool``'s connections."""
         self._lender = _pgexec().Lender(pool.min_size, pool.max_size)
         self._lending[id(self._lender)] = self
+        self.half_read = threading.BoundedSemaphore(pool.max_size // 2)
         self._pool = pool
 
     @classmethod
@@ -1224,7 +1250,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                     zone=_zone_read_in(conn),
                     prepares=not self._use_pgbouncer,
                 )
-                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX), {})
+                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX, self._wipe), {})
                 self._known[conn] = known
         return _Held(lender, conn, *known)
 
@@ -1257,6 +1283,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     def put_back(cls, held: _Held) -> None:
         """Give ``held`` back to psycopg's pool, which closes it or keeps it."""
         try:
+            if not held.conn.closed:  # a closed one's address is no connection's
+                held.session.settle()
+                if held.session.discarded:
+                    held.conn.close()  # psycopg's pool may lend it again: only wiped ones are
             cls._pool_of(held).putconn(held.conn)
         finally:
             held.lender.returned()
@@ -1324,6 +1354,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         from provisa.pgwire.pg_passthrough import BorrowedPgConnection
 
+        # The passthrough reads the socket itself, and would read a wipe's answer as its own. The
+        # pool that wipes is the engine's for lent reads; its passthrough has another.
+        assert self._wipe is None
         shield = request_deadline.shielded()
         with shield.lock:  # until the caller holds the release (the returned object)
             shield.settle()
@@ -1469,6 +1502,11 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             result.libpq_columns = list(zip(oids, raw.kinds, strict=True))
         return result
 
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """CALL answers the OUT parameters as its one row, and runs in no transaction block, so a
+        procedure may COMMIT."""
+        return await self.execute(call.statement(self.bind_style))
+
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
         from provisa.executor.drivers.base import GeneratedColumn
 
@@ -1515,6 +1553,14 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         with self._borrow() as held:
             return await read_catalog(_RowFetcher(held))
+
+    def own_names(self) -> frozenset[str | None]:  # REQ-2404
+        """What the database defines that a statement may call by name (:data:`_OWN_NAMES`)."""
+        from provisa.transpiler.server_functions import OWN_EXTENSIONS
+
+        with self._borrow() as held:
+            res = held.run(_OWN_NAMES, {"p1": list(OWN_EXTENSIONS)})
+            return frozenset(name for (name,) in held.rows(res))
 
     # Async only as fetch_enums is; queries synchronously in-thread.
     async def fetch_values(self) -> dict:  # REQ-2404

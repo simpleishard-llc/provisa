@@ -66,7 +66,7 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-Al cargarse, la configuración se rechaza, nombrando el problema, si las regiones no encajan. Una región debe nombrar un almacén declarado para cada rol. Sus `replicas` y `views` deben ser el mismo almacén, y su almacén de motor debe nombrar un `kind` de motor. Con más de una región de plataforma, se rechaza un archivo de motor embebido porque las demás regiones no pueden alcanzarlo.
+Al cargarse, la configuración se rechaza, nombrando el problema, si las regiones no encajan. Una región debe nombrar un almacén declarado para cada rol. Sus `replicas` y `views` deben ser el mismo almacén, y su almacén de motor debe nombrar un `kind` de motor. Con más de una región de plataforma, se rechaza un motor ClickHouse embebido porque las demás regiones no pueden alcanzarlo.
 
 Varias regiones pueden compartir la misma base de datos o el mismo almacenamiento de objetos. Todo esquema y toda clave que guarda una región lleva la región, así que los almacenes no chocan.
 

@@ -25,6 +25,7 @@ authorization, with no identity bound), the view cascade, and a scheduled job or
 from __future__ import annotations
 
 import time
+from collections.abc import Collection
 from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any
@@ -202,6 +203,22 @@ def refuse_outside_window(state: Any, table_ids: tuple[int, ...] | list[int]) ->
         window = _window(row, state)
         if window is not None and not window_open(window, now):
             raise ViewOutsideLoadWindow(row["table_name"], next_window_open(window, now))
+
+
+def refuse_stored_outside_window(state: Any, stored_views: Collection[str]) -> None:
+    """Refuse a user's read of the stored rows of one of ``stored_views`` (their build ids) outside
+    its window. A view the statement does not name, read through another that it does, is among
+    them (REQ-1922: a materialized view is read from its stored rows alone)."""
+    if not _windowed(state) or not users_read():
+        return
+    refuse_outside_window(
+        state,
+        [
+            row["id"]
+            for row in _windowed(state)
+            if view_build_id(row["schema_name"], row["table_name"]) in stored_views
+        ],
+    )
 
 
 def refuse_named_outside_window(state: Any, sql: str) -> None:

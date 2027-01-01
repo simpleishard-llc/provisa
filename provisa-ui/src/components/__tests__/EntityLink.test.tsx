@@ -17,7 +17,7 @@ const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
 vi.mock("../../context/AuthContext", () => ({ useAuth: () => auth }));
 
 import { EntityLink } from "../EntityLink";
-import { entityName } from "../entityName";
+import { domainNames, entityName } from "../entityName";
 
 describe("EntityLink", () => {
   it("links a term for a viewer who reads the glossary", () => {
@@ -40,6 +40,23 @@ describe("EntityLink", () => {
     expect(screen.getByTestId("m")).not.toHaveAttribute("href");
     expect(screen.getByTestId("m")).toHaveTextContent("revenue");
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("links each domain of a list, and not the mark for every domain", () => {
+    auth.capabilities = ["org_settings"];
+    render(
+      <>
+        <p data-testid="two">{domainNames(["pet-store", "shelter"])}</p>
+        <p data-testid="every">{domainNames(["*"])}</p>
+      </>,
+    );
+    expect(screen.getByTestId("two")).toHaveTextContent("pet-store, shelter");
+    expect(screen.getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/admin/domains?domain=pet-store",
+      "/admin/domains?domain=shelter",
+    ]);
+    expect(screen.getByTestId("every")).toHaveTextContent("*");
+    expect(domainNames([])).toBeNull();
   });
 
   // REQ-2277 rule 6: a role and an environment are named by their links too.

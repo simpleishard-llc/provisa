@@ -36,6 +36,9 @@ from tests.live_deadlines import live_deadlines
 
 class _State:
     def __init__(self, cap: int | None, request_timeout: float) -> None:
+        self.auth_config = None
+        self.auth_middleware_active = False
+        self.admin_db = None  # no control plane: no other worker shares one
         self.org_id = "default"
         self.roles = {"analyst": {}}
         self.rate_limiter = None

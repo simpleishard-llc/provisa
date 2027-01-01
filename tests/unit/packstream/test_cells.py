@@ -117,8 +117,7 @@ def _value(r: random.Random) -> Any:
     while True:
         value = cases.scalar(r)
         # Those a source never gives as a cell: they come as parts, or not at all.
-        zoned_clock = isinstance(value, datetime.time) and value.tzinfo is not None
-        if not zoned_clock and not isinstance(value, (cases.Duration, cases.Point, tuple)):
+        if not isinstance(value, (cases.Duration, cases.Point, tuple)):
             return value
 
 
@@ -140,12 +139,26 @@ INFINITE = [
 
 
 def test_a_real_of_typed_rows_is_the_double_the_row_holds() -> None:
-    """A row of a source's holds a REAL as its shortest text says it; one that holds it widened is
-    left to Python, since the column's type does not say which it was."""
-    rows = [[1.1], [-2.5], [None], [3e7], [float("nan")], [float("-inf")]]
+    """A row of a source's holds a REAL as its shortest text says it, or widened: each is sent as
+    it is."""
+    rows = [[1.1], [-2.5], [None], [3e7], [float("nan")], [float("-inf")], [1.100000023841858]]
     _same(rows, ["value"], RowBatches([rows], ["real"]))
-    widened = 1.100000023841858
-    assert Read(RowBatches([[[widened]]], ["real"]), [("c0", "value")]).records({}, {}, V5) is None
+
+
+def test_a_time_with_a_zone_is_its_time_and_offset() -> None:
+    def at(hours: float) -> datetime.time:
+        zone = datetime.timezone(datetime.timedelta(hours=hours))
+        return datetime.time(12, 34, 56, 789000, tzinfo=zone)
+
+    rows = [[at(0)], [at(2)], [at(-5.5)], [[at(2), None]], [{"a": at(2)}], [None]]
+    _same(rows, ["value"], RowBatches([rows]))
+
+
+def test_a_row_s_tuple_is_a_list_and_a_map_s_key_is_text() -> None:
+    """As an engine's batch of the same cells is written: Bolt has no tuple, and no other key."""
+    written = Read(RowBatches([[[(1, 2), {1: "a"}]]]), [("a", "value"), ("b", "value")])
+    alike = Read(RowBatches([[[[1, 2], {"1": "a"}]]]), [("a", "value"), ("b", "value")])
+    assert written.records({}, {}, V5) == alike.records({}, {}, V5) is not None
 
 
 def test_an_infinity_is_read_from_the_cell() -> None:
@@ -199,12 +212,9 @@ def test_a_value_of_parts_is_the_value() -> None:
     [
         2**63,
         "\ud800",
-        (1, 2),
         bytearray(b"a"),
-        {1: "a"},
         Decimal("-0.0"),
-        datetime.time(1, tzinfo=datetime.timezone.utc),
-        [datetime.time(1, tzinfo=datetime.timezone.utc)],
+        datetime.time(1, tzinfo=ZoneInfo("Europe/London")),
         {"nodes": [], "edges": []},
         {"id": 1, "label": "", "properties": {}},
     ],

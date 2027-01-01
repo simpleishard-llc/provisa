@@ -25,6 +25,7 @@ answers its query, or the clause with no equivalent there and why.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, Header, Request
@@ -66,9 +67,9 @@ def _expanded(tree: exp.Expr, state: Any) -> exp.Expr:  # object-ok: AppState
             getattr(state, "relationships", []),
         )
     except ValueError as exc:
-        raise NoEquivalent("FROM metrics", str(exc)) from exc
+        raise NoEquivalent(None, str(exc)) from exc
     if expanded is None:
-        raise NoEquivalent("FROM metrics", "the metric's read has no SQL form to convert")
+        raise NoEquivalent(None, "The metric's read has no SQL form to convert.")
     return expanded
 
 
@@ -91,7 +92,7 @@ def _lowered(
         root = lower_root(document, 0, ctx, label_map, None, projection)
         return Equivalent(print_cypher(root.statement))
     except (GraphQLLoweringRefused, CypherPrintRefused) as exc:
-        return Equivalent(None, "the statement", f"has no Cypher form: {exc}")
+        return Equivalent(None, None, f"The statement has no Cypher form: {exc}")
 
 
 def _cypher(
@@ -113,7 +114,7 @@ def _cypher(
     except UnresolvedRelationship as exc:
         if graphql.form is None:
             # REQ-464: a join no one relationship type resolves has no Cypher form.
-            return Equivalent(None, "JOIN", str(exc))
+            return Equivalent(None, None, str(exc))
         cypher = None
     if cypher is not None:
         return Equivalent(cypher)
@@ -122,14 +123,14 @@ def _cypher(
         # query it was written from, answered in the statement's shape: nested, or each field
         # under its own name.
         return _lowered(graphql.query, graphql.form, schema, label_map, ctx)
-    if graphql.clause is not None:
+    if graphql.reason is not None:
         return Equivalent(None, graphql.clause, graphql.reason)
     having = tree.args.get("having")
     if having is not None:
         return Equivalent(
             None, having.sql(dialect="postgres"), "a group's condition has no Cypher form"
         )
-    return Equivalent(None, "the statement", "SQL-to-Cypher has no form for its shape")
+    return Equivalent(None, None, "SQL-to-Cypher has no form for the statement's shape.")
 
 
 async def _sparql(
@@ -152,16 +153,29 @@ async def _sparql(
         vocab = await vocabulary_for(state, role_id, ctx, label_map)
         return Equivalent(ir_to_sparql(parse_cypher(cypher.query), vocab, label_map))
     except SparqlExportRefused as exc:
-        return Equivalent(None, str(exc), "has no SPARQL form")
+        return Equivalent(None, None, f"The statement does not convert to SPARQL: {exc}")
     except IriBaseUnset as exc:
-        return Equivalent(None, "the vocabulary", str(exc))
+        return Equivalent(None, None, str(exc))
 
 
 def _answer(equivalents: dict[str, Equivalent]) -> dict[str, dict[str, Any]]:
-    return {
+    answer = {
         surface: {"query": e.query, "clause": e.clause, "reason": e.reason}
         for surface, e in equivalents.items()
     }
+    answer["graphql"]["missing"] = [
+        {
+            "source_table_id": m.source.table_id,
+            "source_columns": m.source_columns,
+            "target_table_id": m.target.table_id,
+            "target_columns": m.target_columns,
+            "cardinality": m.cardinality,
+        }
+        for m in equivalents["graphql"].missing
+    ]
+    page = equivalents["jsonapi"].first_page
+    answer["jsonapi"]["first_page"] = None if page is None else asdict(page)
+    return answer
 
 
 @router.post("/sql/convert")
@@ -171,8 +185,11 @@ async def sql_convert_endpoint(  # REQ-2377
     x_provisa_role: str | None = Header(None),
 ) -> dict[str, dict[str, Any]]:
     """The statement's equivalent on GraphQL, REST, JSON:API, gRPC, MCP, Cypher and SPARQL: each
-    ``{query, clause, reason}``, ``query`` null where the surface has none and ``clause`` naming
-    the part of the statement with none."""
+    ``{query, clause, reason}``, ``query`` null where the surface has none and ``clause`` the
+    part of the statement with none, null where ``reason`` is of what it lacks or of all of it.
+    GraphQL's has ``missing`` as well: the relationships that would give the statement one, empty
+    where it has one or something else is in its way. JSON:API's has ``first_page``: ``{rows, limit, linked}`` where its query is the first page of
+    more rows, null where it is all of them."""
     from provisa.api.acting_role import acting_role, sent_role
     from provisa.api.app import state
     from provisa.api.rest.cypher_exec import _build_label_map

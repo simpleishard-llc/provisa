@@ -596,15 +596,18 @@ def _write_at_the_schema_build(plane, machine: Machine, source_id: str) -> Path:
 
     row = asyncio.run(_sources(plane, machine.org))[source_id]
     if row["type"] in builtin.TABLE_WRITTEN_TYPES:
+        mapping: dict = {}
         builtin.write_from_tables(
-            source_id, row["type"], {}, row, [], SimpleNamespace(org_id=machine.org)
+            source_id, row["type"], mapping, row, [], SimpleNamespace(org_id=machine.org)
         )
+        code = builtin.code_directory(machine.org, source_id, mapping["content_hash"])
     else:
-        code = builtin.code_directory(machine.org, source_id)
+        code = builtin.code_directory(machine.org, source_id, "0" * 64)
+        code.mkdir(parents=True, exist_ok=True)
         (code / "source.json").write_text(
             json.dumps({"url": f"http://{row['host']}:{row['port']}"})
         )
-    (written,) = builtin.code_directory(machine.org, source_id).iterdir()
+    (written,) = code.iterdir()
     return written
 
 

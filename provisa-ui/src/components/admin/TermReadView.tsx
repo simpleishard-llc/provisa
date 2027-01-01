@@ -31,7 +31,7 @@ import { FormRead, ReadRow } from "../form/FormLayout";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { TagControl } from "../TagControl";
 import { EntityLink } from "../EntityLink";
-import { entityName } from "../entityName";
+import { domainNames, entityName } from "../entityName";
 import { GeneratedBadge } from "../../pages/context/textSource";
 import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
@@ -184,9 +184,7 @@ export function TermReadView({
         <ReadRow
           label={t("glossaryTab.domainsLabel")}
           size="medium"
-          value={
-            term.domains.length ? term.domains.join(", ") : t("glossaryTab.enterpriseDomainLabel")
-          }
+          value={domainNames(term.domains) ?? t("glossaryTab.enterpriseDomainLabel")}
         />
         <ReadRow
           label={t("glossaryTab.roleLabel")}

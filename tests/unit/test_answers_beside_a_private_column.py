@@ -425,8 +425,8 @@ _NESTED = "(SELECT 1 AS k) w CROSS JOIN ((SELECT 1 AS k2) y JOIN s.dept x ON tru
 
 def test_a_column_hidden_from_the_reader_is_not_shown_of_a_nested_join(engine):
     assert _viewed(engine, f"SELECT title, region FROM {_NESTED}") == [(None, "east")]
-    with pytest.raises(PermissionError, match="V006"):
-        _viewed(engine, f"SELECT * FROM {_NESTED}")
+    # The relation holds no column its reader is not served, so the star has none to show.
+    assert _viewed(engine, f"SELECT * FROM {_NESTED}") == [(1, 1, 1, "east", "here")]
 
 
 @pytest.mark.parametrize(

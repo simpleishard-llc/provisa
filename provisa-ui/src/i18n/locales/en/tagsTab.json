@@ -45,6 +45,8 @@
     "policy_hidden": "Hidden",
     "policy_optional": "Optional",
     "policy_required": "Required",
+    "sensitiveLabel": "Sensitive data",
+    "sensitiveDesc": "A column with this tag is a sensitive column. Changing how it is hidden needs the sensitive_data right. Turning this on or off needs that right in every domain.",
     "requiredLabel": "Required",
     "requiredDesc": "Every object of the kinds in Applies to must carry this tag. One without it shows as missing in the tags report.",
     "createButton": "Create tag",

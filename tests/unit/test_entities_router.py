@@ -36,7 +36,7 @@ from provisa.core.schema_org import (
     sources,
     table_columns,
 )
-from provisa.entities import groundings
+from provisa.entities import groundings, store
 from provisa.entities.crosswalk import COLUMNS
 from provisa.entities.served import hub_table
 
@@ -489,14 +489,26 @@ async def test_a_reader_of_one_domain_sees_its_reference_and_a_count_of_the_othe
     }
     assert out["hidden_count"] == 1
     assert out["names"] == {
-        "crm": {"customers": {"email": {"alias": None, "column_alias": None}}},
+        "crm": {
+            "customers": {
+                "email": {"table_id": ids["customers"], "alias": None, "column_alias": None}
+            }
+        },
     }
     # Served by aliases, the references keep their registered keys beside the names SQL serves.
     await _alias(ids["customers"], "buyers", {"email": "email_address"})
     named = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert named["references"] == out["references"]
     assert named["names"] == {
-        "crm": {"customers": {"email": {"alias": "buyers", "column_alias": "email_address"}}},
+        "crm": {
+            "customers": {
+                "email": {
+                    "table_id": ids["customers"],
+                    "alias": "buyers",
+                    "column_alias": "email_address",
+                }
+            }
+        },
     }
 
 
@@ -1005,6 +1017,63 @@ async def test_context_health_lists_the_vetoed_pairs_in_the_domains_the_caller_r
         await entities_router.vetoed_pairs(_request("entity_reader"))  # type: ignore[arg-type]
 
 
+def _held(key: str, *domains: str) -> dict:
+    return {
+        "entity": "party",
+        "hub_key": key,
+        "size": 1200,
+        "size_limit": 1000,
+        "domains": [{"domain_id": d, "name": "Bob"} for d in domains],
+        "identifiers": [],
+    }
+
+
+async def test_a_steward_releases_a_held_hub_row_or_keeps_it_apart(plane, monkeypatch):
+    # REQ-2375: listed on Context Health where the caller reaches every domain it gathers from.
+    from provisa.api import _entity_tables
+
+    term_id, _ids = plane
+    await _create(term_id)
+
+    async def held_hub_rows(name, domains):
+        assert (name, domains) == ("party", ["billing", "crm"])
+        return [_held("k1", "crm"), _held("k2", "billing", "crm")]
+
+    monkeypatch.setattr(_entity_tables, "held_hub_rows", held_hub_rows)
+    steward, waiting = _request("entity_steward"), {"decision": None, "decided_by": None}
+    out = await entities_router.held_hub_rows(steward)
+    assert out == {"held": [{**_held("k1", "crm"), **waiting}], "hidden_count": 1}
+    outside = await entities_router.held_hub_rows(steward, ["billing"])
+    assert outside == {"held": [], "hidden_count": 1}
+    for decision in ("release", "apart"):
+        body = _request("entity_steward", {"decision": decision})
+        decided = await entities_router.decide_held_hub_row(body, "party", "k1")
+        assert decided == {"entity": "party", "hub_key": "k1", "decision": decision}
+        [row] = (await entities_router.held_hub_rows(steward))["held"]
+        assert (row["decision"], row["decided_by"]) == (decision, "u-entity_steward")
+    # A decided one the caller is not shown waits for no one, and is not counted.
+    async with appmod.state.model_db.acquire() as conn:
+        await store.decide_held(conn, "party", "k2", "apart", by="ann")
+    assert (await entities_router.held_hub_rows(steward))["hidden_count"] == 0
+    # One the caller is not shown, and one no refresh held, are not decided.
+    for key in ("k2", "k9"):
+        with pytest.raises(ApiError) as refused:
+            await entities_router.decide_held_hub_row(
+                _request("entity_steward", {"decision": "release"}), "party", key
+            )
+        assert (refused.value.status_code, refused.value.code) == (404, "entity.held_not_found")
+    with pytest.raises(ApiError) as refused:
+        await entities_router.decide_held_hub_row(
+            _request("entity_steward", {"decision": "merge"}), "party", "k1"
+        )
+    assert refused.value.code == "entity.bad_held_decision"
+    reader = _request("entity_reader", {"decision": "release"})
+    with pytest.raises(ApiError):
+        await entities_router.held_hub_rows(reader)
+    with pytest.raises(ApiError):
+        await entities_router.decide_held_hub_row(reader, "party", "k1")
+
+
 async def test_context_health_lists_the_tables_without_a_key_in_the_domains_the_caller_reaches(
     plane,
 ):
@@ -1250,11 +1319,19 @@ async def test_a_steward_sets_the_blocking_keys_and_limit_and_a_reader_sees_them
     )
     read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
     assert (read["blocking_keys"], read["block_size_limit"]) == (None, 50)
+    # REQ-2375: the hub size limit is a setting of its own.
+    assert read["hub_size_limit"] == 1000
+    limited = _request("entity_steward", {"hub_size_limit": 40})
+    await entities_router.update_entity(limited, "party")  # type: ignore[arg-type]
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    assert (read["block_size_limit"], read["hub_size_limit"]) == (50, 40)
     for body, code in (
         ({"blocking_keys": "phonetic"}, "entity.bad_blocking_key"),
         ({"blocking_keys": ["soundex"]}, "entity.bad_blocking_key"),
         ({"block_size_limit": 1.5}, "entity.bad_block_size_limit"),
         ({"block_size_limit": 1}, "entity.bad_block_size_limit"),
+        ({"hub_size_limit": 1.5}, "entity.bad_hub_size_limit"),
+        ({"hub_size_limit": 1}, "entity.bad_hub_size_limit"),
     ):
         with pytest.raises(ApiError) as refused:
             await entities_router.update_entity(
@@ -1725,7 +1802,6 @@ async def _stale_alias(db: Any) -> None:
 async def _aliases_that_fold_together(db: Any) -> None:
     """Two aliases written apart that the entity's current name rules fold together, meaning
     different things."""
-    from provisa.entities import store
 
     async with db.acquire() as conn:
         c = cast("Connection", conn)
@@ -1762,7 +1838,6 @@ def _refresh_builds_from_the_store(monkeypatch) -> None:
     """The refresh builds each entity from the store (``plans.load_plans`` ->
     ``store.entity_for_build``); stood in for by that build alone."""
     from provisa.api import _entity_tables
-    from provisa.entities import store
 
     async def refresh(names=None) -> bool:
         async with appmod.state.model_db.acquire() as conn:

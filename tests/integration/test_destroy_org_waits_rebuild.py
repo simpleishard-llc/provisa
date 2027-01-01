@@ -23,6 +23,7 @@ after-answer pass, and the org is gone whole with nothing raised on either side.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import os
 
 import pytest
@@ -138,13 +139,16 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
     from provisa.api import model_reload
     from provisa.api.admin import orgs_router
     from provisa.core import config_stamp, org_provisioning
+    from provisa.core.connection_loop import spawn_background
     from provisa.core.schema_admin import orgs
     from provisa.subscriptions import pg_triggers
 
     state = built_org
     order: list[str] = []
-    at_install = asyncio.Event()
-    go_on = asyncio.Event()
+    # Set on one thread's loop and awaited on another's: an asyncio.Event set from another thread
+    # leaves its waiter's loop asleep, and the rebuild held its lock until the app shut down.
+    at_install: concurrent.futures.Future[None] = concurrent.futures.Future()
+    go_on: concurrent.futures.Future[None] = concurrent.futures.Future()
 
     install = pg_triggers.ensure_pg_notify_triggers
 
@@ -152,8 +156,9 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
         # Only this org's rebuild is held, at its notify-trigger install.
         if current_org.get() != _ORG:
             return await install(conn, tables, source_types)
-        at_install.set()
-        await go_on.wait()
+        if not at_install.done():
+            at_install.set_result(None)
+        await asyncio.wrap_future(go_on)
         installed = await install(conn, tables, source_types)
         order.append("triggers installed")
         return installed
@@ -168,19 +173,32 @@ async def test_an_org_deleted_mid_rebuild_goes_once_the_rebuild_is_done(built_or
     monkeypatch.setattr(org_provisioning, "deprovision_org", _recorded_deprovision)
 
     # A change of the org's model, made on another worker: its build stamp moves, and the config
-    # watcher's reload of the org rebuilds its runtime.
+    # watcher's reload of the org rebuilds its runtime. The app's own watcher sees the stamp move too:
+    # either reload may be the one held, and the other then waits for its rebuild lock.
     rt = state.org_registry.get(_ORG)
     assert rt is not None and rt.model_db is not None
     async with rt.model_db.acquire() as conn:
         await config_stamp.advance(conn, config_stamp.BUILD)
 
-    rebuilding = asyncio.create_task(model_reload.reload_model(rt))
-    await asyncio.wait_for(at_install.wait(), _WAIT_S)
+    # The reload runs as the watcher's does, on a loop of another thread, and its outcome is kept
+    # here: a background task's failure is only logged.
+    reloaded: concurrent.futures.Future[object] = concurrent.futures.Future()
+
+    async def _reload() -> None:
+        try:
+            reloaded.set_result(await model_reload.reload_model(rt))
+        except BaseException as failure:
+            reloaded.set_exception(failure)
+            raise
+
+    spawn_background(_reload(), name="test reload of the org")
+    rebuilding = asyncio.wrap_future(reloaded)
+    await asyncio.wait_for(asyncio.wrap_future(at_install), _WAIT_S)
     destroying = asyncio.create_task(orgs_router.destroy_org(_ORG))
     # Time enough for the destroy to reach the drop, had it not waited for the rebuild.
     await asyncio.sleep(3)
     dropped_under_rebuild = "schemas dropped" in order
-    go_on.set()
+    go_on.set_result(None)
     rebuilt, destroyed = await asyncio.wait_for(
         asyncio.gather(rebuilding, destroying, return_exceptions=True), _WAIT_S
     )

@@ -364,12 +364,15 @@ def source_lands(source_type: str, mapping: dict) -> bool:
     from types import SimpleNamespace
 
     from provisa.api.app import state
-    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES, LIVE_BY_CHOICE_TYPES
     from provisa.core.source_registry import is_live_only
     from provisa.federation.codehost_connectors import CodeHost
     from provisa.federation.replica_routing import NO_REPLICA_TYPES
     from provisa.federation.strategy import engine_attaches
 
+    if source_type in LIVE_BY_CHOICE_TYPES:
+        # REQ-2491 (4): read live only by a source that asks; its kind is a refreshed copy.
+        return kind_lands(source_type)
     engine = state.federation_engine
     fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
     host = fed.scan_connectors.get(source_type) if source_type in ATTACHED_CODE_TYPES else None

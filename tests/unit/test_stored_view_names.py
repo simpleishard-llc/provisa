@@ -1304,8 +1304,9 @@ async def test_a_stored_view_an_item_would_choose_the_rows_of_is_not_built(
 ):
     definition = _reads_an_item(item, read, nearer, clause)
     view = _View(monkeypatch, "no alias", definition, history=True)
-    with pytest.raises(duckdb.BinderException):
+    with pytest.raises((duckdb.BinderException, sql_validator.GovernanceRefused)) as refused:
         await view.build(engine(view.columns))
+    assert isinstance(refused.value, duckdb.BinderException) or "V003" in str(refused.value)
 
 
 @pytest.mark.asyncio
@@ -1352,6 +1353,9 @@ async def test_a_view_gives_no_column_its_reader_is_not_served(engine, monkeypat
     try:
         rows = await view.read(run, (), said, hidden=("title",))
     except duckdb.BinderException:
+        return
+    except sql_validator.GovernanceRefused as refused:
+        assert "V003" in str(refused)
         return
     assert "title" not in str(rows)
 

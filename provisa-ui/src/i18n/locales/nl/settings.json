@@ -863,8 +863,8 @@
         "help": "Het maximale aantal stappen dat een Cypher-pad met variabele lengte of een SPARQL-property path doorloopt als de query zelf geen grens stelt. Een Cypher-pad gebruikt geen relatie twee keer en faalt met een expliciete fout als het verder zou gaan; een SPARQL-resultaat dat op deze diepte is afgekapt, meldt dat. Standaard zeer groot (1000)."
       },
       "union_limit": {
-        "label": "Maximaal aantal predicaten van een variabel predicaat",
-        "help": "Een SPARQL-patroon met een variabele als predicaat leest elk gekoppeld predicaat dat zou kunnen passen, met één tak per predicaat. Een query die meer takken nodig heeft, wordt geweigerd met vermelding van de grens."
+        "label": "Maximaal aantal takken van een graafpatroon",
+        "help": "Een SPARQL-patroon met een variabele als predicaat leest elk gekoppeld predicaat dat zou kunnen passen, en een GRAPH_TABLE-patroon leest elke combinatie van tabellen en relaties die de labels toelaten, met één tak per stuk. Een query die meer takken nodig heeft, wordt geweigerd met vermelding van de grens."
       }
     },
     "codesource": {

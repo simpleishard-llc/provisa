@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -297,7 +298,8 @@ def _runtime():
     rt = EngineRuntime.__new__(EngineRuntime)
     rt.require = lambda _cap: None  # type: ignore[method-assign]
     rt._backend = _Backend()  # type: ignore[attr-defined]
-    rt._state = None  # type: ignore[attr-defined]
+    rt.engine = None  # type: ignore[assignment]
+    rt._state = SimpleNamespace(source_types={})  # type: ignore[attr-defined] -- no sources
     return rt
 
 

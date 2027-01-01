@@ -6,7 +6,7 @@ Governato fin dalla prima query.
 
 ---
 
-Provisa è un control plane dei dati: un compilatore e un runtime che trasformano i componenti che avete già in un data fabric neutrale rispetto ai fornitori, on-premise, nel cloud o a cavallo di entrambi sotto un unico modello. Dichiarate un piccolo insieme di primitive semantiche e ne segue l'intera API governata.
+Provisa è un data fabric neutrale rispetto ai fornitori e nativo per l'IA, costruito per carichi di lavoro misti (operativi e analitici, letture e scritture). Sotto c'è un control plane dei dati: un compilatore e un runtime che trasformano i componenti che avete già in quel data fabric, on-premise, nel cloud o a cavallo di entrambi sotto un unico modello. Dichiarate un piccolo insieme di primitive semantiche e ne segue l'intera API governata.
 
 È costruito come si costruisce un sistema operativo. I driver delle sorgenti, dei motori e dei segreti si inseriscono e si sostituiscono senza reinstallare, i command binding rispondono alle chiamate di altri strumenti, e i client si collegano tramite protocolli standard.
 
@@ -18,7 +18,7 @@ Provisa compila ogni richiesta e la consegna al vostro motore. I risultati torna
 
 Dall'unico modello derivano quattro cose:
 
-- **Query tra sorgenti.** 76 driver di sorgente raggiungono più di 200 tipi di sorgente, tra cui Salesforce, ServiceNow e Stripe. I sistemi SaaS su cui gira la vostra attività si leggono come tabelle accanto ai vostri database, dove si trovano, senza prima una pipeline verso un data warehouse. La federazione è dichiarata nel modello; la esegue il motore che scegliete.
+- **Query tra sorgenti.** Qualsiasi database SQL, API o archivio di file può essere una sorgente, compresi Salesforce, ServiceNow e Stripe. I sistemi SaaS su cui gira la vostra attività si leggono come tabelle accanto ai vostri database, dove si trovano, senza prima una pipeline verso un data warehouse. La federazione è dichiarata nel modello; la esegue il motore che scegliete.
 - **Metriche.** Una metrica è un aggregato con un nome e governato. La si definisce una volta, e ogni strumento e linguaggio che la chiede riceve la stessa definizione.
 - **Ontologia.** Il glossario aziendale è un grafo di concetti, delle loro definizioni e di come si collegano. Provisa lo associa alle tabelle e alle colonne che contengono i valori. Un concetto resta una bozza finché non raggiunge i dati. Il glossario dice che cos'è un concetto; una metrica dice come si calcola un numero.
 - **Governance.** Sei livelli di controlli sono compilati in ogni piano di query, in ogni linguaggio e su ogni protocollo. Ogni richiesta viene registrata allo stesso modo: chi ha interrogato cosa, con quale ruolo, sotto quale politica. Tracce, metriche e log sono registrati come tabelle interrogabili accanto ai vostri dati aziendali.
@@ -124,7 +124,7 @@ Questi sono i protocolli di connessione. SQL, GraphQL e Cypher viaggiano su di e
 
 ### Origini dati {: #data-sources }
 
-- **87 connettori, oltre 200 sorgenti dati.** I connettori generici (code resolver, GraphQL, OpenAPI e JDBC) arrivano ben oltre quelli nominati, così come i servizi PostgreSQL ospitati e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
+- **Qualsiasi database SQL, API o archivio di file.** I connettori generici (code resolver, GraphQL, OpenAPI e JDBC) arrivano ben oltre quelli nominati, così come i servizi PostgreSQL ospitati e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
 - **Routing intelligente.** Una query su una sola sorgente passa diretta al driver (meno di 100 ms). Una query su più sorgenti passa per il motore, sul vostro cluster o sui worker embedded.
 - **Sorgenti API.** Registrate endpoint REST, GraphQL, gRPC, WebSocket o RSS come tabelle interrogabili, con helper SPARQL inclusi. I join tra sorgenti API e sorgenti relazionali non richiedono configurazioni aggiuntive.
 - **Introspezione degli schemi remoti.** Puntate a qualsiasi endpoint GraphQL, OpenAPI o gRPC, e le sue operazioni documentate vengono esposte come tabelle interrogabili, nodi e archi del grafo, con governance completa applicata sopra.
@@ -212,9 +212,9 @@ Le colonne mascherate vengono rifiutate nelle clausole `WHERE` e `HAVING`. Altri
 
 ### Governance delle relazioni {: #relationship-governance }
 
-In SQL una condizione JOIN deve corrispondere a una relazione registrata e approvata tra le tabelle, e un join non approvato viene rifiutato. Ogni relazione porta un motivo e una descrizione leggibili, che spiegano a persone e agenti autonomi perché esiste quel percorso. È una policy di governance. Non è un confine di sicurezza rigido. I livelli da 2 a 5 reggono qualunque forma abbia il join, quindi un aggiramento deliberato non espone nulla che il ruolo non potrebbe raggiungere con due query separate, e ogni tentativo viene registrato per l'audit.
+In SQL una condizione JOIN deve corrispondere a una relazione registrata e approvata tra le tabelle, e un join non approvato viene rifiutato. Ogni relazione porta un motivo e una descrizione leggibili, che spiegano alle persone e all'IA perché esiste quel percorso. È una policy di governance. Non è un confine di sicurezza rigido. I livelli da 2 a 5 reggono qualunque forma abbia il join, quindi un aggiramento deliberato non espone nulla che il ruolo non potrebbe raggiungere con due query separate, e ogni tentativo viene registrato per l'audit.
 
-Nessun join non valido gira mai sui vostri dati. I ruoli sono governati per impostazione predefinita, e uscirne significa concedere di proposito il diritto `ignore_relationships` a un ruolo di cui vi fidate. Il token OAuth di un agente corrisponde a un ruolo, quindi un agente riceve gli stessi livelli di una persona. I cataloghi di dati con un livello di contesto dicono a un agente cosa dovrebbe fare; Provisa impone cosa può fare.
+Nessun join non valido gira mai sui vostri dati. I ruoli sono governati per impostazione predefinita, e uscirne significa concedere di proposito il diritto `ignore_relationships` a un ruolo di cui vi fidate. Il token OAuth di un client IA corrisponde a un ruolo, quindi il client riceve gli stessi livelli di una persona. I cataloghi di dati con un livello di contesto dicono all'IA cosa dovrebbe fare; Provisa impone cosa può fare.
 
 ---
 
@@ -222,7 +222,7 @@ Un ruolo con accesso ai domini, RLS e colonne mascherate ha tutti i livelli atti
 
 ## Avvio rapido {: #quick-start }
 
-### pip (qualsiasi sistema operativo)
+### pip (qualsiasi sistema operativo) {: #pip-any-os }
 
 ```bash
 python3.12 -m venv .venv
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-Gli extra aggiungono funzionalità: `provisa[vector]` aggiunge la libreria su cui girano i modelli di embedding locali (la ricerca nel catalogo, la biblioteca di riferimento) e `provisa[demo]` il controllore che esegue la scansione di qualità dei dati della demo. Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` a un'installazione con `vector` per ottenere torch solo CPU. `provisa run --demo` avvia l'API sulla porta 8000 e la UI sulla porta 3000, distribuisce la demo pet-store inclusa e apre il browser. Eseguite una prima query:
+Provisa gira su Python 3.12. Gli extra aggiungono funzionalità: `provisa[vector]` aggiunge la libreria su cui girano i modelli di embedding locali (la ricerca nel catalogo, la biblioteca di riferimento) e `provisa[demo]` il controllore che esegue la scansione di qualità dei dati della demo. Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` a un'installazione con `vector` per ottenere torch solo CPU. `provisa run --demo` avvia l'API sulla porta 8000 e la UI sulla porta 3000, distribuisce la demo pet-store inclusa e apre il browser. Eseguite una prima query:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \
@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 Scarica [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (sempre l'ultima release) e aggiungilo al percorso driver del tuo strumento BI.
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+L'URL indica la porta dell'API, dove il driver effettua l'accesso. `flight_port` è la porta Arrow Flight, da cui arrivano i risultati in streaming. Con un indirizzo https, entrambe le connessioni usano TLS.
 
 Autenticatevi con nome utente e password di Provisa, e il server vi assegna il ruolo.
 

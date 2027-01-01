@@ -230,6 +230,55 @@ X-Provisa-Redirect-Threshold: 1000
 
 ---
 
+### `POST /data/sql/search_text`
+
+搜尋呼叫者可以讀取的文字欄位，每個資料庫一完成就交付它的結果。它與傳送到 `POST /data/sql` 的 `SELECT * FROM provisa.search_text(...)` 是同一個呼叫，具有相同的權限、遮罩、行規則、審批和審計記錄。那種形式給出的則是一個最終的排序答案。
+
+**請求本文：**
+
+```json
+{
+  "question": "late payment",
+  "k": 10,
+  "domains": "sales,support",
+  "tables": "",
+  "role": "org_admin"
+}
+```
+
+只有 `question` 是必需的。`k` 是向每個資料庫要求多少筆結果（省略時為 10）。`domains` 和 `tables` 是用逗號分隔的名稱，用於縮小搜尋範圍。`X-Provisa-Role` 標頭選擇角色，與 `POST /data/sql` 相同。
+
+**答案。** `text/event-stream`，每個 `data:` 行一則 JSON 訊息。`type` 欄位說明是哪種訊息。
+
+| `type` | 時機 | 其他欄位 |
+| --- | --- | --- |
+| `start` | 最先 | `sources`：正在搜尋的資料庫。`rows`：無法搜尋的欄位，各附原因 |
+| `source` | 每個資料庫一次，按完成順序 | `source`：資料庫。`rows`：它的最佳結果，然後是它沒有被搜尋的欄位。`remaining`：仍在搜尋的資料庫 |
+| `done` | 最後，搜尋完成時 | 無 |
+| `error` | 最後，搜尋在開始之後失敗時 | `detail`、`code`（錯誤沒有代碼時為 `null`）和 `params` |
+
+```text
+data: {"type":"start","sources":["PostgreSQL 1","PostgreSQL 2",null],"rows":[]}
+
+data: {"type":"source","source":"PostgreSQL 2","rows":[{"domain":"sales","table":"notes","column":"body","row_key":"7","snippet":"Their late payment was waived","score":0.91,"ranked_by":"meaning+keyword","mentions":"[]","not_searched":null}],"remaining":["PostgreSQL 1",null]}
+
+data: {"type":"done"}
+```
+
+行包含 `provisa.search_text` 傳回的欄位；`mentions` 是以文字表示的 JSON 陣列。對於結果，`not_searched` 為 `null`。對於沒有被搜尋的欄位，它保存原因，此時只有 `domain`、`table` 和 `column` 與它一同有值。
+
+- **名稱。** 資料庫以數據來源選擇器中其種類或品牌的標籤命名，例如 `PostgreSQL` 或 `GitHub`。當搜尋涵蓋兩個相同的資料庫時，它們會被編號，一個名稱在該次搜尋的每則訊息中都代表同一個資料庫。`Provisa` 是 Provisa 自己的資料表和檢視。`null` 是參考資料庫，算作一個資料庫。數據來源 id 從不傳送。
+- **被拒絕的資料庫。** 如果某個資料庫的每次讀取對該角色都被拒絕，它不會列出，編號也不會透露它的存在。搜尋開始之後才被拒絕的資料庫不會收到 `source` 訊息，並從下一個 `remaining` 中消失。
+- **緩慢或出現故障的資料庫。** 兩者都不會令搜尋失敗。如果某個欄位的資料庫以錯誤回答，或沒有及時回答，該欄位會帶著原因出現在該資料庫的 `rows` 中。沒有任何資料庫回答時，搜尋以 `error` 結束。
+- **關鍵字。** 問題中的每個英文單字，也會以字典給出的每種詞形進行搜尋：`deliveries` 能找到 `delivery`，`paid` 能找到 `paying`，`went` 能找到 `goes`。行的得分來自它所包含的、屬於這些詞形之一的完整單字。單字不會被截成詞幹，因此在字典中是不同單字的名詞和動詞不會透過關鍵字找到彼此：`deliveries` 找不到 `delivered`。不在字典中的單字，例如名稱、代碼或其他語言的單字，按輸入的樣子搜尋。
+- **排名。** 每個資料庫的結果在內部互相比較排名。請用 `score` 對多個資料庫的結果排序。
+- **時間限制。** 搜尋一直執行到其請求的逾時時間之前不久，然後指出未完成的部分。
+- **取消。** 關閉請求即可。仍在執行的陳述式會透過它們的驅動程式取消。[有三個驅動程式不支援取消](engines.md#statements-that-cannot-be-cancelled)。
+
+在第一則訊息之前被拒絕的呼叫是普通的 HTTP 錯誤。`error` 訊息的文字與 HTTP 錯誤的文字一樣經過塗黑。
+
+---
+
 ### `POST /data/query`
 
 所有查詢語言共用一個端點。它接受 GraphQL、SQL 或 Cypher，並自動識別收到的是哪一種。
@@ -366,7 +415,7 @@ OpenAPI 瀏覽器頁面（`/app/openapi`）在沙盒化的 iframe 中嵌入 Swag
 3. 名為 `id` 的欄位。
 4. 資源在回應中的位置。
 
-只有當 id 是真正的識別碼（前三者之一）而不是位置時，才提供單一資源查找（`GET /data/jsonapi/{domain_id}/{table_name}/{id}`）。只靠位置識別的資料表回應列表請求和 include，但不回應單一資源查找。
+只有當 id 是真正的識別碼（前三者之一）時，才提供單一資源查找（`GET /data/jsonapi/{domain_id}/{table_name}/{id}`）。只靠位置識別的資料表回應列表請求和 include，但不回應單一資源查找。
 
 對於 `include`，經由多對一關係到達的資源，以該關係所指向的欄位識別。經由一對多關係到達的資源，宣告了主鍵時以其主鍵識別，否則以它在其父項所包含的資源中的位置識別。每個子資料列仍是它自己的資源。
 
@@ -431,15 +480,15 @@ JSON:API 探索工具頁面（`/app/jsonapi`）是這些端點之上的瀏覽器
 }
 ```
 
-`elapsed_ms` 是查詢執行所用的時間，`route` 是查詢的應答方式：`direct`（由其來源應答）、`engine`（由聯合引擎應答）或 `cache`。沒有查詢的分支兩者均為 `null`；JSON:API 或 OpenAPI 的資料列讀取由其自身端點應答，`route` 也為 `null`。
+`elapsed_ms` 是查詢執行了多長時間，`route` 是它如何得到回答：`direct`（由其數據來源）、`engine`（由聯邦引擎）或 `cache`。對於沒有查詢的分支，兩者都是 `null`；對於由自己的端點回答的 JSON:API 或 OpenAPI 行讀取，`route` 也是 `null`。
 
 耗盡迭代次數的分支傳回 `query: null`、`result: null` 及一個 `error` 字串。每個產生的查詢都以使用者的權限執行，並套用第 2 階段治理；服務從不繞過治理。
 
-#### 「向你的數據提問」頁面 {: #the-ask-your-data-page }
+#### Ask your data 頁面 {: #the-ask-your-data-page }
 
-Explore 下的**向你的數據提問**頁面在此提交問題，範圍限定於問題框中選擇的網域和角色。按傳送按鈕或 Cmd/Ctrl+Enter 即可提問。首先顯示答案：SQL 結果；SQL 沒有結果時為 Cypher 結果。當答案有一個類別欄和一個數值欄時顯示為圖表，否則顯示為表格。其下每種語言都有一個分頁，說明其查詢是正在產生、就緒還是不可用。最先就緒的分頁會開啟，除非你之前已選擇過語言。
+**Ask your data** 是隨 Provisa 提供的[智能體](define-an-agent.md)，位於 Agents 頁面。它在問題框中選擇的網域內、以所選的角色工作。Enter 提問，Shift+Enter 換行。答案以摘要和行開頭，適合時畫成圖表，否則顯示為表格。頁面在它們旁邊說明問題是如何得到回答的，並在下方以每種語言顯示查詢。你可以在頁面底部繼續追問。
 
-#### 帶維度明細的自然語言分組查詢 {: #nl-group-by-with-dimension-details }
+#### 帶維度詳情的 NL Group-By {: #nl-group-by-with-dimension-details }
 
 以一個同時投影所聯結維度表資料行的 NL 分組查詢為例，例如「按使用者統計查詢次數，並顯示使用者名稱及電郵」。執行器會從 SELECT 中的維度資料行推導出每個欄位的點路徑（`dim_paths`）。這些路徑會填入為 JSON:API 及 OpenAPI 面板產生的 URL 中的 `includeNodes=` 參數，令這些面板請求與 SQL、GraphQL 分支所解析的相同維度欄位。沒有它們，`includeNodes=true` 只會傳回基礎彙總表自身的純量欄位。
 
@@ -566,10 +615,53 @@ Explore 下的**向你的數據提問**頁面在此提交問題，範圍限定�
 **回應：**
 
 ```json
-{"success": true, "message": "Config uploaded and applied"}
+{
+  "success": true,
+  "message": "Config uploaded and applied",
+  "text_proposals": [
+    {
+      "source_id": "pg",
+      "schema_name": "public",
+      "table_name": "tickets",
+      "proposal": {
+        "status": "sampled",
+        "error": null,
+        "columns": [
+          {"name": "notes", "prose": true, "ticked": true, "reason": "prose",
+           "values": 100, "words": 12.0, "different": 0.97, "found": null}
+        ],
+        "key": ["id"],
+        "suggested_key": null,
+        "updates_followed": false,
+        "suggested_timestamp": null
+      }
+    }
+  ]
+}
 ```
 
+`text_proposals` 在[套用時的文字提議](#text-proposals-of-an-apply)中說明。
+
 重新載入失敗時：`{"success": false, "message": "<error>"}`。
+
+#### 套用時的文字提議 {: #text-proposals-of-an-apply }
+
+`PUT /admin/config` 和 `POST /admin/import/hasura/apply` 傳回 `text_proposals`：本次套用首次註冊的每張資料表各一個項目，按設定宣告它們的順序排列。組織原本就有的資料表不會得到項目，因此再次套用同一個檔案會傳回空清單。試行不註冊任何內容，也不傳回項目。
+
+每個項目指明資料表（`source_id`、`schema_name`、`table_name`），並包含註冊表單為它顯示的 `proposal`，該提議由資料表的文字欄位樣本得出：
+
+| 欄位 | 含義 |
+|---|---|
+| `status` | `sampled`；`failed`（資料表已註冊，但無法讀取樣本，原因見 `error`）；`not_read`（沒有任何東西對該數據來源取樣，或該資料表已停用）；`source_declares`（應用程式數據來源，其連接器自己標記自然語言欄位） |
+| `columns` | 每個被判斷的文字欄位各一項：`ticked` 是表單會勾選為 `natural_language` 的內容，`reason` 是原因，另有 `values`、`words`（字數中位數）和 `different`（不同值所佔比例） |
+| `key` | 資料表的主索引鍵。為空：不勾選任何內容，`suggested_key` 是樣本建議的欄位 |
+| `updates_followed` | 數據來源是否自己提供變更；如果不提供，`suggested_timestamp` 是樣本建議作為行最後變更時間的欄位 |
+
+提議不會為任何東西加上標籤。哪些內容帶有標籤由設定的 `tag_assignments` 決定。
+
+一次套用的樣本會一起讀取，每次最多 8 張資料表，因此答案等待的是最慢的樣本，而不是依次等待每一個。讀取失敗的樣本與其他樣本一同傳回，套用仍然有效。
+
+`provisa apply` 在計數之後為每個提議印出一行；`--json` 按原樣印出答案。
 
 #### `GET /admin/config/live`
 
@@ -713,8 +805,9 @@ API 金鑰永遠不會傳回。`api_keys_set` 只說明組織是否為每個供�
 | `batch_texts` | 一個請求最多包含的文字數目 | `null`，即供應商本身的上限 |
 | `batch_tokens` | 一個請求最多包含的 token 數目 | `null`，即供應商本身的上限 |
 | `concurrent_requests` | 同時執行的請求數目 | `4` |
+| `price_per_million_tokens` | 服務的收費，以每百萬輸入權杖的美元數計。註冊表單用它為資料表的首次嵌入執行估價 | `null`，不顯示價格或費用 |
 
-不是大於零的整數的值會以 `400` 拒絕。
+不是大於零的整數的批次或請求值會以 `400` 被拒絕，低於零或不是數字的價格也是如此。
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -802,6 +895,10 @@ API 金鑰永遠不會傳回。`api_keys_set` 只說明組織是否為每個供�
 
 **回應：** `{"traces": [...]}`
 
+#### `GET /admin/dashboard/usage`
+
+你組織的[管理儀表板](admin.md#admin-dashboard)背後的查詢數字。`period` 為 `24h`、`7d` 或 `30d`。需要 `observability` 權限；查詢記錄關閉時回答 `409`。
+
 #### `POST /admin/query-engine/reload-catalog`
 
 透過聯邦引擎協調器的 REST API 熱重新載入指名的目錄。會重新連線 Provisa 的內部連線並重新執行 OTel DDL。
@@ -858,6 +955,17 @@ API 金鑰永遠不會傳回。`api_keys_set` 只說明組織是否為每個供�
 ```
 
 失敗的執行以代碼 `discovery.run_failed` 回應 `502`。
+
+#### MDM 對應 {: #mdm-mappings }
+
+已完成的執行還可以提議把外部 MDM 的對照表轉換為 Provisa 對照表的檢視。[實體解析](entity-resolution.md)說明了審閱過程。每個路由都需要 `create_relationship`。
+
+| 方法 | 路徑 | 作用 |
+| --- | --- | --- |
+| `GET` | `/admin/discover/runs/{run_id}/mdm-mappings` | 看起來像對照表的資料表，各附提議的檢視、該檢視給出的內容以及證據。執行進行期間回答 `409` |
+| `POST` | `/admin/discover/mdm-mappings/sql` | 當某個欄位有多於一種讀法時，按你選擇的讀法得到的檢視 |
+| `POST` | `/admin/discover/mdm-mappings/preview` | 你編輯後的 SQL 給出的內容。本文：`entity`、`sql` |
+| `POST` | `/admin/discover/mdm-mappings` | 建立檢視。本文：`name`、`domain_id`、`sql`。還需要 `create_view` |
 
 #### `GET /admin/discover/candidates`
 
@@ -1018,7 +1126,7 @@ DSN 在被接受之前會先針對聯邦引擎驗證，所以不可用的 DSN �
 
 匯入是對目前組織模型儲存的明確一次性填入，與 `PUT /admin/config` 的套用方式相同：它經由模型儲存（帶防護及版本）新增及更新匯入設定所宣告的內容，不會刪除其中沒有提及的任何內容。沒有 `replace` 欄位。所宣告數據來源的引擎目錄、組織的連線集區及其結構描述會在回應傳回之前重建。
 
-**回應:** `{"summary": {...}}` — 匯入設定所宣告內容的計數。
+**回應。** `{"summary": {...}, "text_proposals": [...]}`。`summary` 保存所匯入設定宣告的各項計數。`text_proposals` 在[套用時的文字提議](#text-proposals-of-an-apply)中說明；匯入頁面會在套用之後列出它們。
 
 ---
 
@@ -1163,6 +1271,35 @@ DSN 在被接受之前會先針對聯邦引擎驗證，所以不可用的 DSN �
 
 ---
 
+### 智能體 {: #agents }
+
+[智能體](define-an-agent.md)有兩組路由。第一組供對某個智能體擁有權限的任何人使用：
+
+| 方法 | 路徑 | 作用 |
+|---|---|---|
+| `GET` | `/admin/agents` | 你可以使用的智能體 |
+| `GET` | `/admin/agents/{name}` | 其中一個 |
+| `GET` | `/admin/agents/{name}/contract` | 呼叫接受甚麼，以及傳回哪些結果 |
+| `GET` | `/admin/agents/{name}/page` | 頁面版面，以及每項設定和你的值 |
+| `PUT` | `/admin/agents/{name}/settings` | 儲存你自己的設定。省略的設定回復為預設值 |
+| `POST` | `/admin/agents/{name}/widgets/{at}/rows` | 針對你傳送的頁面值，頁面該位置上區塊的行 |
+
+第二組需要在智能體所在的網域中擁有 `agent_rw`：
+
+| 方法 | 路徑 | 作用 |
+|---|---|---|
+| `GET` | `/admin/agent-definitions` | 你各網域中的完整定義 |
+| `GET` | `/admin/agent-definitions/{name}` | 一個定義 |
+| `PUT` | `/admin/agent-definitions/{name}` | 建立或取代智能體 |
+| `DELETE` | `/admin/agent-definitions/{name}` | 刪除它。有其他智能體使用它時會被拒絕 |
+| `POST` | `/admin/agent-definitions/{name}/page` | 某個定義會畫出的頁面，不儲存該定義 |
+| `POST` | `/admin/agent-definitions/{name}/pin` | 把對話中的一個答案加到頁面上 |
+| `POST` | `/admin/agent-definitions/{name}/plan` | 把一段對話的步驟作為固定計劃，供你閱讀和儲存 |
+| `GET` | `/admin/agent-widgets` | 頁面可以包含的區塊及其參數 |
+| `GET` | `/admin/agent-models` | 步驟可以指定的供應商。加上 `/{provider}` 可取得它的模型 |
+
+要透過 HTTP 與智能體對話，參見[請求和事件格式](embedded-agents.md#the-request-and-event-format)。
+
 ### 角色 {: #roles }
 
 所有端點都在 `/admin/roles` 前綴之下。
@@ -1192,6 +1329,10 @@ DSN 在被接受之前會先針對聯邦引擎驗證，所以不可用的 DSN �
 | `POST` | `/admin/users/{user_id}/assignments` | 新增角色指派 |
 | `DELETE` | `/admin/users/{user_id}/assignments/{assignment_id}` | 移除角色指派 |
 
+任何人都可以更改自己的密碼。除此之外，建立、更改或刪除帳戶都需要在 `prod` 中擁有 `user_management`，無論請求由哪個環境提供服務。角色指派屬於某一個環境，因此需要在該環境中擁有此權限。
+
+在有多個組織的部署中，管理員只能看到自己組織成員的帳戶。任何其他帳戶都回答 `404`。如果某個帳戶還屬於另一個組織，或擁有該管理員沒有的平台權限，則只有帳戶本人或平台管理員可以更改它。嘗試更改會回答 `403`，代碼為 `users.account_beyond_org`。管理員仍可以把該人移出自己的組織。
+
 ---
 
 ### 組織 {: #organizations }
@@ -1207,6 +1348,8 @@ DSN 在被接受之前會先針對聯邦引擎驗證，所以不可用的 DSN �
 | `GET` | `/admin/orgs/{org_id}/members` | 列出成員 |
 | `POST` | `/admin/orgs/{org_id}/members` | 新增成員 |
 | `DELETE` | `/admin/orgs/{org_id}/members/{user_id}` | 移除成員 |
+
+成員資格和邀請需要在組織的 `prod` 中擁有 `user_management`。部署中有多個組織時，組織管理員只能指明已經是成員的人，指明其他任何人都會回答 `403`，代碼為 `orgs.member_by_invitation`。新成員透過[邀請](#invites)加入。平台管理員可以加入任何人。
 
 ---
 
@@ -1316,6 +1459,8 @@ mutation {
 ```json
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
+
+`variables` 保存 GraphQL 查詢的變數，或 Cypher 查詢的參數（以不帶 `$` 的名稱為鍵）。關於 Cypher，參見[透過 Arrow Flight 匯出大型 Cypher 結果](cypher-over-flight.md#a-raw-flight-ticket)。
 
 **用法（Python）：**
 
@@ -1468,7 +1613,7 @@ SSE 訂閱位於 `GET /data/subscribe/{table}`。 通知傳遞採用依數據來
 | 方法 | 路徑 | 描述 |
 | --- | --- | --- |
 | `GET` | `/admin/glossary/terms` | 列出術語，每個術語帶有其 `status`、`grounding`、`agent_visible` 和 `findings` 數量。查詢參數：`q`（名稱／定義搜尋）、`include_deprecated`（預設 `true`） |
-| `GET` | `/admin/glossary/terms/{term_id}` | 取得術語明細：定義、狀態、接地、實體參照、具型別的邊、專家、標籤，對 `grounded_pending` 術語還有批准後會使它接地的草稿（`pending_on`） |
+| `GET` | `/admin/glossary/terms/{term_id}` | 取得術語明細：定義、狀態、接地、實體參照、具型別的邊、專家、標籤，對 `grounded_pending` 術語還有批准後會使它接地的草稿（`pending_on`）。`table_relationships` 針對呼叫者可以讀取的資料表，列出該術語的資料表所參與的關係，每個關係都附有名稱、兩端以及它所來自的資料表或聯結資料表 |
 | `POST` | `/admin/glossary/terms` | 建立概念，即沒有欄位或資料表的術語 |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | 重新命名、設定定義、設定概念的網域，或切換匯出排除 |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | 刪除不持有任何欄位的術語 |
@@ -1480,7 +1625,7 @@ SSE 訂閱位於 `GET /data/subscribe/{table}`。 通知傳遞採用依數據來
 | `GET` | `/admin/glossary/approvable` | 你可以一起批准的、已定義且已接地的草稿 |
 | `POST` | `/admin/glossary/approve` | 一起批准幾個這樣的草稿：`{"term_ids": [...]}`。其中有不是這種草稿的，整批會被拒絕 |
 | `GET` | `/admin/glossary/terms/{term_id}/impact` | `action`（`approve`、帶 `successor` 的 `retire`，或帶 `table_id` 和可選 `column_name` 的 `bind`）會改變甚麼，不會改變任何東西 |
-| `GET` | `/admin/glossary/stewardship` | 智能體能看到的術語、各自等待一次批准的 `grounded_pending` 術語，以及到不了任何數據的已批准術語 |
+| `GET` | `/admin/glossary/stewardship` | AI 能看到的術語、各自等待一次批准的 `grounded_pending` 術語，以及到不了任何數據的已批准術語 |
 | `POST` | `/admin/glossary/terms/{term_id}/deprecate` | 棄用已批准的術語 |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | 停用術語，把它的欄位或資料表移到繼任術語上 |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | 撤銷停用或整理人所作的棄用 |
@@ -1618,7 +1763,7 @@ SSE 訂閱位於 `GET /data/subscribe/{table}`。 通知傳遞採用依數據來
 search_terms(query, role=None, limit=25)
 ```
 
-以不區分大小寫的子字串比對搜尋術語名稱與定義，最多傳回 `limit` 筆結果，範圍是智能體可以看到的術語：位於通往數據的路徑上的已批准術語，以及位於持有已批准術語之路徑上的已定義草稿。每筆結果帶有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、實體參照（帶有 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每條路徑從該術語向下走到第一個持有繫結的術語。一個步驟是一個具名術語 `{term_id, name, status}`，或是一個未定義的術語，以匿名的 `{hop}` 表示，每個術語各不相同；數據端也列出它的 `bindings`。
+以不區分大小寫的子字串比對搜尋術語名稱與定義，最多傳回 `limit` 筆結果，範圍是 AI 可以看到的術語：位於通往數據的路徑上的已批准術語，以及位於持有已批准術語之路徑上的已定義草稿。每筆結果帶有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、實體參照（帶有 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每條路徑從該術語向下走到第一個持有繫結的術語。一個步驟是一個具名術語 `{term_id, name, status}`，或是一個未定義的術語，以匿名的 `{hop}` 表示，每個術語各不相同；數據端也列出它的 `bindings`。
 
 在撰寫 SQL 之前使用 `search_terms`，可依名稱找出代表某個概念的每一個實體欄位。例如搜尋 `"order date"` 會傳回該術語，以及每個已註冊資料表中所有的 `order_dt`、`orderDate`、`ORDER_DATE` 欄位。
 
@@ -1644,7 +1789,7 @@ forecast(sql, time, value, horizon, seasonal_periods=None, role=None)
 
 引擎在角色讀取的每一行上計算它能計算的內容：`describe` 的計數、去重計數、平均值、標準差、最小值和最大值，以及 `compare` 所需的每組 `n`、平均值和變異數。擬合的模型以及 `describe` 的分位數和最常見值最多讀取 `mcp.stats_max_rows` 行（Admin → Settings → Limits；預設 100,000）。每個讀取行的答案都會給出 `rows_read`、`row_cap` 和 `truncated`，角色自身的行數上限會像 `run_sql` 一樣在 `warnings` 中報告。
 
-統計工具只傳回結果，因此分析背後的行永遠不會進入模型的上下文：預設即數據最小化。限制智能體所能得知內容的是存取控制。要讓身份資訊不在智能體可及範圍內，只向其角色授予不識別任何人的欄；能讀取某欄的角色就能對其聚合，而對小分組的聚合仍可能識別出個人。參見[安全](security.md#statistics-over-mcp)。
+統計工具只傳回結果，因此分析背後的行永遠不會進入模型的上下文：預設即數據最小化。限制 AI 所能得知內容的是存取控制。要讓身份資訊不在它可及的範圍內，只向它所使用的角色授予不識別任何人的欄；能讀取某欄的角色就能對其聚合，而對小分組的聚合仍可能識別出個人。參見[安全](security.md#statistics-over-mcp)。
 
 ### 中繼資料匯出 {: #metadata-export }
 
@@ -1659,7 +1804,7 @@ forecast(sql, time, value, horizon, seasonal_periods=None, role=None)
 - 策展人其後棄用的已批准術語發佈時會帶上它的 `status`、`status_reason` 和 `retire_on`，以便每個目錄把它對應到自己的棄用標記上。
 - 兩個術語之間的邊，只有在兩端術語都發佈時才會發佈。
 
-每個供應商配接器都以原生方式發佈術語圖，寫入一個歸 Provisa 所有、以冪等方式建立的詞彙表容器，從不寫入已有的目錄詞彙表：
+每個供應商配接器都以原生方式發佈術語圖，寫入一個歸 Provisa 所有、以冪等方式建立的詞彙表容器。已有的目錄詞彙表不會被改動：
 
 | 提供者 | 容器 | 術語 | 關聯 | 淘汰 |
 | --- | --- | --- | --- | --- |

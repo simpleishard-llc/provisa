@@ -92,7 +92,7 @@ async def _flight(pipe, cypher, params):
     srv = ProvisaFlightServer.__new__(ProvisaFlightServer)
     srv._state = pipe.state  # pyright: ignore[reportAttributeAccessIssue]
     srv._run_on_loop = lambda coro, *, timeout=None: asyncio.run(coro)  # pyright: ignore[reportAttributeAccessIssue]
-    ticket = {"query": cypher, "role": "analyst", "params": params}
+    ticket = {"query": cypher, "role": "analyst", "variables": params}
     await asyncio.to_thread(srv._do_get_cypher, ticket)
 
 

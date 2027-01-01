@@ -29,6 +29,7 @@ import { go } from "@codemirror/legacy-modes/mode/go";
 import { rust } from "@codemirror/legacy-modes/mode/rust";
 import { codeFieldMark, type CodeFieldName } from "../mcp/codeFields";
 import { markdownMode } from "./markdownMode";
+import { semanticSql, type CompletedTable } from "./semanticSql";
 
 const turtleLanguage = StreamLanguage.define(turtle);
 const javascriptLanguage = StreamLanguage.define(javascript);
@@ -37,14 +38,16 @@ const rustLanguage = StreamLanguage.define(rust);
 const markdownLanguage = StreamLanguage.define(markdownMode);
 
 /** The languages a code field highlights: a connector's script (Python), a code host's Compose
- * file and an OpenAPI spec (YAML or JSON), a command's SQL, a reasoner's axioms (Turtle), and
+ * file and an OpenAPI spec (YAML or JSON), a statement in semantic SQL, or in a source's own
+ * (`nativeSql`), a reasoner's axioms (Turtle), and
  * REQ-1993's code entered in a code source's form (Python, JavaScript, Go or Rust), and REQ-2185's
  * document written in the Library (Markdown). */
 const LANGUAGES = {
   python,
   yaml,
   json,
-  sql: () => sql({ dialect: PostgreSQL }),
+  sql: semanticSql,
+  nativeSql: () => sql({ dialect: PostgreSQL }),
   turtle: () => turtleLanguage,
   javascript: () => javascriptLanguage,
   go: () => goLanguage,
@@ -56,6 +59,8 @@ export type CodeLanguage = keyof typeof LANGUAGES;
 interface EditorProps {
   value: string;
   language: CodeLanguage;
+  /** The tables a `sql` statement can name, which the editor offers with their columns. */
+  tables?: readonly CompletedTable[];
   /** Its accessible name, on the editor's textbox. */
   name: CodeFieldName;
   /** Absent, the code is shown and not edited. */
@@ -74,6 +79,7 @@ interface EditorProps {
 function CodeEditor({
   value,
   language,
+  tables,
   name,
   onChange,
   placeholder,
@@ -88,11 +94,11 @@ function CodeEditor({
   const nameKey = JSON.stringify(name);
   const extensions = useMemo(
     () => [
-      LANGUAGES[language](),
+      language === "sql" ? semanticSql(tables) : LANGUAGES[language](),
       EditorView.lineWrapping,
       codeFieldMark(JSON.parse(nameKey) as CodeFieldName, language),
     ],
-    [language, nameKey],
+    [language, tables, nameKey],
   );
   const readOnly = onChange === undefined;
   return (
@@ -132,6 +138,8 @@ type Props = {
   "aria-description"?: string;
   value: string;
   language: CodeLanguage;
+  /** The tables a `sql` statement can name, which the editor offers with their columns. */
+  tables?: readonly CompletedTable[];
   required?: boolean;
   /** False when the label draws the required mark itself (a FormField with help does). */
   withAsterisk?: boolean;
@@ -154,6 +162,7 @@ export function CodeEditorField({
   value,
   onChange,
   language,
+  tables,
   required,
   withAsterisk,
   error,
@@ -186,6 +195,7 @@ export function CodeEditorField({
         name={name}
         value={value}
         language={language}
+        tables={tables}
         onChange={readOnly ? undefined : onChange}
         placeholder={placeholder}
         fill={fill}

@@ -27,12 +27,14 @@ import {
   VetoesCard,
 } from "./ContextHealthCards";
 import { CrosswalkRefusalsCard } from "./CrosswalkRefusalsCard";
+import { HeldHubRowsCard } from "./HeldHubRowsCard";
 
 /** REQ-2259: Context Health, the first page of the Context group -- the steward summary with its
  * bulk approval as the page's one action, and a card per health signal already specified. The
  * Context Sync card is drawn only for a holder of that page's right, which every read behind it
  * asks; the entities card (REQ-2281, keyed entities counted as keyed), the identifier conflicts
- * card (REQ-2373) and the oversized blocks card (REQ-2374) only for an entity steward, and the suspicious relationships card (REQ-2371) for the holder of
+ * card (REQ-2373), the held merges card (REQ-2375) and the oversized blocks card (REQ-2374) only
+ * for an entity steward, and the suspicious relationships card (REQ-2371) for the holder of
  * table_registration, the right a relationship's kind is changed with. The coverage card
  * (REQ-1387, COVERAGE STATES) is drawn for every reader, as the terms card is; its draft-from-
  * description action only for a holder of glossary_rw. Metrics has no card until a
@@ -63,6 +65,7 @@ export function ContextHealthPage() {
           {readsSync && <SyncCard />}
           {stewardsEntities && <EntitiesCard />}
           {stewardsEntities && <VetoesCard />}
+          {stewardsEntities && <HeldHubRowsCard />}
           {stewardsEntities && <UnresolvableCard />}
           {stewardsEntities && <OversizedBlocksCard />}
           {stewardsEntities && <CrosswalkRefusalsCard />}

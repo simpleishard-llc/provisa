@@ -88,8 +88,9 @@ async def write_cache(
         return
     async with pool.acquire() as conn, conn.transaction():
         # One transaction so a mid-batch failure rolls the whole write back (matches the original
-        # single multi-row upsert's atomicity).
-        for t in tables:
+        # single multi-row upsert's atomicity). In the order of the tables' names: two writes of
+        # one schema at once lock its rows in one order, so neither is refused as a deadlock.
+        for t in sorted(tables, key=lambda t: t.table_name):
             await conn.upsert(
                 source_catalog_cache,
                 {
@@ -114,7 +115,8 @@ async def write_columns(
     from sqlalchemy import update
 
     async with pool.acquire() as conn, conn.transaction():
-        for table_name, names in columns.items():
+        # In the order of the tables' names, as write_cache.
+        for table_name, names in sorted(columns.items()):
             await conn.execute_core(
                 update(source_catalog_cache)
                 .where(

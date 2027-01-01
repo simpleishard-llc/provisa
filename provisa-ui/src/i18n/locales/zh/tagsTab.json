@@ -45,6 +45,8 @@
     "policy_hidden": "隐藏",
     "policy_optional": "可选",
     "policy_required": "必填",
+    "sensitiveLabel": "敏感数据",
+    "sensitiveDesc": "带有此标签的列是敏感列。更改其隐藏方式需要 sensitive_data 权限。开启或关闭此选项需要在每个域中都拥有该权限。",
     "requiredLabel": "必填",
     "requiredDesc": "“适用于”所列类型的每个对象都必须带有此标签。缺少此标签的对象会在标签报告中显示为缺失。",
     "createButton": "创建标签",

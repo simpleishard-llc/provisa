@@ -181,6 +181,14 @@ fn open_field(columns: Vec<ColumnTuple>, result_limit: Option<usize>) -> FieldWr
     FieldWriter { inner: field::FieldWriter::open(spec_of(columns), result_limit) }
 }
 
+/// `graphql.open_statement(columns, exact) -> FieldWriter` (REQ-2404): the rows of a data route's
+/// statement written in steps, each column by its name, whether its values are written as integers and
+/// whether as the JSON their text holds, as `json_response.dumps` writes them (`kept::statement_columns`).
+#[pyfunction]
+fn open_statement(columns: Vec<(String, bool, bool)>, exact: bool) -> FieldWriter {
+    FieldWriter { inner: field::FieldWriter::open(kept::statement_columns(columns, exact), None) }
+}
+
 /// `graphql.encode_aggregate(batches, columns, aggregate_alias) -> bytes`: an aggregate root
 /// field's answer, `{aggregate_alias: {...}, "nodes": [...]}`.
 #[pyfunction]
@@ -464,6 +472,7 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     add_as(&graphql, wrap_pyfunction!(encode_field, &graphql)?, "encode_field")?;
     add_as(&graphql, wrap_pyfunction!(encode_aggregate, &graphql)?, "encode_aggregate")?;
     add_as(&graphql, wrap_pyfunction!(open_field, &graphql)?, "open_field")?;
+    add_as(&graphql, wrap_pyfunction!(open_statement, &graphql)?, "open_statement")?;
     graphql.add_class::<FieldWriter>()?;
     let rest = submodule(&m, "rest")?;
     add_as(&rest, wrap_pyfunction!(encode_rest, &rest)?, "encode")?;

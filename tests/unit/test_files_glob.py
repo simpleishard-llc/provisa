@@ -75,18 +75,17 @@ def test_the_table_model_carries_the_glob_and_the_source_file_column():
     assert plain.file_glob is None and plain.source_file_column is None
 
 
-def test_matched_files_globs_under_the_source_directory(tmp_path):
+def test_matched_files_globs_under_the_source_directory_or_its_one_file(tmp_path):
     from provisa.file_source.files_glob import matched_files
 
     d = tmp_path / "orders"
     d.mkdir()
     for n in ("a.csv", "b.csv", "skip.txt"):
         (d / n).write_text("id,name\n1,x\n")
-    # source.path names a file in the directory; the glob is relative to that directory.
-    got = matched_files(str(d / "a.csv"), "*.csv")
+    got = matched_files(str(d), "*.csv")
     assert [p.rsplit("/", 1)[-1] for p in got] == ["a.csv", "b.csv"]
-    # source.path is the directory itself.
-    assert matched_files(str(d), "*.csv") == got
+    # source.path names one file: the files beside it are not the source's.
+    assert matched_files(str(d / "a.csv"), "*.csv") == [str(d / "a.csv")]
 
 
 def test_validate_glob_table_reads_each_file_once_and_agrees(tmp_path):
@@ -121,17 +120,17 @@ def test_the_config_load_refuses_a_glob_whose_files_differ(tmp_path):
     d.mkdir()
     (d / "a.csv").write_text("id,name\n1,x\n")
     (d / "b.csv").write_text("id,name,extra\n1,x,y\n")
-    source = Source(id="files", type=SourceType("files"), path=str(d / "a.csv"))
+    source = Source(id="files", type=SourceType("files"), path=str(d))
     table = Table(
         source_id="files", domain_id="d", schema_name="main", table_name="orders",
         columns=[], file_glob="*.csv",
     )  # fmt: skip
     config = type("C", (), {"sources": [source], "tables": [table]})()
     with _pytest.raises(FileColumnsDiffer):
-        _validate_file_globs(config)
+        _validate_file_globs(config, {})
     # Same columns across files: no error.
     (d / "b.csv").write_text("id,name\n2,y\n")
-    _validate_file_globs(config)
+    _validate_file_globs(config, {})
 
 
 def test_the_config_load_refuses_file_glob_on_a_non_files_source(tmp_path):
@@ -147,7 +146,7 @@ def test_the_config_load_refuses_file_glob_on_a_non_files_source(tmp_path):
     )  # fmt: skip
     config = type("C", (), {"sources": [source], "tables": [table]})()
     with _pytest.raises(ValueError, match="files source"):
-        _validate_file_globs(config)
+        _validate_file_globs(config, {})
 
 
 def test_files_operand_emits_glob_url_tables_from_the_source(tmp_path):

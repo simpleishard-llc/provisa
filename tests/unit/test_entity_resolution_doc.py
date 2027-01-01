@@ -349,7 +349,10 @@ async def test_the_served_tables_are_the_ones_the_page_names(control_plane, monk
         ("entities", "company"),
         ("entities", "company__values"),
         ("entities", "company__golden"),
+        # REQ-2281 (amended 2026-12-20): what relates the two domains' tables.
+        ("crm", "crm__erp__entity_pairs"),
     }
+    # The crosswalk grounds no column of its own, so no key map relates it.
     assert names(after) - names(before) == {("mdm", "mdm_entity_links")}
     diagram = (_DOCS / "images" / "entity-model.svg").read_text()
     for _, alias in names(before):

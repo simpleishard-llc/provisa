@@ -31,6 +31,7 @@ import socket
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -207,16 +208,19 @@ def verify(
     named: Path = NAMED,
     *,
     open_deadline_s: float = OPEN_DEADLINE_S,
+    at_once: int = 1,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> list[str]:
-    """Every demo of ``demos`` verified in turn (:func:`verify_demo`): each failure as
+    """Every demo of ``demos`` verified (:func:`verify_demo`), ``at_once`` of them at a time and
+    begun in order: each failure as
     ``<demo>: <step>: <why>``. The templates prepare beside one another, so one deadline from
     the start bounds the wait for all of them. Ends by printing the slowest first and second open."""
     deadline = clock() + open_deadline_s
-    failures: list[str] = []
     times: dict[str, dict[str, float]] = {}
-    for i, demo in enumerate(demos, 1):
+
+    def verified(numbered: tuple[int, str]) -> list[str]:
+        i, demo = numbered
         print(f"== demo {i}/{len(demos)}: {demo}", flush=True)
         try:
             failed = verify_demo(
@@ -226,7 +230,10 @@ def verify(
             failed = [str(refused)]
         for why in failed:
             print(f"   {demo}: FAILED {why[:300]}", flush=True)
-        failures.extend(f"{demo}: {why}" for why in failed)
+        return [f"{demo}: {why}" for why in failed]
+
+    with ThreadPoolExecutor(max_workers=at_once) as walkers:
+        failures = [why for failed in walkers.map(verified, enumerate(demos, 1)) for why in failed]
     print(
         f"== slowest open: first {_slowest(times, 'first')}, second {_slowest(times, 'second')}",
         flush=True,
@@ -256,6 +263,7 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("verify", help="open, walk and close every published demo")
     check.add_argument("--site", required=True, help="the deployment's public address")
     check.add_argument("--open-deadline", type=float, default=OPEN_DEADLINE_S)
+    check.add_argument("--at-once", type=int, default=1, help="how many demos are walked at a time")
     check.add_argument(
         "--connect", help="HOST:PORT every connection to the site's host goes to instead"
     )
@@ -273,7 +281,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no published demo under {args.named}", file=sys.stderr)
         return 1
     with httpx.Client(base_url=args.site.rstrip("/")) as client:
-        failures = verify(client, demos, args.named, open_deadline_s=args.open_deadline)
+        failures = verify(
+            client, demos, args.named, open_deadline_s=args.open_deadline, at_once=args.at_once
+        )
     if failures:
         print(f"{len(failures)} demo check(s) failed:", file=sys.stderr)
         for failure in failures:

@@ -109,6 +109,23 @@ def no_access_stamps(monkeypatch):
 
 
 @pytest.fixture
+def no_other_workers(monkeypatch):
+    """Setup on a stand-in control plane, which holds no announcement to other workers and no
+    worker to wait for: that sign-in was announced is appended to what this yields. What the
+    others do with it is held in test_setup_sign_in_every_worker.py, on a control plane."""
+    from provisa.auth import sign_in_turned_on
+
+    announced: list[object] = []
+
+    async def _announce(state) -> None:
+        announced.append(state)
+
+    monkeypatch.setattr(sign_in_turned_on, "announce", _announce)
+    monkeypatch.setattr(sign_in_turned_on, "KNOWN_WITHIN_S", 0.0)
+    return announced
+
+
+@pytest.fixture
 def exact_decimals(monkeypatch):
     """The setting on (REQ-2171): each decimal of an answer is the string of its exact digits. Off,
     the default, it is the JSON number of them."""

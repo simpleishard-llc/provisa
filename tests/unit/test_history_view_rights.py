@@ -663,7 +663,9 @@ def test_the_demos_totals_are_those_of_the_postings_operations_may_read() -> Non
 
     demo = Path(__file__).resolve().parents[2] / "demo" / "named" / "banking" / "config.yaml"
     [rule] = [
-        r for r in yaml.safe_load(demo.read_text())["rls_rules"] if r["role_id"] == "ops_analyst"
+        r
+        for r in yaml.safe_load(demo.read_text())["rls_rules"]
+        if (r["role_id"], r["table_id"]) == ("ops_analyst", "transactions")
     ]
     read, of_kept, count = _demo_read(rule["filter"])
     assert read == of_kept

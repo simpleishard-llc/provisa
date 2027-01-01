@@ -24,9 +24,9 @@ use crate::wait;
 
 const TRIES: usize = 3;
 /// How long each operation of a call's socket may take.
-const LIMIT: Duration = Duration::from_secs(30);
+pub const LIMIT: Duration = Duration::from_secs(30);
 /// How long a read may take in all, each of its pages with it.
-const IN_ALL: Duration = Duration::from_secs(90);
+pub const IN_ALL: Duration = Duration::from_secs(90);
 /// How long each operation of a token's request may take.
 const TOKEN_LIMIT: Duration = Duration::from_secs(10);
 /// A token this close to lapsing is not sent.
@@ -91,7 +91,7 @@ fn set_param(params: &mut Params, name: &str, value: &Value) -> Result<(), Raise
 }
 
 /// An answer's body as JSON, or as the error that says what it answered.
-fn decoded(answer: &Answer) -> Result<Value<'_>, Raised> {
+pub fn decoded(answer: &Answer) -> Result<Value<'_>, Raised> {
     let quoted = |raised: Raised| {
         if raised.kind != "JSONDecodeError" {
             return raised;
@@ -115,6 +115,65 @@ fn decoded(answer: &Answer) -> Result<Value<'_>, Raised> {
         Cow::Borrowed(text) => parse(text).map_err(quoted),
         Cow::Owned(text) => parse(&text).map(Value::owned).map_err(quoted),
     }
+}
+
+/// One request of an API call, made again after a refusal that may pass: 429, or the server's own
+/// (the API caller's ``_request_with_retry``): a 404 raised by name, any other failure as
+/// ``raise_for_status`` raises it, but one `refused` tells in the source's own words.
+pub async fn answered(
+    client: &mut Client,
+    method: &str,
+    url: &str,
+    params: &Params,
+    headers: &Headers,
+    body: Option<&Body>,
+    refused: impl Fn(&Answer) -> Result<(), Raised>,
+) -> Result<Answer, Raised> {
+    for attempt in 1.. {
+        let url = Url::parse(url)?.with_params(params)?;
+        let answer = client.request(method, url, headers, body).await?;
+        if answer.status == 404 {
+            let shown = shown_address(&answer.url.to_string());
+            return Err(Raised::new(
+                "ApiNotFoundError",
+                format!("404 Not Found: {shown}"),
+            ));
+        }
+        refused(&answer)?;
+        if answer.status != 429 && answer.status < 500 {
+            answer.succeeded()?;
+            return Ok(answer);
+        }
+        let asked = answer.header("retry-after");
+        let named = asked
+            .as_ref()
+            .map_or(String::new(), |asked| format!(" (Retry-After: {asked})"));
+        let wait = match &asked {
+            None => f64::from(1 << (attempt - 1)),
+            Some(asked) => wait::asked(asked, chrono::Utc::now()).ok_or_else(|| {
+                call_failed(format!(
+                    "API call refused with an unreadable wait: {}{named}",
+                    answer.status
+                ))
+            })?,
+        };
+        if wait > IN_ALL.as_secs_f64() {
+            return Err(call_failed(format!(
+                "API call refused for longer than a call may take ({}s): {}{named}",
+                IN_ALL.as_secs(),
+                answer.status
+            )));
+        }
+        if attempt == TRIES {
+            let said: String = answer.text().chars().take(200).collect();
+            return Err(call_failed(format!(
+                "API call failed after {TRIES} retries: {}{named} {said}",
+                answer.status
+            )));
+        }
+        tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+    }
+    unreachable!("the last try returns")
 }
 
 /// The address of the `rel="next"` link of a `Link` header.
@@ -392,58 +451,24 @@ impl Source {
         } else {
             call.headers.clone()
         };
-        for attempt in 1.. {
-            let url = Url::parse(url)?.with_params(&call.params)?;
-            let answer = client
-                .request(method, url, &headers, call.body.as_ref())
-                .await?;
-            if answer.status == 404 {
-                let shown = shown_address(&answer.url.to_string());
-                return Err(Raised::new(
-                    "ApiNotFoundError",
-                    format!("404 Not Found: {shown}"),
-                ));
-            }
-            if let Some(kept) = withheld(&own, &answer.url, &call.headers, answer.status) {
-                return Err(Raised::new(
+        let settled =
+            |answer: &Answer| match withheld(&own, &answer.url, &call.headers, answer.status) {
+                Some(kept) => Err(Raised::new(
                     "HTTPStatusError",
                     format!("{} answered {}; {kept}", answer.url.server(), answer.status),
-                ));
-            }
-            if answer.status != 429 && answer.status < 500 {
-                answer.succeeded()?;
-                return Ok(answer);
-            }
-            let asked = answer.header("retry-after");
-            let named = asked
-                .as_ref()
-                .map_or(String::new(), |asked| format!(" (Retry-After: {asked})"));
-            let wait = match &asked {
-                None => f64::from(1 << (attempt - 1)),
-                Some(asked) => wait::asked(asked, chrono::Utc::now()).ok_or_else(|| {
-                    call_failed(format!(
-                        "API call refused with an unreadable wait: {}{named}",
-                        answer.status
-                    ))
-                })?,
+                )),
+                None => Ok(()),
             };
-            if wait > IN_ALL.as_secs_f64() {
-                return Err(call_failed(format!(
-                    "API call refused for longer than a call may take ({}s): {}{named}",
-                    IN_ALL.as_secs(),
-                    answer.status
-                )));
-            }
-            if attempt == TRIES {
-                let said: String = answer.text().chars().take(200).collect();
-                return Err(call_failed(format!(
-                    "API call failed after {TRIES} retries: {}{named} {said}",
-                    answer.status
-                )));
-            }
-            tokio::time::sleep(Duration::from_secs_f64(wait)).await;
-        }
-        unreachable!("the last try returns")
+        answered(
+            client,
+            method,
+            url,
+            &call.params,
+            &headers,
+            call.body.as_ref(),
+            settled,
+        )
+        .await
     }
 
     /// The pages of a call, each given to `take` as it arrives, which answers how many rows it
@@ -683,7 +708,7 @@ impl Source {
                 let mut row: Map<'static> = Vec::with_capacity(endpoint.columns.len());
                 for column in &endpoint.columns {
                     let given = value::get(item, &column.name).unwrap_or(&Value::Null);
-                    let value = coerced(given, column.kind)?;
+                    let value = coerced(given, column)?;
                     if column.name == loader.key {
                         if let Some(key) = key(&value.value())? {
                             found.entry(key).or_default().push(answered.len());

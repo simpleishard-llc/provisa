@@ -437,6 +437,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         e for e in await _rows(conn, org.glossary_term_edges, schema) if e["status"] == "confirmed"
     ]
     experts = await _rows(conn, org.glossary_term_experts, schema)
+    carried_out_by = await _rows(conn, org.glossary_term_commands, schema)  # REQ-2178
     # REQ-1591: a rooted term's domains are derived from its refs and so travel with the tables,
     # but an abstract term's are DECLARED and exist nowhere else -- projecting them is what keeps
     # a copied environment's terms scoped to the domains their author named.
@@ -487,6 +488,12 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 "term_id",
                 [e for e in experts if e["term_id"] == row["id"]],
                 table="glossary_term_experts",
+            ),
+            commands=Child(  # REQ-2178: by name, as a data product's member commands are
+                "command_name",
+                "term_id",
+                [c for c in carried_out_by if c["term_id"] == row["id"]],
+                table="glossary_term_commands",
             ),
             domains=Child(
                 "domain_id",

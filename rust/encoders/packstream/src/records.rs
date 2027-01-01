@@ -84,9 +84,11 @@ impl Records {
         Self { width: columns.iter().flatten().count(), columns, list_limit }
     }
 
-    /// Whether each column, of the types `kinds`, is read here (`Holds::is_read_of`).
+    /// Whether each column, of PostgreSQL's types `kinds`, is read here: a value of any of them is.
     pub fn reads(&self, kinds: &[Kind]) -> bool {
-        let read = |(holds, kind): (&Option<Holds>, &Kind)| holds.is_none_or(|holds| holds.is_read_of(kind));
+        let read = |(holds, kind): (&Option<Holds>, &Kind)| {
+            holds.is_none_or(|holds| if holds.is_json() { holds.is_read_of(kind) } else { matches!(kind, Kind::Type(_)) })
+        };
         self.columns.len() == kinds.len() && self.columns.iter().zip(kinds).all(read)
     }
 
@@ -337,15 +339,16 @@ fn value(out: &mut Vec<u8>, p: &P, money: bool, form: Form, depth: usize) -> Don
             }
             pack::text(out, &digits);
         }
-        P::Uuid(_) | P::Td(_) | P::Iv(..) => {
-            let mut said = Vec::new();
-            pywrite::py_str(&mut said, p);
-            pack::text(out, &said);
-        }
+        P::Uuid(_) | P::Td(_) | P::Iv(..) => said(out, |text| pywrite::py_str(text, p)),
         P::Date(days) if DAYS.contains(days) => pack::date(out, *days),
+        // A date and a date time past Python's calendar, and the day's end, are their texts in a row.
+        P::Date(days) => said(out, |text| text::date_json(text, *days)),
         P::InfDate(sign) => pack::date(out, if *sign > 0 { *DAYS.end() } else { *DAYS.start() }),
         P::Time(us) if (0..DAY_US).contains(us) => pack::time(out, *us, None),
-        P::Dt(at) => date_time(out, at, form)?,
+        P::Time(DAY_US) => pack::text(out, b"24:00:00"),
+        P::TimeTz(us, offset) => pack::time(out, *us, Some(i64::from(*offset))),
+        P::Dt(at) if DAYS.contains(&text::split_days(at.local_us).0) => date_time(out, at, form)?,
+        P::Dt(at) => said(out, |text| text::dt_json(text, at)),
         P::InfDt(sign, aware) => date_time(out, &text::inf_dt(*sign, *aware), form)?,
         P::List(items) if depth < shapes::MAX_DEPTH => {
             pack::list(out, items.len());
@@ -359,10 +362,16 @@ fn value(out: &mut Vec<u8>, p: &P, money: bool, form: Form, depth: usize) -> Don
                 value(out, item, money, form, depth + 1)?;
             }
         }
-        // Among them a date past Python's calendar, which a row holds as its text.
         _ => return Err(Unwritten::Python),
     }
     Ok(())
+}
+
+/// The text `write` writes.
+fn said(out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
+    let mut text = Vec::new();
+    write(&mut text);
+    pack::text(out, &text);
 }
 
 /// Money's digits: two decimals, and more only where it holds more (`money_typing._money_digits`).
@@ -552,7 +561,12 @@ mod tests {
         assert_eq!(written(P::Td(5_000_000)), b"\x870:00:05");
         assert_eq!(written(P::Date(-1)), b"\xB1D\xFF");
         assert_eq!(written(P::InfDate(1)), written(P::Date(2_932_896)));
+        assert_eq!(written(P::Date(2_932_897)), b"\x8B10000-01-01");
         assert_eq!(written(P::Time(1)), b"\xB1t\xC9\x03\xE8");
+        assert_eq!(written(P::Time(DAY_US)), b"\x8824:00:00");
+        assert_eq!(written(P::TimeTz(1, -7200)), b"\xB2T\xC9\x03\xE8\xC9\xE3\xE0");
+        let past = Dt { local_us: i128::from(DAY_US) * 2_932_897, offset: Some(3600), tz: Tz::Py(3600) };
+        assert_eq!(written(P::Dt(past)), b"\xD0\x199999-12-31T23:00:00+00:00");
         assert_eq!(written(P::List(vec![P::Int(1), P::None])), b"\x92\x01\xC0");
         assert_eq!(drawn(Holds::Json, r#"{"a":[1,null,"NaN"]}"#).unwrap(), b"\xA1\x81a\x93\x01\xC0\x83NaN");
     }
@@ -598,7 +612,7 @@ mod tests {
             assert_eq!(drawn(holds, json), Err(Unwritten::Python), "{json}");
         }
         let value = |p| one_of(Holds::Value { money: false }, p, Form::V5);
-        for p in [P::Date(2_932_897), P::Time(DAY_US), P::Int(1 << 63), P::Tuple(vec![]), P::Mdn(1, 2, 3)] {
+        for p in [P::Time(DAY_US + 1), P::Int(1 << 63), P::Tuple(vec![]), P::Mdn(1, 2, 3)] {
             assert_eq!(value(p.clone()), Err(Unwritten::Python), "{p:?}");
         }
         assert_eq!(one_of(Holds::Numbers, P::str("provisa:node-number:A|9"), Form::V5), Err(Unwritten::Python));

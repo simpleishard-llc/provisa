@@ -11,15 +11,15 @@ A single sizing run is several benchmark runs against your deployment. Each vari
 | Run | What changes | What it gives |
 |---|---|---|
 | Baseline | Nothing: one column, one row, no filter, no join, uncached | The base cost of a request |
-| Knob runs | One request knob at a time: fields, filters, rows, same-source joins, cross-source joins | The cost each knob adds per unit |
+| Request runs | One part of the request at a time: fields, filters, rows, same-source joins, cross-source joins | The cost each part adds per unit |
 | Cross-source join runs | The cross-source join values, once with both ends read live, once with both from replicas, once with one of each | The cost of a cross-source join by how its ends are read, and the break-even between live and replica ends |
 | Cache runs | Every request opted into the response cache, then none | The cost of a cache hit and of a miss |
 | Replication runs | A source read live, then from a replica | The rate above which a replica costs less |
 | Worker runs | Worker processes and in-flight requests per worker | Workers per physical core, in-flight per worker, what a core delivers |
 
-Knob runs, cache runs and replication runs are made per transport and per source, and once per federation engine you name. Worker runs are made per transport.
+Request runs, cache runs and replication runs are made per transport and per source, and once per federation engine you name. Worker runs are made per transport.
 
-Cost here means Provisa's CPU time per request, in milliseconds. The knob runs are uncached, so a knob's cost never includes the cache's effect.
+Cost here means Provisa's CPU time per request, in milliseconds. The request runs are uncached, so what they measure never includes the cache's effect.
 
 From the runs, `bench_report.py` fits a cost model per engine, transport and source: a base cost plus a cost per field, filter, row and join, with a cross-source join costed by how its two ends are read. When the engine runs as a server of its own and its container's CPU is measured, the engine gets a cost model too. `sizing_guide.py` turns the report into the guide. Given a contract that describes your workload, it also sizes that workload.
 
@@ -159,9 +159,9 @@ Run the load generator on its own machine when you can, so that it takes no core
   --setup acme.yaml --server-cpu-url http://10.0.0.5:9555/ --output-dir results/first
 ```
 
-The agent answers one figure, the same one `--server-pid` reads: `GET /` returns `{"pid": ..., "cpu_seconds": ...}`, the cumulative CPU seconds of the server process and its workers. Every other path answers 404, and every other method is refused. Give a run one of `--server-pid` or `--server-cpu-url`, never both.
+The agent answers one figure, the same one `--server-pid` reads: `GET /` returns `{"pid": ..., "cpu_seconds": ...}`, the cumulative CPU seconds of the server process and its workers. Every other path answers 404, and every other method is refused. Give a run either `--server-pid` or `--server-cpu-url`.
 
-`--listen` is required, because the agent has no default address. Bind it to a private address that only the load generator can reach, never a public interface, and stop it (Ctrl+C) when the runs are done.
+`--listen` is required, because the agent has no default address. Bind it to a private address that only the load generator can reach, and stop it (Ctrl+C) when the runs are done.
 
 ### 2. Plan the runs
 
@@ -174,11 +174,11 @@ The agent answers one figure, the same one `--server-pid` reads: `GET /` returns
   --engines pg,duckdb --engine-container pg=perf-engine-postgresql-1
 ```
 
-- `--physical-cores`: the server's physical cores, not its hardware threads. On Linux, `lscpu` shows cores per socket and sockets; multiply them. The tool never guesses this.
+- `--physical-cores`: the server's physical cores. Hardware threads don't count. On Linux, `lscpu` shows cores per socket and sockets; multiply them. The tool never guesses this.
 - `--shared-host`: `yes` when your sources or the load generator run on the server's host. They then compete with Provisa for its cores, and the guide says so.
 - `--workers` and `--request-threads`: the worker processes and in-flight requests per worker to try. Give both or neither.
 - `--replication` and `--ttl`: add the live and replica runs for each source, the replica refreshed every `--ttl` seconds. The cross-source join runs read from replicas need `--ttl` too.
-- `--engines`: the federation engines to measure, `pg` by default. Every knob run is planned once per engine; the engine is set when the server starts, so each engine's runs need the server restarted with it.
+- `--engines`: the federation engines to measure, `pg` by default. Every request run is planned once per engine; the engine is set when the server starts, so each engine's runs need the server restarted with it.
 - `--engine-container`: `ENGINE=CONTAINER` for an engine that runs as a server in its own container, whose CPU each run then reports. Leave out an engine that runs inside Provisa (DuckDB).
 
 The plan writes one contract per run and a `manifest.json`. A run the deployment cannot serve, such as joins over gRPC or a table a transport does not expose, is listed in the manifest with the reason. It is never dropped silently.
@@ -200,7 +200,7 @@ From another host, use `--server-cpu-url` in place of `--server-pid`. A worker r
 
 Add `--apply-replication` to every run whose manifest entry has `"apply_replication": true` (the replication runs and the cross-source join runs). It sets the replication the run's contract declares and restores it afterwards.
 
-Every run carries a `server_env` in the manifest, and the server must be running with it. A knob run's is its engine, `{"PROVISA_ENGINE": "duckdb"}`; run all of one engine's runs, then restart the server with the next. A worker run's adds its workers and in-flight bound, for example `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` is the number of worker processes and `PROVISA_REQUEST_THREADS` sets `concurrency.request_threads`, the in-flight requests each worker runs at once. Wait until every worker is serving (`/health` reports `workers.ready` of `workers.expected`) before you start the run.
+Every run carries a `server_env` in the manifest, and the server must be running with it. A request run's is its engine, `{"PROVISA_ENGINE": "duckdb"}`; run all of one engine's runs, then restart the server with the next. A worker run's adds its workers and in-flight bound, for example `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` is the number of worker processes and `PROVISA_REQUEST_THREADS` sets `concurrency.request_threads`, the in-flight requests each worker runs at once. Wait until every worker is serving (`/health` reports `workers.ready` of `workers.expected`) before you start the run.
 
 ### 4. Build the report
 
@@ -225,14 +225,14 @@ Without `--setup` the guide has the tuning sections only. With it, the guide siz
 
 The guide ends this section with one line, for example: **12 physical cores, 24 worker processes, 2 in-flight requests per worker.** Above it, a table shows each transport and source: the share of requests, the mean fields, filters, rows and joins, the share that are cache hits, and the CPU one request costs.
 
-A request costs the cost model at its knob means on a miss and the measured hit cost on a hit. A transport's Provisa CPU per second, divided by what one physical core delivers, gives its physical cores. The guide adds these across transports and rounds up. Workers are the cores times the largest workers-per-core any of the transports needs. In-flight per worker is likewise the largest any of them needs. One setting serves them all.
+A request costs the cost model at the workload's mean fields, filters, rows and joins on a miss and the measured hit cost on a hit. A transport's Provisa CPU per second, divided by what one physical core delivers, gives its physical cores. The guide adds these across transports and rounds up. Workers are the cores times the largest workers-per-core any of the transports needs. In-flight per worker is likewise the largest any of them needs. One setting serves them all.
 
 The tool sizes nothing it did not measure. A part of the workload the runs have no model for stops the sizing with a message that names it:
 
 - an engine the runs did not measure
 - a transport with no worker runs
 - a source with no cost model on that transport
-- a knob the runs did not vary (sweep it, then rerun)
+- a part of the request the runs did not vary (add runs that vary it, then rerun)
 - a route hint (`direct` or `federated`) on a source
 - a replication setting or TTL other than the one measured
 - cache hits when the runs have no cache figures
@@ -245,7 +245,7 @@ The capacity factor is the requests per second one physical core delivers, times
 
 ### What a request costs
 
-For each engine, transport and source, side by side: the base cost of an uncached request, the cost each field, filter, row and join adds, and how well the model fits the measurements (R², 1 is a perfect fit). A cross-source join has three costs, by how its two ends are read: both live, both from replicas, or one of each. A dash means the runs did not vary that knob. Where the engine runs as a server of its own, a second table gives the engine's CPU the same way, so a request the engine serves, such as a cross-source join, shows its engine time there. Use these figures to see what a change in your requests would cost before you make it. Two more fields on every request, for example, add twice the per-field cost.
+For each engine, transport and source, side by side: the base cost of an uncached request, the cost each field, filter, row and join adds, and how well the model fits the measurements (R², 1 is a perfect fit). A cross-source join has three costs, by how its two ends are read: both live, both from replicas, or one of each. A dash means the runs did not vary that part. Where the engine runs as a server of its own, a second table gives the engine's CPU the same way, so a request the engine serves, such as a cross-source join, shows its engine time there. Use these figures to see what a change in your requests would cost before you make it. Two more fields on every request, for example, add twice the per-field cost.
 
 ### What Provisa's features add to a query
 

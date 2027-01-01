@@ -3,7 +3,7 @@
     "add": "Aggiungi ai preferiti",
     "added": "{{label}} aggiunto ai preferiti",
     "title": "Preferiti",
-    "empty": "Ancora nessun preferito. Aggiungi una query, una vista, una metrica, un report o un diagramma con il relativo pulsante stella.",
+    "empty": "Ancora nessun preferito. Premi la stella in Esplora SQL, Cypher o SPARQL, oppure su una vista, una metrica, un report o un diagramma, per conservarlo qui.",
     "kind": {
       "query": "Query",
       "view": "Viste",

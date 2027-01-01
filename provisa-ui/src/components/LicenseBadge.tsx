@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useEffect, useState } from "react";
-import { Badge } from "@mantine/core";
+import { ActionIcon } from "@mantine/core";
 import { BadgeInfo } from "lucide-react";
 import { fetchLicenseStatus } from "../api/license";
 import { Tip } from "./Tip";
@@ -20,12 +20,12 @@ import { Tip } from "./Tip";
  *
  * REQ-1137's nag only fires after the 30-day trial expires, and only through server logs and each
  * protocol's out-of-band notice channel — never the UI. Distinct decision from this session: show
- * this footer badge from day one whenever unlicensed, so registration is discoverable without
+ * this badge from day one whenever unlicensed, so registration is discoverable without
  * waiting on the trial or reading server logs. It never gates functionality and disappears the
  * moment a valid license is applied.
  *
- * It takes its own row at the bottom of the app shell rather than floating over the page: a fixed
- * badge sat on top of whatever action a page had at its bottom left (a data product's Publish).
+ * It is an icon in the nav bar, beside the user's: a row of its own at the foot of the app shell took
+ * that height from every page, and a badge over the page covered its bottom-left action.
  *
  * Polled rather than pushed, matching MaintenanceBanner: a poll failure keeps the last known state
  * rather than flickering the badge on a transient network error.
@@ -57,22 +57,19 @@ export function LicenseBadge() {
   if (licensed !== false) return null;
 
   return (
-    <div className="app-status-bar">
-      <Tip text="Provisa is free to register. Registered users' bug reports get priority over unregistered users, plus emails on major releases, use-case walkthroughs, and feature deep dives. Visit provisa.dev/register, or run `provisa license status` for your machine ID.">
-        <Badge
-          component="a"
-          href="https://provisa.dev/register"
-          target="_blank"
-          rel="noreferrer"
-          variant="light"
-          color="gray"
-          leftSection={<BadgeInfo size={12} />}
-          data-testid="license-badge"
-          style={{ cursor: "pointer" }}
-        >
-          Unregistered
-        </Badge>
-      </Tip>
-    </div>
+    <Tip text="Unregistered. Provisa is free to register. Registered users' bug reports get priority over unregistered users, plus emails on major releases, use-case walkthroughs, and feature deep dives. Visit provisa.dev/register, or run `provisa license status` for your machine ID.">
+      <ActionIcon
+        component="a"
+        href="https://provisa.dev/register"
+        target="_blank"
+        rel="noreferrer"
+        variant="subtle"
+        size="lg"
+        aria-label="Unregistered"
+        data-testid="license-badge"
+      >
+        <BadgeInfo size={16} aria-hidden />
+      </ActionIcon>
+    </Tip>
   );
 }

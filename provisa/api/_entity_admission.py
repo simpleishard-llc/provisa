@@ -156,6 +156,18 @@ class KeptReads:
         values of its table's columns."""
         return table_id in self._served and self._whole({table_id: set(named)})
 
+    def unmasked(self, table_id: int, column: str) -> bool:
+        """REQ-2375: whether the values the reader is served of ``column`` of table ``table_id``
+        are its real ones, so two of them that read alike are equal. Rows withheld by the table's
+        own row rule say nothing of those served."""
+        from provisa.entities.governance import reads_whole
+
+        return (
+            self._gov is not None
+            and reads_whole(table_id, {column}, self._gov, held=True)
+            and self._whole_behind(table_id)
+        )
+
     def named(self, domain_id: str, table_name: str, named: Collection[str]) -> bool:
         """Whether a value copied from ``named`` columns of ``table_name`` may be shown: of each
         served table of that name in ``domain_id``, as a kept row names no schema; whether that

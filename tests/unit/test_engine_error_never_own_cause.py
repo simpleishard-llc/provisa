@@ -20,6 +20,7 @@ import pytest
 import provisa.codesource.builtin as builtin
 import provisa.executor.trino_flight as trf
 from provisa.codesource.bundle import BundleRefused
+from provisa.core import org_files
 from provisa.executor.drivers import duckdb_arrow
 
 
@@ -143,9 +144,8 @@ class TestDuckDBArrow:
 class TestBuiltinCodeWrite:
     @pytest.fixture
     def writing(self, tmp_path, monkeypatch):
-        directory = tmp_path / "code"
-        directory.mkdir()
-        monkeypatch.setattr(builtin, "code_directory", lambda _org, _source: directory)
+        monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
+        org_files.folder("acme").mkdir(parents=True)
 
         def _install(failure: Exception) -> None:
             def _declared_secrets(_source_id, _auth):

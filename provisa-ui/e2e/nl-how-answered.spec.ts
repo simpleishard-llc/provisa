@@ -49,6 +49,7 @@ for (const width of [1280, 1900]) {
             right: { table: "products", column: "id" },
           },
         ],
+        left_out: [],
         terms: [
           {
             name: "revenue",
@@ -169,5 +170,57 @@ for (const width of [1280, 1900]) {
       /generate_explore_queries.*update_results/,
     ]);
     await shot("ask-chat");
+  });
+}
+
+// REQ-2427, THE COLUMNS OF AN ANSWER: the served columns the statement left out, in a line at the
+// table.
+for (const width of [1280, 1900]) {
+  test(`an answer lists the columns it leaves out at its table, at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    const result = {
+      columns: ["id", "first_name", "last_name", "contact"],
+      rows: [
+        { id: 1, first_name: "Ann", last_name: "Lee", contact: "ann@example.com" },
+        { id: 2, first_name: "Bo", last_name: "Ray", contact: "bo@example.com" },
+      ],
+    };
+    await answerWith(page, {
+      ...result,
+      queries: { sql: { query: "SELECT id FROM shelter.employees", error: null, result } },
+      how: {
+        tables: ["employees"],
+        joins: [],
+        left_out: [{ table: "employees", columns: ["department", "hire_date", "ssn"] }],
+        terms: [],
+        by_name_only: false,
+        model_input: {
+          tables_named: 14,
+          tables_described: 1,
+          attempts: 1,
+          run_errors: 0,
+          terms: 0,
+          passages: 0,
+          rows: 2,
+        },
+        row_security: { roles: ["analyst"], applied: false, tables: [] },
+      },
+    });
+    await page.setViewportSize({ width, height: 1000 });
+    await page.goto("/agents/ask_your_data");
+    const box = page.getByTestId("agent-question-box").getByRole("textbox");
+    await box.fill("show me the shelter employees");
+    await box.press("Enter");
+    const card = page.getByTestId("agent-result-answer");
+    await expect(card.getByRole("cell", { name: "Ann", exact: true })).toBeVisible();
+    const line = card.getByTestId("agent-columns-left-out");
+    await expect(line).toHaveText("Columns not shown: department, hire_date, and ssn");
+    const [table, said] = [await card.getByRole("table").boundingBox(), await line.boundingBox()];
+    expect(said!.y).toBeGreaterThanOrEqual(table!.y + table!.height);
+    await testInfo.attach(`columns-left-out-${width}.png`, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
   });
 }

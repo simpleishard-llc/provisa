@@ -88,6 +88,9 @@ impl PySessions {
 }
 
 #[cfg(unix)]
+mod bolt;
+
+#[cfg(unix)]
 mod here {
     use std::collections::{HashMap, VecDeque};
     use std::future::poll_fn;
@@ -128,7 +131,7 @@ mod here {
     };
 
     /// What a kept plan costs beside its texts: its slots, its encoder's plan, its records.
-    const PLAN_BYTES: usize = 8 * 1024;
+    pub(super) const PLAN_BYTES: usize = 8 * 1024;
     /// What a kept read the response cache answers costs beside its text: its records.
     const CACHED_BYTES: usize = 2 * 1024;
     /// Cells of a SQLite file past so many, or of so many bytes of text, are written off the event
@@ -141,7 +144,7 @@ mod here {
 
     /// The connections that must go back through psycopg's pool, and the thread that takes them.
     #[derive(Default)]
-    struct Returned {
+    pub(super) struct Returned {
         held: Mutex<Vec<Py<PyAny>>>,
         any: Condvar,
     }
@@ -282,7 +285,7 @@ mod here {
     /// waited; and have the connections a read waits for opened (`take_openings`). None is done on
     /// the listener's thread, which never takes the GIL.
     #[derive(Default)]
-    struct Cancels {
+    pub(super) struct Cancels {
         held: Mutex<Ended>,
         any: Condvar,
     }
@@ -783,7 +786,7 @@ mod here {
         haste: Haste,
     }
 
-    fn recorder(py: Python<'_>, queue: &PyQueue, constant: Option<Py<PyAny>>) -> PyResult<Option<Arc<dyn Recorder>>> {
+    pub(super) fn recorder(py: Python<'_>, queue: &PyQueue, constant: Option<Py<PyAny>>) -> PyResult<Option<Arc<dyn Recorder>>> {
         let Some(constant) = constant else { return Ok(None) };
         let haste = haste(constant.bind(py).getattr("appends_row")?.extract()?);
         Ok(Some(Arc::new(Records { queue: queue.0.clone(), constant: Arc::new(constant), haste })))
@@ -861,7 +864,7 @@ mod here {
         }
     }
 
-    fn seconds(name: &str, value: f64) -> PyResult<Duration> {
+    pub(super) fn seconds(name: &str, value: f64) -> PyResult<Duration> {
         Duration::try_from_secs_f64(value).map_err(|e| PyValueError::new_err(format!("{name}: {e}")))
     }
 
@@ -893,6 +896,13 @@ mod here {
     }
 
     impl PyRun {
+        /// A front's own statements run by it, whose rows are read from libpq.
+        pub(super) fn statements(&self, py: Python<'_>, adapter: &PyAdapter) -> PyResult<Arc<dyn Statements>> {
+            self.from_libpq()?;
+            let Gives::Lent(lender) = &self.0 else { unreachable!("from_libpq") };
+            Ok(lent_by(py, lender, adapter))
+        }
+
         /// A field's statements run by it, its rows written by `encoder`.
         fn writes(&self, py: Python<'_>, encoder: Written) -> Runner {
             let encoder = Arc::new(encoder);
@@ -920,6 +930,12 @@ mod here {
         }
     }
 
+    /// The statements run on the connections `lender` lends, which `adapter` gives back.
+    fn lent_by(py: Python<'_>, lender: &Py<PyLender>, adapter: &PyAdapter) -> Arc<dyn Statements> {
+        let (lender, returned, cancels) = (lender.clone_ref(py), adapter.1.clone(), adapter.3.clone());
+        Arc::new(PgStatements::new(Arc::new(Lends { lender, returned, cancels })))
+    }
+
     /// What runs a root field's statement, and what writes its rows.
     enum Runner {
         /// Run through the adapter that keeps it, which gives the connections back.
@@ -942,9 +958,9 @@ mod here {
 
     /// A replica a root field reads: the facts that judge it, its key, its reader's rule, whether
     /// it is load-protected, the store read, and its warning around the time it is current as of.
-    type ReplicaParts = (Py<PyTable>, Vec<String>, Py<PyRule>, bool, String, Vec<String>);
+    pub(super) type ReplicaParts = (Py<PyTable>, Vec<String>, Py<PyRule>, bool, String, Vec<String>);
 
-    fn replicas(parts: Vec<ReplicaParts>) -> Vec<Replica> {
+    pub(super) fn replicas(parts: Vec<ReplicaParts>) -> Vec<Replica> {
         let parts = parts.into_iter();
         parts
             .map(|(facts, key, rule, protected, store, warning)| Replica {
@@ -1182,7 +1198,7 @@ mod here {
     /// The numbers one org's nodes and relationships are registered by (REQ-394), as Python has
     /// read them.
     #[pyclass(name = "Numbers", module = "provisa._encoders.http_graphql", frozen)]
-    pub struct PyNumbers(Arc<Numbers>);
+    pub struct PyNumbers(pub(super) Arc<Numbers>);
 
     #[pymethods]
     impl PyNumbers {
@@ -1198,9 +1214,9 @@ mod here {
     }
 
     /// The graph sessions that are empty, and the org schema a read's are kept in.
-    type SessionParts = (Py<PySessions>, String);
+    pub(super) type SessionParts = (Py<PySessions>, String);
 
-    fn sessions(parts: Option<SessionParts>) -> Option<(Arc<crate::sessions::Sessions>, Box<str>)> {
+    pub(super) fn sessions(parts: Option<SessionParts>) -> Option<(Arc<crate::sessions::Sessions>, Box<str>)> {
         parts.map(|(sessions, schema)| (sessions.get().0.clone(), schema.into()))
     }
 
@@ -1211,7 +1227,7 @@ mod here {
 
     /// One org's kept reads.
     #[pyclass(name = "Org", module = "provisa._encoders.http_graphql", frozen)]
-    pub struct PyOrg(Arc<Org>);
+    pub struct PyOrg(pub(super) Arc<Org>);
 
     #[pymethods]
     impl PyOrg {
@@ -1284,12 +1300,7 @@ mod here {
                     let field = field.get();
                     let run = match &field.runs {
                         Runner::Lent(lender, encoder) => {
-                            let lends = Lends {
-                                lender: lender.clone_ref(py),
-                                returned: adapter.1.clone(),
-                                cancels: adapter.3.clone(),
-                            };
-                            Run { statements: Arc::new(PgStatements::new(Arc::new(lends))), encoder: encoder.clone() }
+                            Run { statements: lent_by(py, lender, adapter), encoder: encoder.clone() }
                         }
                         Runner::Whole(statements, encoder) => Run { statements: statements.clone(), encoder: encoder.clone() },
                     };
@@ -1585,7 +1596,7 @@ mod here {
 
     /// The root field, the kind, the SQLSTATE, the message and the fields of a statement's failure;
     /// last, the exception itself when Python's driver or encoder raised it.
-    type FailureParts<'py> =
+    pub(super) type FailureParts<'py> =
         (usize, &'static str, String, String, Vec<(u8, Bound<'py, PyBytes>)>, Option<Py<PyAny>>);
 
     /// What each driver of Python's tells of a statement of its source's that failed.
@@ -1615,6 +1626,30 @@ mod here {
             .map_err(|e: PyErr| Python::with_gil(|py| e.write_unraisable(py, None)))
             .ok()
         }
+    }
+
+    /// The `failure` of the read numbered `field`, as Python is told it.
+    pub(super) fn parts_of(py: Python<'_>, field: usize, failure: Fault) -> PyResult<FailureParts<'_>> {
+        let failure = match failure {
+            Fault::Statement(failure) => failure,
+            Fault::Raised(error) => {
+                // Only PyJob.raised makes one.
+                let error = error
+                    .downcast::<Py<PyAny>>()
+                    .map_err(|_| PyValueError::new_err("a raised failure holds no Python exception"))?;
+                return Ok((field, "raised", String::new(), String::new(), Vec::new(), Some(*error)));
+            }
+        };
+        let said = failure.to_string();
+        Ok(match failure {
+            Failure::Server(e) => {
+                let fields = e.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
+                (field, "server", e.sqlstate.into(), e.message.into(), fields, None)
+            }
+            Failure::Deadline => (field, "deadline", String::new(), said, Vec::new(), None),
+            Failure::ClientGone => (field, "left", String::new(), said, Vec::new(), None),
+            Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new(), None),
+        })
     }
 
     /// One worker's adapter.
@@ -1662,26 +1697,7 @@ mod here {
 
         fn take_failure<'py>(&self, py: Python<'py>, named: &str) -> PyResult<Option<FailureParts<'py>>> {
             let Some((field, failure)) = self.0.take_failure(named) else { return Ok(None) };
-            let failure = match failure {
-                Fault::Statement(failure) => failure,
-                Fault::Raised(error) => {
-                    // Only PyJob.raised makes one.
-                    let error = error
-                        .downcast::<Py<PyAny>>()
-                        .map_err(|_| PyValueError::new_err("a raised failure holds no Python exception"))?;
-                    return Ok(Some((field, "raised", String::new(), String::new(), Vec::new(), Some(*error))));
-                }
-            };
-            let said = failure.to_string();
-            Ok(Some(match failure {
-                Failure::Server(e) => {
-                    let fields = e.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
-                    (field, "server", e.sqlstate.into(), e.message.into(), fields, None)
-                }
-                Failure::Deadline => (field, "deadline", String::new(), said, Vec::new(), None),
-                Failure::ClientGone => (field, "left", String::new(), said, Vec::new(), None),
-                Failure::Lost(_) | Failure::NoConnection => (field, "lost", String::new(), said, Vec::new(), None),
-            }))
+            parts_of(py, field, failure).map(Some)
         }
 
         /// The deadlines of the runs of Python's whose clients left, for Python to end: waiting at
@@ -1991,6 +2007,12 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
         m.add_class::<here::PyOrg>()?;
         m.add_class::<here::PyFront>()?;
         m.add_class::<here::PyAnswers>()?;
+        m.add_class::<bolt::PyGrants>()?;
+        m.add_class::<bolt::PyStop>()?;
+        m.add_class::<bolt::PyAnswer>()?;
+        m.add_function(wrap_pyfunction!(bolt::bolt_bindable, &m)?)?;
+        m.add_function(wrap_pyfunction!(bolt::bolt_holds, &m)?)?;
+        m.add_function(wrap_pyfunction!(bolt::bolt_keep, &m)?)?;
         m.add_function(wrap_pyfunction!(here::bindable, &m)?)?;
         m.add_function(wrap_pyfunction!(here::written, &m)?)?;
         m.add_function(wrap_pyfunction!(here::rest_filter, &m)?)?;

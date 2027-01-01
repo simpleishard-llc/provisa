@@ -77,6 +77,8 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [col("trade_id"), col("trade_date"), col("updated_at")],
     implicitMeasures: [],
     implicitDimensions: [],

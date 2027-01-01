@@ -74,6 +74,7 @@ _ROW = {
     "live": None,
     "watermark_column": None,
     "probe_type": None,
+    "freshness_command": None,
     "columns": [],
 }
 

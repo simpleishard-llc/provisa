@@ -33,7 +33,7 @@ export function ImageSourceFields({
   const { chart } = source;
   return (
     <>
-      <FormField size="medium">
+      <FormField size="medium" help={t("agents.imageFromHelp")} docs="define-an-agent/#results">
         <Select
           label={t("agents.imageFrom")}
           data={[

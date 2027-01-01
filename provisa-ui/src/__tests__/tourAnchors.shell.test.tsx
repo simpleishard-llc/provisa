@@ -10,7 +10,7 @@
 
 // Tour anchors (test-utils/tourAnchor): the steps on surfaces of their own -- Polly's panel, which
 // the runner opens through its launcher's handler (pollyOpen) for an org whose model is
-// configured; the natural-language page's question box; the approvals page's pending tab.
+// configured; the answer that Ask your data opens on; the approvals page's pending tab.
 
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
@@ -47,6 +47,7 @@ import { ChatPanel } from "../components/ChatPanel";
 import { Route, Routes } from "react-router-dom";
 import { AgentPage } from "../pages/AgentPage";
 import { RequestsPage } from "../pages/RequestsPage";
+import { restoreOwnAnswer, showDemoAnswer } from "../tour/askDemo";
 
 describe("the steps on surfaces of their own", () => {
   it("opens Polly for stepPolly", async () => {
@@ -71,7 +72,10 @@ describe("the steps on surfaces of their own", () => {
         settings: [],
         page: "own",
         views: ["results", "chat"],
-        layout: [{ widget: "question_box", width: "whole", parameters: { placeholder: "" } }],
+        layout: [
+          { widget: "question_box", width: "whole", parameters: { placeholder: "" } },
+          { widget: "answer_heading", width: "whole", parameters: {} },
+        ],
       },
       "/admin/agents/ask_your_data/contract": { ask: [], results: [] },
       "/admin/mcp-server": { enabled: false, url: null },
@@ -83,13 +87,16 @@ describe("the steps on surfaces of their own", () => {
         return new Response(JSON.stringify(answers[path]));
       }),
     );
+    // The tour opens the page on its own answer (useTour, seedNl).
+    showDemoAnswer();
     render(
       <Routes>
         <Route path="/agents/:name" element={<AgentPage />} />
       </Routes>,
       { initialEntries: [stepRoute("step13")] },
     );
-    expect(await walkTourStep("step13")).toBeInTheDocument();
+    expect(await walkTourStep("step13")).toHaveTextContent("How many pets per species");
+    await restoreOwnAnswer();
     vi.unstubAllGlobals();
   });
   it("finds stepRequests's anchor", async () => {

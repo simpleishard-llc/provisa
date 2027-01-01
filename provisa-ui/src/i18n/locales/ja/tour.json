@@ -1190,8 +1190,8 @@
         "description": "あるアウトドア用品店のオンラインストアとサポート窓口は、この PostgreSQL データベース上の Hasura v2 で動いていました。顧客、カタログ、注文とその明細があり、顧客、サポートスタッフ、アナリスト向けのロールがあります。チームはアプリを Provisa に移行し、同じルールの下で、営業チームの Salesforce アカウントを注文と並べて扱えるようになります。"
       },
       "hasuramigrationImport": {
-        "title": "1回のインポートで動く",
-        "description": "Admin › Importは、アプリのHasuraメタデータのエクスポートを読み込み、何も適用する前に、それが何になるかを表示しました。<strong>そのまま引き継ぎ</strong>: テーブル、そのカスタム名、すべてのリレーションシップ、select・insert・update・deleteの権限を行ルール、列の制限、書き込みとして。<strong>Provisaのより良い機能に対応付け</strong>、それぞれ理由を示します: 継承されたロール、コマンドとしてのアクション、テーブルの変更に対するトリガーとしてのイベントトリガー、セッション変数とそれを供給するclaim。<strong>手作業でやり直し</strong>、それぞれ何をすべきかを示します: 計算フィールドとトリガーのリトライ。"
+        "title": "1回の移行で動く",
+        "description": "Admin › 移行は、アプリのHasuraメタデータのエクスポートを読み込み、何も適用する前に、それが何になるかを表示しました。<strong>そのまま引き継ぎ</strong>: テーブル、そのカスタム名、すべてのリレーションシップ、select・insert・update・deleteの権限を行ルール、列の制限、書き込みとして。<strong>Provisaのより良い機能に対応付け</strong>、それぞれ理由を示します: 継承されたロール、コマンドとしてのアクション、テーブルの変更に対するトリガーとしてのイベントトリガー、セッション変数とそれを供給するclaim。<strong>手作業でやり直し</strong>、それぞれ何をすべきかを示します: 計算フィールドとトリガーのリトライ。"
       },
       "hasuramigrationTables": {
         "title": "アプリが知っていたままのテーブル",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "変更なしの注文履歴",
-        "description": "Ana は顧客です。彼女のトークンには <strong>x-hasura-user-id: 1</strong> が含まれていて、Provisa はこのクレームをセッション値 <strong>hasura_user_id</strong> として読み、インポートした行ルールがこれと比較します。ロール選択は <strong>ana</strong> になりました。ストアの注文履歴クエリは、アプリが Hasura に送っていたとおりに実行されます。ルートフィールド <strong>orders</strong>、Hasura の列名、order_by、リレーションシップ <strong>items</strong> と <strong>product</strong> もそのままです。Anaとして実行すると、彼女の4件の注文だけが返り、他の人の注文は返りません。"
+        "description": "Ana は顧客です。彼女のトークンには <strong>x-hasura-user-id: 1</strong> が含まれていて、Provisa はこのクレームをセッション値 <strong>hasura_user_id</strong> として読み、移行した行ルールがこれと比較します。ロール選択は <strong>ana</strong> になりました。ストアの注文履歴クエリは、アプリが Hasura に送っていたとおりに実行されます。ルートフィールド <strong>orders</strong>、Hasura の列名、order_by、リレーションシップ <strong>items</strong> と <strong>product</strong> もそのままです。Anaとして実行すると、彼女の4件の注文だけが返り、他の人の注文は返りません。"
       },
       "hasuramigrationProfile": {
         "title": "キーによる読み取り",
-        "description": "Hasura の <strong>customers_by_pk</strong> は、カスタム名 <strong>givenName</strong> と <strong>familyName</strong> とともに以前と同じように実行されます。省いたのは計算フィールド <strong>full_name</strong> だけです。これは画面が組み合わせる 2 つの名前で、インポートでは手作業で作り直す項目として挙げられました。行ルールは引き続き Ana を自分の行に限定します。"
+        "description": "Hasura の <strong>customers_by_pk</strong> は、カスタム名 <strong>givenName</strong> と <strong>familyName</strong> とともに以前と同じように実行されます。省いたのは計算フィールド <strong>full_name</strong> だけです。これは画面が組み合わせる 2 つの名前で、移行では手作業で作り直す項目として挙げられました。行ルールは引き続き Ana を自分の行に限定します。"
       },
       "hasuramigrationSalesforce": {
         "title": "Salesforce の結合",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "もう1つのリレーションシップ",
-        "description": "<strong>BUYS_FOR</strong>は顧客をそのSalesforceアカウントに結び付け、インポートが持ち込んだリレーションシップと同様に承認されます。ここから、アカウントはすべてのインターフェースで、すべてのロールのルールのもと、各顧客から1フィールドの距離にあります。"
+        "description": "<strong>BUYS_FOR</strong>は顧客をそのSalesforceアカウントに結び付け、移行が持ち込んだリレーションシップと同様に承認されます。ここから、アカウントはすべてのインターフェースで、すべてのロールのルールのもと、各顧客から1フィールドの距離にあります。"
       },
       "hasuramigrationSupportScreen": {
         "title": "アカウント付きの注文",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "業種別の売上",
-        "description": "アナリストは注文の合計とアカウントへのリンクを読めますが、名前やメールは読めず、キャンセルされた注文はまったく見えません。これはインポートが引き継いだ行ルールと列リストです。SQL エクスプローラーは現在 <strong>analyst</strong> として実行されます。ストアとSalesforceにまたがる1つのSQL文です。各注文の背後にあるアカウントの業種ごとの売上を求めます。アナリストのルールはGraphQLと同じように適用されます。キャンセルされた注文は除外され、名前もメールも読み取られません。"
+        "description": "アナリストは注文の合計とアカウントへのリンクを読めますが、名前やメールは読めず、キャンセルされた注文はまったく見えません。これは移行が引き継いだ行ルールと列リストです。SQL エクスプローラーは現在 <strong>analyst</strong> として実行されます。ストアとSalesforceにまたがる1つのSQL文です。各注文の背後にあるアカウントの業種ごとの売上を求めます。アナリストのルールはGraphQLと同じように適用されます。キャンセルされた注文は除外され、名前もメールも読み取られません。"
       },
       "hasuramigrationRecap": {
         "title": "ここまでの内容",
-        "description": "Hasura アプリは 1 ステップでインポートされ、テーブル、名前、リレーションシップ、ロール、行ルール、書き込み権限、アクション、トリガーとともにすぐに動作しました。クエリは変更なしで動き、ルールも同様です。リレーションシップを 1 つ追加しただけで、アプリは同期を保つ必要なく、Salesforce アカウントを注文と並べて読み取ります。"
+        "description": "Hasura アプリは 1 ステップで移行され、テーブル、名前、リレーションシップ、ロール、行ルール、書き込み権限、アクション、トリガーとともにすぐに動作しました。クエリは変更なしで動き、ルールも同様です。リレーションシップを 1 つ追加しただけで、アプリは同期を保つ必要なく、Salesforce アカウントを注文と並べて読み取ります。"
       },
       "reproduceScenario": {
         "title": "このデモの内容",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "Hasuraアプリの移行",
-        "summary": "Hasura v2のストアを1ステップでインポートし、クエリを変更なしで実行したうえで、営業チームのSalesforceアカウントに同じルールのもとで結び付けます。"
+        "summary": "Hasura v2のストアを1ステップで移行し、クエリを変更なしで実行したうえで、営業チームのSalesforceアカウントに同じルールのもとで結び付けます。"
       },
       "reproduce": {
         "title": "報告書を再現する",

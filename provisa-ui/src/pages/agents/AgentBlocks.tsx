@@ -48,9 +48,14 @@ import {
   chartKept,
   tableKept,
   type ChartChoices,
-  sourceOf,
+  sourceDrawn,
 } from "../../components/agent-widgets/pageValues";
-import { PartOfRows, RowsChart, type RowsResult } from "../../components/agent-widgets/RowsChart";
+import {
+  LeftOutColumns,
+  PartOfRows,
+  RowsChart,
+  type RowsResult,
+} from "../../components/agent-widgets/RowsChart";
 import { SideFold } from "../../components/collapsible/SideFold";
 import { HowAnswered } from "../nl/HowAnswered";
 import { ResultTable } from "../nl/ResultTable";
@@ -80,6 +85,8 @@ export interface AgentBlocksOf {
   /** The results the last update changed, until the person has seen them. */
   changed: ReadonlySet<string>;
   onSeen: (result: string) => void;
+  /** A conversation has started: what is typed goes in its box, the one place to type (REQ-2465). */
+  started: boolean;
   /** Nothing can be asked now: an answer is being made, or the page is only shown. */
   held: boolean;
   onAsk: (question: string) => void;
@@ -342,6 +349,7 @@ function TableBlock(props: BlockProps) {
             madeBy={r.made_by}
             {...tableKept(props.of, props.block)}
           />
+          <LeftOutColumns result={r} />
           <PartOfRows result={r} />
         </>
       )}
@@ -523,9 +531,17 @@ const BLOCKS: Record<string, (props: BlockProps & { inBox: AgentBlock[] }) => Re
   answer_heading: AnswerHeading,
   text: TextBlock,
   table: (props) =>
-    sourceOf(props.block) === null ? <TableBlock {...props} /> : <OwnTable {...props} />,
+    sourceDrawn(props.block, props.of.version) === null ? (
+      <TableBlock {...props} />
+    ) : (
+      <OwnTable {...props} />
+    ),
   chart: (props) =>
-    sourceOf(props.block) === null ? <ChartBlock {...props} /> : <OwnChart {...props} />,
+    sourceDrawn(props.block, props.of.version) === null ? (
+      <ChartBlock {...props} />
+    ) : (
+      <OwnChart {...props} />
+    ),
   number: NumberBlock,
   record: RecordWidget,
   graph: GraphWidget,
@@ -551,11 +567,12 @@ const PRESENTS_RESULTS = new Set([
   "queries",
 ]);
 
-/** The blocks of a layout that show its answer, for the whole answer inline in Chat (REQ-2465). A
- *  data widget with a source of its own shows no answer: it is drawn from the page's opening. */
+/** The blocks of a layout that show the answer `version`, for the whole answer inline in Chat
+ *  (REQ-2465). A data widget that draws its own source shows no answer: it is drawn from the page's
+ *  opening. */
 // eslint-disable-next-line react-refresh/only-export-components -- the one list of widgets is here
-export const resultBlocks = (layout: AgentBlock[]): AgentBlock[] =>
-  layout.filter((b) => PRESENTS_RESULTS.has(b.widget) && sourceOf(b) === null);
+export const resultBlocks = (layout: AgentBlock[], version: ResultsVersion | null): AgentBlock[] =>
+  layout.filter((b) => PRESENTS_RESULTS.has(b.widget) && sourceDrawn(b, version) === null);
 
 /** Each half block that begins a row whose other half is the explanation, with that explanation. */
 function besides(blocks: AgentBlock[]): Map<AgentBlock, AgentBlock> {
@@ -575,6 +592,9 @@ function besides(blocks: AgentBlock[]): Map<AgentBlock, AgentBlock> {
 export function AgentBlocks({ blocks, of }: { blocks: AgentBlock[]; of: AgentBlocksOf }) {
   const { t } = useTranslation();
   const inBox = blocks.filter((b) => drawnInBox(b, blocks));
+  // With nothing but its text, the box has given its place to the conversation's.
+  const gone = (b: AgentBlock) =>
+    b.widget === "question_box" && of.started && of.ask.length === 0 && inBox.length === 0;
   const pairs = besides(blocks.filter((b) => !inBox.includes(b)));
   const seconds = new Set(pairs.values());
   const draw = (block: AgentBlock, key: Key, beside = false) => {
@@ -593,7 +613,7 @@ export function AgentBlocks({ blocks, of }: { blocks: AgentBlock[]; of: AgentBlo
     <div className="agent-blocks-room">
       <div className="agent-blocks" data-testid="agent-blocks">
         {blocks.map((block, i) => {
-          if (inBox.includes(block) || seconds.has(block)) return null;
+          if (inBox.includes(block) || seconds.has(block) || gone(block)) return null;
           const second = pairs.get(block);
           if (second === undefined) return draw(block, i);
           return (

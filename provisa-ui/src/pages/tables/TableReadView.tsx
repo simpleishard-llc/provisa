@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { ChartColumn, DatabaseZap, Eye, Pencil, ShieldCheck } from "lucide-react";
 import { Tip } from "../../components/Tip";
 import { SqlExplorerButton } from "../../components/SqlExplorerButton";
+import { FavoriteButton } from "../../components/FavoriteButton";
 import { ActionIcon, Badge, Box, Button, Group, Table, Text } from "@mantine/core";
 import { isPlatformSource } from "../../lib/platformSources";
 import type { NavigateFunction } from "react-router-dom";
@@ -215,6 +216,14 @@ export function TableReadView({
       <fieldset className="panel-action-set">
         <Group justify="flex-start" wrap="wrap">
           <ReplicatingMark build={build} size="detail" />
+          {/* REQ-2425: a view is kept from its own page, where its favorite opens. */}
+          {viewsOnly && !table.withdrawn && (
+            <FavoriteButton
+              label={table.alias || table.tableName}
+              target={{ kind: "view", objectId: String(table.id) }}
+              data-testid="table-read-view-favorite"
+            />
+          )}
           {table.viewSql && (
             <SqlExplorerButton
               sql={table.viewSql}

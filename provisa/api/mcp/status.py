@@ -365,7 +365,9 @@ async def _agent_of(request: Request, body: dict) -> "AgentTurn | None":
             **asked_of(contract_of(served.agent), name, given, served.domains),
         }
     )
-    turn = AgentTurn(served, showing, values, context=context, asked=asked, standing=standing)
+    turn = AgentTurn(
+        served, showing, values, context=context, asked=asked, standing=standing, reader=person
+    )
     try:
         turn.page_values()  # REQ-2465: the page values it is told are its filters', each of its type
     except ValueError as exc:

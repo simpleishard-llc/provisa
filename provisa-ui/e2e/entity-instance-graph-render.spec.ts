@@ -40,6 +40,7 @@ const entity = (name: string, term_id: number) => ({
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-12-10T10:00:00Z",
   domains: ["*"],
@@ -152,6 +153,11 @@ const RECORD = {
     domains: ["finance"],
     request_domains: [],
   },
+  spellings: [
+    { ...place("crm", 1, "accounts", "id"), value: "1007", rows: 1, equals: 0 },
+    { ...ACCOUNT_NAME, value: "Acme Manufacturing Holdings", rows: 1, equals: 1 },
+    { ...VENDOR_NAME, value: "Acme Mfg", rows: 1, equals: 1 },
+  ],
   sources: [
     {
       ...ACCOUNT_NAME,
@@ -166,7 +172,14 @@ const RECORD = {
           key_space: null,
         },
       ],
-      evidence: { rung: "key", key_space: "accounts", score: 1, alias: null, reference: null },
+      evidence: {
+        rule: "key",
+        values: [0],
+        key_space: "accounts",
+        score: 1,
+        alias: null,
+        reference: null,
+      },
     },
     {
       ...VENDOR_NAME,
@@ -183,7 +196,8 @@ const RECORD = {
         },
       ],
       evidence: {
-        rung: "name",
+        rule: "alias",
+        values: [2],
         key_space: null,
         score: 0.9,
         alias: {
@@ -313,6 +327,11 @@ const shooter = (page: Page, testInfo: TestInfo, width: number) => async (name: 
 async function readsTopDown(page: Page, shot: (name: string) => Promise<void>, where: string) {
   await expect(page.getByTestId("entity-record-golden-city")).toContainText("Austin");
   await expect(page.getByTestId("entity-record-source-r2")).toContainText("Acme Mfg");
+  // REQ-2375: why the row belongs: the rule, the score, and the values it was matched by.
+  await expect(page.getByTestId("entity-record-source-r2")).toContainText("Alias match, score 0.9");
+  await expect(
+    page.getByTestId("entity-record-source-r2").getByTestId("entity-record-evidence"),
+  ).toContainText("matches “Acme Manufacturing Holdings” in crm.accounts.name");
   await expect(page.getByTestId("entity-record-details")).toHaveCount(0);
   await expect(page.getByTestId("entity-instances-graph")).toBeVisible();
   await expect(page.getByTestId("entity-instances-reading")).toHaveCount(0);

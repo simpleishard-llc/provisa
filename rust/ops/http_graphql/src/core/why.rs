@@ -32,6 +32,8 @@ reasons! {
     Traces => "too many served requests' spans are still to be written",
     /// The caller's graph session holds something, or was not read here since it was written.
     GraphSession => "its caller's graph session is not known to hold nothing",
+    /// The database a RUN names is not one Python has resolved for its session since it signed in.
+    Database => "its session has not used its database since it signed in",
     Stats => "it asks for query stats its kept read has none of",
     Copy => "a copy it reads is Python's to judge",
     Rate => "its role's requests a second are at their limit",

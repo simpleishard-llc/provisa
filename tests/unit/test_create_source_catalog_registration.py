@@ -252,7 +252,7 @@ def test_trino_routes_fetch_mechanism_sources_to_the_materialize_store(state, mo
 
     monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
 
-    assert catalog_name_for_source(state, "sqlite", "inquiries-sqlite") == "provisa_admin"
+    assert catalog_name_for_source(state, "sqlite", "inquiries-sqlite", None) == "provisa_admin"
 
 
 def test_trino_names_a_builtin_code_sources_own_catalog(state, monkeypatch):
@@ -262,8 +262,8 @@ def test_trino_names_a_builtin_code_sources_own_catalog(state, monkeypatch):
 
     monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
 
-    assert catalog_name_for_source(state, "openapi", "petstore-api") == "petstore_api"
-    assert catalog_name_for_source(state, "graphql_remote", "e2e-gql") == "e2e_gql"
+    assert catalog_name_for_source(state, "openapi", "petstore-api", None) == "petstore_api"
+    assert catalog_name_for_source(state, "graphql_remote", "e2e-gql", None) == "e2e_gql"
 
 
 def test_trino_routes_live_connector_sources_to_their_own_catalog(state, monkeypatch):
@@ -276,8 +276,8 @@ def test_trino_routes_live_connector_sources_to_their_own_catalog(state, monkeyp
 
     monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
 
-    assert catalog_name_for_source(state, "prometheus", "e2e-prom") == "e2e_prom"
-    assert catalog_name_for_source(state, "redis", "e2e-redis") == "e2e_redis"
+    assert catalog_name_for_source(state, "prometheus", "e2e-prom", None) == "e2e_prom"
+    assert catalog_name_for_source(state, "redis", "e2e-redis", None) == "e2e_redis"
 
 
 def test_trino_routes_neo4j_and_sparql_to_the_materialize_store(state, monkeypatch):
@@ -288,5 +288,52 @@ def test_trino_routes_neo4j_and_sparql_to_the_materialize_store(state, monkeypat
 
     monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
 
-    assert catalog_name_for_source(state, "neo4j", "e2e-neo4j") == "provisa_admin"
-    assert catalog_name_for_source(state, "sparql", "e2e-sparql") == "provisa_admin"
+    assert catalog_name_for_source(state, "neo4j", "e2e-neo4j", None) == "provisa_admin"
+    assert catalog_name_for_source(state, "sparql", "e2e-sparql", None) == "provisa_admin"
+
+
+def test_trino_names_a_neo4j_source_by_whether_it_asks_to_be_read_live(state, monkeypatch):
+    """REQ-2491 (4): only a Neo4j source that asks (``reach: scan``) is given a Trino catalog, its
+    sidecar's; one that does not is a copy, named where Trino holds it."""
+    from provisa.api.app_loaders import catalog_name_for_source
+
+    monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
+
+    live = {"reach": "scan"}
+    assert catalog_name_for_source(state, "neo4j", "e2e-neo4j", live) == "e2e_neo4j"
+    assert catalog_name_for_source(state, "neo4j", "e2e-neo4j", {}) == "provisa_admin"
+
+
+def test_trino_names_a_sparql_source_by_whether_it_asks_to_be_read_live(state, monkeypatch):
+    """REQ-2491 (4): likewise a SPARQL source: its sidecar's catalog when it asks, else the
+    materialize store's, where Trino holds its copy."""
+    from provisa.api.app_loaders import catalog_name_for_source
+
+    monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
+
+    live = {"reach": "scan"}
+    assert catalog_name_for_source(state, "sparql", "e2e-sparql", live) == "e2e_sparql"
+    assert catalog_name_for_source(state, "sparql", "e2e-sparql", {}) == "provisa_admin"
+
+
+def test_a_source_that_stops_asking_to_be_read_live_is_a_copy_on_every_worker(state, monkeypatch):
+    """REQ-2491 (4), REQ-1914: a worker that did not save the change publishes the source from its
+    row (``extra_sources``): the hints it held before are gone, and its catalog is the copy's."""
+    from provisa.api.app_loaders import _populate_source_catalog_names
+
+    engine = _TrinoFederationEngine()
+    monkeypatch.setattr(state, "federation_engine", engine, raising=False)
+    monkeypatch.setattr(state, "source_allowed_domains", {}, raising=False)
+
+    def _graph(hints: dict[str, str]) -> Source:
+        return Source(
+            id="graph", type=SourceType.neo4j, host="graph.internal", federation_hints=hints
+        )
+
+    _populate_source_catalog_names(_config(), extra_sources=[_graph({"reach": "scan"})])
+    assert state.source_catalogs["graph"] == "graph"
+    assert state.source_federation_hints["graph"] == {"reach": "scan"}
+
+    _populate_source_catalog_names(_config(), extra_sources=[_graph({})])
+    assert state.source_catalogs["graph"] == "provisa_admin"
+    assert "graph" not in state.source_federation_hints

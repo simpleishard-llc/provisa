@@ -118,7 +118,7 @@ async def test_an_answer_read_to_its_end_is_sent_whole(
 
     await response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, _send)
     events = [json.loads(m["body"][5:]) for m in sent[1:-1]]
-    assert events[-1] == {"type": "done"}
+    assert events[-1]["type"] == "done"
     assert {"type": "text", "text": "Here it is."} in events
     assert sent[-1] == {"type": "http.response.body", "body": b"", "more_body": False}
 

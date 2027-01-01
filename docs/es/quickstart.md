@@ -2,6 +2,17 @@
 
 Para evaluar Provisa sin compilar desde el código fuente, consulte el [Inicio rápido](index.md): descargue el instalador para macOS, Windows o Linux y ejecute `provisa start`.
 
+Para probar la demo desde PyPI en su lugar, con Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+Los extras añaden capacidades: `provisa[vector]` añade la biblioteca sobre la que se ejecutan los modelos de embeddings locales (la búsqueda en el catálogo, la biblioteca de referencia) y `provisa[demo]` el verificador que ejecuta el análisis de calidad de datos de la demo. En Linux, añada `--extra-index-url https://download.pytorch.org/whl/cpu` a una instalación con `vector` para obtener torch solo para CPU. La [referencia de la CLI](cli.md) trata la instalación con más detalle.
+
 Esta guía explica cómo ejecutar Provisa **desde el repositorio**, cuando usted desarrolla, depura o contribuye.
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-Antes de que arranquen los servicios de Docker, el script comprueba si `.venv` está al día con `uv.lock`. Si no lo está (por ejemplo, tras un `git pull` que añadió o cambió una dependencia), termina de inmediato e imprime el comando de corrección:
+Antes de que arranquen los servicios de Docker, el script comprueba si `.venv` está al día con `uv.lock`. Si no lo está (por ejemplo, tras un `git pull` que cambió una dependencia), termina de inmediato e imprime el comando de corrección:
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ Orígenes incluidos:
 
 ## 3. Conectar un origen de datos {: #3-connect-a-data-source }
 
-Provisa lee su configuración desde `config/`. Añada un archivo de origen, por ejemplo `config/sources/my-db.yaml`:
+Provisa lee un único archivo de configuración, el que nombra `PROVISA_CONFIG`. Añada el origen en su lista `sources:` de nivel superior y cada tabla en la lista `tables:` de nivel superior. Una instalación nueva funciona sin dominios, así que todas las tablas se guardan en el dominio por defecto, `default`; Admin > Domains activa los dominios más adelante:
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+Cada columna nombra los roles que pueden leerla (`visible_to`) y declara su `data_type`. El cargador no asigna tipos: una columna que el archivo deja sin tipo se rechaza al arrancar. Para que los tipos se descubran desde el origen, registre la tabla desde la UI.
 
 Defina la variable de entorno y el backend la detectará en la siguiente recarga:
 

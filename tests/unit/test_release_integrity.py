@@ -218,9 +218,7 @@ def test_build_dmg_publish_job_depends_on_all_builds():
     built = {job for leg in set(_LEGS) - {"publish"} for job in _load(_LEGS[leg])["jobs"]}
     required = {
         "build-macos-core",
-        "build-macos-container",
-        "build-macos-obs",
-        "build-macos-demo",
+        "package-compose-tree",
         "build-linux",
         "build-windows-core",
         "build-windows-container",
@@ -282,8 +280,9 @@ _ASSETS: dict[tuple[str, str], tuple[str, ...]] = {
     # The core images: one asset per image (parts for a large one) and the manifest listing them.
     ("release-prebuilt.yml", "package-core-images"): ("core-assets-arm64/*",),
     ("release-prebuilt.yml", "package-core-images-amd64"): ("core-assets-amd64/*",),
-    # The DMGs are notarized after the builds: the notarize workflow's job attaches them
+    # The DMG is notarized after its build: the notarize workflow's job attaches it
     # (tests/unit/test_notarize_workflow.py).
+    ("release-macos.yml", "package-compose-tree"): ("outputs.compose_name",),
     ("release-windows.yml", "build-windows-core"): ("outputs.windows_name",),
     ("release-windows.yml", "build-windows-container"): ("outputs.windows_container_name",),
     ("release-linux.yml", "build-linux"): ("outputs.linux_name",),

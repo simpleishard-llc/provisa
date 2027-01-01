@@ -193,6 +193,7 @@ class TestDerivedRoleRowFilter:
     def governed(self, pipeline, monkeypatch):  # noqa: F811  (the imported fixture)
         state = pipeline.state
         state.org_id = "default"  # the org a Flight ticket binds on a single-org deployment
+        state.auth_config = None  # an unsecured deployment
         state.settings_overrides = {
             "derived_roles": [{"attribute": "region", "description": "region"}]
         }

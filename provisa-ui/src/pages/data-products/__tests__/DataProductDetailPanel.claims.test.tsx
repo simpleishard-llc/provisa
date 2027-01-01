@@ -23,6 +23,9 @@ import type { DataProduct, NamedPrincipal } from "../../../types/admin";
 import { lifecycleProps } from "./lifecycleProps";
 import { openSection } from "./panelSections";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 vi.mock("../../../components/graph3d/OntologyGraph", () => ({
   OntologySnippet: () => null,
 }));

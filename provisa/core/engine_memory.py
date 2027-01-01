@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 import duckdb
@@ -84,8 +85,10 @@ def _dotted(version: tuple[int, int, int]) -> str:
 
 
 def motherduck_extension_limit(version: str | None = None) -> str | None:  # REQ-1999
-    """Why MotherDuck's extension does not load on DuckDB ``version`` (the DuckDB this install
-    runs when not given), or None where it does."""
+    """Why MotherDuck's extension does not load on DuckDB ``version``, or None where it does. With
+    no ``version``, on this install: the DuckDB it runs, and the extension staged where a staged
+    directory is named (REQ-1142: what is not staged there is not attached)."""
+    own = version is None
     version = version or duckdb.__version__
     running = tuple(int(p) for p in version.split(".")[:3])
     assert len(running) == 3  # a DuckDB release version: major.minor.patch
@@ -95,6 +98,12 @@ def motherduck_extension_limit(version: str | None = None) -> str | None:  # REQ
             f"MotherDuck's extension does not support DuckDB {version}; it needs DuckDB {upgrade}"
         )
     if running <= MOTHERDUCK_LATEST_DUCKDB:
+        directory = os.environ.get(EXT_DIR_ENV) if own else None
+        staged = f"v{version}/*/motherduck.duckdb_extension"
+        if directory and not any(Path(directory).glob(staged)):
+            return (
+                f"MotherDuck's extension for DuckDB {version} is not in {EXT_DIR_ENV}={directory}"
+            )
         return None
     latest = _dotted(MOTHERDUCK_LATEST_DUCKDB)
     return f"MotherDuck's extension supports DuckDB up to {latest} and this install runs DuckDB {version}"

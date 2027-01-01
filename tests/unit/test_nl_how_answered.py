@@ -57,7 +57,7 @@ def _account(sql, row_filters=None, role=_ROLE):
     state.roles = {"analyst": role}
     account = Account("analyst")
     account.add(_plan(ctx, row_filters), sqlglot.parse_one(sql, read="postgres"), state)
-    return account.to_dict(ModelInput(), "")
+    return account.to_dict(ModelInput(), "", "total per customer")
 
 
 def test_it_names_the_tables_and_the_join():
@@ -145,7 +145,7 @@ def test_several_roles_asked_as_one_are_each_named(capabilities, constant, rule)
     }
     account = Account(meta)
     account.add(_plan(ctx, {"2": _RULE}), sqlglot.parse_one(_JOINED, read="postgres"), state)
-    how = account.to_dict(ModelInput(), "")
+    how = account.to_dict(ModelInput(), "", "total per customer")
     assert how["row_security"] == {
         "roles": ["analyst", "steward"],
         "applied": True,
@@ -233,7 +233,9 @@ async def test_stricts_languages_share_the_account_of_its_graphql(monkeypatch):
     graphql = "{ orders { id } }"
     compiled = sqlglot.parse_one("SELECT id FROM hr.employees", read="postgres")
 
-    async def _chain(nl_query, role, app_state, check=None, *, scope=None, paths="", context=None):
+    async def _chain(
+        nl_query, role, app_state, check=None, *, scope=None, paths="", context=None, tables=None
+    ):
         assert await check("graphql", graphql, None) is None
         assert await check("sql", "SELECT 1", compiled) is None
         return graphql, "SELECT 1", "MATCH (o:Sales:Orders) RETURN o", None

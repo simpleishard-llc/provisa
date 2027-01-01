@@ -39,6 +39,7 @@ from provisa.core import identity_caches
 from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import SourceUnavailable
 from provisa.federation.model_answers import answers_in_force
+from provisa.security.source_errors import source_errors
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -1006,7 +1007,8 @@ async def _answer_live(
     )
     scratch.append((cache_loc, scratch_tbl))
     if as_arrow:
-        batch = await asyncio.to_thread(read.arrow)
+        with source_errors(of_a_role=True):  # REQ-2087: no rule of the role has read the rows
+            batch = await asyncio.to_thread(read.arrow)
         await engine.append_arrow(
             schema=cache_loc.schema, table=scratch_tbl, columns=read.columns, batch=batch
         )

@@ -69,6 +69,8 @@
     "howSentTerms_other": "Le definizioni di {{count}} termini",
     "howSentPassages_one": "{{count}} passaggio della libreria di riferimento",
     "howSentPassages_many": "{{count}} di passaggi della libreria di riferimento",
-    "howSentPassages_other": "{{count}} passaggi della libreria di riferimento"
+    "howSentPassages_other": "{{count}} passaggi della libreria di riferimento",
+    "leftOut": "Colonne non mostrate: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }

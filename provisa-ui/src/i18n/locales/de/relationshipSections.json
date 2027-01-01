@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "Abschnitte der Beziehung",
+    "overview": "Übersicht",
+    "join": "Join",
+    "names": "Namen",
+    "meaning": "Bedeutung",
+    "direct": "Direkter Join, keine Junction-Tabelle",
+    "refresh": "Materialisierung",
+    "chooseTable": "Wählen Sie eine Tabelle.",
+    "chooseColumn": "Wählen Sie eine Spalte.",
+    "chooseFunction": "Wählen Sie eine Funktion.",
+    "junctionSourceUnpaired": "Wählen Sie so viele Spalten, wie der Quellschlüssel hat: {{columns}}.",
+    "junctionTargetUnpaired": "Wählen Sie so viele Spalten, wie der Zielschlüssel hat: {{columns}}."
+  }
+}

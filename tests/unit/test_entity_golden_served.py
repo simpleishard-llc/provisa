@@ -29,7 +29,7 @@ from sqlalchemy import insert, select, update
 
 from provisa.api import _entity_tables
 from provisa.api.admin.db_queries import fetch_tables
-from provisa.api.app_rebuild import _stored_alone
+from provisa.mv.source_rules import stored_alone
 from provisa.core.models import DERIVED_SOURCE_ID, Column, GoldenRecord, Table
 from provisa.core.repositories import table as table_repo
 from provisa.core.models import Mask, MaskEntry
@@ -82,7 +82,7 @@ async def test_every_entity_serves_its_golden_record_as_a_plain_view(control_pla
     assert [c["column_name"] for c in row["columns"] if c["is_primary_key"]] == ["hub_key"]
     # Nothing is stored: it is read as any person's plain view is, never from a build's table.
     assert not materialized
-    assert not _stored_alone(row, set(), set())
+    assert not stored_alone(row, set(), set())
     view = served.view_of(row)
     assert view is not None and (view.kind, view.key) == (GOLDEN, "customer")
     assert sqlglot.parse_one(row["view_sql"], read="postgres").named_selects == names

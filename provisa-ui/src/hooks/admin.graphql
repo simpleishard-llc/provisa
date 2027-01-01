@@ -23,6 +23,8 @@ fragment ColumnFields on TableColumnType {
       precision
     }
   }
+  masksCopiedFrom
+  readersCopiedFrom
   alias
   computedSqlAlias
   computedGqlAlias
@@ -255,6 +257,7 @@ query TagsQuery {
       value
       description
     }
+    sensitive
     requiresCitation
     required
     allowedDomains
@@ -471,6 +474,8 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     changeSignal
     probeQuery
     probeType
+    freshnessCommand
+    freshnessUnknown
     apiEndpoint
     apiEndpointError
     viewSql

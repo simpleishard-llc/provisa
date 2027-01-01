@@ -50,8 +50,9 @@ import functools
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterable
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -60,6 +61,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.core.models import SourceType
 from provisa.federation.execution_auth import system_auth
 from provisa.federation.model_answers import answers_in_force, model_answers, served_from_replica
+from provisa.security.source_errors import source_errors
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -368,18 +370,23 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
         for key, as_of in sorted(residency.past_freshness.items()):
             tell(old_copy_warning(key, as_of), plan.warnings)
     if residency.no_rows is not None:
-        # REQ-913: the plan's physical tree is the one its statement is written from at execute
-        # time; it is kept with the governed statement, so it is read as empty on a copy.
-        from provisa.transpiler.transpile import written
+        _answer_empty(plan, residency.no_rows)
 
-        tree = read_as_empty(plan.physical_tree.copy(), residency.no_rows)
-        text = written(tree.copy(), residency.no_rows.dialect)
-        if plan.engine_explain is not None:
-            from provisa.executor.explain import wrap_explain
 
-            text = wrap_explain(text, residency.no_rows.dialect, analyze=plan.engine_explain)
-        plan.physical_tree, plan.physical_sql = tree, text
-        plan.no_rows_yet = True
+def _answer_empty(plan: Any, no_rows: NoRows) -> None:
+    """``plan``'s statement, run reading what ``no_rows`` names as empty (REQ-2224)."""
+    # REQ-913: the plan's physical tree is the one its statement is written from at execute
+    # time; it is kept with the governed statement, so it is read as empty on a copy.
+    from provisa.transpiler.transpile import written
+
+    tree = read_as_empty(plan.physical_tree.copy(), no_rows)
+    text = written(tree.copy(), no_rows.dialect)
+    if plan.engine_explain is not None:
+        from provisa.executor.explain import wrap_explain
+
+        text = wrap_explain(text, no_rows.dialect, analyze=plan.engine_explain)
+    plan.physical_tree, plan.physical_sql = tree, text
+    plan.no_rows_yet = True
 
 
 async def make_resident(state: Any, plan: Any, *, from_source: bool = False) -> None:
@@ -407,21 +414,104 @@ async def note_stored_views(state: Any, plan: Any) -> None:
     """REQ-1920: when the build of each stored view of this region ``plan`` reads completed, put on
     it. Read from the region's record on every such read, not from this process's registry: any
     worker of the region may have built the view since this one did. A view each process builds
-    for itself (``consistency: distributed``) has no such record: its own build is read."""
+    for itself (``consistency: distributed``) has no such record: its own build is read.
+
+    REQ-2224: one never built, whose own setting is to answer no rows, is read as empty. REQ-860:
+    the rebuild of each that is out of date is started, and not waited for. REQ-2066: one outside
+    its load management window is refused, a view the statement names or one read through it.
+    REQ-2281: an entity view's first build runs after the model that registers it is served, so a
+    request that reads the view before it has ended waits for it (:func:`_first_builds_awaited`)."""
     if not plan.stored_views:
         return
+    from provisa.mv.load_window import refuse_stored_outside_window
+
+    refuse_stored_outside_window(state, plan.stored_views)
     mvs = []
     for mv_id in plan.stored_views:
         mv = state.mv_registry.get(mv_id)
         if mv is None:
             raise ViewAgeUnknown(mv_id)  # removed since the statement was planned
         mvs.append(mv)
+    from provisa.mv.view_rebuild import build_first, no_rows_yet, rebuild_stale
+
     completed = await builds_completed(state, mvs)
+    undated = [mv for mv in mvs if mv.id not in completed]
+    empty = await no_rows_yet(state, undated) if undated else {}
+    if undated:
+        await build_first(state, undated)
+    rebuild_stale(state, mvs)
+    unanswered = [mv for mv in undated if mv.stored_table().name not in empty]
+    if unanswered:
+        completed |= await _first_builds_awaited(state, unanswered)
     for mv in mvs:
         at = completed.get(mv.id)
-        if at is None:
+        if at is not None:
+            plan.views_read[mv.name] = at
+        elif mv.stored_table().name not in empty:
             raise ViewAgeUnknown(mv.name)
-        plan.views_read[mv.name] = at
+    if empty:
+        _answer_empty(plan, NoRows(state.federation_engine.dialect, empty))
+
+
+#: Whether a read that finds an entity view not built yet is refused at once.
+_FIRST_BUILDS_NOT_AWAITED: ContextVar[bool] = ContextVar("first_builds_not_awaited", default=False)
+
+
+@contextmanager
+def first_builds_not_awaited() -> Generator[None]:
+    """For a request that runs many statements and answers for each apart (the graph page's counts,
+    REQ-392): one that reads an entity view not built yet is refused at once, where its wait would
+    spend the time of every statement after it."""
+    token = _FIRST_BUILDS_NOT_AWAITED.set(True)
+    try:
+        yield
+    finally:
+        _FIRST_BUILDS_NOT_AWAITED.reset(token)
+
+
+async def _first_builds_awaited(state: Any, unbuilt: list[Any]) -> dict[str, datetime]:
+    """When the first build of each of ``unbuilt``, views with no completed build, completed, by
+    view id, once the request has waited for those under way: up to the view's own read wait
+    (REQ-2224), else the request's deadline, as a read waits for a replica's build. A view is left
+    out, and its read refused, when its build failed, when none is coming, or when the wait is over.
+
+    Only entity views are waited for (REQ-2281): any other view never built is refused (REQ-1922).
+    Only a request waits: a build that reads a view has no deadline to end its wait, and the view's
+    own build may be queued behind it."""
+    from provisa.core import request_deadline
+    from provisa.federation.registry_view import registered_tables
+    from provisa.mv.view_rebuild import first_build_coming
+
+    budget = request_deadline.remaining()
+    if (
+        budget is None
+        or _FIRST_BUILDS_NOT_AWAITED.get()
+        or any(mv.entity_view is None for mv in unbuilt)
+    ):
+        return {}
+    limits = {
+        (t.schema_name, t.table_name): float(t.read_wait)
+        for t in await registered_tables(state)
+        if t.read_wait is not None
+    }
+    own = {mv.id: limits.get((mv.view_schema, mv.view_table)) for mv in unbuilt}
+    started = time.monotonic()
+    # REQ-2224: while a view's own limit bounds the wait, the wait is not the request's to time.
+    bounds = [limit for limit in own.values() if limit is not None]
+    with request_deadline.clock_stopped(max(bounds, default=0.0)):
+        while True:
+            # Asked before the record is read: a build that ends in between has recorded itself. By
+            # id, as registered now: a build may load the model again.
+            now = [state.mv_registry.get(mv.id) for mv in unbuilt]
+            coming = {mv.id for mv in now if mv is not None and first_build_coming(state, mv)}
+            completed = await builds_completed(state, unbuilt)
+            waited = time.monotonic() - started
+            left = [mv.id for mv in unbuilt if mv.id not in completed]
+            if not left or any(
+                mv_id not in coming or _wait_over(own[mv_id], budget, waited) for mv_id in left
+            ):
+                return completed
+            await asyncio.sleep(_BUILD_POLL_S)
 
 
 async def builds_completed(state: Any, mvs: list[Any]) -> dict[str, datetime]:
@@ -956,7 +1046,7 @@ async def ensure_resident(
         )
 
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy
-    from provisa.federation.replica_routing import home_keeps_by_key, home_keeps_replica
+    from provisa.federation.replica_routing import HOME_KEYED, HOME_REPLICA, read_from_home
 
     tables_by_source: dict[str, list[Any]] = {}
     elsewhere: list[tuple[Any, str]] = []
@@ -972,7 +1062,8 @@ async def ensure_resident(
             # too, under the reader's governance (REQ-1921). Here it must be readable in place:
             # a copy here would be one kept outside its region.
             assert home is not None  # builds_here is True for a table naming no region
-            if home_keeps_by_key(by_id[t.source_id], t, state.foreign_regions[home]):
+            how = read_from_home(by_id[t.source_id], t, state.foreign_regions[home])
+            if how == HOME_KEYED:
                 from provisa.core.region_stores import HomeRegionUnavailable
 
                 raise HomeRegionUnavailable(
@@ -981,7 +1072,7 @@ async def ensure_resident(
                     "holds only the rows that region's own reads fetched by key, so it is not "
                     "read from another region",
                 )
-            if home_keeps_replica(by_id[t.source_id], t, state.foreign_regions[home]):
+            if how == HOME_REPLICA:
                 elsewhere.append((t, home))
                 continue
             read_here += 1
@@ -1018,7 +1109,8 @@ async def ensure_resident(
     from provisa.core import request_deadline
     from provisa.core.models import READ_WAIT_NO_ROWS
     from provisa.core.request_context import current_org
-    from provisa.federation import replica_builds, replica_probe, replica_state
+    from provisa.federation import freshness_command, replica_builds, replica_probe, replica_state
+    from provisa.federation.freshness_command import asks_command
     from provisa.federation.replica_probe import gated_by_probe
     from provisa.federation.replica_routing import live_while_building
     from provisa.federation.replica_state_view import view_for
@@ -1101,7 +1193,9 @@ async def ensure_resident(
         return (
             gated_by_probe(source, table)
             and record is not None
-            and record.source_token is not None
+            # REQ-858: a command is asked of a copy kept with no token too. If it cannot answer
+            # the read is refused; building again would take "unknown" for "stale".
+            and (record.source_token is not None or asks_command(table))
             and record.build_state == replica_state.IDLE
             and record.exists_in(_store())
             and view.serves(org_id, key_, record)
@@ -1119,9 +1213,15 @@ async def ensure_resident(
     async def _unchanged_at(source: Any, table: Any, record: Any) -> datetime | None:
         """REQ-855: when the source was asked, if it still holds what the copy was built from
         (the gate's own predicate, REQ-860, given the probe's token and the copy's); the copy is
-        current as of then. None when it changed, or its probe gave no token."""
+        current as of then. None when it changed, or its probe gave no token. Raises
+        FreshnessUnknown where a command answers for the table and could not (REQ-858)."""
         asked = datetime.now(UTC)
-        token = await replica_probe.source_token(state, source, table, sources)
+        token: str | None
+        if asks_command(table):
+            answer = await freshness_command.ask(state, source, table)
+            token, asked = answer.token, answer.asked_at
+        else:
+            token = await replica_probe.source_token(state, source, table, sources)
         if token is None:
             return None
         subject = source_subject(
@@ -1296,6 +1396,7 @@ async def ensure_resident(
                         if _judged(source, t, key, rule):
                             # What the process did not know: the copy answers as it stands.
                             continue
+                        unchanged_at: datetime | None = None
                         probed = _stale(source, t, record) and _asks_probe(source, t, key, record)
                         if not probed:
                             record = await _request_if_stale(conn, source, t, key, record)
@@ -1309,7 +1410,11 @@ async def ensure_resident(
                             else:
                                 record = await _request_if_stale(conn, source, t, key, record)
                     view.read(org_id, key, record)
-                    if _verified_since(source, t, key, record):
+                    # A command's answer may have been given before this read began, within its
+                    # minimum interval (REQ-858); it is this read's all the same.
+                    if _verified_since(source, t, key, record) or (
+                        unchanged_at is not None and _asks_probe(source, t, key, record)
+                    ):
                         _read_from(key, record)
                         continue
             if not _stale(source, t, record):
@@ -1721,25 +1826,31 @@ async def _land_unless_newer(
         lock_landing,
     )
 
-    async with conn.transaction():
-        await lock_landing(conn, table)
-        for start in range(0, len(rows), LAND_BATCH_ROWS):
-            batch = rows[start : start + LAND_BATCH_ROWS]
-            keys = [tuple(row.get(c) for c in pk_columns) for row in batch]
-            newer = await conn.execute_core(
-                select(*[table.c[c] for c in pk_columns])
-                .where(_named(table, pk_columns, keys))
-                .where(table.c[_ROW_CACHED_AT] > fetched_at)
-            )
-            kept = {_same_form(row) for row in newer.fetchall()}
-            await land_rows(
-                conn,
-                table,
-                pk_columns,
-                [row for row, key in zip(batch, keys, strict=True) if _same_form(key) not in kept],
-                resolved_cache_ttl=reap_horizon,
-                now=fetched_at,
-            )
+    # REQ-2087: the rows are not yet read by the role's rules, here and in each landing below.
+    with source_errors(of_a_role=True):
+        async with conn.transaction():
+            await lock_landing(conn, table)
+            for start in range(0, len(rows), LAND_BATCH_ROWS):
+                batch = rows[start : start + LAND_BATCH_ROWS]
+                keys = [tuple(row.get(c) for c in pk_columns) for row in batch]
+                newer = await conn.execute_core(
+                    select(*[table.c[c] for c in pk_columns])
+                    .where(_named(table, pk_columns, keys))
+                    .where(table.c[_ROW_CACHED_AT] > fetched_at)
+                )
+                kept = {_same_form(row) for row in newer.fetchall()}
+                await land_rows(
+                    conn,
+                    table,
+                    pk_columns,
+                    [
+                        row
+                        for row, key in zip(batch, keys, strict=True)
+                        if _same_form(key) not in kept
+                    ],
+                    resolved_cache_ttl=reap_horizon,
+                    now=fetched_at,
+                )
 
 
 async def replace_fetched(
@@ -1811,8 +1922,12 @@ async def land_whole(
     from provisa.core import request_deadline
     from provisa.federation.region_rows import admit_rows, fetch_predicate
 
+    async def landed() -> list[tuple[Any, ...]]:
+        with source_errors(of_a_role=True):  # REQ-2087
+            return await land(refetched, asked)
+
     refetched: list[Any] = []
-    while left := await land(refetched, asked):
+    while left := await landed():
         request_deadline.check()
         rows = await loader.load_keys_arrow(
             source, table, pk_columns, left, admit=fetch_predicate(state, table)
@@ -2761,38 +2876,46 @@ async def _land_row_cache(
     off ``_row_cached_at``, REQ-1907). A row landed by a fetch begun after it is left as it is."""
     if not rows:
         return
-    if _is_duckdb_store(backend, state):
-        from provisa.federation.materialize_exec import (
-            _ROW_CACHED_AT,
-            _ROW_EXPIRES_AT,
-            _UpsertEvent,
-        )
+    with source_errors(of_a_role=True):  # REQ-2087
+        if _is_duckdb_store(backend, state):
+            from provisa.federation.materialize_exec import (
+                _ROW_CACHED_AT,
+                _ROW_EXPIRES_AT,
+                _UpsertEvent,
+            )
 
-        runtime = _duckdb_runtime(backend, state)
-        runtime.ensure_materialize_attached()  # REQ-1901: resolves runtime._store_broker
-        from provisa.core.cache_ttl import expires_after
+            runtime = _duckdb_runtime(backend, state)
+            runtime.ensure_materialize_attached()  # REQ-1901: resolves runtime._store_broker
+            from provisa.core.cache_ttl import expires_after
 
-        # Naive UTC: a stamp with a zone is stored in the zone of the machine the store is on, and
-        # read back as UTC it would be hours old, or hours ahead.
-        now = fetched_at.replace(tzinfo=None)
-        expires_at = expires_after(now, reap_horizon)  # REQ-2031: -1 never
-        stamped = [{**r, _ROW_CACHED_AT: now, _ROW_EXPIRES_AT: expires_at} for r in rows]
-        full_columns = list(columns) + [
-            (_ROW_CACHED_AT, "timestamp"),
-            (_ROW_EXPIRES_AT, "timestamp"),
-        ]
-        runtime._store_broker.apply_cdc(
-            schema, name, full_columns, pk_columns, [_UpsertEvent(r) for r in stamped]
-        )
-        return
-    dsn = engine.engine.materialize_store()
-    from provisa.federation.replica_guard import require_store_replica_table
+            # Naive UTC: a stamp with a zone is stored in the zone of the machine the store is on, and
+            # read back as UTC it would be hours old, or hours ahead.
+            now = fetched_at.replace(tzinfo=None)
+            expires_at = expires_after(now, reap_horizon)  # REQ-2031: -1 never
+            stamped = [{**r, _ROW_CACHED_AT: now, _ROW_EXPIRES_AT: expires_at} for r in rows]
+            full_columns = list(columns) + [
+                (_ROW_CACHED_AT, "timestamp"),
+                (_ROW_EXPIRES_AT, "timestamp"),
+            ]
+            runtime._store_broker.apply_cdc(
+                schema, name, full_columns, pk_columns, [_UpsertEvent(r) for r in stamped]
+            )
+            return
+        dsn = engine.engine.materialize_store()
+        from provisa.federation.replica_guard import require_store_replica_table
 
-    async with _row_cache_connection(dsn, schema, name) as conn:
-        await require_store_replica_table(conn, schema, name, action="write the row-level replica")
-        await _land_unless_newer(
-            conn, cache_table, pk_columns, rows, fetched_at=fetched_at, reap_horizon=reap_horizon
-        )
+        async with _row_cache_connection(dsn, schema, name) as conn:
+            await require_store_replica_table(
+                conn, schema, name, action="write the row-level replica"
+            )
+            await _land_unless_newer(
+                conn,
+                cache_table,
+                pk_columns,
+                rows,
+                fetched_at=fetched_at,
+                reap_horizon=reap_horizon,
+            )
 
 
 async def _tombstone_row_cache(
@@ -2951,7 +3074,8 @@ async def ensure_rows_resident(
                 source, table, pk_columns, still_needed, admit=fetch_predicate(state, table)
             )
             refuse_moved(state, [source.id])  # REQ-1914: its rows of another place are not kept
-            fetched = admit_row_dicts(state, table, fetched)
+            with source_errors(of_a_role=True):  # REQ-2087
+                fetched = admit_row_dicts(state, table, fetched)
             fetched_keys = {tuple(row.get(pk) for pk in pk_columns) for row in fetched}
             # Tombstone: a requested key the source returned no row for (section 6a) -- deleted
             # synchronously, inline, here, never deferred.

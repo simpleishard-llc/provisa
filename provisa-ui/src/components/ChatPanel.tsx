@@ -38,6 +38,7 @@ import { followUps } from "../lib/followUps";
 import { clearPollyHint, setPollyLauncherShown, usePollyHint } from "../context/pollyHints";
 import "./PollyHint.css";
 import { useChatSession } from "../hooks/useChatSession";
+import { useMovableCorner } from "../hooks/useMovableCorner";
 import { useResizableSize } from "../hooks/useResizableSize";
 import { ChatConversation } from "./ChatConversation";
 import { ChatChoice, ChatDialogs } from "./ChatRequests";
@@ -48,6 +49,9 @@ import { starterKeys } from "./pollyStarters";
 import { useScreenGlance } from "../mcp/screenState";
 
 const DEFAULT_WIDTH = 360;
+/** Her launcher's width and height (an `xl` ActionIcon), and where it starts, in px. */
+const LAUNCHER = 44;
+const START = { right: 16, bottom: 16 };
 
 /**
  * REQ-1795: the chat assistant panel: Polly's chat session (useChatSession) drawn by the
@@ -131,6 +135,8 @@ export function ChatPanel() {
     <InlinePollyBox key={inlineAsk.id} ask={inlineAsk} session={session} />
   );
 
+  const launcher = useMovableCorner("provisa.polly.launcher", { initial: START, size: LAUNCHER });
+
   // REQ-2432: Polly hints. The launcher on screen (Polly closed) is where a hint can show; one
   // ends when she opens or the reader leaves the page whose results it names.
   const hint = usePollyHint();
@@ -166,40 +172,48 @@ export function ChatPanel() {
         <VisuallyHidden role="status" aria-live="polite" data-testid="polly-hint-announce">
           {hintText ?? ""}
         </VisuallyHidden>
-        {hint && (
-          <span
-            aria-hidden="true"
-            data-testid="polly-hint-mark"
-            data-hint={hint.trigger.id}
-            data-still={still ? "true" : "false"}
-            className={
-              still ? "polly-hint-mark polly-hint-dot" : "polly-hint-mark polly-hint-sparkle"
-            }
-            style={{ zIndex: POLLY_Z + 1 }}
-          >
-            {!still && <Sparkle size={16} fill="currentColor" strokeWidth={1.5} />}
-          </span>
-        )}
-        <Tip text={hintText ?? t("chatPanel.toggleTooltip")} position="left">
-          <ActionIcon
-            variant="filled"
-            size="xl"
-            radius="xl"
-            data-testid="chat-panel-toggle"
-            data-tour="polly-toggle"
-            {...{ [POLLY_ATTR]: "toggle" }}
-            loading={checkingConfig}
-            // REQ-2277 (amended 2026-12-16): Polly opens while a dialog is open, above its overlay.
-            style={{ position: "fixed", bottom: 16, right: 16, zIndex: POLLY_Z }}
-            data-polly-hint={hint?.trigger.id}
-            onClick={() => {
-              setOffered(hint ? t(hint.trigger.request, hint.values) : null);
-              void openPolly();
-            }}
-          >
-            <MessageCircle size={20} />
-          </ActionIcon>
-        </Tip>
+        {/* REQ-2277: she is dragged to where she covers nothing the reader needs, and stays there. */}
+        <Box
+          data-testid="polly-launcher"
+          style={{ position: "fixed", ...launcher.corner, zIndex: POLLY_Z }}
+        >
+          <Tip text={hintText ?? t("chatPanel.toggleTooltip")} position="left">
+            <ActionIcon
+              variant="filled"
+              size="xl"
+              radius="xl"
+              data-testid="chat-panel-toggle"
+              data-tour="polly-toggle"
+              {...{ [POLLY_ATTR]: "toggle" }}
+              loading={checkingConfig}
+              // REQ-2277 (amended 2026-12-16): Polly opens while a dialog is open, above its overlay.
+              style={{ touchAction: "none" }}
+              onPointerDown={launcher.startMove}
+              onClickCapture={launcher.onClickCapture}
+              data-polly-hint={hint?.trigger.id}
+              onClick={() => {
+                setOffered(hint ? t(hint.trigger.request, hint.values) : null);
+                void openPolly();
+              }}
+            >
+              <MessageCircle size={20} />
+            </ActionIcon>
+          </Tip>
+          {hint && (
+            <span
+              aria-hidden="true"
+              data-testid="polly-hint-mark"
+              data-hint={hint.trigger.id}
+              data-still={still ? "true" : "false"}
+              className={
+                still ? "polly-hint-mark polly-hint-dot" : "polly-hint-mark polly-hint-sparkle"
+              }
+              style={{ zIndex: 1 }}
+            >
+              {!still && <Sparkle size={16} fill="currentColor" strokeWidth={1.5} />}
+            </span>
+          )}
+        </Box>
 
         <ModalLayout
           opened={unconfiguredReason !== null}

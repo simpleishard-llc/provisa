@@ -551,8 +551,9 @@ functions:
       exclude: true
 - name: provisa.search_terms
   description: 'Business-glossary terms the caller may see whose name or definition matches query,
-    at most limit: id, name, definition, status, grounding, and refs, bindings, experts, domains
-    and paths down to data, each as JSON.'
+    at most limit: id, name, definition, status, grounding, and commands (those that carry the term
+    out and that the caller may call), refs, bindings, experts, domains and paths down to data, each
+    as JSON.'
   domain_id: meta
   kind: query
   impl_kind: builtin

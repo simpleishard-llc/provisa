@@ -60,6 +60,11 @@ _CLICKHOUSE = [
     f"INSERT INTO s.zones VALUES {_ZONE_ROWS}",
 ]
 
+#: A name read inside a derived table beside ``p`` and inside ``o``, by the relation it is read of.
+_BESIDE = (
+    "id IN (SELECT o.id FROM s.trips o WHERE {test} (SELECT 1 FROM s.trips p,"
+    " (SELECT 1 AS one FROM {read} WHERE fare > 15) AS q))"
+)
 _SWAPPED = "s.trips AS t(fare, id)"
 _ROWS: list[tuple[str, list[int]]] = [
     # A derived table with no name: the rule gives it one of its own.
@@ -290,6 +295,7 @@ _ROWS: list[tuple[str, list[int]]] = [
         " (SELECT 1 FROM s.trips AS t(i, f) WHERE t.i = v.a AND f > 15))",
         [2],
     ),
+    ("id IN (SELECT v.a FROM (VALUES (1), (2)) AS v(a) WHERE v.a = 1)", [1]),
     # The row's own columns.
     ("EXISTS (SELECT 1 FROM s.trips AS t(fare, id) WHERE fare = trips.id AND id > 5)", [1, 2]),
     ("EXISTS (SELECT 1 FROM s.trips AS t(x, y) WHERE x = id AND y > 5)", [1, 2]),
@@ -300,6 +306,13 @@ _ROWS: list[tuple[str, list[int]]] = [
     ),
     ("EXISTS (SELECT 1 FROM s.zones AS z(fare, id) WHERE z.fare = trips.id AND id = 'b')", [2]),
     ("NOT EXISTS (SELECT 1 FROM s.trips AS t(a) WHERE fare > 15)", []),
+    ("EXISTS (SELECT 1 FROM s.trips AS t(a) WHERE fare > 15)", [1, 2, 3, 10, 20]),
+    # A column after a short list, where relations further out hold the name too.
+    *[
+        (_BESIDE.format(test=test, read=read), ids)
+        for test, ids in [("EXISTS", [1, 2, 3, 10, 20]), ("NOT EXISTS", [])]
+        for read in ["s.trips AS t(a)", "(SELECT * FROM s.trips) AS t(a)"]
+    ],
     # An output with no name is known not to be the one read.
     (
         "id IN (SELECT t.i FROM s.trips AS t(i, f) WHERE EXISTS"
@@ -648,6 +661,18 @@ async def test_a_lateral_read(monkeypatch, postgres, rule, ids):
     assert lists._duckdb(read, _DDL) == ids
     text = await _written(monkeypatch, rule, "postgres")
     assert _ids(postgres.execute(text).fetchall()) == ids
+
+
+@pytest.mark.asyncio
+async def test_a_name_no_column_of_a_whole_list_has_is_read_further_out(monkeypatch, postgres):
+    """``t(a, b)`` renames every column of the table, so ``fare`` is ``o``'s. ClickHouse runs no
+    correlated read of this shape."""
+    rule = _BESIDE.format(test="EXISTS", read="s.trips AS t(a, b)")
+    assert lists._saved(monkeypatch, rule, _TRIPS) is None
+    read = await lists._physical(monkeypatch, rule, _TRIPS)
+    assert lists._duckdb(read, _DDL) == [2]
+    text = await _written(monkeypatch, rule, "postgres")
+    assert _ids(postgres.execute(text).fetchall()) == [2]
 
 
 @pytest.mark.parametrize("rule", _REFUSED)

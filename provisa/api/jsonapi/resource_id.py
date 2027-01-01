@@ -16,12 +16,33 @@ from __future__ import annotations
 
 from typing import Any
 
+from provisa.security.masking import columns_read_as_null
 
-def resource_id_columns(ctx: Any, table_id: int, physical_to_gql: dict[str, str]) -> list[str]:  # noqa: ANN401
+
+def key_reads_null(ctx: Any, table_id: int, state: Any, role_id: str) -> bool:  # noqa: ANN401
+    """Whether ``role_id`` reads a column of the table's declared primary key as NULL (REQ-2131,
+    REQ-742): that key identifies no row to it, and is served as the nullable column it is."""
+    keys = ctx.pk_columns.get(table_id) or []
+    return bool(keys) and not columns_read_as_null(
+        state.masking_rules, table_id, role_id
+    ).isdisjoint(keys)
+
+
+def resource_id_columns(
+    ctx: Any,  # noqa: ANN401
+    table_id: int,
+    physical_to_gql: dict[str, str],
+    state: Any,  # noqa: ANN401 — AppState
+    role_id: str,
+) -> list[str]:
     """A root resource's id columns, physical, in key order: its declared primary key;
     otherwise the column an approved relationship points at; otherwise a column named id;
     otherwise none, and its id is its position in the response. No read is refused for want of
-    a key. Only a type with id columns offers a single-resource lookup."""
+    a key. Only a type with id columns offers a single-resource lookup.
+
+    A resource whose key the role reads as NULL (:func:`key_reads_null`) has its position too."""
+    if key_reads_null(ctx, table_id, state, role_id):
+        return []
     keys = ctx.pk_columns.get(table_id) or []
     if keys and all(k in physical_to_gql for k in keys):
         return list(keys)

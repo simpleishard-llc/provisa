@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.row_pairs import held_apart
 from provisa.gql.label_map import is_session_node
 from provisa.gql.select_builder import node_identity
 from provisa.gql.translator_helpers import (
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
         NodeMapping,
         RelationshipMapping,
     )
+    from provisa.gql.written_walk import WrittenWalk
 
     #: A relationship's own source and target: each the alias and the mapping it is read by.
     _Ends = tuple[tuple[str, NodeMapping], tuple[str, NodeMapping]]
@@ -141,14 +143,18 @@ def _not_one_row(
     """That ``left`` and ``right``, two reads of ``table``, agree on ``columns`` in no row of it.
     Written as a filter over the same table (``table`` read as ``alias``), which decides which rows
     appear and relates no two of them, as the relationship guard asks (REQ-603); a comparison of
-    the two reads with each other is a match of two rows no relationship registers."""
-    agree: list[exp.Expression] = [  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        exp.EQ(this=via_column(alias, column), expression=via_column(read, column))
-        for column in columns
-        for read in (left, right)
-    ]
-    found = exp.select(exp.Literal.number(1)).from_(table).where(_and_all(agree))
-    return exp.Not(this=exp.Exists(this=found))
+    the two reads with each other is a match of two rows no relationship registers. The pipeline
+    writes that comparison in its place once the statement is judged (row_pairs)."""
+    return cast(
+        "exp.Expression",
+        held_apart(
+            table,
+            [
+                (via_column(alias, column), via_column(left, column), via_column(right, column))
+                for column in columns
+            ],
+        ),
+    )
 
 
 @dataclass
@@ -190,6 +196,7 @@ class _EveryRelMixin:  # mixin for _Translator
             domain_name: str,
             only: NodeMapping | None = None,
             apart_from: list[NodeMapping] | None = None,
+            walked: WrittenWalk | None = None,
         ) -> exp.Expression: ...
 
         def _typed_rel_value(self, name: str) -> exp.Expression: ...  # pyright: ignore[reportPrivateImportUsage]
@@ -804,13 +811,14 @@ class _EveryRelMixin:  # mixin for _Translator
             None,
         )
         typed_carried = any(
-            k and node.variable in sources and node.variable in self._union_types
-            for k, (node, _held, _nm, _first) in zip(keyed, ends, strict=True)
+            node.variable in sources and node.variable in self._union_types
+            for node, _held, _nm, _first in ends
         )
         if replaceable and carried is not None and (clause.optional or typed_carried):
             # An OPTIONAL MATCH from a node a WITH carries: that WITH's rows, each kept whether
             # or not the hop matches from it (REQ-347). A hop from a node of no one type it
-            # carries joins its rows of the type read (_read_carried_as_one_type) on its key.
+            # carries joins its rows of the type read (_read_carried_as_one_type) on its key, or
+            # on its identity where the type is a session's label.
             if from_expr is None or from_expr.alias_or_name != carried:
                 from_expr = exp.Table(this=exp.to_identifier(carried))
             replaceable = False

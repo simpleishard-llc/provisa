@@ -63,13 +63,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
 from provisa.compiler.computed_expand import expanded, inputs, projected
 from provisa.compiler.rls import all_of, any_of
-from provisa.entities.served import EDGES, HUB, LINKS, VALUES, served_ids
+from provisa.entities.served import EDGES, HUB, LINKS, PAIRS, VALUES, pair_alias, served_ids
+from provisa.security.inheritance import grant_parts
 from provisa.security.masking import FULL_MASK_TEXT, MaskingRule, MaskType
 
 if TYPE_CHECKING:
@@ -1007,6 +1009,38 @@ def with_link_rules(
                 }
             )
     return out
+
+
+def without_masked_pairs(
+    tables: Iterable[dict], rules: Mapping[Any, Any], members: Mapping[str, Iterable[str]]
+) -> None:
+    """Take out of each key map's grants (``served.pair_table``), on ``tables`` in place, every
+    reader ``rules`` (``state.masking_rules``) masks the values of either link table for: two
+    masked values read alike, so the map would relate records that are not one. The relationships
+    through it are then left out for that reader (REQ-2426). ``members``: the roles a meta-role
+    acts as; one that is masked masks the rows it alone admits. A composite entry is its roles. A
+    key map with a link table out of service (withdrawn: not among ``tables``) has no reader."""
+    held = list(tables)
+    ids = served_ids(held)
+    links = sorted((key, table_id) for (kind, key), table_id in ids.items() if kind == LINKS)
+    of_pair = {pair_alias(a, b): {i, j} for (a, i), (b, j) in combinations(links, 2)}
+    of_table = {i: of_pair.get(key) for (kind, key), i in ids.items() if kind == PAIRS}
+    masked = {key for key, columns in rules.items() if _RAW in columns}
+    for table in held:
+        if table["id"] not in of_table:
+            continue
+        read = of_table[table["id"]]
+        for column in table["columns"]:
+            column["visible_to"] = [
+                reader
+                for reader in column["visible_to"]
+                if read is not None
+                and not any(
+                    (link, role) in masked
+                    for link in read
+                    for role in (reader, *members.get(reader, grant_parts(reader)))
+                )
+            ]
 
 
 #: A faked input column's values in its links: complete, as no reader reads its real value.

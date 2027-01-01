@@ -23,6 +23,8 @@ import { GroupRow, SortGroupLabel, ariaSort } from "../sql/SortGroupParts";
 import { groupedItems, nextSorts, sortedRows, toggledIn, toggledKey } from "../sql/sortGroup";
 import { redirectOf, rowsOf, type Rows } from "./answer";
 import { formatCell } from "./bars";
+import { NestedHead, NestedRowOf } from "../../components/nested/NestedRows";
+import { flatRows, nestedTable, orderValue, rowKey } from "../../lib/nestedValues";
 
 /** No order chosen: the rows as the answer gave them. */
 const AS_GIVEN: Pick<TableChoice, "sorts" | "groupBy"> = { sorts: [], groupBy: [] };
@@ -67,10 +69,13 @@ export function ResultTable({ result, madeBy, kept, onChoose }: { result: unknow
   return <OrderedTable {...table} madeBy={madeBy} kept={kept} onChoose={onChoose} />;
 }
 
-/** The rows, sorted and grouped as the SQL results grid does it, a page at a time. It has no
+/** The rows, sorted and grouped as the SQL results grid does it, a page at a time. A nested record
+ *  is columns, and a list opens under its row, one file row per item. It has no
  *  filters: narrowing an answer is a follow-up question. */
-function OrderedTable({ columns, rows, madeBy, kept, onChoose }: Rows & Ordered) {
+function OrderedTable({ columns: given, rows, madeBy, kept, onChoose }: Rows & Ordered) {
   const { t } = useTranslation();
+  const table = useMemo(() => nestedTable(given, rows), [given, rows]);
+  const { columns, lists } = table;
   const of = columns.join("\n");
   const [chosen, setChosen] = useState(kept);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -81,9 +86,9 @@ function OrderedTable({ columns, rows, madeBy, kept, onChoose }: Rows & Ordered)
     setChosen(next);
     onChoose?.(next);
   };
-  const ordered = useMemo(() => sortedRows(rows, sorts), [rows, sorts]);
+  const ordered = useMemo(() => sortedRows(table.rows, sorts, orderValue), [table, sorts]);
   const items = useMemo(
-    () => groupedItems(ordered, groupBy, collapsed),
+    () => groupedItems(ordered, groupBy, collapsed, orderValue),
     [ordered, groupBy, collapsed],
   );
   const page = useListPage(items, "answer-table", { of: JSON.stringify([of, sorts, groupBy]) });
@@ -93,6 +98,7 @@ function OrderedTable({ columns, rows, madeBy, kept, onChoose }: Rows & Ordered)
         <GridCommands
           columns={columns}
           rows={ordered}
+          flat={() => flatRows({ columns, rows: ordered, lists })}
           exportName="answer"
           provenance={
             madeBy?.statement
@@ -111,6 +117,7 @@ function OrderedTable({ columns, rows, madeBy, kept, onChoose }: Rows & Ordered)
           <table className="data-table sql-results-table">
             <thead data-changes="false">
               <tr>
+                <NestedHead lists={lists} />
                 {columns.map((c) => (
                   <th
                     key={c}
@@ -132,21 +139,23 @@ function OrderedTable({ columns, rows, madeBy, kept, onChoose }: Rows & Ordered)
               </tr>
             </thead>
             <tbody>
-              {page.rows.map((item, i) =>
+              {page.rows.map((item) =>
                 item.type === "group" ? (
                   <GroupRow
                     key={item.key}
                     group={item}
-                    span={columns.length}
+                    span={columns.length + (lists.size > 0 ? 1 : 0)}
                     collapsed={collapsed.has(item.key)}
                     onToggle={(key) => setCollapsed((held) => toggledKey(held, key))}
                   />
                 ) : (
-                  <tr key={i}>
-                    {columns.map((c) => (
-                      <td key={c}>{formatCell(item.row[c])}</td>
-                    ))}
-                  </tr>
+                  <NestedRowOf
+                    key={rowKey(item.row)}
+                    row={item.row}
+                    columns={columns}
+                    lists={lists}
+                    draw={formatCell}
+                  />
                 ),
               )}
             </tbody>

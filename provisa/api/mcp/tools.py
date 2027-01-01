@@ -84,6 +84,26 @@ def capped_rows(
     return answer
 
 
+def told_apart(names: Sequence[str]) -> list[str]:
+    """``names``, one for each column of a result, no two alike: a row is written as an object by
+    column name, and a join's ``SELECT *`` has two columns named ``id``. The first keeps its name;
+    each later one is numbered (``id_2``), past any number a column of the result has as its name."""
+    taken = set(names)
+    seen: set[str] = set()
+    out = []
+    for name in names:
+        written = name
+        if name in seen:
+            n = 2
+            while f"{name}_{n}" in taken:
+                n += 1
+            written = f"{name}_{n}"
+            taken.add(written)
+        seen.add(name)
+        out.append(written)
+    return out
+
+
 def require_role(role: str, state: Any) -> str:
     """Validate that a non-empty, known role was supplied.
 
@@ -1246,7 +1266,7 @@ async def run_sql(
     from provisa.executor.result import QueryResult
     from provisa.executor.serialize import result_records
 
-    cols = list(result.column_names)
+    cols = told_apart(result.column_names)
     arrays = await decimal_arrays(result, result.result_shape)
     return capped_rows(
         result.rows,

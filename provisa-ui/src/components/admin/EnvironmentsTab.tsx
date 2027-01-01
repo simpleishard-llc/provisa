@@ -69,6 +69,7 @@ import { RepoBrowser } from "./RepoBrowser";
 import { RepoIntegrationPanel } from "./RepoIntegrationPanel";
 import { SyntheticDatasetsPanel } from "./SyntheticDatasetsPanel";
 import { ConflictNotice } from "./ConflictNotice";
+import { MergeFindings } from "./MergeFindings";
 import { EnvironmentActions } from "./EnvironmentActions";
 import { EnvironmentRow } from "./EnvironmentRow";
 import { SyntheticSeedFields, SyntheticSeedTick } from "./SyntheticSeedFields";
@@ -378,18 +379,24 @@ export function EnvironmentsTab({ title }: { title: string }) {
       // still carry away an edit sitting in this environment that no commit holds. Named here
       // because there is no preview of a pull for it to have been named in.
       const carried = answer.report?.conflicts ?? [];
-      if (carried.length === 0) {
+      const kept = answer.report?.kept_generated ?? [];
+      if (carried.length === 0 && kept.length === 0) {
         return { color: "green", message: t("environmentsTab.pulled", { env: env.name }) };
       }
       return {
         color: "yellow",
         message: (
           <ConflictNotice
-            head={t("environmentsTab.pulledOverwriting", {
-              env: env.name,
-              count: carried.length,
-            })}
+            head={
+              carried.length === 0
+                ? t("environmentsTab.pulled", { env: env.name })
+                : t("environmentsTab.pulledOverwriting", {
+                    env: env.name,
+                    count: carried.length,
+                  })
+            }
             conflicts={carried}
+            keptGenerated={kept}
           />
         ),
       };
@@ -971,41 +978,7 @@ export function EnvironmentsTab({ title }: { title: string }) {
             </FormChecks>
             <FormField size="full">
               <Stack gap="xs">
-                {preview && (
-                  <Alert color="gray" data-testid="env-merge-preview">
-                    {t("environmentsTab.reportCounts", {
-                      added: preview.added,
-                      changed: preview.changed,
-                      removed: preview.removed,
-                    })}
-                  </Alert>
-                )}
-                {/* REQ-1555: the objects this merge would carry away from whoever changed them in the
-              target. Named, not offered: there is nothing to choose here, because the merge applies
-              the source either way — what was missing was the sentence saying whose work went. */}
-                {preview && preview.compared === false && (
-                  <Alert color="gray" data-testid="env-merge-not-compared">
-                    {t("environmentsTab.conflictsNotCompared")}
-                  </Alert>
-                )}
-                {preview?.conflicts && preview.conflicts.length > 0 && (
-                  <Alert color="yellow" data-testid="env-merge-conflicts">
-                    <Text size="sm" fw={600}>
-                      {t("environmentsTab.conflictsTitle", { count: preview.conflicts.length })}
-                    </Text>
-                    <List size="sm" withPadding>
-                      {preview.conflicts.map((c) => (
-                        <List.Item key={c.path} data-testid="env-merge-conflict">
-                          {t("environmentsTab.conflictLine", {
-                            path: c.path,
-                            source: t(`environmentsTab.conflictSide.${c.source}`),
-                            target: t(`environmentsTab.conflictSide.${c.target}`),
-                          })}
-                        </List.Item>
-                      ))}
-                    </List>
-                  </Alert>
-                )}
+                {preview && <MergeFindings preview={preview} />}
                 {/* REQ-1506: the objects the preview named, each one selectable. Ticking any scopes
               the merge to those; what they require and the target lacks is carried with them, and
               the next preview names it. */}

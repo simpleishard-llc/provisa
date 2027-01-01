@@ -30,10 +30,11 @@ import { TriangleAlert, Upload } from "lucide-react";
 import {
   applyImport,
   fileToBase64,
+  MIGRATION_TYPES,
   previewImport,
-  type ImportFlavor,
   type ImportPreview,
   type ImportTextProposal,
+  type MigrationType,
   type SourceOverride,
 } from "../../api/importer";
 import { useDomains } from "../../hooks/useAdminQueries";
@@ -74,16 +75,10 @@ function overridesToSend(
 // at), so the conversion result is shown — counts, warnings and the config itself, editable —
 // and nothing reaches the org until the administrator approves it.
 
-const FLAVORS: { value: ImportFlavor; labelKey: string }[] = [
-  { value: "auto", labelKey: "flavorAuto" },
-  { value: "hasura_v2", labelKey: "flavorV2" },
-  { value: "ddn", labelKey: "flavorDdn" },
-];
-
 export function ImportTab() {
   const { t } = useTranslation();
   const [file, setFile] = useState<File | null>(null);
-  const [flavor, setFlavor] = useState<ImportFlavor>("auto");
+  const [flavor, setFlavor] = useState<MigrationType | null>(null);
   // Target domain per schema (v2) or subgraph (DDN) the upload turned out to carry. Seeded from the
   // first conversion, since the names cannot be known before the file is parsed.
   const [domains, setDomains] = useState<Record<string, string>>({});
@@ -103,7 +98,8 @@ export function ImportTab() {
     map: Record<string, string>,
     overrides: Record<string, SourceOverride> = sources,
   ) => {
-    if (!file) return;
+    // A file is taken only once a type is chosen, and a chosen type is never cleared.
+    if (!file || !flavor) return;
     setBusy("preview");
     setError("");
     setPreview(null);
@@ -184,21 +180,32 @@ export function ImportTab() {
 
       <FormLayout>
         <FieldGroup row>
-          <FileButton onChange={setFile} accept=".zip,.yaml,.yml,.json,.hml">
+          <FormField size="medium">
+            <Select
+              label={t("importTab.flavor")}
+              placeholder={t("importTab.flavorPlaceholder")}
+              data={MIGRATION_TYPES.map((m) => ({ value: m, label: t(`importTab.flavor_${m}`) }))}
+              value={flavor}
+              onChange={(v) => setFlavor(v as MigrationType | null)}
+              allowDeselect={false}
+            />
+          </FormField>
+          <FileButton
+            onChange={setFile}
+            accept=".zip,.yaml,.yml,.json,.hml"
+            disabled={flavor === null}
+          >
             {(props) => (
-              <Button {...props} leftSection={<Upload size={16} />} variant="light">
+              <Button
+                {...props}
+                leftSection={<Upload size={16} />}
+                variant="light"
+                disabled={flavor === null}
+              >
                 {t("importTab.chooseFile")}
               </Button>
             )}
           </FileButton>
-          <FormField size="medium">
-            <Select
-              label={t("importTab.flavor")}
-              data={FLAVORS.map((f) => ({ value: f.value, label: t(`importTab.${f.labelKey}`) }))}
-              value={flavor}
-              onChange={(v) => setFlavor((v as ImportFlavor) ?? "auto")}
-            />
-          </FormField>
           <Button
             data-changes="true"
             onClick={() => runPreview(domains)}

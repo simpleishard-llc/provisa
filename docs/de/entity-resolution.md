@@ -17,8 +17,8 @@ Nehmen Sie eine Entität namens `company`, gespeist aus einer Tabelle `accounts`
 | Quelltabellen | Ihr eigener | Ihre Datensätze. Provisa liest sie und ändert nichts daran. |
 | Link-Tabelle, eine pro Domäne | `<domain>_entity_links`, in dieser Domäne | Eine Zeile für jeden Namen, jede Kennung und jeden Schlüssel, über die ein Quelldatensatz abgeglichen wird, mit dem `hub_key` seines Datensatzes |
 | Hub, einer pro Entität | Der Name der Entität, in der Domäne Entitäten | Eine Zeile und ein `hub_key` pro realem Ding |
-| Wertetabelle, eine pro Entität | `<entity>__values`, in der Domäne Entitäten | Die Namen, Kennungen und Attributwerte, die für jede Hub-Zeile behalten werden |
-| Golden Record, einer pro Entität | `<entity>__golden`, in der Domäne Entitäten | Eine Zeile pro Datensatz in Betrieb, mit einer Spalte für jede Kennungsart und jedes Attribut. Er ist eine View über den Hub und die Wertetabelle und speichert nichts |
+| Wertetabelle, eine pro Entität | `<entity>__values`, in der Domäne Entitäten | Die Namen, Kennungen und Attributwerte, die für jede Hub-Zeile behalten werden, und die Quelltabellen mit einer ihr zugeordneten Zeile |
+| Golden Record, einer pro Entität | `<entity>__golden`, in der Domäne Entitäten | Eine Zeile pro Datensatz in Betrieb, mit seinen Quellen und einer Spalte für jede Kennungsart und jedes Attribut. Er ist eine View über den Hub und die Wertetabelle und speichert nichts |
 | Übernommene Golden Records | Der Name, den Sie ihnen geben, in der Domäne, die sie übernimmt | Dieselben Zeilen, gespeichert in einer materialisierten View, die der Domäne gehört |
 | Kanonische MDM-Crosswalk-Tabelle, nur mit einem externen MDM | Ihre View oder Tabelle, in Ihrer Domäne | Die Entscheidungen des MDM: welche Quelldatensätze dasselbe Ding sind |
 
@@ -62,6 +62,8 @@ Die SQL-Abfrage, die von der Beziehung einer Quelltabelle zum Hub oder zum Golde
 - `first_seen`, `last_seen` und `retired` aus dem Hub.
 
 Die Golden-Spalten sind leer für eine Zeile, deren Datensatz außer Dienst gestellt oder ausgeschlossen ist. Die Spalten des Hub zeigen weiterhin seine Daten und ob er außer Dienst gestellt ist.
+
+Die Spalte `sources` des Golden Record führt die Tabellen auf, die eine dem Datensatz zugeordnete Zeile haben, etwa `accounts, vendors`. Eine Tabelle steht auch dann dort, wenn keiner ihrer Werte gewählt wurde. Ein Dokument, das die Entität nur erwähnt, wird nicht aufgeführt. In `<entity>__golden` sieht jeder Leser nur die Tabellen, von denen er eine verknüpfte Spalte lesen kann. Eine übernommene Sicht speichert die vollständige Liste, daher entscheidet ihr Eigentümer, wer diese Spalte lesen darf.
 
 Eine Rolle sieht eine Beziehung nur, wenn sie beide Enden und die Link-Tabelle lesen kann, und sie liest durch den Golden Record nur die Namen und Werte, die sie im Hub und in der Wertetabelle lesen kann.
 

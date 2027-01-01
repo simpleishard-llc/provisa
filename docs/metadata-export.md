@@ -151,7 +151,7 @@ schema, `<catalog>.<product id>`, in the catalog the engine works in, holding a 
 member. Nothing is copied: a view reads its member where the engine keeps it, the member's Delta
 replica, or the external table of a lake table read in place. Each view is named for the member's
 business name and carries its descriptions; each governance fact is a
-`provisa_governance:<signal>` tag naming the rule that governs it, never the rule. Unity Catalog
+`provisa_governance:<signal>` tag naming the rule that governs it. The rule's text stays in Provisa. Unity Catalog
 has no glossary, so each view column's [grounded term](#grounded-terms) is a `provisa_term` tag
 naming it, and the term's definition follows the column's description in the column's comment. The schema's
 comment holds the product's purpose, limitations, usage, service level and support; its owner,

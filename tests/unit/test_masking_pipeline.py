@@ -403,14 +403,14 @@ class TestTypeValidationAtConfigTime:
     def test_regex_on_integer_rejected(self):
         rule = MaskingRule(mask_type=MaskType.regex, pattern=".*", replace="X")
         with pytest.raises(MaskingValidationError):
-            validate_masking_rule(rule, "amount", "integer", True)
+            validate_masking_rule(rule, "amount", "integer")
 
     def test_truncate_on_varchar_rejected(self):
         rule = MaskingRule(mask_type=MaskType.truncate, precision="month")
         with pytest.raises(MaskingValidationError):
-            validate_masking_rule(rule, "name", "varchar", True)
+            validate_masking_rule(rule, "name", "varchar")
 
-    def test_null_on_not_null_column_rejected(self):
+    def test_null_is_accepted_whatever_the_column_declares(self):
+        """REQ-091 (amended 2026-12-31): a NOT NULL column takes a NULL mask as any other does."""
         rule = MaskingRule(mask_type=MaskType.constant, value=None)
-        with pytest.raises(MaskingValidationError):
-            validate_masking_rule(rule, "id", "integer", is_nullable=False)
+        validate_masking_rule(rule, "id", "integer")

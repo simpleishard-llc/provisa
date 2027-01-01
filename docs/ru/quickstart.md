@@ -2,6 +2,17 @@
 
 Чтобы попробовать Provisa без сборки из исходников, см. [Быстрый старт](index.md): скачайте установщик для macOS, Windows или Linux и запустите `provisa start`.
 
+Чтобы вместо этого попробовать демонстрацию из PyPI, на Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+Дополнения добавляют возможности: `provisa[vector]` добавляет библиотеку, на которой работают локальные модели эмбеддингов (поиск по каталогу, справочная библиотека), а `provisa[demo]` — инструмент, который выполняет проверку качества данных демонстрации. В Linux добавьте `--extra-index-url https://download.pytorch.org/whl/cpu` к установке с `vector`, чтобы получить torch только для CPU. [Справочник по CLI](cli.md) описывает установку подробнее.
+
 Это руководство о том, как запускать Provisa **из репозитория**, когда вы разрабатываете, отлаживаете или вносите вклад в проект.
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-Перед запуском сервисов Docker скрипт проверяет, согласован ли `.venv` с `uv.lock`. Если нет — например, после `git pull`, который добавил или изменил зависимость, — он сразу завершается и выводит команду для исправления:
+Перед запуском сервисов Docker скрипт проверяет, согласован ли `.venv` с `uv.lock`. Если нет — например, после `git pull`, который изменил зависимость, — он сразу завершается и выводит команду для исправления:
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ Provisa running:
 
 ## 3. Подключение источника данных {: #3-connect-a-data-source }
 
-Provisa читает конфигурацию из `config/`. Добавьте файл источника, например `config/sources/my-db.yaml`:
+Provisa читает один файл конфигурации — тот, который указан в `PROVISA_CONFIG`. Добавьте источник в его список `sources:` верхнего уровня, а каждую таблицу — в список `tables:` верхнего уровня. Новая установка работает без доменов, поэтому каждая таблица сохраняется в домене по умолчанию, `default`; домены включаются позже в Admin > Domains:
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+Каждый столбец называет роли, которые могут его читать (`visible_to`), и объявляет свой `data_type`. Загрузчик не назначает типы: столбец, оставленный в файле без типа, отклоняется при запуске. Чтобы типы были определены по источнику, зарегистрируйте таблицу через интерфейс.
 
 Установите переменную окружения, и backend подхватит её при следующей перезагрузке:
 

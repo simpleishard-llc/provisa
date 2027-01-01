@@ -272,6 +272,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     change_signal TEXT,  -- REQ-929: override source change signal; NULL = inherit
     probe_query TEXT,    -- REQ-929: source-native freshness probe for change_signal in {probe, ttl_probe}
     probe_type TEXT,     -- REQ-982: input-probe method; NULL = resolve per source class
+    freshness_command TEXT,  -- REQ-858: the command its freshness is asked of
     mv_debounce_quiet     DOUBLE PRECISION NOT NULL DEFAULT 0,  -- MV NRT debounce quiet window (s)
     mv_debounce_max_delay DOUBLE PRECISION NOT NULL DEFAULT 5,  -- MV NRT debounce max delay (s)
     push_debounce_quiet     DOUBLE PRECISION NOT NULL DEFAULT 0,  -- REQ-1733: CDC push-source debounce quiet window (s)
@@ -377,6 +378,7 @@ CREATE TABLE IF NOT EXISTS table_columns (
     fake_stable  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-1494
     fake_stable_version INTEGER,  -- REQ-1494: the portable definition version a stable fake is pinned to
     synthetic_rule TEXT,  -- REQ-1494, REQ-1939: laid over the fake, for synthetic generation
+    rules_from JSONB,  -- REQ-1922: the source columns a materialized view's column's rules were copied from
     fake_why JSONB,  -- REQ-2094: why the column's fake and synthetic rule are what they are
     embedding    BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-421, REQ-1919
     embedding_model TEXT,  -- REQ-421
@@ -414,6 +416,7 @@ ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding BOOLEAN NOT NULL DE
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_model TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_source_column TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS encrypted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS rules_from JSONB;
 
 -- Migration: add alias/description columns if missing
 DO $$ BEGIN
@@ -457,6 +460,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS change_signal TEXT;  -- REQ-929
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS probe_query TEXT;  -- REQ-929
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS probe_type TEXT;  -- REQ-982
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS freshness_command TEXT;  -- REQ-858
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS unique_constraints JSONB NOT NULL DEFAULT '[]';  -- REQ-1093
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_sql TEXT;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS dq_contract TEXT;  -- REQ-1443
@@ -1448,6 +1452,18 @@ CREATE TABLE IF NOT EXISTS glossary_term_sources (
     UNIQUE (term_id, catalog)
 );
 
+-- REQ-2178: the commands that carry a term out, linked by a steward. Kept apart from
+-- glossary_term_refs, which bind a term to data: this link grounds nothing. The command is held by
+-- name, no FK, as a command's registry splits across two tables. Mirrors
+-- schema_org.glossary_term_commands.
+CREATE TABLE IF NOT EXISTS glossary_term_commands (
+    id           SERIAL PRIMARY KEY,
+    term_id      INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
+    command_name TEXT NOT NULL,
+    tenant_id    UUID,
+    UNIQUE (term_id, command_name)
+);
+
 -- People who can answer questions about the term or who authored its definition.
 CREATE TABLE IF NOT EXISTS glossary_term_experts (
     id        SERIAL PRIMARY KEY,
@@ -1516,6 +1532,9 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PR
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS blocking_keys JSONB;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL DEFAULT 1000
     CHECK (block_size_limit >= 2);
+-- REQ-2375: the most rows a hub row may gather and still merge; one past it is held for a steward.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS hub_size_limit INTEGER NOT NULL DEFAULT 1000
+    CHECK (hub_size_limit >= 2);
 -- REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the kind in the term's
 -- entity block: resolved (matched from its groundings) or keyed (amendment cddda6318b).
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'resolved'
@@ -1663,6 +1682,20 @@ CREATE TABLE IF NOT EXISTS entity_hub_keys (
     hub_key   UUID NOT NULL,
     tenant_id UUID,
     PRIMARY KEY (entity, identity)
+);
+
+-- REQ-2375: what a steward decided of a hub row held for gathering too much, by the key it has when
+-- it merges: 'release' lets it merge, 'apart' keeps its rows apart, at every refresh. Kept beside
+-- the key it names, which is never removed, so an entity made again keeps its choices.
+CREATE TABLE IF NOT EXISTS entity_held_decisions (
+    entity     TEXT NOT NULL,
+    hub_key    TEXT NOT NULL,
+    decision   TEXT NOT NULL CONSTRAINT entity_held_decisions_decision_check
+        CHECK (decision IN ('release', 'apart')),
+    decided_by TEXT,
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id  UUID,
+    PRIMARY KEY (entity, hub_key)
 );
 
 -- REQ-2394: the key of each linked source row, a random v4 UUID held against the row's locator, a
@@ -2525,6 +2558,7 @@ CREATE TABLE IF NOT EXISTS tracked_functions (
     language_bindings JSONB NOT NULL DEFAULT '{}',  -- REQ-2168: the command's name per language
     source_type   TEXT,  -- REQ-1986: the returned row's type as the source's schema names it
     hints         JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
+    freshness_contract JSONB,  -- REQ-858: the freshness contract it declares (NULL: none)
     exposed_as_table BOOLEAN,  -- REQ-1986: also a parameterized table, derived from it (NULL: no table form)
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -2536,6 +2570,7 @@ ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS language_bindings JSONB N
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS source_type TEXT;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS exposed_as_table BOOLEAN;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS freshness_contract JSONB;
 
 -- Tracked webhooks exposed as GraphQL mutations (REQ-211)
 CREATE TABLE IF NOT EXISTS tracked_webhooks (
@@ -2552,11 +2587,13 @@ CREATE TABLE IF NOT EXISTS tracked_webhooks (
     description        TEXT,
     requires_approval  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-209, REQ-1924: each call approved by the hook
     hints              JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
+    freshness_contract JSONB,  -- REQ-858: the freshness contract it declares (NULL: none)
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS freshness_contract JSONB;
 
 -- REQ-1003, REQ-1004: the org's scheduled triggers, in its model (REQ-1919). The schema is the org:
 -- a trigger runs bound to the org whose model holds it, and only prod's are scheduled.
@@ -3381,10 +3418,20 @@ CREATE TABLE IF NOT EXISTS node_freshness_state (
     probe_token     TEXT,                -- REQ-982: last probe token (watermark/hash/count baseline)
     last_refresh_at TIMESTAMPTZ,         -- REQ-961: instant of the last completed refresh (NULL = never)
     last_refresh_ok BOOLEAN,             -- REQ-961: outcome of that refresh (freshness-contract input)
+    command_name    TEXT,                -- REQ-858: the freshness command last called for the node
+    command_asked_at TIMESTAMPTZ,        -- REQ-858: when it was called
+    command_answered_at TIMESTAMPTZ,     -- REQ-858: when that call ended (NULL = it runs)
+    command_token   TEXT,                -- REQ-858: the version token it gave (NULL = none)
+    command_error   TEXT,                -- REQ-858: why it gave none
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS last_refresh_at TIMESTAMPTZ;
 ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS last_refresh_ok BOOLEAN;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_name TEXT;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_asked_at TIMESTAMPTZ;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_answered_at TIMESTAMPTZ;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_token TEXT;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_error TEXT;
 
 -- Where the last completed read of a mail source reached (REQ-1923): a token for each mailbox
 -- (scope '') or each of its folders (scope = the folder's id); kind 'probe' or 'delta'.
@@ -3480,6 +3527,17 @@ CREATE TABLE IF NOT EXISTS graph_session_statements (
 );
 CREATE INDEX IF NOT EXISTS idx_graph_session_statements_user
     ON graph_session_statements (user_id, id);
+
+-- REQ-2469: state -- what an agent's answer had said and read when it paused for a person's browser,
+-- encrypted at rest; ref names it to that browser (see schema_org.py). Never part of the model.
+CREATE TABLE IF NOT EXISTS paused_agent_answers (
+    ref        TEXT NOT NULL PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    role_id    TEXT NOT NULL,
+    agent_name TEXT NOT NULL,
+    rounds     BYTEA NOT NULL,
+    used_at    TIMESTAMPTZ NOT NULL
+);
 
 -- REQ-2448: state -- the named graphs each principal projected in its graph session, deleted when
 -- the session ends (see schema_org.py). Never part of the model.
@@ -3766,7 +3824,9 @@ CREATE TABLE IF NOT EXISTS reference_collections (
     -- REQ-2389: a crawl's link depth, the schemes and hosts it follows, its own sign-in
     depth            INTEGER NOT NULL DEFAULT 0,
     follow_schemes   JSONB NOT NULL DEFAULT '[]',
+    -- the list of hosts a crawl was given before it took an expression; only read
     follow_hosts     JSONB NOT NULL DEFAULT '[]',
+    follow_host_pattern TEXT,
     sign_in          JSONB,
     tenant_id        UUID
 );
@@ -3774,6 +3834,7 @@ CREATE TABLE IF NOT EXISTS reference_collections (
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS depth INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_schemes JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_hosts JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS follow_host_pattern TEXT;
 ALTER TABLE reference_collections ADD COLUMN IF NOT EXISTS sign_in JSONB;
 
 CREATE TABLE IF NOT EXISTS reference_documents (
@@ -4236,8 +4297,8 @@ CREATE TABLE IF NOT EXISTS channel_posts (
 -- shown as unavailable. A favorite grants nothing; it is read, renamed and removed only by its own
 -- user_id. Kind and target are checked by repositories/favorite.py, not here: the kinds grow with
 -- REQ-2425's later pieces, and a table created before them keeps its constraints. copied_from is
--- the id a browser kept the favorite under before the server did; unique per person, it copies one
--- once however many tabs send it (nulls do not collide). Mirrors schema_org.favorites.
+-- the id a browser kept the favorite under before the server did, or a name made of the item kept;
+-- unique per person, it keeps one once however many tabs send it at once. Mirrors schema_org.favorites.
 CREATE TABLE IF NOT EXISTS favorites (
     id          BIGSERIAL PRIMARY KEY,
     user_id     TEXT NOT NULL,
@@ -4247,7 +4308,7 @@ CREATE TABLE IF NOT EXISTS favorites (
     text        TEXT,                   -- a query's
     object_id   TEXT,                   -- a view's, metric's or report's; a diagram's page
     state       JSONB,                  -- a diagram's
-    copied_from TEXT,                   -- a browser's id for it
+    copied_from TEXT,                   -- a browser's id for it, or the name of the item kept
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (user_id, copied_from)
 );

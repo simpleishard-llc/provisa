@@ -353,6 +353,11 @@ class HotTableManager:  # REQ-230, REQ-231, REQ-232, REQ-233, REQ-236, REQ-237, 
         read = set(table_ids)
         return not self._held_of(place, read).keys() <= self.of_every_read(read)
 
+    def held_or_loading(self, table_ids: Iterable[int]) -> bool:  # REQ-236
+        """Whether any of ``table_ids`` is hot, or is being made so, for a next statement."""
+        place = self._place()
+        return any(i in place.tables or i in place.promoting for i in table_ids)
+
     def of_every_read(self, table_ids: Iterable[int]) -> set[int]:  # REQ-236
         """Those of ``table_ids`` whose held rows answer a statement whatever reads it: a table
         declared ``hot: true``, and one a statement fetched the rows of (``is_api``), which has no

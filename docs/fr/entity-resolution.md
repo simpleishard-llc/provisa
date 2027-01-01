@@ -17,8 +17,8 @@ Prenons une entité nommée `company`, alimentée par une table `accounts` du do
 | Tables sources | Le leur | Vos enregistrements. Provisa les lit et n'y change rien. |
 | Table de liens, une par domaine | `<domain>_entity_links`, dans ce domaine | Une ligne pour chaque nom, identifiant ou clé sur lequel un enregistrement source est apparié, avec le `hub_key` de son enregistrement |
 | Hub, un par entité | Le nom de l'entité, dans le domaine Entités | Une ligne et un `hub_key` par chose réelle |
-| Table des valeurs, une par entité | `<entity>__values`, dans le domaine Entités | Les noms, identifiants et valeurs d'attribut conservés pour chaque ligne du hub |
-| Golden record, un par entité | `<entity>__golden`, dans le domaine Entités | Une ligne par enregistrement en service, avec une colonne pour chaque type d'identifiant et chaque attribut. C'est une vue du hub et de la table des valeurs, qui ne stocke rien |
+| Table des valeurs, une par entité | `<entity>__values`, dans le domaine Entités | Les noms, identifiants et valeurs d'attribut conservés pour chaque ligne du hub, et les tables sources avec une ligne rapprochée d'elle |
+| Golden record, un par entité | `<entity>__golden`, dans le domaine Entités | Une ligne par enregistrement en service, avec ses sources et une colonne pour chaque type d'identifiant et chaque attribut. C'est une vue du hub et de la table des valeurs, qui ne stocke rien |
 | Golden records adoptés | Le nom que vous leur donnez, dans le domaine qui les adopte | Les mêmes lignes, stockées dans une vue matérialisée qui appartient au domaine |
 | Table de crosswalk MDM canonique, seulement avec un MDM externe | Votre vue ou votre table, dans votre domaine | Les décisions du MDM : quels enregistrements sources sont la même chose |
 
@@ -62,6 +62,8 @@ La requête SQL ouverte depuis la relation d'une table source vers le hub ou le 
 - `first_seen`, `last_seen` et `retired` du hub.
 
 Les colonnes du golden record sont vides pour une ligne dont l'enregistrement est retiré ou exclu. Les colonnes du hub montrent toujours ses dates et s'il est retiré.
+
+La colonne `sources` du golden record liste les tables qui ont une ligne rapprochée de l'enregistrement, comme `accounts, vendors`. Une table est listée même quand aucune de ses valeurs n'a été choisie. Un document qui ne fait que mentionner l'entité n'est pas listé. Dans `<entity>__golden`, chaque lecteur ne voit que les tables dont il peut lire une colonne liée. Une vue adoptée stocke la liste complète : c'est donc son propriétaire qui décide qui peut lire cette colonne.
 
 Un rôle ne voit une relation que s'il peut lire ses deux extrémités et la table de liens, et il ne lit à travers le golden record que les noms et valeurs qu'il peut lire dans le hub et dans la table des valeurs.
 

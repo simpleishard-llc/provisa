@@ -28,6 +28,7 @@ import {
   routeRequirement,
 } from "../lib/capabilities";
 import { TOUR_STEPS } from "../tour/tourSteps";
+import i18n from "../i18n";
 
 const SRC = resolve(__dirname, "..");
 
@@ -65,7 +66,7 @@ const ORG_SCOPED: Record<string, string> = {
   "/admin/ai-models": "org_settings",
   // REQ-1327: an import writes objects of several layers; any of their rights opens the page
   // (asserted below with the rest of its requirement).
-  "/admin/import": "table_registration", // REQ-1483: Hasura v2 / DDN import
+  "/admin/migrations": "table_registration", // REQ-1483: Hasura v2 / DDN migration
   // REQ-1944: a table editor or a holder of sensitive_data, the rights the tag mutations ask.
   "/admin/tags": "table_registration",
   // REQ-2147, REQ-1327: classification is the steward's, on the decisions' own right.
@@ -121,7 +122,7 @@ const DEPLOYMENT_WIDE = [
 const OWN_ROUTE = [
   "/admin/requests",
   "/admin/environments",
-  "/admin/import",
+  "/admin/migrations",
   "/admin/tags",
   "/admin/cache",
 ];
@@ -194,12 +195,13 @@ describe("admin surface capabilities", () => {
     expect(meetsRequirement(["platform_settings", "cross_org"], item!)).toBe(false);
   });
 
-  it("opens import on any imported object's right, route and nav alike", () => {
+  it("opens migrations on any imported object's right, route and nav alike", () => {
     const source = readFileSync(resolve(SRC, "App.tsx"), "utf-8");
-    const route = source.slice(source.indexOf('path="/admin/import"')).slice(0, 400);
+    const route = source.slice(source.indexOf('path="/admin/migrations"')).slice(0, 400);
     expect(route).toContain("{...IMPORT_SURFACE}");
-    const item = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === "/admin/import");
+    const item = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === "/admin/migrations");
     expect(item).toMatchObject(IMPORT_SURFACE);
+    expect(i18n.t(item!.labelKey)).toBe("Migrations");
     // The platform holds no data capability, so its rights never open an import.
     expect(IMPORT_RIGHTS).not.toContain("platform_settings");
     expect(IMPORT_RIGHTS).not.toContain("cross_org");

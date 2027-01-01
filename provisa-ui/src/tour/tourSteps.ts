@@ -468,7 +468,8 @@ export const TOUR_STEPS: TourStep[] = [
     capability: "chat",
     requires: "query_development",
     prep: "seedNl",
-    element: '[data-testid="agent-question"]',
+    // The page opens on the demo's answer; what heads it is the question asked.
+    element: '[data-testid="agent-answer-heading"]',
     key: "step13",
   },
   // ─── DIVIDER: the core is done; everything past here is optional depth. A natural bail point. ───

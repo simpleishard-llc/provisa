@@ -139,6 +139,10 @@ export function useErdSavedLayouts({
   }, [tables, waiting, filter]);
   /** The arrangement is edited: an option set, a node moved, a domain collapsed. */
   const arrange = useCallback(() => setEdited(true), []);
+  // The canvas holds the places: the page is drawn again when they changed, so that what reads them
+  // (the Favorites star) reads the diagram as it now stands.
+  const [, setPlacedAt] = useState(0);
+  const onPlaces = useCallback(() => setPlacedAt((n) => n + 1), []);
   /** A table new since the save is placed, which edits the layout. */
   const place = useCallback((id: number) => {
     setPlaced((before) => new Set([...before, id]));
@@ -147,10 +151,10 @@ export function useErdSavedLayouts({
 
   /** The tables of the domains shown that are drawn: what a save holds. */
   const members = () => drawn.filter((d) => shownDomains === null || shownDomains.has(d.domainId));
-  /** The diagram as it stands, for a favorite (REQ-2425); throws while it is not drawn. */
-  const diagramState = (settings: DiagramSettings): ErdDiagramState => {
+  /** The diagram as it stands, for a favorite (REQ-2425); null while it is not drawn. */
+  const diagramState = (settings: DiagramSettings): ErdDiagramState | null => {
     const places = placesRef.current?.() ?? null;
-    if (places === null) throw new Error(t("erdLayouts.notDrawn"));
+    if (places === null) return null;
     return diagramStateOf(places, focus, members(), shown, tables, boxOf, settings);
   };
   const save = async (name: string): Promise<boolean> => {
@@ -204,6 +208,7 @@ export function useErdSavedLayouts({
     waiting,
     drawn,
     arrange,
+    onPlaces,
     place,
     diagramState,
     /** ErdLayoutMenu's props. */

@@ -99,7 +99,15 @@ def refresh(monkeypatch):
     monkeypatch.setattr(views, "_refresh", refresh_mv)
     monkeypatch.setattr(views, "entity_store", lambda _s, _r: _Store())
     monkeypatch.setattr(coordination, "ensure_mv_row", ensure_mv_row)
-    yield SimpleNamespace(tables=_entity_tables, steps=steps, ids=[v.mv_id for v in views_of])
+    golden: list[tuple[set[str], set[str]]] = []
+
+    async def build_golden_records(names, *, refreshed=()) -> None:
+        golden.append((set(names), set(refreshed)))
+
+    monkeypatch.setattr(_entity_tables, "build_golden_records", build_golden_records)
+    yield SimpleNamespace(
+        tables=_entity_tables, steps=steps, ids=[v.mv_id for v in views_of], golden=golden
+    )
     _entity_tables._BOOKS.pop(_entity_tables.bound(), None)
     current_org.reset(token)
 
@@ -117,6 +125,13 @@ async def test_every_build_record_is_seeded_and_the_worker_made_current_before_a
     assert ("rebuild", {"announce": False, "if_stale": True}) in before[last_seed:]
     assert not any(s[0] == "seed" for s in steps[first_build:])
     assert sorted(s[1] for s in steps if s[0] == "build") == sorted(refresh.ids)
+
+
+async def test_a_hub_already_built_still_has_its_entitys_golden_records_looked_at(refresh):
+    """REQ-2281: the event loop may have built the hub before the refresh: nothing is built first
+    here, and the views adopting its records are named to be built where they never were."""
+    await refresh.tables.refresh_entities({"party"}, edges=False)
+    assert refresh.golden == [(set(), {"party"})]
 
 
 async def test_no_record_is_seeded_without_a_state_store(refresh):

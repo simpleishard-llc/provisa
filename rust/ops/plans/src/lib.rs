@@ -31,6 +31,8 @@ pub enum Stage {
     JsonApi,
     OData,
     Grpc,
+    /// A Cypher text a Bolt RUN names: its rows are records, not a document.
+    Bolt,
     /// A GraphQL text parsed and validated, whatever its variables.
     GraphQlDocument,
     /// The GraphQL text REST, JSON:API, OData and gRPC write from a request.
@@ -57,6 +59,7 @@ impl Stage {
             "jsonapi" => Self::JsonApi,
             "odata" => Self::OData,
             "grpc" => Self::Grpc,
+            "bolt" => Self::Bolt,
             "graphql_document" => Self::GraphQlDocument,
             "generated-graphql" => Self::GeneratedGraphQl,
             "compiled" => Self::Compiled,

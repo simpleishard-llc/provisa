@@ -416,6 +416,34 @@ def _join_columns(key: str, model: Any, sql: exp.Expression, alias: str) -> list
     return sorted({c.name for c in sql.find_all(exp.Column) if c.table == alias} & keys)
 
 
+def _hidden_key(
+    key: str, model: Any, joined_on: Sequence[str]
+) -> tuple[Any, tuple[tuple[str, str], ...]] | None:
+    """The model node the foreign key ``joined_on`` (the unpublished columns the label ``key`` is
+    joined on) names one row of, and each key column with the column of that node's it equals;
+    None where the role is served one of them, or no one registered key is all of them."""
+    from provisa.cypher.key_relationships import by_key
+
+    if not joined_on or not set(joined_on).isdisjoint(
+        model.nodes[key].physical_properties.values()
+    ):
+        return None
+    found = set()
+    for rm in model.relationships.values():
+        if not by_key(rm):
+            continue
+        source = rm.source_label, tuple(key_list(rm.source_read))
+        target = rm.target_label, tuple(key_list(rm.target_read))
+        for (mine, held), (other, named) in ((source, target), (target, source)):
+            if mine == key and set(held) == set(joined_on) and other in model.nodes:
+                if set(named) == set(model.nodes[other].pk_columns):
+                    found.add((other, tuple(sorted(zip(held, named, strict=True)))))
+    if len(found) != 1:
+        return None
+    [(other, pairs)] = found
+    return model.nodes[other], pairs
+
+
 def _node_rows(
     key: str,
     nm: Any,
@@ -506,8 +534,15 @@ def _node_rows(
         from provisa.gql.translator_helpers import _node_table_expr
 
         values = {a: _col(a, alias) for _, a, _ in _model_columns(model_nm)}
+        named = None
         if own or part is not None:
             values |= {c: _col(c, alias) for c in unpublished}
+            named = _hidden_key(model_nm.type_name, model, unpublished)
+        if named is not None:
+            # REQ-039, REQ-603: a key the role is not served is read only to join its registered
+            # relationship. The row it names gives the key instead, as far as the role reads that
+            # row: what the relationship itself shows the role, and no more.
+            values |= {held: _col(column, "_k") for held, column in named[1]}
         identity = node_identity(alias, model_nm)
         # The properties the session holds of the type's nodes, beside the row the role reads; a
         # column the model has is always the model's.
@@ -541,6 +576,14 @@ def _node_rows(
         rows = select(values, node_id, identity, identity.copy(), own_labels, plain, keys).from_(
             _node_table_expr(model_nm, alias)
         )
+        if named is not None:
+            rows = rows.join(
+                _node_table_expr(named[0], "_k"),
+                on=exp.and_(
+                    *(exp.EQ(this=_col(a, alias), expression=_col(b, "_k")) for a, b in named[1])
+                ),
+                join_type="left",
+            )
         if not given:
             return rows
         return rows.join(

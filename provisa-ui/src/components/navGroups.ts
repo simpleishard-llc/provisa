@@ -608,12 +608,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Container,
         capability: "org_settings",
       },
-      // REQ-1483, REQ-1327: an import writes objects of several layers; any one of their rights
+      // REQ-1483, REQ-1327: a migration writes objects of several layers; any one of their rights
       // opens the page, and applying checks each declared object's own right.
       {
-        to: "/admin/import",
+        to: "/admin/migrations",
         divider: true, // REQ-1559: model setup.
-        labelKey: "navBar.itemImport",
+        labelKey: "navBar.itemMigrations",
         icon: FileInput,
         capability: "table_registration",
         anyOf: IMPORT_RIGHTS,

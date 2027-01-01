@@ -15,6 +15,7 @@ groundings of the entity's term, each with a role (amended 2026-12-01)."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,7 +28,13 @@ from provisa.transpiler.bind_style import BoundStatement
 from provisa.entities.build import AliasList, Exclusion, Grounding
 from provisa.entities.model import Entity
 from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
-from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
+from provisa.entities.runner import (
+    BrokerStore,
+    EngineStore,
+    ScanBook,
+    read_held,
+    refresh_plan,
+)
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
 from provisa.federation.backend import EngineBackend
 from provisa.federation.replica_address import ReplicaAddress
@@ -285,6 +292,34 @@ def test_a_domain_that_stopped_feeding_the_entity_loses_its_links(con):
     only_crm = EntityPlan(3, PARTY, [CRM], [])
     _run(only_crm, store, book, Signals(), at="2026-11-30 11:00:00")
     assert con.execute(f"SELECT * FROM {store_ref(store, link_table('billing'))}").fetchall() == []
+
+
+def test_a_held_hub_row_is_read_back_and_a_release_merges_it_at_the_next_refresh(con):
+    # REQ-2375: past the size limit nothing merges, each domain holding a row of it lists it once,
+    # and the plan's released keys merge it though no signal moved.
+    con.execute("INSERT INTO src.accounts VALUES (11, 'bob@x.com')")
+    store = _engine_store(FakeRuntime(con))
+    book, signals = ScanBook(), Signals()
+    signals.by_domain = {"crm": "wm:1", "billing": "wm:1"}
+    held = EntityPlan(3, Entity(name="party", hub_size_limit=2), [CRM, BILLING], [])
+    _run(held, store, book, signals)
+    hub = store_ref(store, hub_table("party"))
+    assert len(_hub_rows(con, hub)) == 3
+    [row] = asyncio.run(read_held(store, "party", ["billing", "crm"]))
+    assert row == {
+        "entity": "party",
+        "hub_key": row["hub_key"],
+        "size": 3,
+        "size_limit": 2,
+        "domains": [{"domain_id": d, "name": None} for d in ("billing", "crm")],
+        "identifiers": [],
+    }
+    released = replace(held, released=(row["hub_key"],))
+    _run(released, store, book, signals, at="2026-11-30 11:00:00")
+    assert [key for key, _, retired in _hub_rows(con, hub) if not retired] == [row["hub_key"]]
+    # A domain that feeds the entity no more lists nothing of it.
+    _run(replace(held, grounded=[CRM]), store, book, signals, at="2026-11-30 12:00:00")
+    assert asyncio.run(read_held(store, "party", ["billing", "crm"])) == []
 
 
 def test_a_failed_refresh_is_recorded_with_its_error(con):

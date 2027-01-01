@@ -26,6 +26,6 @@ def test_a_statement_that_answers_a_nested_list_s_rows_is_pythons():
     """One written as the compiler writes a relationship's rows: its column has a shape for a kind
     (PgRows.kinds), which the statement's encoder does not read."""
     written = SimpleNamespace(names=["id", "links"], integers=[True, False], decimal_arrays=False)
-    result = SimpleNamespace(libpq_columns=[(23, 23), (25, object())])
+    columns = [(23, 23), (25, object())]
     with pytest.raises(kept_reads.Pythons, match="nested list"):
-        http_sql._field(None, result, None, None, [], cast(Any, written), None)
+        http_sql._field(None, columns, None, None, [], cast(Any, written), None)

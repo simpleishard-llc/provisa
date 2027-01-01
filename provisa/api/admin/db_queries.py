@@ -128,7 +128,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         f"{WITHDRAWN_SOURCE} AS source_withdrawn, "  # REQ-1921: its source's alone
         "off_peak_window, off_peak_tz, "  # REQ-1141: when a load-protected table is refreshed
         "file_glob, source_file_column, delta, table_format, "  # REQ-788/874/1981
-        "change_signal, watermark_column, probe_type, "  # REQ-929/924/982: the table's own
+        "change_signal, watermark_column, probe_type, freshness_command, "  # REQ-929/924/982: the table's own
         "pagination, "  # REQ-318
         "arguments, "  # REQ-2061: the arguments the table fixes
         "landing_filter, "  # REQ-2062: what of the table its replica holds
@@ -157,7 +157,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
     for r in await conn.fetch(
         f"WITH served AS (SELECT id FROM registered_tables WHERE {served}) "
         "SELECT table_id, column_name, data_type, visible_to, masks, "
-        "alias, description, path, is_primary_key, object_fields, native_filter_type, "
+        "alias, description, path, is_primary_key, not_null, object_fields, native_filter_type, "
         "native_filter_required, required_by_steward, "  # REQ-1986
         "epoch_unit, fake, fake_stable, fake_stable_version, synthetic_rule, "  # REQ-1908, REQ-1494
         "fake_why, "  # REQ-2094
@@ -204,6 +204,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
                 "description": r["description"],
                 "path": r["path"],
                 "is_primary_key": bool(r.get("is_primary_key") or False),
+                "not_null": r["not_null"],  # REQ-665: what a write may not leave empty
                 "object_fields": _as_list(r.get("object_fields")),
                 "native_filter_type": r.get("native_filter_type"),
                 "native_filter_required": r.get("native_filter_required"),

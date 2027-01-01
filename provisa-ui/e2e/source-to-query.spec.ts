@@ -185,6 +185,8 @@ test.describe("source to query through the UI (REQ-1671)", () => {
       await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
       await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_MONGO_PORT));
       await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("provisa");
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
       await submitSourceAndExpectListed(page, sourceId);
 
       // 2. Register Table form: the engine's introspection lists the collection as a table

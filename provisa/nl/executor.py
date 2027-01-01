@@ -389,7 +389,7 @@ async def _execute_grpc(query: str, role: str, app_state: Any, deliver: "Deliver
         include_nodes = m.group(4) is not None
         include = [c.strip() for c in m.group(4).split(",") if c.strip()] if m.group(4) else None
         graphql_text = _grpc_group_by_graphql_text(
-            ctx, type_name, by_columns, funcs, include_nodes, include
+            ctx, app_state.schemas.get(role), type_name, by_columns, funcs, include_nodes, include
         )
         if graphql_text is None:
             raise RuntimeError(f"No table matches gRPC type: {type_name}")
@@ -439,7 +439,13 @@ async def _execute_grpc(query: str, role: str, app_state: Any, deliver: "Deliver
     if lowered is None:
         raise RuntimeError(f"No table matches gRPC type: {type_name}")
     graphql_text, _no_variables = lowered  # no filter or parameter is passed
-    _cq, result = await _run_single_compiled_graphql(graphql_text, role, app_state, deliver)
+    cq, result = await _run_single_compiled_graphql(graphql_text, role, app_state, deliver)
+    if any(c.nested_in is not None for c in cq.columns):
+        # An object column's fields are columns of their own in the statement: put together again.
+        return {
+            "columns": list(dict.fromkeys(c.nested_in or c.field_name for c in cq.columns)),
+            "rows": _graphql_value(cq, result, aggregate=False),
+        }
     columns = list(result.column_names)
     return {"columns": columns, "rows": [dict(zip(columns, row)) for row in result.rows]}
 
@@ -480,6 +486,7 @@ def _grpc_aggregate_graphql_text(
 
 def _grpc_group_by_graphql_text(
     ctx: Any,
+    schema: Any,
     type_name: str,
     by_columns: list[str],
     funcs: list[str] | None = None,
@@ -489,7 +496,7 @@ def _grpc_group_by_graphql_text(
     from provisa.grpc.query_ir import grpc_table_to_group_by_graphql_text
 
     return grpc_table_to_group_by_graphql_text(
-        ctx, type_name, by_columns, funcs, include_nodes, include
+        ctx, type_name, by_columns, funcs, include_nodes, include, schema=schema
     )
 
 
@@ -706,7 +713,13 @@ async def _execute_domain_table_aggregate(
             # drops out of the nodes selection here.
             include = [_physical_include_path(ctx, meta, entry) for entry in include]
         graphql_text = _grpc_group_by_graphql_text(
-            ctx, meta.type_name, by_columns, funcs, include_nodes, include
+            ctx,
+            app_state.schemas.get(role),
+            meta.type_name,
+            by_columns,
+            funcs,
+            include_nodes,
+            include,
         )
     else:
         graphql_text = _grpc_aggregate_graphql_text(ctx, meta.type_name, funcs)

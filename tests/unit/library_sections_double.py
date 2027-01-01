@@ -22,7 +22,6 @@ test's embedder, in a DuckDB store.
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Collection, Sequence
 from collections.abc import Set as AbstractSet
 from typing import Any
@@ -30,6 +29,7 @@ from typing import Any
 import duckdb
 
 from provisa.reference_library import library, retrieve, store
+from provisa.reference_library.citations import text_hash
 from provisa.transpiler.transpile import transpile
 from sqlglot import exp
 from provisa.vector.text_embedding import Companion, KeyedText, declare
@@ -138,7 +138,7 @@ async def caller_library(
         if domain not in not_ready:
             await declare(companions, companion)
         texts = [
-            KeyedText(key, body, hashlib.sha256(body.encode()).hexdigest())
+            KeyedText(key, body, text_hash(body))
             for key, _document_id, _ordinal, _heading, _page, body, _path, _parent in rows
         ]
         dimensions = len((await embedder.embed([texts[0].text]))[0]) if texts else 1

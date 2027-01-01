@@ -18,8 +18,11 @@ Source: provisa/llm/client.py (ProvisaLLMClient, _REASONING_OFF_OPERATIONS).
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+import pytest
 
 from provisa.discovery.run import OPERATION, SYSTEM_PROMPT
 from provisa.llm.client import ProvisaLLMClient
@@ -57,7 +60,8 @@ def _endpoint_module(sent: list[dict]) -> MagicMock:
 def test_a_discovery_call_turns_the_models_reasoning_off():
     sent: list[dict] = []
     llm = ProvisaLLMClient(OPERATION, config=_CONFIG, api_keys=_KEYS)
-    with patch.dict("sys.modules", {"aisuite": _endpoint_module(sent)}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "aisuite", _endpoint_module(sent))
         answer = llm.complete_sync_detailed("## Tables\n[]", SYSTEM_PROMPT, 4_096)
     assert answer.text == _ANSWER
     assert len(sent) == 1

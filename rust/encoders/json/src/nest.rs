@@ -554,13 +554,23 @@ impl Cell {
         if self.r.is_null(row) {
             return Some(Ok(Fast::Null));
         }
-        if let (Mode::Response { integer, .. }, Reader::Rows(cells)) = (&self.mode, &self.r) {
-            if *integer && matches!(cells[row], P::Str(_)) {
+        if let Mode::Response { integer, .. } = self.mode {
+            let text = match &self.r {
+                Reader::Rows(cells) => matches!(cells[row], P::Str(_)),
+                Reader::Utf8(_) | Reader::LUtf8(_) | Reader::VUtf8(_) => true,
+                _ => false,
+            };
+            if integer && text {
                 return None; // it may be a numeric's NaN, which no integer is (convert)
             }
-            let float = match &cells[row] {
-                P::Float(f) => Some((*f, false)),
-                P::Float4(f) => Some((*f as f64, true)),
+            let float = match &self.r {
+                Reader::Float(a) => Some((a.value(row), false)),
+                Reader::Float4(a) => Some((a.value(row) as f64, true)),
+                Reader::Rows(cells) => match &cells[row] {
+                    P::Float(f) => Some((*f, false)),
+                    P::Float4(f) => Some((*f as f64, true)),
+                    _ => None,
+                },
                 _ => None,
             };
             if let Some((f, real)) = float {
@@ -611,7 +621,7 @@ impl Cell {
                         Fast::Scratch
                     }
                 }
-                p @ (P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..)) if convert => {
+                p @ (P::Date(_) | P::Dt(_) | P::Time(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..)) if convert => {
                     scratch.clear();
                     pywrite::temporal_text(scratch, p);
                     Fast::Scratch

@@ -118,6 +118,7 @@ As duas views têm uma linha por registro da entidade em serviço. Registros exc
 - `hub_key`, a chave do registro e a chave primária da view;
 - `display_name`;
 - `aliases`, os nomes normalizados que as fontes dele carregam, unidos por `; `;
+- `sources`, as tabelas com uma linha correspondente a ele, unidas por `, `;
 - uma coluna por tipo de identificador, como `lei`;
 - uma coluna por atributo, com o valor sobrevivente dele;
 - `authoritative_key`, para uma entidade com chave.

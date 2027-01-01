@@ -320,6 +320,23 @@ def _src_col_expr_for_rm(
     )
 
 
+def composite_key_on(
+    rm: "RelationshipMapping", src_ref: str, tgt_ref: str
+) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """The join condition of a relationship a foreign key of several columns gives (REQ-1094), read
+    from ``src_ref`` to ``tgt_ref``: each column equal to the one it is paired with. None for any
+    other, which one equality joins."""
+    sources, targets = key_list(rm.source_read), key_list(rm.target_read)
+    if len(sources) < 2 or rm.source_expr is not None or rm.target_expr is not None:
+        return None
+    return _and_all(
+        [
+            exp.EQ(this=via_column(src_ref, s), expression=via_column(tgt_ref, t))
+            for s, t in zip(sources, targets, strict=True)
+        ]
+    )
+
+
 def edge_properties_column(rel_col: str) -> str:  # REQ-603
     """The all-relationships union's column holding one edge's own properties, beside its JSON."""
     return f"{rel_col}__properties"
@@ -579,6 +596,10 @@ def _make_rel_join(
     # on both sides, where direction genuinely selects the column pair).
     if rm.source_label != rm.target_label and src_nm is not None:
         is_bwd = src_nm.type_name == rm.target_label
+    ends = (tgt_alias, src_table_ref) if is_bwd else (src_table_ref, tgt_alias)
+    composite = composite_key_on(rm, *ends)
+    if composite is not None:
+        return {"table": jt, "on": composite, "join_type": join_type}
     if is_bwd:
         # The joined table holds the relationship's SOURCE side and the table already in the
         # statement its TARGET side. The condition is the relationship's own in either
@@ -784,6 +805,17 @@ def one_row_condition(join: "dict") -> "exp.Expression":  # pyright: ignore[repo
     )
 
 
+def _reads_only_others(condition: "exp.Expression", alias: str | None) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """Whether ``condition`` reads columns, none of them of the table read as ``alias``, each by
+    its table's name, and no subquery."""
+    columns = list(condition.find_all(exp.Column))
+    return (
+        bool(columns)
+        and all(c.table and c.table != alias for c in columns)
+        and condition.find(exp.Select) is None
+    )
+
+
 def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> "list[dict]":
     """An OPTIONAL MATCH's pattern -- each of its hops and comma-separated parts, and its own WHERE
     -- matches whole or not at all: where only part of it matches, every variable it introduces is
@@ -794,6 +826,8 @@ def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> 
     join matches only where all of the pattern after it does. What a join is ``held`` to is
     written in its own ON alone, not in that EXISTS: the join it is read in states it already, and
     said there it would relate the EXISTS's table to one no relationship relates it to (REQ-603).
+    So would a condition of the match's WHERE that reads nothing of the EXISTS's table (one on the
+    start alone): it is written beside the EXISTS, which it holds the same for.
     """
     span = _step_span(joins, step_vars)
     if len(span) < 2:
@@ -806,9 +840,16 @@ def _optional_step_matches_whole(joins: "list[dict]", step_vars: "set[str]") -> 
             whole = one_row_condition(after)
         else:
             rest = exp.select(exp.Literal.number(1)).from_(after["table"].copy())
-            if after["on"] is not None:
-                rest = rest.where(after["on"].copy())
+            beside: list = []
+            alias = _join_alias(after["table"])
+            for condition in [] if after["on"] is None else _split_and(after["on"]):
+                if _reads_only_others(condition, alias):
+                    beside.append(condition.copy())
+                else:
+                    rest = rest.where(condition.copy())
             whole = exp.Exists(this=rest)
+            for condition in reversed(beside):
+                whole = _both(condition, whole)
         if _always(on):
             out[k] = {**out[k], "on": whole}
         else:

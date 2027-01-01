@@ -158,6 +158,7 @@ def _built(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[exp.Expr]]:
             lambda s: runner.read_weights(s, "comp'any", DOMAINS, ["o'neil", "acme", "acme"])
         ),
         "blocks": _read(lambda s: runner.read_blocks(s, "comp'any", DOMAINS)),
+        "held": _read(lambda s: runner.read_held(s, "comp'any", DOMAINS)),
         "column_aliases": _read(lambda s: runner.read_column_aliases(s, "comp'any", DOMAINS)),
         "hub_rows": _through_entity_store(
             monkeypatch, lambda: _entity_text._hub_rows(None, "comp'any"), []
@@ -263,6 +264,7 @@ async def _every_read(store: EngineStore) -> None:
     await runner.read_vetoes(store, "company", DOMAINS)
     await runner.read_weights(store, "company", DOMAINS, ["acme"])
     await runner.read_blocks(store, "company", DOMAINS)
+    await runner.read_held(store, "company", DOMAINS)
     await runner.read_column_aliases(store, "company", DOMAINS)
 
 
@@ -276,4 +278,4 @@ def test_the_runners_reads_read_no_text_at_the_engine_seam(monkeypatch, engine_n
     _refuse_parse(monkeypatch)
     asyncio.run(_every_read(store))
     # Six reads, and the column probe of each link table read_links and read_unmatched read.
-    assert len(sent) == 8 * len(DOMAINS)
+    assert len(sent) == 9 * len(DOMAINS)

@@ -14,6 +14,7 @@
 // ResultsGrid — REQ-1444 reads past the page, which this hook cannot do.
 
 import { columnLabel } from "../../lib/columnKeys";
+import { nestedTable, orderValue } from "../../lib/nestedValues";
 import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { CHAR_PX, COL_MAX, COL_MIN, PAGE_SIZE } from "./types";
 import type { ColumnProfile } from "./types";
@@ -35,6 +36,7 @@ import {
   sortedRows,
   toggledIn,
   toggledKey,
+  written,
   type GridItem,
   type GridSort,
 } from "./sortGroup";
@@ -76,6 +78,8 @@ export interface ResultsGridState {
   pageSize: number;
   setPageSize: (n: number) => void;
   displayColumns: string[];
+  /** REQ-2427: the columns that hold a list in some row; its row opens it as a subtable. */
+  lists: ReadonlySet<string>;
   displayRows: Record<string, unknown>[];
   pagedItems: GridItem[];
   totalPages: number;
@@ -104,13 +108,15 @@ interface PersistedGridChoices {
   pageSize?: number;
 }
 
+const NO_LISTS: ReadonlySet<string> = new Set();
+
 function loadChoices(storageKey: string | undefined): PersistedGridChoices {
   if (!storageKey) return {};
   return getStoredJson<PersistedGridChoices>(`provisa.grid.${storageKey}`) ?? {};
 }
 
 export function useResultsGrid(
-  resultRows: Record<string, unknown>[],
+  givenRows: Record<string, unknown>[],
   resultColumns: string[],
   /** When set, filter/group/sort choices and column widths persist to localStorage under this key
       and restore on the next mount (per-report / per-table retention). */
@@ -121,6 +127,9 @@ export function useResultsGrid(
   /** REQ-1937: each column's declared type, when the caller knows it. A column without one is typed
       from its values. */
   columnTypes?: Record<string, string | null | undefined>,
+  /** REQ-2427: draw a nested record's fields as columns and its lists as subtables. For rows held
+      whole only: a server-paged grid's columns are those its statement can name. */
+  nested = false,
 ): ResultsGridState {
   const [sorts, setSorts] = useState<GridSort[]>(() => loadChoices(storageKey).sorts ?? []);
   const [filters, setFilters] = useState<Record<string, string>>(
@@ -156,9 +165,19 @@ export function useResultsGrid(
     );
   }, [storageKey, sorts, filters, filterSpecs, groupBy, colWidths, pageSize]);
 
-  const baseColumns = useMemo(
-    () => (resultColumns.length > 0 ? resultColumns : Object.keys(resultRows[0] ?? {})),
-    [resultRows, resultColumns],
+  const {
+    columns: baseColumns,
+    rows: resultRows,
+    lists,
+  } = useMemo(() => {
+    const columns = resultColumns.length > 0 ? resultColumns : Object.keys(givenRows[0] ?? {});
+    return nested ? nestedTable(columns, givenRows) : { columns, rows: givenRows, lists: NO_LISTS };
+  }, [givenRows, resultColumns, nested]);
+  // What a row is filtered, sorted, grouped and profiled by in a column: a list by its items' number.
+  const valueOf = useCallback(
+    (row: Record<string, unknown>, col: string) =>
+      lists.has(col) ? orderValue(row, col) : row[col],
+    [lists],
   );
 
   // REQ-2432: the reader's own filters and sorts on ONE result count toward a Polly hint. A result
@@ -169,7 +188,7 @@ export function useResultsGrid(
   const resultKey = useMemo(() => {
     if (isServerPaged) return storageKey ?? baseColumns.join("\u0000");
     const rowText = (row: Record<string, unknown> | undefined) =>
-      row ? baseColumns.map((c) => String(row[c])).join("\u0001") : "";
+      row ? baseColumns.map((c) => written(row[c])).join("\u0001") : "";
     return [
       baseColumns.join("\u0000"),
       resultRows.length,
@@ -209,10 +228,14 @@ export function useResultsGrid(
     const out: Record<string, ColumnKind> = {};
     for (const c of baseColumns) {
       const declared = columnTypes?.[c];
-      out[c] = declared ? kindFromType(declared) : kindFromValues(resultRows.map((r) => r[c]));
+      out[c] = lists.has(c)
+        ? "number"
+        : declared
+          ? kindFromType(declared)
+          : kindFromValues(resultRows.map((r) => r[c]));
     }
     return out;
-  }, [baseColumns, columnTypes, resultRows]);
+  }, [baseColumns, columnTypes, resultRows, lists]);
 
   const activeFilters = useMemo(() => {
     const out: ActiveFilter[] = [];
@@ -231,23 +254,23 @@ export function useResultsGrid(
     let rows = [...resultRows];
     if (serverPaged) return rows; // filtering/sorting already happened in the query
     for (const { col, kind, spec } of activeFilters) {
-      rows = rows.filter((r) => matchesFilter(kind, spec, r[col]));
+      rows = rows.filter((r) => matchesFilter(kind, spec, valueOf(r, col)));
     }
-    return sorts.length > 0 ? sortedRows(rows, sorts) : rows;
-  }, [resultRows, activeFilters, sorts, serverPaged]);
+    return sorts.length > 0 ? sortedRows(rows, sorts, valueOf) : rows;
+  }, [resultRows, activeFilters, sorts, serverPaged, valueOf]);
 
   const items = useMemo(
-    () => groupedItems(displayRows, groupBy, collapsedGroups),
-    [displayRows, groupBy, collapsedGroups],
+    () => groupedItems(displayRows, groupBy, collapsedGroups, valueOf),
+    [displayRows, groupBy, collapsedGroups, valueOf],
   );
 
   const autoWidths = useMemo(() => {
     const widths: Record<string, number> = {};
     for (const col of displayColumns) {
-      const headerLen = col.length;
+      const headerLen = columnLabel(col).length;
       const maxDataLen = displayRows.slice(0, 50).reduce((m, r) => {
-        const v = r[col];
-        return Math.max(m, v == null ? 4 : String(v).length);
+        const v = valueOf(r, col);
+        return Math.max(m, v == null ? 4 : written(v).length);
       }, 0);
       widths[col] = Math.min(
         COL_MAX,
@@ -255,7 +278,7 @@ export function useResultsGrid(
       );
     }
     return widths;
-  }, [displayRows, displayColumns]);
+  }, [displayRows, displayColumns, valueOf]);
 
   const pagedItems = useMemo(
     () => (serverPaged ? items : items.slice(page * pageSize, (page + 1) * pageSize)),
@@ -322,7 +345,10 @@ export function useResultsGrid(
     [readerActed],
   );
 
-  const valuesOf = useCallback((col: string) => distinctValues(resultRows, col), [resultRows]);
+  const valuesOf = useCallback(
+    (col: string) => distinctValues(resultRows, col, valueOf),
+    [resultRows, valueOf],
+  );
 
   const toggleGroupBy = useCallback((col: string) => {
     setGroupBy((prev) => toggledIn(prev, col));
@@ -370,13 +396,13 @@ export function useResultsGrid(
   const profile = useMemo((): ColumnProfile[] => {
     if (resultRows.length === 0) return [];
     return baseColumns.map((col) => {
-      const vals = resultRows.map((r) => r[col]);
+      const vals = resultRows.map((r) => valueOf(r, col));
       const nullCount = vals.filter((v) => v === null || v === undefined).length;
       const blankCount = vals.filter((v) => typeof v === "string" && v.trim() === "").length;
       const nonNull = vals.filter((v) => v !== null && v !== undefined);
       const freq: Map<string, number> = new Map();
       for (const v of vals) {
-        const k = v === null || v === undefined ? "NULL" : String(v);
+        const k = v === null || v === undefined ? "NULL" : written(v);
         freq.set(k, (freq.get(k) ?? 0) + 1);
       }
       const distinctCount = freq.size;
@@ -402,7 +428,7 @@ export function useResultsGrid(
         topValues,
       };
     });
-  }, [resultRows, baseColumns]);
+  }, [resultRows, baseColumns, valueOf]);
 
   const handleDownloadProfile = useCallback(() => {
     const named = profile.map((p) => ({ ...p, col: columnLabel(p.col) }));
@@ -449,6 +475,7 @@ export function useResultsGrid(
     pageSize,
     setPageSize,
     displayColumns,
+    lists,
     displayRows,
     pagedItems,
     totalPages,

@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "מקטעי הקשר",
+    "overview": "סקירה כללית",
+    "join": "צירוף",
+    "names": "שמות",
+    "meaning": "משמעות",
+    "direct": "צירוף ישיר, ללא טבלת צומת",
+    "refresh": "מטריאליזציה",
+    "chooseTable": "בחרו טבלה.",
+    "chooseColumn": "בחרו עמודה.",
+    "chooseFunction": "בחרו פונקציה.",
+    "junctionSourceUnpaired": "בחרו מספר עמודות כמספר העמודות במפתח המקור: {{columns}}.",
+    "junctionTargetUnpaired": "בחרו מספר עמודות כמספר העמודות במפתח היעד: {{columns}}."
+  }
+}

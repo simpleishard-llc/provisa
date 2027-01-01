@@ -33,17 +33,28 @@ export const isNumber = (v: unknown) =>
 export const written = (v: unknown): string =>
   typeof v === "object" ? JSON.stringify(v) : String(v);
 
+/** What a row sorts and groups by in a column. */
+type ValueOf = (row: GridRow, col: string) => unknown;
+const cellOf: ValueOf = (row, col) => row[col];
+
 /** `rows` in the order of `sorts`; a column whose every value is a number sorts as numbers. */
-export function sortedRows(rows: readonly GridRow[], sorts: readonly GridSort[]): GridRow[] {
+export function sortedRows(
+  rows: readonly GridRow[],
+  sorts: readonly GridSort[],
+  valueOf: ValueOf = cellOf,
+): GridRow[] {
   const keys = sorts.map(({ col, dir }) => ({
     col,
     sign: dir === "asc" ? 1 : -1,
-    numbers: rows.every((r) => r[col] == null || isNumber(r[col])),
+    numbers: rows.every((r) => {
+      const v = valueOf(r, col);
+      return v == null || isNumber(v);
+    }),
   }));
   return [...rows].sort((a, b) => {
     for (const { col, sign, numbers } of keys) {
-      const av = a[col];
-      const bv = b[col];
+      const av = valueOf(a, col);
+      const bv = valueOf(b, col);
       if (av == null && bv == null) continue;
       const cmp =
         av == null
@@ -83,13 +94,15 @@ export function groupedItems(
   rows: readonly GridRow[],
   groupBy: readonly string[],
   collapsed: ReadonlySet<string>,
+  valueOf: ValueOf = cellOf,
 ): GridItem[] {
   const build = (held: readonly GridRow[], level: number, prefix: string): GridItem[] => {
     if (level === groupBy.length) return held.map((row) => ({ type: "row", row }));
     const col = groupBy[level];
     const buckets = new Map<string, GridRow[]>();
     for (const r of held) {
-      const value = r[col] == null ? "null" : written(r[col]);
+      const v = valueOf(r, col);
+      const value = v == null ? "null" : written(v);
       const bucket = buckets.get(value);
       if (bucket) bucket.push(r);
       else buckets.set(value, [r]);

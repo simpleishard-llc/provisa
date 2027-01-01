@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "关系的各部分",
+    "overview": "概览",
+    "join": "联接",
+    "names": "名称",
+    "meaning": "含义",
+    "direct": "直接联接，无联接表",
+    "refresh": "物化",
+    "chooseTable": "请选择表。",
+    "chooseColumn": "请选择列。",
+    "chooseFunction": "请选择函数。",
+    "junctionSourceUnpaired": "所选列数须与源键的列数相同：{{columns}}。",
+    "junctionTargetUnpaired": "所选列数须与目标键的列数相同：{{columns}}。"
+  }
+}

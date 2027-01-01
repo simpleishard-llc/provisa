@@ -519,6 +519,10 @@ def _governance_document(
             }
             for assertion in assertions
         ]
+    # REQ-2375: why the source rows of the entity's records a table holds belong to them.
+    rules = snapshot.rules_of(table)
+    if rules is not None:
+        body["recordRules"] = rules.as_document()
     if not body:
         return None
     return json.dumps(body)

@@ -22,6 +22,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
+from itertools import takewhile
 from typing import Any, NoReturn
 
 import sqlglot
@@ -703,6 +704,7 @@ def _refuse_open_names(
     answers_of: ColumnsOf = unregistered,
     names: Collection[str] = (),
     served: Collection[str] | None = None,
+    in_order: InOrder = unregistered,
 ) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
@@ -764,7 +766,7 @@ def _refuse_open_names(
             _refuse_rival(column, rival, answers_of, row)
         if holders:
             _refuse_held_twice(column, holders, columns_of)
-            _name_the_holder(column, holders, columns_of)
+            _name_the_holder(column, holders, columns_of, in_order)
             continue
         # REQ-263: the name as the engine reads it (quoted as written, so exact) must be a physical
         # column of the row; a served name or a case variant is read of the relations around.
@@ -852,15 +854,37 @@ def _may_read_an_output(column: exp.Column, columns_of: ColumnsOf) -> bool:
     return _query_gives(query, folded_identifier(column.this), columns_of, frozenset()) is not False
 
 
+def _lacks_after_its_list(item: exp.Expr, column: exp.Column, in_order: InOrder) -> bool:
+    """Whether ``item`` is a registered table read through a column alias list that has no column
+    of ``column``'s name after those listed, ``in_order`` its columns."""
+    if not isinstance(item, exp.Table) or names_a_cte_in_scope(item):
+        return False
+    listed = len(item.alias_column_names)
+    stored = in_order(item) if listed else None
+    return stored is not None and folded_identifier(column.this) not in stored[listed:]
+
+
 def _name_the_holder(
-    column: exp.Column, holders: list[exp.Expr], columns_of: ColumnsOf
+    column: exp.Column, holders: list[exp.Expr], columns_of: ColumnsOf, in_order: InOrder
 ) -> None:  # REQ-039
     """Qualify the bare ``column``, which PostgreSQL reads of the first of ``holders``, by that
     relation's name, where a relation it does not let the name read (:func:`relations_shown`)
     stands no further out and may hold the name too: an engine that reads that one (DuckDB) would
     take it. Left bare where two of the nearest query's hold it: one name of a join that merges
-    them, or an output's (:func:`_refuse_held_twice`)."""
+    them, or an output's (:func:`_refuse_held_twice`). Left bare too in a rule with a column alias
+    list, where a relation it may read before that one is not known to lack the name (``t(a)``
+    leaves the later columns their own names): ``rule_column_lists.read_by_place`` counts the
+    columns, and qualifies the name by the relation that gives it."""
+    from provisa.compiler.rule_column_lists import _by_place
+
     first = holders[0]
+    nearer = takewhile(lambda item: item is not first, relations_shown(column))
+    if _by_place(column.root()) and any(
+        relation_gives(item, column, columns_of) is None
+        and not _lacks_after_its_list(item, column, in_order)
+        for item in nearer
+    ):
+        return
     query = first.find_ancestor(exp.Select)
     if len(holders) > 1 and holders[1].find_ancestor(exp.Select) is query:
         return
@@ -1541,7 +1565,9 @@ def qualified_filter(
             "its stored letter case"
         )
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
-    _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names, served)
+    _refuse_open_names(
+        pred, alias, row, columns_of, model_only, answers_of, names, served, in_order
+    )
     _qualify_row_names(pred, alias)
     read_by_place(pred, in_order)
     for column in pred.find_all(exp.Column):

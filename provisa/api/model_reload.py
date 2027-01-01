@@ -746,12 +746,30 @@ async def reload_org_settings(rt: "OrgRuntime") -> None:
 
 async def _reload_operator_settings() -> None:
     """The operator settings, read again and applied; and the deployment's redaction rules, which
-    are a row of the same plane (REQ-2087)."""
+    are a row of the same plane (REQ-2087). Last, sign-in when setup turned it on through another
+    worker (REQ-120): on for the surfaces nobody has asked since."""
     from provisa.api.redaction_load import load_deployment_rules
     from provisa.core import settings_registry
 
     await settings_registry.reload_and_apply()
     await load_deployment_rules()
+    await _take_up_sign_in()
+
+
+async def _take_up_sign_in() -> None:
+    from provisa.api.app import _load_and_build, state
+    from provisa.auth import sign_in_turned_on
+
+    sign_in_turned_on.take_up(state)
+    if state.auth_config is None or state._default_runtime().model_stamp is not None:
+        return
+    # This worker started before there was a config file, so its boot built nothing: setup wrote
+    # the file, and this is the boot's per-worker half (REQ-1900).
+    token = set_current_org(state.org_id)
+    try:
+        await _load_and_build(apply=False)
+    finally:
+        reset_current_org(token)
 
 
 async def _stored_stamp(rt: "OrgRuntime") -> int:
@@ -881,26 +899,19 @@ def targets() -> list[Target]:
     return out
 
 
-async def health() -> dict[str, dict[str, int | None]]:
-    """For the worker answering and the org bound to the request: the stamp each of its copies
-    was loaded at, and the stamp the control plane stores now. They differ only while a change
-    is on its way to this worker."""
-    from provisa.api.app import state
-
-    rt = state._active_runtime()
-    out: dict[str, dict[str, int | None]] = {}
-    if rt.model_db is not None and rt.tenant_db is not None:
-        stored = await config_stamp.read(rt.model_db)
-        out["model"] = {"loaded": rt.model_stamp, "stored": stored[config_stamp.MODEL]}
-        out["org_settings"] = {
-            "loaded": rt.settings_stamp,
-            "stored": stored[config_stamp.SETTINGS],
-        }
-        replicas = (await config_stamp.read(rt.tenant_db))[config_stamp.REPLICA]
-        out["replicas"] = {"loaded": rt.replica_stamp, "stored": replicas}
-    if state.admin_db is not None:
-        out["settings"] = {
+def health(
+    rt: Any, model: Mapping[str, int], state_store: Mapping[str, int], platform: Mapping[str, int]
+) -> dict[str, dict[str, int | None]]:
+    """For the worker answering and its org's runtime ``rt``: the stamp each of its copies was
+    loaded at, and the stamp the control plane stores now, of those read from the org's model and
+    state stores and the platform plane. They differ only while a change is on its way to this
+    worker."""
+    return {
+        "model": {"loaded": rt.model_stamp, "stored": model[config_stamp.MODEL]},
+        "org_settings": {"loaded": rt.settings_stamp, "stored": model[config_stamp.SETTINGS]},
+        "replicas": {"loaded": rt.replica_stamp, "stored": state_store[config_stamp.REPLICA]},
+        "settings": {
             "loaded": deployment_settings.current_stamp(),
-            "stored": (await config_stamp.read(state.admin_db))[config_stamp.SETTINGS],
-        }
-    return out
+            "stored": platform[config_stamp.SETTINGS],
+        },
+    }

@@ -59,6 +59,8 @@ from provisa.api import graph_session_cache as cache
 from provisa.api.errors import refuse_shared_visitor
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import TempSession, TempTable
+from provisa.core import request_deadline
+from provisa.core.database import IDLE_TXN_TIMEOUT_MS
 from provisa.core.request_deadline import to_its_end
 from provisa.core.schema_org import graph_session_statements as statements
 from provisa.core.schema_org import graph_sessions as rows
@@ -190,8 +192,10 @@ async def write(
     before that stays written, and its error says so. One given a value with no Cypher literal
     (bytes) that writes the session is refused by name with no model row written: its governed
     writes are held until the session's part is known, and done only where there is none."""
+    from provisa.cypher import counters
     from provisa.cypher.parser import CypherParseError
     from provisa.cypher.script import refuse_unwritten
+    from provisa.ephemeral.judge import judging
 
     governed = done = False
     unwritten: CypherParseError | None = None
@@ -203,12 +207,17 @@ async def write(
 
     async def governed_write(text: str, values: dict[str, Any]) -> None:
         nonlocal governed, done
+        if judging():
+            await run_write(text, values)  # admitted, never done, so never held back
+            return
         governed = True
         if unwritten is not None:
             held_back.append((text, values))
             return
+        before = counters.standing()
         await run_write(text, values)
-        done = True
+        # Counters nobody keeps do not say that nothing was written.
+        done = done or before is None or counters.standing() != before
 
     try:
         before = store.written(session)
@@ -678,6 +687,7 @@ async def _locked(
                     row = (await conn.execute_core(locking)).one()
                 await conn.execute_core(_written(state, user_id, row.generation))
                 wrote_row = True
+            await _wait_for_the_statement(conn)
             held = GraphSession(user_id, _session_of(user_id, row), exclusive=writes, locked=True)
             before = _held(held.session)
             _begun(held, before["graph"])
@@ -713,6 +723,19 @@ async def _locked(
             await conn.execute_core(
                 update(rows).where(rows.c.user_id == user_id).values(used_at=now)
             )
+
+
+async def _wait_for_the_statement(conn: Any) -> None:
+    """Let ``conn``'s transaction, which holds the row's lock, stay open while the statement runs on
+    connections of its own. The server ends one idle for ``IDLE_TXN_TIMEOUT_MS`` (REQ-2006), so a
+    graph that took longer to project failed as its session was written back. Its request's
+    deadline ends the statement, so that much longer is allowed and no more."""
+    deadline = request_deadline.current()
+    if deadline is not None:
+        allowed = IDLE_TXN_TIMEOUT_MS + int(deadline.remaining() * 1000)
+        await conn.execute_core(
+            select(func.set_config("idle_in_transaction_session_timeout", str(allowed), True))
+        )
 
 
 async def _write_back(

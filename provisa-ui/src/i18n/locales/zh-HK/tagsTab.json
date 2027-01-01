@@ -45,6 +45,8 @@
     "policy_hidden": "隱藏",
     "policy_optional": "可選",
     "policy_required": "必填",
+    "sensitiveLabel": "敏感資料",
+    "sensitiveDesc": "帶有此標籤的欄是敏感欄。更改其隱藏方式需要 sensitive_data 權限。開啟或關閉此選項需要在每個網域中都擁有該權限。",
     "requiredLabel": "必填",
     "requiredDesc": "「適用於」所列類型的每個物件都必須帶有此標籤。缺少此標籤的物件會在標籤報告中顯示為缺漏。",
     "createButton": "建立標籤",

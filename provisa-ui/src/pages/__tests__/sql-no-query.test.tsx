@@ -18,6 +18,10 @@ import { render, screen, waitFor } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { Fragment } from "react";
 
+vi.mock("../../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/favorites")>()),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] })),
+}));
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
   useSearchParams: () => [new URLSearchParams(), vi.fn()],
@@ -39,6 +43,7 @@ vi.mock("@uiw/react-codemirror", () => ({
   ),
 }));
 vi.mock("@codemirror/lang-sql", () => ({ sql: () => [], PostgreSQL: {} }));
+vi.mock("../../components/semanticSql", () => ({ semanticSql: () => [], SemanticSQL: {} }));
 vi.mock("@codemirror/theme-one-dark", () => ({ oneDark: [] }));
 vi.mock("@codemirror/view", () => ({
   EditorView: { lineWrapping: [], decorations: { of: () => [] }, domEventHandlers: () => [] },

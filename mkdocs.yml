@@ -1,5 +1,5 @@
 site_name: Provisa
-site_description: Federation, metrics, ontology and governance from a single model. 87 connectors reaching over 200 data sources; query with GraphQL, Cypher, or SQL.
+site_description: Federation, metrics, ontology and governance from a single model. Any SQL database, API or file store; query with GraphQL, Cypher, or SQL.
 site_url: https://provisa.dev/docs/
 site_dir: docs_site
 repo_url: https://github.com/simpleishard-llc/provisa
@@ -130,6 +130,7 @@ nav:
       - API Reference: api-reference.md
       - SQL: sql.md
       - Cypher: cypher.md
+      - Export Cypher with Arrow Flight: cypher-over-flight.md
       - Subscriptions: subscriptions.md
       - Integrations (JDBC, BI, Flight): integrations.md
       - pgwire: pgwire.md
@@ -149,6 +150,7 @@ nav:
       - Data Modeling (Entities & Facts): modeling.md
       - Create a Bitemporal View: bitemporal-views.md
       - Commands: commands.md
+      - Define an Agent: define-an-agent.md
       - Embed an Agent: embedded-agents.md
       - Connect an MCP Client to an Agent: agents-mcp.md
       - Column-Level Lineage: lineage.md
@@ -221,6 +223,7 @@ nav:
       - Features: features.md
       - Requirements: arch/requirements.md
   - Release Notes:
+      - v0.1.0-alpha.525: releases/v0.1.0-alpha.525.md
       - v0.1.0-alpha.524: releases/v0.1.0-alpha.524.md
       - v0.1.0-alpha.523: releases/v0.1.0-alpha.523.md
       - v0.1.0-alpha.522: releases/v0.1.0-alpha.522.md
@@ -283,6 +286,7 @@ exclude_docs: |
   arch/code-sources.md
   arch/compiled-operations.md
   arch/bolt-adapter-design.md
+  arch/move-materialized-store.md
   arch/pgwire-adapter-design.md
   arch/pg-facade.md
   arch/connector-read-tree.md

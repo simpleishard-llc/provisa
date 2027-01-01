@@ -59,7 +59,7 @@ describe("an Unlinked tables finding's fixes", () => {
     expect(fixes.map((f) => f.label)).toEqual(["Mark shelter-breed-to-pets as same entity…"]);
     fixes[0].run();
     expect(navigate).toHaveBeenCalledWith(
-      "/relationships?relationship=shelter-breed-to-pets&edit=1",
+      "/relationships?relationship=shelter-breed-to-pets&section=meaning&edit=1",
     );
   });
 

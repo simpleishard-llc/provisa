@@ -49,15 +49,17 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
-  # Twenty shards side by side, each its own runner with xdist across its cores. The matrix list is
-  # the one place the count is stated. The files split by the plan job's seconds (unit_shard.py), so
-  # the shards take about the same time; a file no run had counts as the mean file. Each
-  # shard writes the test ids it collected for the check below.
+  # Twenty-eight shards side by side, each its own runner with xdist across its cores. The
+  # matrix list is the one place the count is stated. Twenty-eight, not more: GitHub runs 60 jobs at
+  # once for this account, and the other workflows had 17 to 26 of them on a working day. The files
+  # split by the plan job's seconds (unit_shard.py), so the shards take about the same time; a
+  # file no run had counts as the mean file. Each shard writes the test ids it collected for the
+  # check below.
   shard:
     name: pytest tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: plan
     runs-on: ubuntu-latest
-    # A shard's tests take about ten minutes, after two to four before pytest starts. The limit
+    # A shard's tests take about ten minutes, after four to seven before pytest starts. The limit
     # is not the budget: the last step fails the shard by name above twenty minutes of tests and
     # warns above fifteen (unit_shard.py BUDGET_SECONDS, TARGET_SECONDS), which is when to add a
     # shard. Without a limit a run that stops making progress held its runner for the hosted
@@ -66,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
     steps:
       - uses: actions/checkout@v4
 

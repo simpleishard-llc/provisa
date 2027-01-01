@@ -49,6 +49,7 @@ from provisa.compiler.cte_utils import (
 )
 from provisa.compiler.governed_relation import SOURCE_NAME
 from provisa.compiler.naming import apply_sql_name, bare_field_name, lowered_catalog
+from provisa.compiler.native_subtype import address_untold, addresses_of
 from provisa.compiler.rls import (
     AnyCaseNames,
     RuleNameUnanswered,
@@ -113,6 +114,8 @@ class _Table:
     published: dict[str, str] = field(default_factory=dict)
     parameters: tuple[str, ...] = ()
     computed: dict[str, str] = field(default_factory=dict)
+    # REQ-2171: each column its relation holds, by its stored name, with its subtype or None.
+    subtypes: dict[str, str | None] = field(default_factory=dict)
 
 
 class _AnyCase(frozenset[str]):
@@ -230,6 +233,12 @@ def _table_from_row(row: Mapping[str, Any]) -> _Table:
     )
 
 
+def _subtypes(held: list[dict]) -> dict[str, str | None]:
+    """Each column of ``held`` with its subtype; None for one of its base type, which an action's
+    response always is."""
+    return {c["column_name"]: c.get("subtype") for c in held}
+
+
 def _published(cols: list[dict]) -> dict[str, str]:
     """Each name a column is published under that is not its stored name, in lower case, to the
     stored name, as ``sql_rewrite.published_columns`` reads the model: its alias, else the SQL
@@ -268,6 +277,7 @@ class _Registry:
     table_map: dict[str, int]
     domain_names: frozenset[str]
     tables: dict[int, _Table]
+    outside: Container[tuple[int, str]]  # RuleNaming.columns_outside_relation
 
     @classmethod
     def of(
@@ -279,17 +289,15 @@ class _Registry:
         named = [_named(row, source_catalogs, naming) for row in registry]
         table_map, domain_names = rule_table_names(named, registry)
         outside = naming.columns_outside_relation
-        tables = {
-            row["id"]: replace(
+        tables = {}
+        for row in registry:
+            held = columns_held(row["id"], row.get("columns") or [], outside)
+            tables[row["id"]] = replace(
                 _table_from_row(row),
-                held=tuple(
-                    c["column_name"]
-                    for c in columns_held(row["id"], row.get("columns") or [], outside)
-                ),
+                held=tuple(c["column_name"] for c in held),
+                subtypes=_subtypes(held),
             )
-            for row in registry
-        }
-        return cls(table_map, domain_names, tables)
+        return cls(table_map, domain_names, tables, outside)
 
     def named(self, ref: exp.Table) -> tuple[set[int], tuple[str, str] | None]:
         return rule_table_named(ref, self.table_map, self.domain_names)
@@ -304,12 +312,13 @@ class _Registry:
         ``_own_rule``). An action's response contract (REQ-1679) is no registered table: the
         map gives it no name, and it goes by the names its apply gives it, of the action's name
         (``rls.action_relation_names``)."""
-        held = (
-            frozenset(action_relation_names(row["table_name"]))
-            if of_action
-            else names_held(self.table_map, row["id"])
-        )
-        return replace(_table_from_row(row), said=held)
+        columns = row.get("columns") or []
+        if of_action:
+            said = frozenset(action_relation_names(row["table_name"]))
+        else:
+            said = names_held(self.table_map, row["id"])
+            columns = columns_held(row["id"], columns, self.outside)
+        return replace(_table_from_row(row), said=said, subtypes=_subtypes(columns))
 
 
 def _unwrap(node: exp.Expression) -> exp.Expression:
@@ -584,6 +593,21 @@ def validate_rls_predicate(  # REQ-1676
     return None
 
 
+def _address_compared_as_text(
+    rule: exp.Expr, target: _Table, registry: _Registry
+) -> str | None:  # REQ-2171, REQ-1676
+    """Why ``rule``, as it is applied to a row of ``target``, is refused where it is written for an
+    engine: it compares what is not known to be an address with one (``native_subtype``, the one
+    rule of it)."""
+    row = exp.to_table(SOURCE_NAME)
+
+    def held(ref: exp.Table) -> tuple[Mapping[str, str | None], bool] | None:
+        table = target if ref.name == SOURCE_NAME else registry.resolve(ref)
+        return None if table is None else (addresses_of(table.subtypes), True)
+
+    return address_untold(exp.select(exp.Literal.number(1)).from_(row).where(rule), held)
+
+
 def _refused_where_applied(
     tree: exp.Expression, targets: list[_Table], registry: _Registry
 ) -> str | None:  # REQ-1676, REQ-263
@@ -607,7 +631,7 @@ def _refused_where_applied(
     try:
         applied = own_relations_reserved(tree)
         for target in targets:
-            qualified_filter(
+            judged = qualified_filter(
                 applied,
                 SOURCE_NAME,
                 None,
@@ -619,6 +643,9 @@ def _refused_where_applied(
                 target.columns,
                 in_order,
             )
+            problem = _address_compared_as_text(judged, target, registry)
+            if problem is not None:
+                return problem
     except RuleNameUnanswered as refused:
         return str(refused)
     return None

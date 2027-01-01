@@ -75,7 +75,9 @@ def _answered(cursor: Any, statement: BoundStatement) -> QueryResult:  # noqa: A
     (QueryResult.rowcount), not as the one-row ``Count`` result DuckDB answers it with. A statement
     Provisa composed itself has no tree and is answered as DuckDB answers it."""
     tree = statement.lowered
-    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete)) or tree.find(exp.Returning):
+    if not isinstance(tree, (exp.Insert, exp.Update, exp.Delete, exp.Merge)) or tree.find(
+        exp.Returning
+    ):
         return _arrow_result(cursor)
     [(count,)] = cursor.fetchall()
     return QueryResult(rows=[], column_names=[], rowcount=count)

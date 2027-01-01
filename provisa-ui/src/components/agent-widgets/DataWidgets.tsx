@@ -32,16 +32,20 @@ import {
   tableKept,
   boundValues,
   filtersOf,
+  sourceDrawn,
   sourceOf,
   type PageFilter,
 } from "./pageValues";
 import { PartOfRows, RowsChart, type RowsResult } from "./RowsChart";
 import "./agentWidgets.css";
 
-/** What a source is called on the page: its label, else the view, metric or entity it names. */
+/** What a source is called on the page: its label, else the result it opens, else the view, metric
+ *  or entity it names. */
 function titleOf(block: BlockProps["block"], source: WidgetSource): string | null {
   const label = block.parameters.label;
   if (typeof label === "string" && label.trim() !== "") return label;
+  const { result } = block.parameters;
+  if (typeof result === "string") return readable(result);
   return source.kind === "query" ? null : readable(source.name.split(".").at(-1)!);
 }
 
@@ -226,7 +230,7 @@ export function NumberWidget(
   props: BlockProps & { inCard: (draw: (r: AgentResultValue) => ReactNode) => ReactNode },
 ) {
   const column = String(props.block.parameters.column ?? "");
-  if (sourceOf(props.block) === null)
+  if (sourceDrawn(props.block, props.of.version) === null)
     return props.inCard((r) => <Figure result={r} column={column} />);
   return <OwnRowsCard {...props}>{(r) => <Figure result={r} column={column} />}</OwnRowsCard>;
 }

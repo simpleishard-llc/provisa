@@ -307,8 +307,11 @@ async def _model(
     from provisa.core.repositories import domain as domain_repo
     from provisa.core.repositories import table as table_repo
     from provisa.entities.model import ENTITIES_DOMAIN_ID
+    from provisa.mv.source_rules import judged_by_their_own
 
     rows = await table_repo.list_all(conn)
+    held = await judged_by_their_own(conn)
+    own = {_address(r): r for r in rows if r["id"] in held}
     classes: dict[str, set[int]] = {}
     if naming_classes:
         from provisa.api._ontology_classes import read_class_tables
@@ -321,22 +324,32 @@ async def _model(
     metrics = await stored_metrics(conn)
     if config is not None:
         declared = {_address(t): t for t in config.tables}
+        own = {a: r for a, r in own.items() if a not in declared or _stands(r, declared[a])}
         rows = [r for r in rows if _address(r) not in declared]
         rows += [_declared_row(-n, t) for n, t in enumerate(config.tables, start=1)]
         metrics |= {metric.name: metric for metric in config.metrics}
     domains = {d["id"] for d in await domain_repo.list_all(conn)} | {r["domain_id"] for r in rows}
-    return _Model(rows, metrics, classes, domains | {ENTITIES_DOMAIN_ID}, _severed(rows))
+    return _Model(rows, metrics, classes, domains | {ENTITIES_DOMAIN_ID}, _severed(rows, own))
 
 
-def _severed(rows: "Iterable[Mapping[str, Any]]") -> "set[_Address]":
+def _stands(stored: "Mapping[str, Any]", declared: Any) -> bool:
+    """Whether a configuration declaring the materialized view ``stored`` leaves it one of the same
+    query, which keeps its rules."""
+    kept = bool(declared.view_sql and declared.materialize)
+    return kept and _same_query(stored["view_sql"], declared.view_sql)
+
+
+def _severed(rows: "Iterable[Mapping[str, Any]]", own: "Iterable[_Address]") -> "set[_Address]":
     """The views among ``rows`` that are severed from their sources' rules, by where each is
-    registered: the one place that says so. They are a domain's library tables (REQ-2282), to
-    whose rows no rule of what they are built from is carried. Every other view is judged by its
-    sources, materialized or not -- an entity's stored ones too, whose rules are their inputs'
-    (``entities.governance``) -- so what it reads is asked for through it."""
+    registered: the one place that says so. They are the materialized views judged by their own
+    rules alone (``own``, REQ-1922: ``source_rules.judged_by_their_own``) and a domain's library
+    tables (REQ-2282), to whose rows no rule of what they are built from is carried. Every other
+    view is judged by its sources: a plain one, a materialized one made before a view had rules of
+    its own or applying a transform, and an entity's stored ones, whose rules are their inputs'
+    (``entities.governance``). So what it reads is asked for through it."""
     from provisa.reference_library.domain_tables import owned_kind
 
-    return {_address(row) for row in rows if owned_kind(dict(row)) is not None}
+    return {*own, *(_address(row) for row in rows if owned_kind(dict(row)) is not None)}
 
 
 def _address(table: Any) -> "_Address":
@@ -739,17 +752,24 @@ async def views_loaded(
     """The views a load into an environment brought in materialized, made materialized or gave
     another query, each with the domains the right is asked in. Read once the load has written the
     model, so each is judged by the tables, metrics and Classes it will be built over. ``held``:
-    :func:`views_held`, before the load. A view whose rows the entity build or a domain's library
+    :func:`views_held`, before the load. A view that was generated and is so no more is a person's
+    own from then on (REQ-2281), so it is asked for as one brought in. A view whose rows the entity build or a domain's library
     stores is no one's to materialize, and is left out; a golden record is a plain view (REQ-2281),
     so one brought in materialized is asked for."""
+    from provisa.api.admin._generated_view import generator_of
     from provisa.entities.served import stored_view_of
     from provisa.reference_library.domain_tables import owned_kind
     from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
+    def _stood(row: dict[str, Any]) -> Mapping[str, Any] | None:
+        was = held.get(_address(row))
+        taken_over = was is not None and generator_of(was) and not generator_of(row)
+        return None if taken_over else was
+
     changed = [
         row
         for row in await _table_rows(conn)
-        if asked(held.get(_address(row)), row["view_sql"], row["materialize"]) is not None
+        if asked(_stood(row), row["view_sql"], row["materialize"]) is not None
         and stored_view_of(row) is None
         and owned_kind(row) is None
     ]

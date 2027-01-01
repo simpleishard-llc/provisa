@@ -317,7 +317,7 @@ def test_pgwire_pinned_member_gets_the_pinned_environments_attributes(wire, monk
     monkeypatch.setattr(pg, "state", wire)
     monkeypatch.setattr(
         "provisa.auth.held_assignments.sign_in",
-        AsyncMock(return_value=SignIn("analyst", ["analyst"], None)),
+        AsyncMock(return_value=SignIn("analyst", ["analyst"], None, ("analyst",))),
     )
     monkeypatch.setattr(role_probe, "suspended", AsyncMock(return_value=False))
     ctx = MagicMock()
@@ -357,7 +357,7 @@ def test_bolt_pinned_member_gets_the_pinned_environments_attributes(wire, monkey
     # A RUN binds the session's serving, then its principal (BoltSession.handle_run).
     from provisa.core.request_context import serving
 
-    with serving(*session._serving()), session._principal_scope(wire, "analyst"):
+    with serving(*session._serving()), session._principal_scope(wire, "analyst", None):
         area = current_session_vars.get().get("area")
     assert session._sign_in.env == "sbx"
     assert [sorted(d) for d in derived] == [_SBX_DERIVED]

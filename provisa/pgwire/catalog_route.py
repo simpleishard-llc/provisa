@@ -34,7 +34,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
-from provisa.compiler.join_groups import put_in_place
+from provisa.compiler.join_groups import joins_kept, put_in_place
 from provisa.compiler.result_shape import _pg_column_name, name_as_postgres
 from provisa.core.pg_enum import SourceEnum
 from provisa.pgwire.cast_types import record_text
@@ -1025,6 +1025,7 @@ def _input_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:
 def _rewriter(request: CatalogRequest, cte_names: frozenset[str]):
     extra = _surface_rows()
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Table) and isinstance(node.this, (exp.Identifier, str)):
             return _addressed(node, cte_names, extra)
@@ -1123,7 +1124,7 @@ def address(
         # REQ-2204: a one-column set-returning function's alias names its column on every engine;
         # a scalar function in FROM is its one row.
         routed = routed.transform(
-            lambda node: one_column_function(node) or scalar_function_row(node) or node
+            joins_kept(lambda node: one_column_function(node) or scalar_function_row(node) or node)
         )
         asked = asked_relations(routed)
         narrow_kinds(routed)

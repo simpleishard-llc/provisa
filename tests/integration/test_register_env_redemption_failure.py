@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import datetime
 import os
-import types
 from datetime import timezone
 
 import pytest
@@ -100,9 +99,7 @@ def planes(monkeypatch):
     from provisa.api.org_runtime import OrgRegistry, OrgRuntime
 
     monkeypatch.setattr(app_state, "admin_db", admin_db, raising=False)
-    monkeypatch.setattr(
-        app_state, "config", types.SimpleNamespace(auth={"provider": "basic"}), raising=False
-    )
+    monkeypatch.setattr(app_state, "auth_config", {"provider": "basic"}, raising=False)
 
     # REQ-1266: the invited org's runtime, as ensure_org_runtime builds it before the redemption
     # binds the org; its tenant plane is this test's schema. Every other runtime is the app's own.

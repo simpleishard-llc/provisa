@@ -119,7 +119,7 @@ async def test_an_openapi_source_saved_is_a_builtin_code_source_with_its_declare
     assert await _save("pets-src", "openapi", mapping, str(spec_file)) is None
     assert mapping["code"] == {"kind": "builtin"}
     assert mapping["secrets"] == {"credential": "${env:PETS_TOKEN}"}
-    directory = saving.code / "pets-src"
+    directory = saving.code / "pets-src" / mapping["content_hash"]
     from provisa.codesource.bundle import content_hash
 
     assert mapping["content_hash"] == content_hash(directory)
@@ -143,7 +143,7 @@ async def test_a_graphql_remote_source_saved_is_a_builtin_code_source_with_its_d
     assert await _save("gql-src", "graphql_remote", mapping, remote.url) is None
     assert mapping["code"] == {"kind": "builtin"}
     assert mapping["secrets"] == {"credential": "${env:GQL_TOKEN}"}
-    directory = saving.code / "gql-src"
+    directory = saving.code / "gql-src" / mapping["content_hash"]
     written = _written(directory)
     assert "${env:GQL_TOKEN}" not in written and "tok-from-env" not in written
     config = json.loads((directory / "graphql_source.json").read_text())
@@ -174,11 +174,21 @@ async def test_a_literal_credential_is_refused_by_name_and_nothing_is_stored(
 async def test_a_builtin_source_whose_code_was_changed_is_refused_by_both_hashes(saving, spec_file):
     mapping: dict = {}
     assert await _save("pets-src", "openapi", mapping, str(spec_file)) is None
-    (saving.code / "pets-src" / "spec.json").write_text("{}")
+    (saving.code / "pets-src" / mapping["content_hash"] / "spec.json").write_text("{}")
     code_source.forget("pets-src")
     with pytest.raises(code_source.BundleRefused) as refused:
         await code_source.prepare("pets-src", "openapi", mapping, saving.ctx)
     assert refused.value.code == "codesource.content_changed"
+
+
+async def test_a_recorded_hash_that_is_not_one_names_no_directory(saving, spec_file):
+    mapping: dict = {}
+    assert await _save("pets-src", "openapi", mapping, str(spec_file)) is None
+    code_source.forget("pets-src")
+    elsewhere = {**mapping, "content_hash": f"../pets-src/{mapping['content_hash']}"}
+    with pytest.raises(code_source.BundleRefused) as refused:
+        await code_source.prepare("pets-src", "openapi", elsewhere, saving.ctx)
+    assert refused.value.code == "codesource.builtin_hash_malformed"
 
 
 # -- the runtime: a registered table reads the rows the in-process source read ---------------------

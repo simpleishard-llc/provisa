@@ -67,10 +67,13 @@ pub struct Cells<'py> {
     /// Whether every cell read so far says all its value does. One read as its text, or as another
     /// value a JSON answer writes the same, is not: Bolt has a form of its own for it.
     exact: Cell<bool>,
+    /// Whether the cells are Bolt's to write: a real is the double the row holds, and a value of no
+    /// type read here is its `str`, as the PackStream encoder writes either of a row.
+    bolt: bool,
 }
 
 impl<'py> Cells<'py> {
-    pub fn new(py: Python<'py>) -> PyResult<Self> {
+    pub fn new(py: Python<'py>, bolt: bool) -> PyResult<Self> {
         let l = LOOKUPS.get_or_try_init(py, || Lookups::load(py))?;
         Ok(Cells {
             decimal: l.decimal.bind(py).clone(),
@@ -82,6 +85,7 @@ impl<'py> Cells<'py> {
             text_of: l.text_of.bind(py).clone(),
             calendar_text: l.calendar_text.bind(py).clone(),
             exact: Cell::new(true),
+            bolt,
         })
     }
 
@@ -114,7 +118,7 @@ impl<'py> Cells<'py> {
 
     /// The cell `v` of a column whose engine type is `kind` (None when the engine named none).
     pub fn read(&self, v: &Bound<'py, PyAny>, kind: Option<&str>) -> PyResult<P<'static>> {
-        self.cell(v, kind, kind.is_some_and(is_float4))
+        self.cell(v, kind, !self.bolt && kind.is_some_and(is_float4))
     }
 
     /// [`Cells::read`]; `float4`: a float in the cell, at any depth, is a real (REQ-2171).
@@ -148,11 +152,7 @@ impl<'py> Cells<'py> {
             if !float4 {
                 return Ok(P::Float(f.value()));
             }
-            let real = f.value() as f32;
-            if !real.is_nan() && real.to_string().parse() != Ok(f.value()) {
-                self.lossy();
-            }
-            return Ok(P::Float4(real));
+            return Ok(P::Float4(f.value() as f32));
         }
         if v.is_instance(&self.decimal)? {
             return self.decimal(v);
@@ -170,9 +170,9 @@ impl<'py> Cells<'py> {
             let us = clock_us(t.get_hour(), t.get_minute(), t.get_second(), t.get_microsecond());
             return Ok(match t.get_tzinfo() {
                 None => P::Time(us),
-                // a time with a zone: its time of day and offset as JSON writes it
-                // (serialize.temporal_text), no date (REQ-2171). Text, not a timestamp: the Arrow
-                // form row_batch holds it as (ir_arrow._clocks) carries a date this value has not.
+                Some(_) if !v.call_method0("utcoffset")?.is_none() => P::TimeTz(us, utc_offset(v)?),
+                // One in a region, whose offset only a date tells: its text as JSON writes it
+                // (serialize.temporal_text).
                 Some(_) => {
                     self.lossy();
                     let text = v
@@ -219,9 +219,6 @@ impl<'py> Cells<'py> {
             return Ok(P::Mdn(m, d, ns));
         }
         if v.is_instance_of::<PyList>() || v.is_instance_of::<PyTuple>() {
-            if !v.is_instance_of::<PyList>() {
-                self.lossy();
-            }
             let mut items = Vec::new();
             for item in v.try_iter()? {
                 items.push(self.cell(&item?, None, float4)?);
@@ -231,16 +228,15 @@ impl<'py> Cells<'py> {
         if let Ok(d) = v.downcast::<PyDict>() {
             let mut entries = Vec::with_capacity(d.len());
             for (k, item) in d.iter() {
-                if !k.is_instance_of::<PyString>() {
-                    self.lossy();
-                }
                 let key = key_text(self.read(&k, None)?)
                     .map_err(|e| pyo3::exceptions::PyValueError::new_err(format!("{e:?}")))?;
                 P::dict_set(&mut entries, key, self.cell(&item, None, float4)?);
             }
             return Ok(P::Dict(entries));
         }
-        self.lossy();
+        if self.bolt {
+            return Ok(P::owned_str(v.str()?.extract()?));
+        }
         let text: String = self.text_of.call1((v, kind))?.extract()?;
         Ok(P::Str(Cow::Owned(text.into_bytes())))
     }

@@ -442,6 +442,10 @@ def test_the_id_of_an_untyped_hops_end_is_the_nodes(server, values):
 def _rows(boot, statement: str) -> list[dict]:
     status, answer = _cypher(boot, statement)
     assert status == 200, answer
+    return _dicts(answer)
+
+
+def _dicts(answer: dict) -> list[dict]:
     return [
         r if isinstance(r, dict) else dict(zip(answer["columns"], r, strict=True))
         for r in answer["rows"]
@@ -471,6 +475,50 @@ def test_a_projection_is_held_for_every_worker_and_a_clear_ends_it(server):
     assert _call(server, "DELETE", "/data/cypher/session") == (200, {"cleared": True})
     for _ in range(8):
         assert _rows(server, "CALL gds.graph.list()") == []
+
+
+def test_a_projection_is_of_the_rows_its_caller_reads_and_a_drop_ends_it_on_every_worker(server):
+    """REQ-2448: a projection's read goes through the pipeline as columns, row rules and all, and
+    no worker serves its own copy of one another worker dropped."""
+
+    def run(statement: str, role: str = _ROLE) -> list[dict]:
+        status, answer = _call(server, "POST", "/data/cypher", {"query": statement}, role)
+        assert status == 200, answer
+        return _dicts(answer)
+
+    engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
+    project = (
+        "CALL gds.graph.project.cypher('jobs', "
+        "'MATCH (t:Tasks) WHERE t.id > 900 RETURN id(t) AS id, t.n AS n, t.name AS name', "
+        "'MATCH (t:Tasks) WHERE t.id > 900 "
+        "RETURN id(t) AS source, id(t) AS target, t.name AS type') "
+        "YIELD nodeCount, relationshipCount RETURN nodeCount, relationshipCount"
+    )
+    rows = "(901, 'a', 3), (902, 'hidden', 4), (903, 'b', NULL)"
+    with engine.connect() as conn:
+        conn.execute(sa.text(f"INSERT INTO public.tasks VALUES {rows}"))
+    try:
+        for role, nodes, types in ((_ROLE, 2, {"a", "b"}), (_READER, 3, {"a", "b", "hidden"})):
+            assert run(project, role) == [{"nodeCount": nodes, "relationshipCount": nodes}]
+            for _ in range(8):  # each worker reads it, and keeps a copy
+                (held,) = run("CALL gds.graph.list('jobs')", role)
+                assert set(held["schema"]["relationships"]) == types
+                assert held["schema"]["nodes"]["__ALL__"]["n"] == "Integer"
+                ranked = run("CALL gds.degree.stream('jobs')", role)
+                assert [r["score"] for r in ranked] == [1.0] * nodes
+            run("CALL gds.graph.drop('jobs')", role)
+            for _ in range(8):
+                call = {"query": "CALL gds.degree.stream('jobs')"}
+                status, gone = _call(server, "POST", "/data/cypher", call, role)
+                assert (status, "jobs" in json.dumps(gone)) == (404, True), gone
+        (made,) = run("CALL gds.graph.project('boss', 'Sales:People', '*')")
+        assert [made[k] for k in ("nodeCount", "relationshipCount")] == [2, 1]
+    finally:
+        with engine.connect() as conn:
+            conn.execute(sa.text("DELETE FROM public.tasks WHERE id > 900"))
+        engine.dispose()
+        for role in (_ROLE, _READER):
+            assert _call(server, "DELETE", "/data/cypher/session", role=role)[0] == 200
 
 
 def test_a_sessions_own_node_is_projected_and_found_by_its_id(server):

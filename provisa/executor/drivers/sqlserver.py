@@ -22,7 +22,7 @@ is cancelled at the request deadline via ``cursor.cancel()``.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pyodbc
 
@@ -30,14 +30,32 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
+from provisa.executor.drivers.procedures import Ending, run_on_cursor
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad
 from provisa.executor.drivers.zoned import mssql_connection
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import QMARK, BoundStatement
 
+if TYPE_CHECKING:
+    from provisa.transpiler.procedure_call import ProcedureCall
+
 
 def _is_broken(exc: BaseException) -> bool:
     return isinstance(exc, (pyodbc.OperationalError, pyodbc.InterfaceError))
+
+
+def _left_open(conn: Any) -> bool:  # noqa: ANN401 -- a pyodbc connection
+    """Whether a procedure left ``conn`` in a transaction, which is rolled back. By the server's own
+    statement: pyodbc's rollback ends none that T-SQL began under autocommit."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT @@TRANCOUNT")
+        (count,) = cur.fetchone()
+        if count:
+            cur.execute("ROLLBACK TRANSACTION")
+        return bool(count)
+    finally:
+        cur.close()
 
 
 def load_on_odbc(conn: Any, statements: Iterable[BoundStatement]) -> None:  # noqa: ANN401
@@ -139,6 +157,23 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
             finally:
                 cur.close()
         return QueryResult(rows=rows, column_names=columns)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """The call, on a connection that is closed when the procedure left it in a transaction."""
+        ending = Ending(call)
+        with (
+            self._require_pool().connection(
+                is_broken=lambda exc: not ending.settled or _is_broken(exc)
+            ) as conn,
+            ending.checked(lambda: _left_open(conn)),
+        ):
+            cur = conn.cursor()
+            try:
+                with request_deadline.cancel_on_deadline(cur.cancel):
+                    return run_on_cursor(cur, call, self.bind_style)
+            finally:
+                cur.close()
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def load(self, load: RowLoad) -> None:  # REQ-586

@@ -31,7 +31,7 @@ The sandbox also holds back what reaches past it:
 - You can't invite people, confer roles, or switch or manage environments.
 - The sample sources are read-only. What you write stays inside the sandbox.
 - A source you register may reach only public internet addresses. A source that names a private,
-  loopback or link-local address is refused by name, and so is one whose address could not be held
+  loopback or link-local address is refused, and so is one whose address could not be held
   to the one checked (a file read from a URL, for instance; upload the file instead).
 - Changes made at the same moment from several devices can be refused as a conflict. Try again.
 

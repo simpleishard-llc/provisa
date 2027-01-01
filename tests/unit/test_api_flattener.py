@@ -77,7 +77,7 @@ def test_boolean_text_is_read_by_its_lexical_form():
     col = [_col("b", ApiColumnType.boolean)]
     rows = flatten_response([{"b": "false"}, {"b": "true"}, {"b": "0"}, {"b": "1"}], None, col)
     assert [r["b"] for r in rows] == [False, True, False, True]
-    with pytest.raises(ValueError, match="not a boolean"):
+    with pytest.raises(ValueError, match="not of type boolean"):
         flatten_response([{"b": "maybe"}], None, col)
 
 

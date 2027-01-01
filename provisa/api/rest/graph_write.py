@@ -40,9 +40,12 @@ async def governed_statement(
     """One translated write statement (its tree, carrying ``bound`` as its provisa-params,
     REQ-913) through the one pipeline, admitted for ``role_id``. ``label_map``: the one it was
     translated over, by which an ``id(n)`` of its WHERE is put in place (REQ-394), and
-    the rows a WHERE reading a list is true of are read as the role first (REQ-913)."""
+    the rows a WHERE reading a list is true of are read as the role first (REQ-913). Where the
+    statement is only judged (ephemeral.judge), it is admitted and not done: one row, as one it
+    would write."""
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.compiler.params import entry_statement
+    from provisa.ephemeral.judge import judging
     from provisa.graph_analytics import node_numbers
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
@@ -55,6 +58,8 @@ async def governed_statement(
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,
     )
+    if judging():
+        return QueryResult(rows=[], column_names=[], rowcount=1)
     return await _execute_plan(plan, state)
 
 

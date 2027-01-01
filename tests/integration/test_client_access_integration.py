@@ -369,7 +369,9 @@ class TestPresignedURLRedirect:
 
         import sys as _sys
 
-        with patch.dict(_sys.modules, {"boto3": mock_boto3, "botocore.config": MagicMock()}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(_sys.modules, "boto3", mock_boto3)
+            patched.setitem(_sys.modules, "botocore.config", MagicMock())
             result = await upload_and_presign(
                 QueryResult(rows=rows, column_names=col_names),
                 config=redirect_config,
@@ -403,7 +405,9 @@ class TestPresignedURLRedirect:
 
         import sys as _sys
 
-        with patch.dict(_sys.modules, {"boto3": mock_boto3, "botocore.config": MagicMock()}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(_sys.modules, "boto3", mock_boto3)
+            patched.setitem(_sys.modules, "botocore.config", MagicMock())
             result = await upload_and_presign(
                 QueryResult(rows=[], column_names=["v"]),
                 config=redirect_config,

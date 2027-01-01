@@ -18,6 +18,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Anchor, Badge, Group, List, Stack, Text } from "@mantine/core";
+import { entityName } from "../../components/entityName";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { OwnerResolutionInline } from "../../components/OwnerResolution";
@@ -100,7 +101,7 @@ export function ProductHeader({
             {t("dataProductsTab.domainLabel")}
           </Text>
           <Text size="sm" ff="monospace">
-            {product.domainId}
+            {entityName("domain", product.domainId)}
           </Text>
         </Group>
         <Group gap={6} wrap="nowrap">

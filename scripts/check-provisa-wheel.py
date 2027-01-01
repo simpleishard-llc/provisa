@@ -48,6 +48,7 @@ OPERATIONS = (
     "mysqlexec",
     "sqliteexec",
     "freshness",
+    "graph",
 )
 PROBE = (
     "import importlib, provisa._encoders as e, provisa._encoders.pgwire as p; "

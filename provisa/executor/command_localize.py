@@ -36,6 +36,7 @@ from typing import cast
 
 import sqlglot
 
+from provisa.compiler.called_functions import name_means, written
 from provisa.compiler.sql_literals import _NON_FINITE, UnencodableLiteral, literal_expr
 from provisa.compiler.join_groups import put_in_place
 from sqlglot import expressions as exp
@@ -57,16 +58,17 @@ def called_name(node: exp.Anonymous, command_names: frozenset[str] | dict) -> st
     """The command a call ``node`` names, by its SQL command binding, or None. A call written
     qualified (``provisa.list_metrics()``, a system command's name, REQ-1008) names the command
     of the qualified name; one no command holds names the command of its bare name, as a call
-    of a registered command reads with any qualifier."""
-    parent = node.parent
-    qualifier = None
-    if isinstance(parent, exp.Table) and parent.this is node and parent.args.get("db"):
-        qualifier = parent.args["db"].name
-    elif isinstance(parent, exp.Dot) and parent.expression is node:
-        qualifier = parent.this.name
-    if qualifier and f"{qualifier}.{node.name}" in command_names:
-        return f"{qualifier}.{node.name}"
-    return node.name if node.name in command_names else None
+    of a registered command reads with any qualifier. A name written without quotes names a
+    command in any case, one in quotes exactly, as PostgreSQL reads a function's."""
+    call = written(node)
+    if call.schema is not None:
+        for name in command_names:
+            if name_means(name, f"{call.schema.name}.{call.name}", call.quoted):
+                return name
+    for name in command_names:
+        if name_means(name, call.name, call.quoted):
+            return name
+    return None
 
 
 def find_command_calls(tree: exp.Expression, command_names: frozenset[str]) -> list[exp.Table]:
