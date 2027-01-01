@@ -1457,6 +1457,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # as a string literal and tenant_id as a bare NULL, and PG's pairwise UNION resolution
     # types those as text — refusing to match the table's JSONB/UUID columns. The casts
     # make every branch text, the same shape SQLite (JSON/UUID-as-TEXT) already returns.
+    # REQ-2268: a tag is named by its id. name is the last column, so CREATE OR REPLACE takes it.
     "tags": f"""
         CREATE OR REPLACE VIEW tags_meta AS
         {_system_tag_rows_sql()}
@@ -1464,7 +1465,7 @@ _META_TABLE_VIEWS: dict[str, str] = {
         SELECT id, description, CAST(applies_to AS TEXT) AS applies_to, is_system,
                FALSE AS derived, reason_policy, expires_policy, param_policy,
                CAST(tenant_id AS TEXT) AS tenant_id,
-               id AS name  -- REQ-2268: a tag is named by its id; last, so replaced in place
+               id AS name
         FROM tags
         WHERE NOT retired
     """,
