@@ -241,11 +241,17 @@ def _served_columns(command: dict, excluded: list[str]) -> list[tuple[str, str]]
 async def maybe_invoke_registered_function(
     statement: ClientStatement, role_id: str, state, params: list | None = None
 ):
-    """If ``statement`` is a registered-function-call SELECT, run it via the shared executor.
+    """If ``statement`` is a registered-function-call SELECT, run it via the shared executor; and a
+    CREATE or DROP PROPERTY GRAPH, which changes the model and is sent nowhere (REQ-2515).
 
     Returns a QueryResult, or None to signal the caller should fall through to normal
     governance/routing. The command admission is the executor's (REQ-869).
     """
+    from provisa.api import property_graphs
+
+    graph = property_graphs.statement_of(statement)
+    if graph is not None:
+        return await property_graphs.run(graph, statement.text, role_id, state)
     hit = detect_sql_function_call(statement, state, role_id, params)
     if hit is None:
         return None

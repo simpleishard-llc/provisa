@@ -1952,6 +1952,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         return await materialize_view_request(info, req["payload"])
     if kind == "view":  # REQ-1327(5): on the approval's authority
         return await _ops.register_table(info, _rebuild_table_input(req["payload"]), approved=True)
+    if kind == "property_graph":  # REQ-2515: on the approval's authority
+        from provisa.api import property_graphs
+
+        return await property_graphs.carry_out(info, req["payload"])
     if kind == "table":  # REQ-1792: "table" is the MCP-proposal kind
         table = _rebuild_table_input(req["payload"])
         # Same strawberry-decorator signature limitation as the other in-module mutation calls.

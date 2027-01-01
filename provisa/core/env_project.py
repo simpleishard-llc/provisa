@@ -69,6 +69,7 @@ KIND_DIRS: dict[str, str] = {
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
     "agents": "agents",  # REQ-2465
+    "property_graphs": "property-graphs",  # REQ-2515
     # REQ-1003: a trigger is a definition of the model, so it travels in the tree: a load clears
     # every table of its scope and writes back what the tree holds.
     "scheduled_triggers": "triggers",
@@ -629,6 +630,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             )
     for table, key in (
         (org.materialized_views, "id"),
+        (org.property_graphs, "name"),  # REQ-2515: one file per declared graph
         (org.stores, "id"),  # REQ-1922: one file per store (its URL stays behind, a binding)
         (org.org_regions, "id"),  # REQ-1921: one file per region the org selects
         (org.scheduled_triggers, "id"),  # REQ-1003: one file per trigger

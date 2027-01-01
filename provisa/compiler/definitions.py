@@ -26,7 +26,11 @@ action) raises the same :class:`DefinitionNotAvailable` where it recognises it.
 Data writes are not definitions: ``INSERT`` / ``UPDATE`` / ``DELETE`` / ``MERGE`` / ``TRUNCATE``
 parse as their own statement kinds and are not touched here; they are mutations, admitted by
 ``provisa.compiler.write_admission`` (REQ-1942: a TRUNCATE runs as itself, for a role holding the
-write right with no row filter on the table)."""
+write right with no row filter on the table).
+
+A property graph is the one object defined by a statement (REQ-2515): ``CREATE PROPERTY GRAPH`` and
+``DROP PROPERTY GRAPH``, each sent alone, are taken by ``provisa.api.property_graphs`` before the
+pipeline. One that reaches it, inside an EXPLAIN or a view's definition, is refused as any is."""
 
 from __future__ import annotations
 
@@ -34,6 +38,8 @@ import re
 from typing import Any
 
 import sqlglot.expressions as exp
+
+from provisa.transpiler.sqlglot_nodes import CreatePropertyGraph, DropPropertyGraph
 
 _HOW = (
     "is not available here: create it in the model (admin pages, admin API or config), or "
@@ -67,6 +73,10 @@ class DefinitionNotAvailable(NotAvailableHere):
 def definition_kind(tree: Any) -> str | None:
     """The statement kind of ``tree`` when it defines, alters or drops something — ``CREATE
     TABLE``, ``DROP VIEW``, ``ALTER TABLE`` … — else None."""
+    if isinstance(tree, CreatePropertyGraph):
+        return "CREATE PROPERTY GRAPH"
+    if isinstance(tree, DropPropertyGraph):
+        return "DROP PROPERTY GRAPH"
     if isinstance(tree, exp.Create):
         verb = "CREATE"
     elif isinstance(tree, exp.Drop):

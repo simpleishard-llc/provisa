@@ -162,6 +162,7 @@ from provisa.api.admin.db_queries import (
     fetch_relationships as _fetch_relationships,
 )
 from provisa.api.otel_setup import setup_otel as _setup_otel, shutdown_otel as _shutdown_otel
+from provisa.gql.pgq.declared import DeclaredGraphs, declared_graph
 from provisa.mv.registry import MVRegistry
 from provisa.apq.cache import APQCache, NoopAPQCache
 from provisa.api_source.models import ApiEndpoint as ApiEndpoint, ApiSource as ApiSource
@@ -1516,6 +1517,15 @@ class AppState:
     @metrics.setter
     def metrics(self, value: dict[str, Any]) -> None:
         self._active_runtime().metrics = value
+
+    @property
+    def property_graphs(self) -> DeclaredGraphs:
+        """The property graphs declared over the model (REQ-2515)."""
+        return self._active_runtime().property_graphs
+
+    @property_graphs.setter
+    def property_graphs(self, value: DeclaredGraphs) -> None:
+        self._active_runtime().property_graphs = value
 
     @property
     def schema_build_cache(self) -> dict:
@@ -3810,6 +3820,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
     _rt.replica_routes = await _build_replica_routes(state)
     _rt.metrics = model.metrics
+    _rt.property_graphs = model.property_graphs  # REQ-2515
     _rt.schema_build_cache = prod_rt.schema_build_cache
     # REQ-1914: copies, as the registrations below: an address PROD's source moves to after this
     # is not read under the env's model.
@@ -4638,6 +4649,9 @@ async def _rebuild_schemas_impl(
             for r in await _metric_repo.list_all(conn)
         ]
         _metric_dicts = [m.model_dump() for m in _metric_models]
+        from provisa.core.repositories import property_graph as _graph_repo
+
+        _declared_graphs = await _graph_repo.list_all(conn)  # REQ-2515
         expand_grants(_metric_dicts, role_chains_by_id)  # REQ-1677
         expand_grants(tracked_functions, role_chains_by_id)
         # REQ-2131: a column transform is admitted like any command (action_exec.admit_command).
@@ -4754,6 +4768,10 @@ async def _rebuild_schemas_impl(
     # path can expand `metrics.<name>` queries into governed aggregates (loaded above,
     # same registry the admin surfaces read — runtime-registered metrics included).
     state.metrics = {m.name: m for m in _metric_models}
+    # REQ-2515: over the whole model, a withdrawn table of which is none of a graph's.
+    state.property_graphs = DeclaredGraphs(
+        [declared_graph(g) for g in _declared_graphs], state.view_context, tables
+    )
     # REQ-247: the ABAC approval hook and its scopes, from the loaded config and this build's rows. Built
     # here, not at app creation, where the config is not loaded yet (issue #344), and with the
     # model they approve the reads of. The hook is every org's: from reading the config to the hook

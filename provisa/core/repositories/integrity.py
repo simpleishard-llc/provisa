@@ -63,6 +63,8 @@ from provisa.compiler.naming import domain_to_sql_name
 from provisa.compiler.sql_types import key_list
 from provisa.core.schema_org import metadata
 from provisa.core.view_builds import built_view, view_build_id
+from provisa.transpiler.property_graph import columns_named
+from provisa.transpiler.sqlglot_nodes import CreatePropertyGraph
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -166,6 +168,7 @@ KINDS: dict[str, Kind] = {
     "webhook": Kind("tracked_webhooks", "name"),
     "data_product": Kind("data_products", "id"),
     "agent": Kind("agents", "name"),  # REQ-2465
+    "property_graph": Kind("property_graphs", "name"),  # REQ-2515
     "glossary_term": Kind("glossary_terms", "id"),
     "entity": Kind("entities", "name"),  # REQ-2281
     "entity_exclusion": Kind("entity_exclusions", "id"),  # REQ-2281
@@ -223,6 +226,7 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("table_columns", "domain_id", "domain", "table", "table_id"),
     _dep("data_products", "domain_id", "domain", "data_product", "id"),
     _dep("agents", "domain_id", "domain", "agent", "name"),  # REQ-2465
+    _dep("property_graphs", "domain_id", "domain", "property_graph", "name"),  # REQ-2515
     _dep("agents", "other_domains", "domain", "agent", "name", match=Match.MEMBER),
     _dep("rls_rules", "domain_id", "domain", "row_filter", "id"),
     _dep("roles", "domain_access", "domain", "role", "id", match=Match.MEMBER),
@@ -326,6 +330,15 @@ REFERENCES: tuple[Reference, ...] = (
     ),
     _dep("metrics", "expression", "table", "metric", "name", match=Match.MENTIONS_ANY, by="name"),
     _dep("metrics", "from_fact", "table", "metric", "name", by="name"),
+    _dep(  # REQ-2515
+        "property_graphs",
+        "definition",
+        "table",
+        "property_graph",
+        "name",
+        match=Match.MENTIONS_ANY,
+        by="name",
+    ),
     # REQ-2465: a data widget of an agent's page draws the view, or a query kept in one reads it.
     _dep("agents", "layout", "table", "agent", "name", match=Match.LAYOUT, by="name"),
     # A command or webhook that returns the table's rows names it as "schema.table".
@@ -687,7 +700,9 @@ def _matches(reference: Reference, value: Any, wanted: Any) -> bool:
         return any(wanted in (entry.get("to") or ()) for entry in value)
     if reference.match is Match.LAYOUT:
         return _in_layout(value, reference.to, wanted)
-    said, metric_names = _said_in_sql(value)
+    # REQ-2515: no other dialect reads a graph's declaration.
+    read = "postgres" if reference.table == "property_graphs" else None
+    said, metric_names = _said_in_sql(value, read=read)
     if reference.match is Match.MENTIONS_ANY:
         return any(wanted.include(table) for table in said)
     assert reference.match is Match.MENTIONS and reference.to == "metric", reference
@@ -1276,6 +1291,17 @@ def _names_column(sql: str, table: TableNames, columns: set[str]) -> bool:
     )
 
 
+def _graph_names_column(declaration: str, table: TableNames, columns: set[str]) -> bool:
+    """Whether a property graph's ``declaration`` names one of ``columns`` of ``table``."""
+    # REQ-913: admin-rule -- a declaration is the model's, read where a change of a table asks of it.
+    tree = sqlglot.parse_one(declaration, read="postgres")
+    assert isinstance(tree, CreatePropertyGraph)
+    return any(
+        table.include((of.db, of.name)) and any(name.lower() in columns for name in named)
+        for of, named in columns_named(tree)
+    )
+
+
 async def column_dependents(conn: "Connection", table_id: int, column: str) -> list[Dependent]:
     """The objects that refer to one COLUMN of a table: the relationships keyed on it, the views,
     materialized views and metrics whose SQL names it, and the row filters on the table whose
@@ -1336,6 +1362,16 @@ async def column_dependents(conn: "Connection", table_id: int, column: str) -> l
                 continue
             if _names_column(text, attributes["names"], called):
                 blocking.setdefault(ObjectRef(kind, owner), set()).add(f"{table}.{text_column}")
+
+    # REQ-2515: a graph whose declaration names the column: as a property, or as a key.
+    graphs = metadata.tables["property_graphs"]
+    for owner, text in (
+        await conn.execute_core(select(graphs.c.name, graphs.c.definition))
+    ).fetchall():
+        if _graph_names_column(text, attributes["names"], called):
+            blocking.setdefault(ObjectRef("property_graph", owner), set()).add(
+                "property_graphs.definition"
+            )
 
     # A row filter defined on the table whose predicate names the column: it would fail for
     # every reader of that role once the column is gone. The predicate is stored encrypted

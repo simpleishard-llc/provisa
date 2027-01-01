@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, overload
 from provisa.api.role_surface import LazySurface, RoleSurface, SurfacePart
 from provisa.core import config_stamp
 from provisa.federation.replica_address import ReplicaRoutes
+from provisa.gql.pgq.declared import DeclaredGraphs
 from provisa.pgwire.governed_plan import acting_runtime, refused_role
 
 if TYPE_CHECKING:
@@ -121,6 +122,8 @@ class GovernedModel:
     # REQ-1317: config-declared metric registry (name → Metric), published alongside tables
     # so the raw-SQL path can expand `metrics.<name>` queries before governance.
     metrics: dict[str, Any] = field(default_factory=dict)
+    # REQ-2515: the property graphs declared over the model, read with it by GRAPH_TABLE.
+    property_graphs: DeclaredGraphs = field(default_factory=DeclaredGraphs)
     # What any role's surface is built from in this generation (app_loaders.register_role_surface).
     role_build_inputs: dict = field(default_factory=dict)
     # The whole model — every registered table and column, no role's grants applied — used to

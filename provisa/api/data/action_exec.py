@@ -84,6 +84,12 @@ def admit_command(command: dict, state, role_id: str | None, name: str) -> dict:
 def _open_call(name: str, args: dict, state, role_id: str) -> "PendingAudit | None":
     """The record of a call: the command, the role, and the NAMES of its arguments (never their
     values). At Guaranteed the record that it started is committed (REQ-2410)."""
+    enforced = {"command": {"name": name, "arguments": list(args)}}
+    return _open(f"CALL {name}({', '.join(args)})", enforced, state, role_id)
+
+
+def _open(text: str, enforced: dict, state, role_id: str) -> "PendingAudit | None":
+    """The record of what ``text`` is about to do."""
     import time
 
     from provisa.audit.context import current_audit_identity
@@ -98,24 +104,39 @@ def _open_call(name: str, args: dict, state, role_id: str) -> "PendingAudit | No
             user_id=identity.user_id,
             surface=identity.surface,
             role_id=role_id,
-            query_text=f"CALL {name}({', '.join(args)})",
+            query_text=text,
             language="sql",
             table_ids=[],
             started=time.monotonic(),
             model_stamp=state.model_stamp,
-            enforced={"command": {"name": name, "arguments": list(args)}},
+            enforced=enforced,
         ),
         state,
     )
 
 
+def _recorded_call(
+    name: str, args: dict, state, role_id: str
+) -> contextlib.AbstractContextManager[None]:
+    """Record a call, which the block runs (:func:`_recording`)."""
+    enforced = {"command": {"name": name, "arguments": list(args)}}
+    return _recording(f"CALL {name}({', '.join(args)})", enforced, state, role_id)
+
+
+def recorded_statement(
+    text: str, state, role_id: str
+) -> contextlib.AbstractContextManager[None]:  # REQ-2515
+    """Record a statement that changes the model itself, which the block runs."""
+    return _recording(text, {}, state, role_id)
+
+
 @contextlib.contextmanager
-def _recorded_call(name: str, args: dict, state, role_id: str) -> Iterator[None]:
-    """Record a call, which the block runs: before it runs; and at Guaranteed (REQ-2410) its start
-    before it runs, and how it ended after."""
+def _recording(text: str, enforced: dict, state, role_id: str) -> Iterator[None]:
+    """Record what the block runs: before it runs; and at Guaranteed (REQ-2410) its start before it
+    runs, and how it ended after."""
     from provisa.audit.pipeline import enqueue_audit
 
-    pending = _open_call(name, args, state, role_id)
+    pending = _open(text, enforced, state, role_id)
     if pending is None or pending.start is None:
         enqueue_audit(pending, 200, state, route="command")
         yield

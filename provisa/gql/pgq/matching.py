@@ -116,9 +116,7 @@ def read(table: GraphTable, names: Names) -> Pattern:
                 pattern.nodes[name] = held if held is None else names.both(*held)
             else:
                 rels = _held(pattern.edges, name, names.relationships(label), pattern.nodes)
-                pattern.edges[name] = (
-                    rels if rels is None else [rm for rm in rels[0] if rm in rels[1]]
-                )
+                pattern.edges[name] = rels if rels is None else names.same_relationships(*rels)
         for i, element in enumerate(path.expressions):
             if isinstance(element, GraphEdge):
                 pattern.hops.append(

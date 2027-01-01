@@ -1922,6 +1922,15 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
+-- REQ-2515: a property graph declared over the model (CREATE PROPERTY GRAPH), in one domain. It holds
+-- no data: its definition is its statement with every part written. Its name is the one SQL reads it
+-- by, its domain's SQL schema and its own. The domain it sits in is not removed while it stands.
+CREATE TABLE IF NOT EXISTS property_graphs (
+    name                TEXT PRIMARY KEY,
+    domain_id           TEXT NOT NULL REFERENCES domains(id),
+    definition          TEXT NOT NULL
+);
+
 -- REQ-2465: an agent, a named setup of the MCP server for one subject, in one domain. It names the
 -- other domains it works within, the roles granted its use, its featured commands and its skills; it
 -- holds no code and no tables. Its text reaches a model, so writing one is a right of its own

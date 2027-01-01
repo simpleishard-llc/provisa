@@ -622,6 +622,9 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
     elif kind == "agents":  # REQ-2465: the domains and commands it names
         needs.update(domain_path(d) for d in (body["domain_id"], *body.get("other_domains", [])))
         needs.update(kind_path(COMMANDS_DIR, name) for name in body.get("commands", []))
+    elif kind == "property_graphs":  # REQ-2515: its domain, and the tables its definition names
+        needs.add(domain_path(body["domain_id"]))
+        needs.update(_graph_tables(body["definition"], source))
     elif kind == "glossary_terms":
         needs.update(edge["to"] for edge in body.get("edges") or [])
         needs.update(  # REQ-2178: the commands that carry it out
@@ -644,6 +647,20 @@ def _entity_terms(entity: str, source: Tree) -> set[str]:
         for path, body in source.items()
         if table_of(path) == "glossary_terms"
         and any(block["name"] == entity for block in body.get("entity") or [])
+    }
+
+
+def _graph_tables(definition: str, source: Tree) -> set[str]:  # REQ-2515
+    """The table files a declared graph's definition names."""
+    from provisa.core.env_identity import named_as
+    from provisa.core.repositories.integrity import tables_in_sql
+
+    said = tables_in_sql(definition)
+    return {
+        path
+        for path, body in source.items()
+        if table_of(path) == "registered_tables"
+        and any(named_as(path, body).include(table) for table in said)
     }
 
 

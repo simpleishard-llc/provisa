@@ -1224,9 +1224,9 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
 
         else:
-            # metrics, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
+            # metrics, property_graphs, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
             # by its path.
-            key = "name" if table == "metrics" else "id"
+            key = "name" if table in ("metrics", "property_graphs") else "id"
             own, nested = (body, {"tags": []})
             if table in ("metrics", "roles"):  # REQ-2208: a metric's and a role's tags
                 own, nested = _split(body, "tags")
@@ -1252,6 +1252,8 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                     f"{path!r} is a trigger that acts for a person, and only that person saves "
                     "one, in the environment it runs in"
                 )
+            elif table == "property_graphs":  # REQ-2515
+                named(path, "domain", entry.get("domain_id"), known_domains)
             rows[table].append(entry)
 
     # REQ-1363: the domain files state a tree. A parent that is no domain of this tree, or a

@@ -462,16 +462,36 @@ class ReservedTableName(ValueError):  # REQ-1929
         self.table = table
 
 
+#: The registered model as one property graph, which GRAPH_TABLE reads by this name (REQ-2515).
+MODEL_GRAPH = "provisa_graph"
+
+
+class ReservedGraphName(ReservedTableName):  # REQ-2515
+    """A table is given the name of the registered model's own graph."""
+
+    code = "schema.table_name_is_model_graph"
+
+    def __init__(self, table: str) -> None:
+        ValueError.__init__(
+            self,
+            f"Table name {table!r} is reserved: it is the registered model's own graph, which "
+            "GRAPH_TABLE reads. Register the table under another name or alias.",
+        )
+        self.table = table
+
+
 def require_table_name(table: str, alias: str | None) -> None:  # REQ-1929
     """Refuse a table whose name or alias is ``commands`` in any case once the SQL naming
-    convention has applied (:class:`ReservedTableName`), or begins with Provisa's own prefix
-    (:class:`ReservedPrefixName`). Every path that saves a table asks."""
+    convention has applied (:class:`ReservedTableName`), is the model's own graph's
+    (:class:`ReservedGraphName`), or begins with Provisa's own prefix (:class:`ReservedPrefixName`). Every path that saves a table asks."""
     from provisa.compiler.naming import apply_sql_name
 
     refuse_reserved_name("Table", table, alias)
     for name in (table, alias):
         if name and apply_sql_name(name).casefold() == RESERVED_TABLE_NAME:
             raise ReservedTableName(name)
+        if name and apply_sql_name(name).casefold() == MODEL_GRAPH:
+            raise ReservedGraphName(name)
 
 
 def table_domain_id(requested: str | None, table: str) -> str:  # REQ-1531, REQ-433

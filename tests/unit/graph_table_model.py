@@ -31,8 +31,11 @@ from provisa.compiler.ontology_classes import (
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_types import SchemaInput
 from provisa.federation.replica_address import ReplicaRoutes
+from provisa.gql.pgq.declared import DeclaredGraphs, declared_graph
+from provisa.gql.pgq.declaring import whole
+from provisa.gql.pgq.tables import ModelTables
 from tests.role_state import RoleState
-from tests.sql_text import lower_to_catalog_physical
+from tests.sql_text import lower_to_catalog_physical, statement_tree
 
 ROLE = "analyst"
 CUSTOMERS, PRODUCTS, ORDERS, PURCHASES, PEOPLE, CONTACTS, FRIENDSHIPS = 1, 2, 3, 4, 5, 6, 7
@@ -230,9 +233,10 @@ def state(
     keys: dict[int, set[str]] | None = None,
     properties: dict[str, list[tuple[int, str]]] | None = None,
     grounded: tuple[int, ...] = PARTY_TABLES,
+    graphs: tuple[str, ...] = (),
 ) -> RoleState:
-    """``properties``: those of the Class ``party``, each with the columns bound to it;
-    ``grounded``: the tables grounded in it."""
+    """``graphs``: each CREATE PROPERTY GRAPH made over the whole model; ``properties``: those of the
+    Class ``party``, each with the columns bound to it; ``grounded``: the tables grounded in it."""
     held = tables(hidden, keys)
     bound = properties or {"name": [(CUSTOMERS, "name"), (PEOPLE, "name")]}
     terms = {_PARTY_NAME + i: name for i, name in enumerate(bound)}
@@ -258,21 +262,34 @@ def state(
         t["id"]: [ColumnMetadata(c["column_name"], c["data_type"], True) for c in t["columns"]]
         for t in held
     }
-    ctx = build_context(
-        SchemaInput(
-            tables=held,
-            relationships=related,
-            column_types=column_types,
-            naming_rules=[],
-            role=role,
-            domains=[{"id": d} for d in ("sales", "hr", "crm", "ontology")],
-            domain_prefix=True,
-            source_catalogs={"pg": "pg", "lake": "lake"},
+
+    def context(reader: dict, read: list[dict]) -> Any:
+        return build_context(
+            SchemaInput(
+                tables=read,
+                relationships=related,
+                column_types=column_types,
+                naming_rules=[],
+                role=reader,
+                domains=[{"id": d} for d in ("sales", "hr", "crm", "ontology")],
+                domain_prefix=True,
+                source_catalogs={"pg": "pg", "lake": "lake"},
+            )
         )
+
+    ctx = context(role, held)
+    # As app_loaders.whole_model_context makes it: every column of every table, for no role.
+    whole = context(
+        {**role, "id": "__model__", "domain_access": ["*", "ontology"]},
+        [
+            {**t, "columns": [{**c, "visible_to": ["__model__"]} for c in t["columns"]]}
+            for t in held
+        ],
     )
     return RoleState(
         contexts={ROLE: ctx},
-        view_context=ctx,
+        view_context=whole,
+        property_graphs=declared(graphs, whole, held, related),
         rls_contexts={ROLE: RLSContext(rules=rules) if rules else RLSContext.empty()},
         roles={ROLE: role},
         masking_rules=masks or {},
@@ -300,6 +317,22 @@ def state(
         replica_routes=ReplicaRoutes(),
         model_stamp=1,
     )
+
+
+def declared(
+    statements: tuple[str, ...], ctx: Any, registry: list[dict], relationships: list[dict]
+) -> DeclaredGraphs:
+    """The graphs ``statements`` make over the model ``ctx``, each kept as the store keeps it."""
+    kept = []
+    for statement in statements:
+        said = statement_tree(statement)
+        made = whole(said, said.this, ModelTables(ctx, registry), relationships)
+        kept.append(
+            declared_graph(
+                {"domain_id": said.this.text("db"), "definition": made.tree.sql("postgres")}
+            )
+        )
+    return DeclaredGraphs(kept, ctx, registry)
 
 
 def load(connection: Any, attach: Any) -> None:

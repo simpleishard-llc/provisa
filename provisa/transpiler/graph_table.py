@@ -25,6 +25,7 @@ sent one."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, NoReturn
 
 from sqlglot import exp
@@ -35,6 +36,8 @@ from provisa.compiler.definitions import NotAvailableHere
 from provisa.transpiler.sqlglot_nodes import (
     GraphEdge,
     GraphLabel,
+    GraphLabelAnd,
+    GraphLabelNot,
     GraphLabelOr,
     GraphName,
     GraphNode,
@@ -89,10 +92,14 @@ def _refuse_quantifier(self: Any) -> None:
 
 
 def _label(self: Any) -> exp.Expr:
-    if _at(self, TokenType.NOT):
-        not_served("a label negation (!)")
-    if _at(self, TokenType.L_PAREN):
-        not_served("a label expression in parentheses")
+    """One label, ``%``, a label expression in parentheses, or the negation of one of those."""
+    if self._match(TokenType.NOT):
+        return self.expression(GraphLabelNot(this=_label(self)))
+    if self._match(TokenType.L_PAREN):
+        held = _labels(self)
+        if not self._match(TokenType.R_PAREN):
+            self.raise_error("GRAPH_TABLE: expected the end of a label expression in parentheses")
+        return held
     if self._match(TokenType.MOD):
         return self.expression(GraphLabel(expressions=[]))
     parts = [self._parse_id_var()]
@@ -103,16 +110,33 @@ def _label(self: Any) -> exp.Expr:
     return self.expression(GraphLabel(expressions=parts))
 
 
+def _joined(
+    self: Any, kind: type[exp.Expr], token: TokenType, read: Callable[[Any], exp.Expr]
+) -> exp.Expr:
+    held = [read(self)]
+    while self._match(token):
+        held.append(read(self))
+    if len(held) == 1:
+        return held[0]
+    flat = [e for h in held for e in (h.expressions if isinstance(h, kind) else [h])]
+    return self.expression(kind(expressions=flat))
+
+
+def _labels(self: Any) -> exp.Expr:
+    """A label expression: ``!`` binds closest, then ``&``, then ``|``."""
+    return _joined(
+        self,
+        GraphLabelOr,
+        TokenType.PIPE,
+        lambda p: _joined(p, GraphLabelAnd, TokenType.AMP, _label),
+    )
+
+
 def _label_expression(self: Any) -> exp.Expr | None:
     """``IS a|b`` (``:`` for IS), or None where no label is written."""
     if not (self._match(TokenType.IS) or self._match(TokenType.COLON)):
         return None
-    labels = [_label(self)]
-    while self._match(TokenType.PIPE):
-        labels.append(_label(self))
-    if _at(self, TokenType.AMP):
-        not_served("a label conjunction (&)")
-    return labels[0] if len(labels) == 1 else self.expression(GraphLabelOr(expressions=labels))
+    return _labels(self)
 
 
 def _element(self: Any, closing: TokenType) -> dict[str, exp.Expr | None]:
@@ -193,16 +217,20 @@ def _column(self: Any) -> exp.Expr:
     return self.expression(exp.Alias(this=value, alias=self._parse_id_var(any_token=True)))
 
 
-def _parse_graph_table(self: Any) -> exp.Expr:
-    """``GRAPH_TABLE``'s arguments: the parser stands after its opening parenthesis, and matches
-    the closing one itself."""
+def graph_name(self: Any) -> exp.Expr:
     name = self._parse_id_var()
     db = None
     if self._match(TokenType.DOT):
         db, name = name, self._parse_id_var()
     if name is None:
-        self.raise_error("GRAPH_TABLE: expected a graph's name")
-    graph = self.expression(GraphName(this=name, db=db))
+        self.raise_error("expected a property graph's name")
+    return self.expression(GraphName(this=name, db=db))
+
+
+def _parse_graph_table(self: Any) -> exp.Expr:
+    """``GRAPH_TABLE``'s arguments: the parser stands after its opening parenthesis, and matches
+    the closing one itself."""
+    graph = graph_name(self)
     if not self._match_text_seq("MATCH"):
         self.raise_error("GRAPH_TABLE: expected MATCH after the graph's name")
     if self._match_text_seq("DIFFERENT"):
@@ -233,6 +261,18 @@ def _name_sql(self: Any, e: exp.Expr) -> str:
 
 def _label_sql(self: Any, e: exp.Expr) -> str:
     return ".".join(self.sql(part) for part in e.expressions) or "%"
+
+
+def _label_part_sql(self: Any, e: exp.Expr, looser: tuple[type[exp.Expr], ...]) -> str:
+    """A label expression within one that binds closer than ``looser``."""
+    said = self.sql(e)
+    # REQ-913: writer a dialect generator writes this node once at final emission
+    return f"({said})" if isinstance(e, looser) else said
+
+
+def _label_not_sql(self: Any, e: exp.Expr) -> str:
+    # REQ-913: writer a dialect generator writes this node once at final emission
+    return f"!{_label_part_sql(self, e.this, (GraphLabelOr, GraphLabelAnd))}"
 
 
 def _element_sql(self: Any, e: exp.Expr) -> str:
@@ -278,6 +318,10 @@ def install() -> None:
         GraphEdge: _edge_sql,
         GraphLabel: _label_sql,
         GraphLabelOr: lambda self, e: "|".join(self.sql(label) for label in e.expressions),
+        GraphLabelAnd: lambda self, e: "&".join(
+            _label_part_sql(self, label, (GraphLabelOr,)) for label in e.expressions
+        ),
+        GraphLabelNot: _label_not_sql,
     }
     for node, write in transforms.items():
         Postgres.Generator.TRANSFORMS[node] = write

@@ -63,6 +63,7 @@ from provisa.core.source_indexes import SourceIndexes
 from provisa.executor.pool import RemoteEntries, SourcePool
 from provisa.federation.registered_tables_cache import RegisteredTablesCache
 from provisa.federation.replica_address import ReplicaRoutes, off_source
+from provisa.gql.pgq.declared import DeclaredGraphs
 from provisa.mv.registry import MVRegistry
 
 if TYPE_CHECKING:
@@ -420,6 +421,7 @@ class OrgRuntime:
     tables = ModelPart[list[dict]]()
     relationships = ModelPart[list[dict]]()
     metrics = ModelPart[dict[str, Any]]()
+    property_graphs: ClassVar[ModelPart[DeclaredGraphs]] = ModelPart()
     role_build_inputs = ModelPart[dict]()
     view_context: ClassVar[ModelPart[CompilationContext | None]] = ModelPart()
     view_path_map = ModelPart[dict | None]()

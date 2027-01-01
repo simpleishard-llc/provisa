@@ -57,6 +57,7 @@ CONVERTED: dict[str, set[str]] = {
     "relationships": _ALL,
     "metrics": _ALL,
     "agents": _ALL,  # REQ-2465
+    "property_graphs": _ALL,  # REQ-2515
     "tracked_functions": _ALL,
     "tracked_webhooks": _ALL,
     "data_products": _ALL,

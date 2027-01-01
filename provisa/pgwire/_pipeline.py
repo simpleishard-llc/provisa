@@ -3746,7 +3746,12 @@ async def _govern_anew(
         try:
             # Off the loop (REQ-1882): a pattern's every way is told and lowered here.
             _written_out = await _off_loop(
-                pgq.rewrite, _parsed_input, _graph, ctx, state.class_tables.values()
+                pgq.rewrite,
+                _parsed_input,
+                _graph,
+                ctx,
+                state.class_tables.values(),
+                pgq.for_reader(state, _model.role["domain_access"]),
             )
         except pgq.NotInGraph as refused:
             # REQ-1386: recorded as the same read by hand is, with the tables the name is of.
@@ -11108,7 +11113,11 @@ async def describe_pgwire_statement(  # REQ-589
     call = standalone_call(statement, state, role_id)
     if call is not None:
         return _Described(_function_call_shape(call[0], state), None)
+    from provisa.api import property_graphs
     from provisa.compiler import temp_tables
+
+    if property_graphs.statement_of(statement) is not None:
+        return _Described([], None)  # REQ-2515: it answers no rows; its Execute changes the model
 
     if temp_tables.action_of(sql) is not None:
         # REQ-615: a statement that writes a temporary table of the session answers no rows;
