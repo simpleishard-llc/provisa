@@ -25,7 +25,9 @@ import sqlglot
 
 from provisa.agents.contract import ANY_JOIN, API, QUERY_CHOICES, SQL_CYPHER, AgentSetting
 from provisa.api.data import endpoint_dev
+from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_validator import GovernanceRefused
+from provisa.compiler.stage2 import build_governance_context
 from provisa.nl.approved import refuse_unapproved_joins
 from provisa.nl.declined import CannotAnswer, Obstacle, declined, next_choice, with_next_choice
 from provisa.nl.junctions import ends_of
@@ -157,20 +159,18 @@ def test_sql_cypher_holds_a_role_that_ignores_relationships_to_the_approved_ones
 
 
 def test_sql_cypher_holds_that_role_s_cypher_too(demo):  # noqa: F811
-    """Two kinds of node matched by a property they share, with no relationship between them."""
+    """Two kinds of node matched by their properties, with no relationship between them."""
     state = _app_state(demo)
-    state.roles[_ROLE]["capabilities"] = ["ignore_relationships"]
-    pets, people = demo.types["pets"], demo.types["employees"]
-    label = {t: demo.label_map.nodes[t].label for t in (pets, people)}
-    unrelated = (
-        f"MATCH (p:{label[pets]}), (e:{label[people]}) WHERE p.name = e.first_name RETURN p.name"
-    )
-    with patch("provisa.pgwire.governed_plan.role_governance", return_value=None):
+    role = state.roles[_ROLE]
+    role["capabilities"] = ["ignore_relationships"]
+    governed = build_governance_context(_ROLE, RLSContext.empty(), {}, demo.ctx, [], role)
+    pets, people = (demo.label_map.nodes[demo.types[t]].label for t in ("pets", "employees"))
+    unrelated = f"MATCH (p:{pets}), (e:{people}) WHERE p.name = e.firstName RETURN p.name"
+    with patch("provisa.pgwire.governed_plan.role_governance", return_value=governed):
+        refuse_unapproved_joins("cypher", f"MATCH (p:{pets}) RETURN p.name", _ROLE, state)
         with pytest.raises(GovernanceRefused) as refused:
             refuse_unapproved_joins("cypher", unrelated, _ROLE, state)
-        assert {v.code for v in refused.value.violations} == {"V002"}
-        alone = f"MATCH (p:{label[pets]}) RETURN p.name"
-        refuse_unapproved_joins("cypher", alone, _ROLE, state)
+    assert {v.code for v in refused.value.violations} == {"V002"}
 
 
 def test_a_role_its_pipeline_holds_is_left_to_it():
@@ -244,7 +244,7 @@ async def test_sql_cypher_answers_it_through_the_junction(demo, monkeypatch, any
         _TOTAL, block, demo.ctx, None, {}, [], columns, check=_runs, any_join=any_join, scoped=False
     )
     # "total" is met by counting things: the right statement stands at the first attempt.
-    assert (attempts, error) == (1, None)
+    assert (attempts, error) == (1, "")
     assert "adoptions" in sql and "/" in sql
     assert ("use ONLY the 'Approved JOIN'" in told[0]) is not any_join
     assert ("CANNOT ANSWER (RELATIONSHIP)" in told[0]) is not any_join
