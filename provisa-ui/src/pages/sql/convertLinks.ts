@@ -13,6 +13,7 @@
 // GraphQL, REST, JSON:API, gRPC and MCP, served from GraphQL, then Cypher and SPARQL. A surface
 // with no equivalent carries why, and the clause with none there when one is to blame.
 
+import type { TFunction } from "i18next";
 import type { GrpcCall, McpCall, SqlConversion, SqlEquivalent } from "../../api/admin";
 import type { McpAsk } from "../../components/commands/commandQueries";
 import type { QueryLink } from "../../components/relationships/relationshipQueries";
@@ -38,6 +39,20 @@ export type Converted =
 
 /** The first page a JSON:API request is, where the statement reads more rows than one holds. */
 export type FirstPage = NonNullable<SqlConversion["jsonapi"]["first_page"]>;
+
+/** What ``page`` says to a reader, in their language. */
+export function firstPageSaid(
+  { rows, limit, linked }: FirstPage,
+  t: TFunction,
+  language: string,
+): string {
+  const n = (count: number) => count.toLocaleString(language);
+  if (limit === null) {
+    return t(linked ? "sqlConvert.firstPage" : "sqlConvert.firstGroups", { rows: n(rows) });
+  }
+  const said = linked ? "sqlConvert.firstPageOfLimit" : "sqlConvert.firstGroupsOfLimit";
+  return t(said, { rows: n(rows), limit: n(limit) });
+}
 
 /** The explorer each text surface opens in, and the key its hand-off carries the text under. */
 const EXPLORER: Record<Exclude<ConvertSurface, "grpc" | "mcp">, [string, string]> = {
@@ -78,19 +93,39 @@ function refused(surface: ConvertSurface, e: SqlEquivalent<unknown>): Converted 
   return { surface, clause: e.clause, reason: e.reason };
 }
 
+/** The surfaces served from GraphQL as a request of their own. */
+type ServedSurface = "rest" | "jsonapi" | "grpc";
+/** A read as the server writes it on each of those. */
+export type ServedRequests = Pick<SqlConversion, ServedSurface>;
+
+/** The request a read is on ``surface``, and its link, or why it has none there. */
+export function servedLink(surface: ServedSurface, requests: ServedRequests): Converted {
+  if (surface === "grpc") {
+    const call = requests.grpc.query;
+    if (call === null) return refused(surface, requests.grpc);
+    const method = grpcMethod(call.root_field, call.variant);
+    return {
+      surface,
+      text: `${method}\n${JSON.stringify(call.body, null, 2)}`,
+      link: grpcLink(call),
+    };
+  }
+  const text = requests[surface].query;
+  if (text === null) return refused(surface, requests[surface]);
+  const [to, key] = EXPLORER[surface];
+  const link = run(to, key, text);
+  if (surface === "jsonapi" && requests.jsonapi.first_page !== null) {
+    return { surface, text, link, firstPage: requests.jsonapi.first_page };
+  }
+  return { surface, text, link };
+}
+
 /** Each surface's equivalent in ``conversion``, in CONVERT_SURFACES order. ``mcpAsk`` words the
  *  MCP chat's request. */
 export function convertedLinks(conversion: SqlConversion, mcpAsk: McpAsk): Converted[] {
   return CONVERT_SURFACES.map((surface): Converted => {
-    if (surface === "grpc") {
-      const call = conversion.grpc.query;
-      if (call === null) return refused(surface, conversion.grpc);
-      const method = grpcMethod(call.root_field, call.variant);
-      return {
-        surface,
-        text: `${method}\n${JSON.stringify(call.body, null, 2)}`,
-        link: grpcLink(call),
-      };
+    if (surface === "rest" || surface === "jsonapi" || surface === "grpc") {
+      return servedLink(surface, conversion);
     }
     if (surface === "mcp") {
       const call = conversion.mcp.query;
@@ -105,10 +140,6 @@ export function convertedLinks(conversion: SqlConversion, mcpAsk: McpAsk): Conve
     const text = e.query;
     if (text === null) return refused(surface, e);
     const [to, key] = EXPLORER[surface];
-    const link = run(to, key, text);
-    if (surface === "jsonapi" && conversion.jsonapi.first_page !== null) {
-      return { surface, text, link, firstPage: conversion.jsonapi.first_page };
-    }
-    return { surface, text, link };
+    return { surface, text, link: run(to, key, text) };
   });
 }

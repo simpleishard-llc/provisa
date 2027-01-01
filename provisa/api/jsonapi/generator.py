@@ -42,8 +42,10 @@ from provisa.executor.redirect import Delivery
 from provisa.api.json_response import AppJSONResponse
 from provisa.api.jsonapi.errors import error_response, jsonapi_error
 from provisa.api.jsonapi.pagination import (
+    PAGE_OFFSET_PARAM,
     PAGE_TOTAL_PARAM,
     page_to_limit_offset,
+    parse_page_offset,
     parse_page_params,
     parse_page_total,
 )
@@ -70,12 +72,23 @@ from provisa.api._query_helpers import (
     RequestRefused,
     RequestVariables,
     build_graphql_query as _build_graphql_query_shared,
+    group_order_entry,
+    parse_field_args,
     parse_params,
+    parse_where,
     request_variables,
 )
 from provisa.api.generated_plan import compile_generated_graphql
 from provisa.compiler.naming import apply_gql_name
 from provisa.compiler.parser import GraphQLValidationError
+from provisa.compiler.request_names import (
+    JSONAPI_NAMES,
+    FieldArgumentError,
+    UnknownName,
+    from_surface,
+    order_from_surface,
+    with_field_args,
+)
 
 log = logging.getLogger(__name__)
 
@@ -119,7 +132,7 @@ def _parse_filters(params: dict[str, str]) -> dict[str, dict[str, Any]]:  # REQ-
 def _parse_sort(sort_param: str | None) -> list[dict[str, str]]:  # REQ-257
     """Parse JSON:API sort param: ?sort=-created_at,amount
 
-    Prefix '-' means descending.
+    Prefix '-' means descending; a ``:nulls_first`` or ``:nulls_last`` ending places the nulls.
     Returns [{"field": "created_at", "dir": "desc"}, {"field": "amount", "dir": "asc"}].
     """
     if not sort_param:
@@ -129,10 +142,14 @@ def _parse_sort(sort_param: str | None) -> list[dict[str, str]]:  # REQ-257
         part = part.strip()
         if not part:
             continue
+        direction = "asc"
         if part.startswith("-"):
-            ordering.append({"field": part[1:], "dir": "desc"})
-        else:
-            ordering.append({"field": part, "dir": "asc"})
+            part, direction = part[1:], "desc"
+        field, _, nulls = part.partition(":")
+        if nulls in ("nulls_first", "nulls_last"):
+            # Any other ending stays in the field, which is then refused as no field of the type.
+            part, direction = field, f"{direction}_{nulls}"
+        ordering.append({"field": part, "dir": direction})
     return ordering
 
 
@@ -578,9 +595,9 @@ def _build_group_by_graphql_query(  # REQ-1359
         args_parts.append(f"offset: {offset}")
     args_parts.extend(variables.arguments)
     if sort:
-        # REQ-2007: a group-by is ordered by its group keys (the caller has checked each sort
-        # field is one).
-        ob_parts = [f"{{groupKey: {{{o['field']}: {o['dir']}}}}}" for o in sort]
+        # REQ-2007: a group-by is ordered by its group keys or by its aggregates (the caller has
+        # checked each sort field is one).
+        ob_parts = [group_order_entry(o["field"], o["dir"]) for o in sort]
         args_parts.append("order_by: [" + ", ".join(ob_parts) + "]")
     args_str = f"({', '.join(args_parts)})"
     nodes_part = f" nodes {{ {node_selection} }}" if node_selection else ""
@@ -603,6 +620,32 @@ def _variables(
         return _jsonapi_error_response(400, "Invalid Parameter", str(e), source_parameter="params")
 
 
+def _sort_field(  # REQ-257, REQ-202
+    ctx: Any, meta: Any, field: str, physical_to_gql: dict[str, str], grouped: bool
+) -> str | None:
+    """A sort field (physical) as GraphQL names it, or None when the type has none so named: a
+    column; a dot-path through to-one relationships; or, of a group-by, ``aggregate.count`` or
+    ``aggregate.<function>.<column>``."""
+    if field in physical_to_gql:
+        return physical_to_gql[field]
+    if grouped:
+        head, _, rest = field.partition(".")
+        func, _, column = rest.partition(".")
+        if head != "aggregate":
+            return None
+        if field == "aggregate.count":
+            return field
+        known = func in _COLUMN_AGGREGATES and column in physical_to_gql
+        return f"aggregate.{func}.{physical_to_gql[column]}" if known else None
+    try:
+        return order_from_surface(field, ctx, meta, JSONAPI_NAMES)
+    except UnknownName:
+        return None
+
+
+_COLUMN_AGGREGATES = ("sum", "avg", "stddev", "variance", "min", "max")
+
+
 def _next_page_probe_rows(  # REQ-257, REQ-1224
     page_size: int, role_id: str, delivery: Delivery | None
 ) -> int:
@@ -622,7 +665,7 @@ def _next_page_probe_rows(  # REQ-257, REQ-1224
     return 1
 
 
-_COLLECTION_PARAMS = ("sort", "aggregate", "groupBy", "includeNodes")
+_COLLECTION_PARAMS = ("sort", "aggregate", "groupBy", "includeNodes", "filter", "fieldArgs")
 
 
 def _lookup_filters(  # REQ-1929
@@ -990,6 +1033,13 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         )
         page_number, page_size = page["number"], page["size"]
         limit, pg_offset = page_to_limit_offset(page)
+        try:
+            skipped = parse_page_offset(raw_params)
+        except ValueError as e:
+            return _jsonapi_error_response(
+                400, "Invalid Page", str(e), source_parameter=PAGE_OFFSET_PARAM
+            )
+        pg_offset += skipped
         # REQ-1197: the total is counted only for a request that asks for it.
         try:
             want_total = parse_page_total(raw_params)
@@ -1001,6 +1051,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         try:
             # REQ-1986: ?params= gives the table's parameters, by argument name.
             params = parse_params(raw_params.get("params"))
+            field_args = parse_field_args(raw_params.get("fieldArgs"))
         except RequestRefused as e:
             return _jsonapi_error_response(
                 400, "Invalid Parameter", str(e), source_parameter="params"
@@ -1017,17 +1068,28 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                 )
         filters = {physical_to_gql[col]: ops for col, ops in physical_filters.items()}
         filters.update(lookup_filters)  # a lookup takes no filter[...] (_lookup_filters)
+        # REQ-1929: ?filter= is the whole condition GraphQL takes, which filter[...] cannot hold.
+        try:
+            condition = parse_where(raw_params.get("filter"), "filter")
+            if condition and filters:
+                raise RequestRefused("give filter or filter[...], not both")
+            filters = from_surface(condition, ctx, table_meta, JSONAPI_NAMES) or filters
+        except (RequestRefused, UnknownName) as e:
+            return _jsonapi_error_response(400, "Invalid Filter", str(e), source_parameter="filter")
 
+        group_cols = _parse_group_by_param(raw_params.get("groupBy"))
         # Validate + translate sort columns
+        sort = []
         for s in physical_sort:
-            if s["field"] not in physical_to_gql:
+            named = _sort_field(ctx, table_meta, s["field"], physical_to_gql, bool(group_cols))
+            if named is None:
                 return _jsonapi_error_response(
                     400,
                     "Invalid Sort",
                     f"Unknown sort field {s['field']!r}",
                     source_parameter="sort",
                 )
-        sort = [{**s, "field": physical_to_gql[s["field"]]} for s in physical_sort]
+            sort.append({**s, "field": named})
 
         # REQ-1359: ?aggregate/?groupBy synthesize {field}_aggregate / {field}_group_by GraphQL
         # query text instead of the base table field — same synthesize-then-compile pipeline
@@ -1035,7 +1097,6 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         # the corresponding enable_aggregates/enable_group_by flag has no such root field, so
         # resolution below fails and maps to a 400 rather than the parser's 500 on unknown field.
         agg_funcs = _parse_aggregate_param(raw_params.get("aggregate"))
-        group_cols = _parse_group_by_param(raw_params.get("groupBy"))
         is_group_by = bool(group_cols)
         is_aggregate_only = agg_funcs is not None and not is_group_by
 
@@ -1114,8 +1175,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
                 keys = {apply_gql_name(c) for c in group_cols}
                 for o in sort:
-                    if o["field"] not in keys:
-                        # REQ-2007: a group-by is sorted by its group keys only.
+                    if o["field"] not in keys and not o["field"].startswith("aggregate."):
+                        # REQ-2007: a group-by is sorted by its group keys or its aggregates.
                         return _jsonapi_error_response(
                             400,
                             "Invalid Sort",
@@ -1141,6 +1202,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                     [],
                     None,
                     None,
+                )
+            try:
+                gql_query = with_field_args(
+                    gql_query, field_args, schema, ctx, table_meta, JSONAPI_NAMES
+                )
+            except (FieldArgumentError, UnknownName) as e:
+                return _jsonapi_error_response(
+                    400, "Invalid Parameter", str(e), source_parameter="fieldArgs"
                 )
             log.debug("JSON:API aggregate -> GraphQL: %s", gql_query)
 
@@ -1274,6 +1343,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             limit + probe_rows,
             pg_offset,
         )
+        try:
+            gql_query = with_field_args(
+                gql_query, field_args, schema, ctx, table_meta, JSONAPI_NAMES
+            )
+        except (FieldArgumentError, UnknownName) as e:
+            return _jsonapi_error_response(
+                400, "Invalid Parameter", str(e), source_parameter="fieldArgs"
+            )
         log.debug("JSON:API -> GraphQL: %s", gql_query)
 
         # REQ-1877: one compiled plan is kept per request shape; values are bound into it.
@@ -1340,7 +1417,16 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         total_count: int | None = None
         if want_total:
             count_field = "id" if "id" in all_scalars else all_scalars[0]
-            count_gql = _build_graphql_query(gql_table, [count_field], variables, [], None, None)
+            # Of the arguments, those of the rows themselves say which are counted.
+            own_args = {path: args for path, args in field_args.items() if not path}
+            count_gql = with_field_args(
+                _build_graphql_query(gql_table, [count_field], variables, [], None, None),
+                own_args,
+                schema,
+                ctx,
+                table_meta,
+                JSONAPI_NAMES,
+            )
             try:
                 count_compiled = compile_generated_graphql(
                     state, role_id, schema, ctx, count_gql, variables.values
@@ -1375,14 +1461,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                 log.exception("JSON:API count query failed for %s", gql_table)
                 return _jsonapi_error_response(500, "Internal Server Error", str(e))
             # COUNT(*) yields exactly one scalar row by SQL semantics — no empty-result fallback.
-            total_count = int(next(iter(count_result.rows))[0])
+            total_count = max(0, int(next(iter(count_result.rows))[0]) - skipped)
 
         # Pagination links — preserve role, sort, sparse fieldset, filters, include and parameters
         base_path = f"/data/jsonapi/{domain_id}/{table_name}"
         if resource_id is not None:
             base_path = f"{base_path}/{resource_id}"
         extra = {}
-        for k in ("role", "sort", "include", "params"):
+        for k in ("role", "sort", "include", "params", "fieldArgs"):
             if raw_params.get(k):
                 extra[k] = raw_params[k]
         if sparse:
@@ -1390,10 +1476,12 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         for inc_type, inc_fields in includes.fields.items():
             extra[f"fields[{inc_type}]"] = ",".join(inc_fields)
         for k, v in raw_params.items():
-            if k.startswith("filter["):
+            if k == "filter" or k.startswith("filter["):
                 extra[k] = v
         if want_total:
             extra[PAGE_TOTAL_PARAM] = "true"  # following a link counts again, as the request did
+        if skipped:
+            extra[PAGE_OFFSET_PARAM] = str(skipped)  # every page is of the rows after these
 
         from fastapi.responses import Response
 

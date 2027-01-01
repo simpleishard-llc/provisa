@@ -105,6 +105,8 @@
       "invalid_as_recorded": "X-Provisa-As-Recorded invalide : {{error}}",
       "invalid_order_by": "ordre de regroupement invalide : {{error}}",
       "invalid_cache_control": "demande de cache de réponse invalide : {{error}}",
+      "invalid_field_args": "arguments de champ invalides : {{error}}",
+      "not_an_object": "{{name}} doit être un objet",
       "invalid_filter": "filter doit être un objet associant des noms de champ à des valeurs",
       "invalid_filter_field": "Champ de filter invalide « {{field}} » pour {{type_name}}",
       "invalid_parameter": "Paramètre invalide « {{field}} » pour {{type_name}}",

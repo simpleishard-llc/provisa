@@ -105,6 +105,8 @@
       "invalid_as_recorded": "X-Provisa-As-Recorded לא תקין: {{error}}",
       "invalid_order_by": "סדר קיבוץ לא תקין: {{error}}",
       "invalid_cache_control": "בקשת מטמון תגובה לא תקינה: {{error}}",
+      "invalid_field_args": "ארגומנטים לא תקינים של שדות: {{error}}",
+      "not_an_object": "{{name}} חייב להיות אובייקט",
       "invalid_filter": "filter חייב להיות אובייקט הממפה שמות שדות לערכים",
       "invalid_filter_field": "שדה filter לא תקין '{{field}}' עבור {{type_name}}",
       "invalid_parameter": "פרמטר לא תקין '{{field}}' עבור {{type_name}}",

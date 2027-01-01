@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "Посмотреть в {{surface}}",
+    "openApi": "OpenAPI",
     "selectRole": "Выберите роль.",
     "redirectLabel": "Перенаправление",
     "thresholdLabel": "Порог",

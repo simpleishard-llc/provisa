@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "在 {{surface}} 中檢視",
+    "openApi": "OpenAPI",
     "selectRole": "請選取角色。",
     "redirectLabel": "重新導向",
     "thresholdLabel": "臨界值",

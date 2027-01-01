@@ -105,6 +105,8 @@
       "invalid_as_recorded": "ungültiges X-Provisa-As-Recorded: {{error}}",
       "invalid_order_by": "ungültige Sortierung der Gruppierung: {{error}}",
       "invalid_cache_control": "ungültige Response-Cache-Anforderung: {{error}}",
+      "invalid_field_args": "ungültige Feldargumente: {{error}}",
+      "not_an_object": "{{name}} muss ein Objekt sein",
       "invalid_filter": "filter muss ein Objekt sein, das Feldnamen auf Werte abbildet",
       "invalid_filter_field": "Ungültiges filter-Feld '{{field}}' für {{type_name}}",
       "invalid_parameter": "Ungültiger Parameter '{{field}}' für {{type_name}}",

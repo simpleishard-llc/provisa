@@ -105,6 +105,8 @@
       "invalid_as_recorded": "недействительный X-Provisa-As-Recorded: {{error}}",
       "invalid_order_by": "недопустимый порядок группировки: {{error}}",
       "invalid_cache_control": "недействительный запрос кэша ответов: {{error}}",
+      "invalid_field_args": "недопустимые аргументы полей: {{error}}",
+      "not_an_object": "{{name}} должен быть объектом",
       "invalid_filter": "filter должен быть объектом, сопоставляющим имена полей со значениями",
       "invalid_filter_field": "Недопустимое поле filter '{{field}}' для {{type_name}}",
       "invalid_parameter": "Недопустимый параметр '{{field}}' для {{type_name}}",

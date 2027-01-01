@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "{{surface}} में देखें",
+    "openApi": "OpenAPI",
     "selectRole": "एक भूमिका चुनें।",
     "redirectLabel": "रीडायरेक्ट",
     "thresholdLabel": "थ्रेशोल्ड",

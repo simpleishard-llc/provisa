@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "Ver en {{surface}}",
+    "openApi": "OpenAPI",
     "selectRole": "Seleccione un rol.",
     "redirectLabel": "Redirigir",
     "thresholdLabel": "Umbral",

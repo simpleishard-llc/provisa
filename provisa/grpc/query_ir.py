@@ -72,6 +72,14 @@ class FilterError(ValueError):
         self.field = field
 
 
+class OrderError(ValueError):  # REQ-1929
+    """A row read's ``order_by`` entry that names no field the role reads, or no direction."""
+
+
+class FieldArgsError(ValueError):  # REQ-1929
+    """A request's ``field_args`` (or an aggregate's ``where``) the fields it reads do not take."""
+
+
 class ParameterError(ValueError):  # REQ-1986
     """A ``params`` entry the request may not send; ``field`` is the offending parameter name."""
 
@@ -243,6 +251,85 @@ def _checked_filter(
                 raise FilterError(field, type_name, f"value must be {expected}")
         checked.append((column, data_type, value))
     return checked
+
+
+def _condition(
+    ctx: Any, meta: Any, type_name: str, filter_msg: Any | None, where_msg: Any | None
+) -> dict[str, Any]:  # REQ-1929
+    """The request's ``where`` -- its ``google.protobuf.Struct``, or the HTTP gRPC proxy's
+    ``body["where"]`` object -- as the GraphQL ``where``, its names read as the proto's fields;
+    empty when the request has none. A name the role does not read, and a ``where`` beside a
+    ``filter``, raise :class:`FilterError`."""
+    from provisa.compiler.request_names import GRPC_NAMES, UnknownName, from_surface
+
+    where = _object(where_msg)
+    if where and _filter_set_fields(filter_msg):
+        raise FilterError("where", type_name, "give filter or where, not both")
+    try:
+        return from_surface(where, ctx, meta, GRPC_NAMES)
+    except UnknownName as exc:
+        raise FilterError(exc.name, type_name, "not a readable field") from exc
+
+
+def _object(given: Any | None) -> dict[str, Any]:
+    """A ``google.protobuf.Struct``, or the HTTP gRPC proxy's JSON object, as a dict."""
+    if given is None:
+        return {}
+    if isinstance(given, Mapping):
+        return dict(given)
+    from google.protobuf import json_format
+
+    return json_format.MessageToDict(given)
+
+
+def _with_args(
+    text: str,
+    schema: Any,
+    ctx: Any,
+    meta: Any,
+    where: dict[str, Any],
+    field_args: Any | None,
+) -> str:  # REQ-1929
+    """``text`` with the request's ``field_args``, and with ``where`` (GraphQL names) as the
+    condition of an aggregate's rows. Raises :class:`FieldArgsError`."""
+    from provisa.compiler.request_names import (
+        GRPC_NAMES,
+        REST_NAMES,
+        FieldArgumentError,
+        UnknownName,
+        with_field_args,
+    )
+
+    try:
+        if where:
+            text = with_field_args(text, {"": {"where": where}}, schema, ctx, meta, REST_NAMES)
+        return with_field_args(text, _object(field_args), schema, ctx, meta, GRPC_NAMES)
+    except (FieldArgumentError, UnknownName) as exc:
+        raise FieldArgsError(str(exc)) from exc
+
+
+def _row_order_arg(ctx: Any, meta: Any, order_by: Sequence[Any]) -> str:  # REQ-1929
+    """A row read's ``order_by`` entries as the GraphQL argument, in order; "" for none."""
+    from provisa.compiler.request_names import (
+        DIRECTIONS,
+        GRPC_NAMES,
+        UnknownName,
+        order_entry,
+        order_from_surface,
+    )
+
+    entries = []
+    for item in order_by:
+        if item.direction not in DIRECTIONS:
+            raise OrderError(
+                f"order_by direction {item.direction!r} is not one of {list(DIRECTIONS)}"
+            )
+        try:
+            path = order_from_surface(item.field, ctx, meta, GRPC_NAMES)
+        except UnknownName as exc:
+            raise OrderError(f"order_by field {exc}") from exc
+        entries.append(order_entry(path, item.direction))
+    return f"order_by: [{', '.join(entries)}]" if entries else ""
 
 
 def _checked_params(
@@ -451,6 +538,9 @@ def grpc_table_to_graphql(
     read_mask: ReadMask | None = None,
     params_msg: Any | None = None,
     offset: int | None = None,
+    where_msg: Any | None = None,
+    order_by: Sequence[Any] = (),
+    field_args: Any | None = None,
 ) -> tuple[str, dict[str, Any]] | None:
     """GraphQL query text for ``Query{Type}`` and its variables — ``(text, variables)`` — or None
     if no table matches ``type_name``. A gRPC row read lowers to GraphQL, as its aggregate and
@@ -468,7 +558,12 @@ def grpc_table_to_graphql(
     arguments (REQ-1986). The filter and the parameters travel as variables, and a positive
     ``limit`` and a set ``offset`` as literals the compiler binds, so requests that differ only in
     their values share one kept plan (REQ-1877, ``api.generated_plan``). A value the field's types
-    refuse raises the error of the filter field or parameter that carries it."""
+    refuse raises the error of the filter field or parameter that carries it.
+
+    ``where_msg`` (REQ-1929) is the request's ``where``, the whole condition GraphQL takes, given
+    in place of ``filter_msg`` (:func:`_condition`), and ``order_by`` its ``{Type}RequestOrder``
+    entries (``field``, ``direction``; raises :class:`OrderError`). ``field_args`` gives the
+    relation fields read their own arguments (:func:`_with_args`)."""
     from provisa.api._query_helpers import RequestRefused, request_variables
 
     meta = _find_table_meta(ctx, type_name)
@@ -483,7 +578,8 @@ def grpc_table_to_graphql(
         for column, _type, value in _checked_filter(ctx, meta, type_name, filter_msg)
     }
     params = _checked_params(ctx, meta, type_name, params_msg)
-    where = {key: cond for entry in filters.values() for key, cond in entry.items()}
+    condition = _condition(ctx, meta, type_name, filter_msg, where_msg)
+    where = condition or {key: cond for entry in filters.values() for key, cond in entry.items()}
     try:
         variables = request_variables(schema, meta.field_name, where, params)
     except RequestRefused as refused:
@@ -498,14 +594,20 @@ def grpc_table_to_graphql(
                 request_variables(schema, meta.field_name, {}, {name: value})
             except RequestRefused as exc:
                 raise ParameterError(name, type_name, str(exc)) from exc
+        if condition:
+            raise FilterError("where", type_name, str(refused)) from refused
         raise refused
     arguments = [f"limit: {int(limit)}"] if limit and limit > 0 else []
     if offset:
         arguments.append(f"offset: {int(offset)}")
     arguments += variables.arguments
+    order = _row_order_arg(ctx, meta, order_by)
+    if order:
+        arguments.append(order)
     args = f"({', '.join(arguments)})" if arguments else ""
     fields = _row_selection(ctx, meta.table_id, read_mask)
     text = variables.operation(f"{{ {meta.field_name}{args} {{ {fields} }} }}")
+    text = _with_args(text, schema, ctx, meta, {}, field_args)
     return text, dict(variables.values)
 
 
@@ -659,13 +761,19 @@ def grpc_table_to_aggregate_graphql_text(
     type_name: str,
     funcs: list[str] | None = None,
     columns: list[str] | None = None,
+    *,
+    schema: Any | None = None,
+    where_msg: Any | None = None,
+    field_args: Any | None = None,
 ) -> str | None:
     """GraphQL query text for ``Query{Type}Aggregate`` (REQ-1359): targets the same
     ``{field}_aggregate`` root field JSON:API/REST synthesize, so gRPC runs the identical
     parse_query/compile_query pipeline instead of a third, divergent aggregate implementation.
 
     ``funcs`` restricts to a caller-chosen subset of aggregate functions (REQ-1361).
-    ``columns`` restricts those functions to a caller-chosen subset of columns (REQ-1882)."""
+    ``columns`` restricts those functions to a caller-chosen subset of columns (REQ-1882).
+    ``where_msg`` and ``field_args`` are as :func:`grpc_table_to_graphql` takes them, read against
+    the role's ``schema`` (REQ-1929)."""
     meta = _find_table_meta(ctx, type_name)
     if meta is None:
         return None
@@ -675,7 +783,9 @@ def grpc_table_to_aggregate_graphql_text(
     # in aggregate_gen.py: {"aggregate": ..., "nodes": ...}) — the compiler's
     # _collect_agg_aliases looks for a selection literally named "aggregate", so the synthesized
     # text must nest the same way _group_by's synthesized text already does.
-    return f"{{ {agg_field} {{ aggregate {selection} }} }}"
+    text = f"{{ {agg_field} {{ aggregate {selection} }} }}"
+    where = _condition(ctx, meta, type_name, None, where_msg)
+    return _with_args(text, schema, ctx, meta, where, field_args)
 
 
 def grpc_relation_scalars(ctx: Any, type_name: str, rel_field: str) -> list[str]:
@@ -793,6 +903,10 @@ def grpc_table_to_group_by_graphql_text(
     order_by: list[Any] | None = None,
     limit: int | None = None,
     offset: int | None = None,
+    *,
+    schema: Any | None = None,
+    where_msg: Any | None = None,
+    field_args: Any | None = None,
 ) -> str | None:
     """GraphQL query text for ``Query{Type}GroupBy`` (REQ-1359): targets the same
     ``{field}_group_by(by: [...])`` root field JSON:API/REST synthesize.
@@ -811,7 +925,9 @@ def grpc_table_to_group_by_graphql_text(
     argument, mirroring JSON:API/REST's own equality filters. The filter is checked exactly as
     ``Query{Type}``'s is (``_checked_filter``; raises :class:`FilterError`). ``order_by``
     (REQ-2007) is the request's ``{Type}GroupByOrder`` entries, in order; with ``limit`` and
-    ``offset`` they make a top N (raises :class:`GroupByOrderError` on an entry it cannot read)."""
+    ``offset`` they make a top N (raises :class:`GroupByOrderError` on an entry it cannot read).
+    ``where_msg`` and ``field_args`` are as :func:`grpc_table_to_graphql` takes them, read against
+    the role's ``schema`` (REQ-1929)."""
     meta = _find_table_meta(ctx, type_name)
     if meta is None:
         return None
@@ -829,7 +945,9 @@ def grpc_table_to_group_by_graphql_text(
     order_part = _group_by_order_arg(ctx, meta.table_id, order_by or [])
     page = [f"limit: {int(limit)}" if limit else "", f"offset: {int(offset)}" if offset else ""]
     gb_args = ", ".join(a for a in (f"by: {by_arg}", where_part, order_part, *page) if a)
-    return f"{{ {gb_field}({gb_args}) {{ groupKey aggregate {agg_selection}{nodes_part} }} }}"
+    text = f"{{ {gb_field}({gb_args}) {{ groupKey aggregate {agg_selection}{nodes_part} }} }}"
+    where = _condition(ctx, meta, type_name, filter_msg, where_msg)
+    return _with_args(text, schema, ctx, meta, where, field_args)
 
 
 class GroupByOrderError(ValueError):  # REQ-2007

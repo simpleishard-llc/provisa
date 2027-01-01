@@ -209,6 +209,12 @@ def generate_jsonapi_openapi_spec(
                 "description": "Page number",
             },
             {
+                "name": "page[offset]",
+                "in": "query",
+                "schema": {"type": "integer", "minimum": 0, "default": 0},
+                "description": "Rows skipped before the first page",
+            },
+            {
                 "name": "page[total]",
                 "in": "query",
                 "schema": {"type": "boolean", "default": False},
@@ -228,8 +234,35 @@ def generate_jsonapi_openapi_spec(
                 "name": "sort",
                 "in": "query",
                 "schema": {"type": "string"},
-                "description": "Sort fields, prefix with '-' for descending",
+                "description": (
+                    "Sort fields, prefix with '-' for descending. A field may be a "
+                    "'relationship.column' dot-path through to-one relationships, and may end in "
+                    "':nulls_first' or ':nulls_last'. On a groupBy request it is a groupBy column, "
+                    "'aggregate.count' or 'aggregate.<function>.<column>'"
+                ),
                 "example": columns[0][0] if columns else "",
+            },
+            {
+                "name": "filter",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+                "description": (
+                    "The whole condition, in place of filter[...]: a JSON object shaped as the "
+                    "GraphQL where is, its names this API's. It takes _and, _or, _not, every "
+                    "operator, and a relationship's condition under the relationship's name"
+                ),
+            },
+            {
+                "name": "fieldArgs",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+                "description": (
+                    "The arguments of the fields read, by the field's dot-path: which related "
+                    'rows, in what order, how many, e.g. `{"<relationship>": {"where": {...}, '
+                    '"order_by": [{"<field>": "desc"}], "limit": 3}}`. The path `""` is the rows '
+                    "themselves, for an argument with no parameter of its own (`distinct_on`, a "
+                    "groupBy's `having`). Each argument is as GraphQL's field takes it, its names this API's."
+                ),
             },
             {
                 "name": "include",

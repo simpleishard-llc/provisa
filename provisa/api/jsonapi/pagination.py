@@ -18,6 +18,7 @@ from __future__ import annotations
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 1000
 PAGE_TOTAL_PARAM = "page[total]"
+PAGE_OFFSET_PARAM = "page[offset]"
 
 
 def parse_page_params(params: dict[str, str]) -> dict[str, int]:  # REQ-257
@@ -51,6 +52,18 @@ def page_to_limit_offset(page: dict[str, int]) -> tuple[int, int]:  # REQ-257
     page_size = page["size"]
     offset = (page_number - 1) * page_size
     return page_size, offset
+
+
+def parse_page_offset(params: dict[str, str]) -> int:  # REQ-1929
+    """The rows skipped before the first page: ``page[offset]``, a whole number; 0 when absent.
+    The pages, and the total of the rows they hold, are of the rows that follow. Any other value
+    is an error."""
+    raw = params.get(PAGE_OFFSET_PARAM)
+    if raw is None:
+        return 0
+    if not (raw.isascii() and raw.isdigit()):
+        raise ValueError(f"{PAGE_OFFSET_PARAM} accepts only a whole number of rows, got {raw!r}")
+    return int(raw)
 
 
 def parse_page_total(params: dict[str, str]) -> bool:  # REQ-1197

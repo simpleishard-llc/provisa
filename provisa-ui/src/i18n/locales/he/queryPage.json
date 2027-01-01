@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "הצגה ב-{{surface}}",
+    "openApi": "OpenAPI",
     "selectRole": "יש לבחור תפקיד.",
     "redirectLabel": "הפניה",
     "thresholdLabel": "סף",

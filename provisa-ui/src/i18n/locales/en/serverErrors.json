@@ -105,6 +105,8 @@
       "invalid_as_recorded": "invalid X-Provisa-As-Recorded: {{error}}",
       "invalid_order_by": "invalid group-by order: {{error}}",
       "invalid_cache_control": "invalid response-cache opt-in: {{error}}",
+      "invalid_field_args": "invalid field arguments: {{error}}",
+      "not_an_object": "{{name}} must be an object",
       "invalid_filter": "filter must be an object mapping field names to values",
       "invalid_filter_field": "Invalid filter field '{{field}}' for {{type_name}}",
       "invalid_parameter": "Invalid parameter '{{field}}' for {{type_name}}",

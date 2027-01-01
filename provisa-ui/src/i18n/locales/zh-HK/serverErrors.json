@@ -105,6 +105,8 @@
       "invalid_as_recorded": "無效的 X-Provisa-As-Recorded：{{error}}",
       "invalid_order_by": "無效的分組排序：{{error}}",
       "invalid_cache_control": "無效的回應快取請求：{{error}}",
+      "invalid_field_args": "無效的欄位參數：{{error}}",
+      "not_an_object": "{{name}} 必須是物件",
       "invalid_filter": "filter 必須是將欄位名稱對應到值的物件",
       "invalid_filter_field": "{{type_name}} 的 filter 欄位「{{field}}」無效",
       "invalid_parameter": "{{type_name}} 的參數「{{field}}」無效",

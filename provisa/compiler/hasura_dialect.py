@@ -62,6 +62,11 @@ _GRAPHQL_DEFAULT_ARGUMENTS: dict[str, str] = {
 }
 
 
+def compiled_argument(name: str) -> str:
+    """The compiler's name for a Hasura table field's argument ``name``; any other is itself."""
+    return _GRAPHQL_DEFAULT_ARGUMENTS.get(name, name)
+
+
 def table_hasura(table: TableMeta) -> str | None:
     """The Hasura convention ``table`` is served in, None for Provisa's shapes."""
     return hasura_convention_of(table.gql_convention or active_gql_convention())

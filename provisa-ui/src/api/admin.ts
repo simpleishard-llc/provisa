@@ -2297,6 +2297,8 @@ export interface CompileResult {
    * ``sparql_error`` saying why there is none. */
   compiled_sparql?: string | null;
   sparql_error?: string | null;
+  /** REQ-062: the same read on each API served from GraphQL. */
+  apis: Pick<SqlConversion, "grpc" | "jsonapi" | "rest">;
 }
 
 /** One thing an answer says about itself (REQ-1350), as the server sends it. */

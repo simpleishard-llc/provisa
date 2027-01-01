@@ -105,6 +105,8 @@
       "invalid_as_recorded": "अमान्य X-Provisa-As-Recorded: {{error}}",
       "invalid_order_by": "अमान्य समूह क्रम: {{error}}",
       "invalid_cache_control": "अमान्य प्रतिक्रिया-कैश अनुरोध: {{error}}",
+      "invalid_field_args": "अमान्य फ़ील्ड आर्ग्युमेंट: {{error}}",
+      "not_an_object": "{{name}} एक ऑब्जेक्ट होना चाहिए",
       "invalid_filter": "filter एक ऐसा ऑब्जेक्ट होना चाहिए जो फ़ील्ड नामों को मानों से मैप करे",
       "invalid_filter_field": "{{type_name}} के लिए अमान्य filter फ़ील्ड '{{field}}'",
       "invalid_parameter": "{{type_name}} के लिए अमान्य पैरामीटर '{{field}}'",

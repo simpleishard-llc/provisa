@@ -105,6 +105,8 @@
       "invalid_as_recorded": "无效的 X-Provisa-As-Recorded：{{error}}",
       "invalid_order_by": "无效的分组排序：{{error}}",
       "invalid_cache_control": "无效的响应缓存请求：{{error}}",
+      "invalid_field_args": "无效的字段参数：{{error}}",
+      "not_an_object": "{{name}} 必须是对象",
       "invalid_filter": "filter 必须是将字段名映射到值的对象",
       "invalid_filter_field": "{{type_name}} 的 filter 字段 '{{field}}' 无效",
       "invalid_parameter": "{{type_name}} 的参数 '{{field}}' 无效",

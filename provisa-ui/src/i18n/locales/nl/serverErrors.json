@@ -105,6 +105,8 @@
       "invalid_as_recorded": "ongeldige X-Provisa-As-Recorded: {{error}}",
       "invalid_order_by": "ongeldige sortering van de groepering: {{error}}",
       "invalid_cache_control": "ongeldige aanvraag voor de responscache: {{error}}",
+      "invalid_field_args": "ongeldige veldargumenten: {{error}}",
+      "not_an_object": "{{name}} moet een object zijn",
       "invalid_filter": "filter moet een object zijn dat veldnamen aan waarden koppelt",
       "invalid_filter_field": "Ongeldig filter-veld '{{field}}' voor {{type_name}}",
       "invalid_parameter": "Ongeldige parameter '{{field}}' voor {{type_name}}",

@@ -105,6 +105,8 @@
       "invalid_as_recorded": "X-Provisa-As-Recorded が無効です：{{error}}",
       "invalid_order_by": "グループ化の並び順が無効です：{{error}}",
       "invalid_cache_control": "レスポンスキャッシュの指定が無効です：{{error}}",
+      "invalid_field_args": "フィールドの引数が無効です：{{error}}",
+      "not_an_object": "{{name}} はオブジェクトである必要があります",
       "invalid_filter": "filter はフィールド名を値に対応付けるオブジェクトである必要があります",
       "invalid_filter_field": "{{type_name}} の filter フィールド「{{field}}」が無効です",
       "invalid_parameter": "{{type_name}} のパラメーター「{{field}}」が無効です",

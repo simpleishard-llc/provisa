@@ -105,6 +105,8 @@
       "invalid_as_recorded": "X-Provisa-As-Recorded non valido: {{error}}",
       "invalid_order_by": "ordinamento del raggruppamento non valido: {{error}}",
       "invalid_cache_control": "richiesta di cache delle risposte non valida: {{error}}",
+      "invalid_field_args": "argomenti dei campi non validi: {{error}}",
+      "not_an_object": "{{name}} deve essere un oggetto",
       "invalid_filter": "filter deve essere un oggetto che associa nomi di campo a valori",
       "invalid_filter_field": "Campo filter non valido '{{field}}' per {{type_name}}",
       "invalid_parameter": "Parametro non valido '{{field}}' per {{type_name}}",

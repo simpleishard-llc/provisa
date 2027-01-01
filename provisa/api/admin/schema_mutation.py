@@ -8885,6 +8885,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     cypher_error=r.get("cypher_error"),
                     compiled_sparql=r.get("compiled_sparql"),
                     sparql_error=r.get("sparql_error"),
+                    apis=r["apis"],
                 )
             )
         return out

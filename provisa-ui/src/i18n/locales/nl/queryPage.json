@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "Bekijken in {{surface}}",
+    "openApi": "OpenAPI",
     "selectRole": "Selecteer een rol.",
     "redirectLabel": "Omleiden",
     "thresholdLabel": "Drempel",

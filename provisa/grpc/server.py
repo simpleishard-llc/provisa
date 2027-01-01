@@ -1109,7 +1109,9 @@ class ProvisaServicer:  # REQ-045, REQ-143
         ``batch`` (``({Type}Batch class, rows per message)``) writes Query{Type}Batch's
         messages instead of one per row."""
         from provisa.grpc.query_ir import (
+            FieldArgsError,
             FilterError,
+            OrderError,
             ParameterError,
             ReadMaskError,
             check_relation_fields,
@@ -1164,8 +1166,11 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 read_mask,
                 params_msg,
                 offset=request.offset or None,
+                where_msg=request.where if request.HasField("where") else None,
+                order_by=list(request.order_by),
+                field_args=request.field_args if request.HasField("field_args") else None,
             )
-        except (ReadMaskError, FilterError, ParameterError) as exc:
+        except (ReadMaskError, FilterError, ParameterError, OrderError, FieldArgsError) as exc:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
             return
         if lowered is None:
@@ -1591,7 +1596,11 @@ class ProvisaServicer:  # REQ-045, REQ-143
     async def _handle_query_aggregate_bound(self, request, context, type_name: str, role_id: str):
         from provisa.compiler.parser import GraphQLValidationError, parse_query
         from provisa.compiler.sql_gen import compile_query
-        from provisa.grpc.query_ir import grpc_table_to_aggregate_graphql_text
+        from provisa.grpc.query_ir import (
+            FieldArgsError,
+            FilterError,
+            grpc_table_to_aggregate_graphql_text,
+        )
         from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
         state = self._state
@@ -1610,7 +1619,19 @@ class ProvisaServicer:  # REQ-045, REQ-143
 
         funcs = list(getattr(request, "funcs", [])) or None
         columns = list(getattr(request, "columns", [])) or None  # REQ-1882
-        gql_text = grpc_table_to_aggregate_graphql_text(ctx, type_name, funcs, columns)
+        try:
+            gql_text = grpc_table_to_aggregate_graphql_text(
+                ctx,
+                type_name,
+                funcs,
+                columns,
+                schema=schema,
+                where_msg=request.where if request.HasField("where") else None,
+                field_args=request.field_args if request.HasField("field_args") else None,
+            )
+        except (FilterError, FieldArgsError) as exc:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            return None
         if gql_text is None:
             await context.abort(grpc.StatusCode.NOT_FOUND, f"No table for type {type_name!r}")
             return None
@@ -1678,6 +1699,7 @@ class ProvisaServicer:  # REQ-045, REQ-143
         from provisa.compiler.parser import GraphQLValidationError, parse_query
         from provisa.compiler.sql_gen import compile_query
         from provisa.grpc.query_ir import (
+            FieldArgsError,
             FilterError,
             GroupByOrderError,
             grpc_table_to_group_by_graphql_text,
@@ -1718,8 +1740,11 @@ class ProvisaServicer:  # REQ-045, REQ-143
                 order_by=list(getattr(request, "order_by", [])),  # REQ-2007
                 limit=request.limit or None,
                 offset=request.offset or None,
+                schema=schema,
+                where_msg=request.where if request.HasField("where") else None,
+                field_args=request.field_args if request.HasField("field_args") else None,
             )
-        except (FilterError, GroupByOrderError) as exc:
+        except (FilterError, GroupByOrderError, FieldArgsError) as exc:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
             return
         if gql_text is None:

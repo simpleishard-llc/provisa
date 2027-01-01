@@ -51,6 +51,7 @@ from provisa.api.value_schemas import (
     float_fields,
     nullable,
 )
+from provisa.compiler.request_names import DIRECTIONS
 from provisa.compiler.type_map import BigInt, JSONScalar
 from provisa.core.ir_arrays import ArrayType
 
@@ -463,8 +464,18 @@ def generate_rest_openapi_spec(
             "type": "object",
             "required": ["field", "direction"],
             "properties": {
-                "field": {"$ref": f"#/components/schemas/{field_enum_name}"},
-                "direction": {"$ref": "#/components/schemas/Direction"},
+                "field": {
+                    "anyOf": [
+                        {"$ref": f"#/components/schemas/{field_enum_name}"},
+                        {"type": "string"},
+                    ],
+                    "description": (
+                        "A field of the row, or a dot-path through to-one relationships "
+                        "(`<relationship>.<field>`). On a groupBy request: a groupBy field, or "
+                        "`aggregate.count` or `aggregate.<function>.<field>`."
+                    ),
+                },
+                "direction": {"type": "string", "enum": list(DIRECTIONS)},
             },
         }
 
@@ -538,6 +549,29 @@ def generate_rest_openapi_spec(
                         }
                     }
                 },
+            },
+            {
+                "name": "where",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+                "description": (
+                    "The whole condition, in place of filter: a JSON object shaped as the GraphQL "
+                    'where is, e.g. `{"_or": [{"<field>": {"eq": 1}}, {"<field>": {"is_null": '
+                    "true}}]}`. It takes `_and`, `_or`, `_not`, every operator, and a "
+                    "relationship's condition under the relationship's name."
+                ),
+            },
+            {
+                "name": "fieldArgs",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "object"}}},
+                "description": (
+                    "The arguments of the fields read, by the field's dot-path: which related "
+                    'rows, in what order, how many, e.g. `{"<relationship>": {"where": {...}, '
+                    '"order_by": [{"<field>": "desc"}], "limit": 3}}`. The path `""` is the rows '
+                    "themselves, for an argument with no parameter of its own (`distinct_on`, a "
+                    "groupBy's `having`). Each argument is as GraphQL's field takes it."
+                ),
             },
             {
                 "name": "orderBy",

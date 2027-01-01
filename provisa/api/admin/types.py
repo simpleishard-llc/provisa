@@ -2919,6 +2919,9 @@ class CompileQueryResult:  # REQ-262, REQ-263, REQ-267
     cypher_error: str | None
     compiled_sparql: str | None
     sparql_error: str | None
+    # REQ-062: the same read on "grpc", "jsonapi" and "rest", each as POST /data/sql/convert
+    # answers it: {query, clause, reason}, and JSON:API's first_page.
+    apis: JsonScalar
 
 
 @strawberry.input

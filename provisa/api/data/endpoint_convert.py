@@ -158,7 +158,8 @@ async def _sparql(
         return Equivalent(None, None, str(exc))
 
 
-def _answer(equivalents: dict[str, Equivalent]) -> dict[str, dict[str, Any]]:
+def answer_of(equivalents: dict[str, Equivalent]) -> dict[str, dict[str, Any]]:
+    """Each surface's equivalent as the client reads it."""
     answer = {
         surface: {"query": e.query, "clause": e.clause, "reason": e.reason}
         for surface, e in equivalents.items()
@@ -196,7 +197,7 @@ async def sql_convert_endpoint(  # REQ-2377
         qualify_tables(tree, ctx, path_map)
     except NoEquivalent as exc:
         refused = Equivalent.refused(exc)
-        return _answer(
+        return answer_of(
             {s: refused for s in ("graphql", "rest", "jsonapi", "grpc", "mcp", "cypher", "sparql")}
         )
     equivalents = graphql_equivalents(tree, request.sql, surface.schema, ctx, path_map)
@@ -204,4 +205,4 @@ async def sql_convert_endpoint(  # REQ-2377
     cypher = _cypher(tree, label_map, ctx, equivalents["graphql"], surface.schema)
     equivalents["cypher"] = cypher
     equivalents["sparql"] = await _sparql(cypher, label_map, ctx, state, role_id)
-    return _answer(equivalents)
+    return answer_of(equivalents)

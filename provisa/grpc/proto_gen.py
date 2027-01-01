@@ -315,6 +315,9 @@ def _emit_aggregate_messages(
     lines.append("  repeated string funcs = 1;")
     # REQ-1882: mirrors GroupByRequest.columns — see that field's comment.
     lines.append("  repeated string columns = 2;")
+    # REQ-1929: as {Type}Request's.
+    lines.append("  google.protobuf.Struct where = 3;")
+    lines.append("  google.protobuf.Struct field_args = 4;")
     lines.append("}")
     lines.append("")
 
@@ -355,6 +358,9 @@ def _emit_aggregate_messages(
         lines.append("  repeated string columns = 8;")
         # REQ-2007: the group-by's order, as GraphQL's {Type}GroupByOrderBy list.
         lines.append(f"  repeated {t.type_name}GroupByOrder order_by = 9;")
+        # REQ-1929: as {Type}Request's.
+        lines.append("  google.protobuf.Struct where = 10;")
+        lines.append("  google.protobuf.Struct field_args = 11;")
         lines.append("}")
         lines.append("")
 
@@ -471,6 +477,7 @@ def generate_proto(
     if _needs_timestamp_import(all_columns):
         lines.append('import "google/protobuf/timestamp.proto";')
     lines.append('import "google/protobuf/field_mask.proto";')
+    lines.append('import "google/protobuf/struct.proto";')
     lines.append("")
 
     # --- Query message (mirrors GraphQL type Query) ---
@@ -608,6 +615,23 @@ def generate_proto(
         lines.append("  int32 batch_rows = 5;")
         if param_types:
             lines.append(f"  {t.type_name}Params params = 6;")
+        # REQ-1929: the whole condition, in place of filter: an object shaped as the GraphQL
+        # where is (_and, _or, _not, every operator, a relationship's condition), its names this
+        # proto's fields.
+        lines.append("  google.protobuf.Struct where = 7;")
+        lines.append(f"  repeated {t.type_name}RequestOrder order_by = 8;")
+        # REQ-1929: the arguments of the relation fields read, by dot-path: an object of
+        # {where, order_by, limit, offset, distinct_on}. The path "" is the rows themselves, for
+        # an argument with no field of its own here (distinct_on, a group-by's having).
+        lines.append("  google.protobuf.Struct field_args = 9;")
+        lines.append("}")
+        lines.append("")
+
+        # REQ-1929: one entry of a row read's order. ``field`` is a field of the row, or a dot-path
+        # through to-one relation fields; ``direction`` is a GraphQL order_by direction.
+        lines.append(f"message {t.type_name}RequestOrder {{")
+        lines.append("  string field = 1;")
+        lines.append("  string direction = 2;")
         lines.append("}")
         lines.append("")
 

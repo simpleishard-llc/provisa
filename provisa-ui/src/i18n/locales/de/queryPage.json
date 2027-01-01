@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "In {{surface}} ansehen",
+    "openApi": "OpenAPI",
     "selectRole": "Wählen Sie eine Rolle aus.",
     "redirectLabel": "Umleitung",
     "thresholdLabel": "Schwellenwert",
