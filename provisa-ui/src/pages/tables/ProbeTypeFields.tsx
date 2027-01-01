@@ -85,7 +85,11 @@ export function ProbeTypeFields({
         />
       </FormField>
       {byCommand && (
-        <FormField size="medium" help={t("freshnessCommand.commandHelp")}>
+        <FormField
+          size="medium"
+          docs="replicas/#a-freshness-command"
+          help={t("freshnessCommand.commandHelp")}
+        >
           <Select
             label={t("freshnessCommand.command")}
             data={commands ?? []}

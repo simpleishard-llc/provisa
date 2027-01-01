@@ -21,6 +21,7 @@ source's path that share a column set); registration is where the operator accep
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 
@@ -165,6 +166,20 @@ class EndlessLinks(FileOutsideSourceGlob):
             self,
             f"the source's path has links to its own folders that lead round without end, {link!r} "
             "among them; remove one",
+        )
+
+
+class FilesMovedAsRead(FileOutsideSourceGlob):
+    """Rows read of a table that are not kept (REQ-788): ``moved``, a file, folder or link of the
+    source's folder the table is read through, was moved or replaced as they were read. What it was
+    meanwhile is not known: a link that led out and is gone again leaves only this."""
+
+    def __init__(self, table: str, moved: str) -> None:
+        self.params = {"table": table, "file": moved}
+        ValueError.__init__(
+            self,
+            f"table {table!r} was read as {moved!r} in its source's path was moved or replaced, so "
+            "its rows are not kept; read it again",
         )
 
 
@@ -560,6 +575,28 @@ def require_tables_inside(
         require(name)
 
 
+def tables_inside(
+    source_path: str,
+    tables: Mapping[str, str | None],
+    *,
+    directory: str | None = None,
+    withheld: frozenset[str] | None = None,
+) -> list[str]:
+    """Those of ``tables`` :func:`require_tables_inside` does not refuse, by one walk."""
+    require = found_tables_check(source_path, directory=directory, withheld=withheld)
+    inside = []
+    for name, file_glob in tables.items():
+        try:
+            if file_glob:
+                require_inside(source_path, file_glob, directory=directory)
+            else:
+                require(name)
+        except FileOutsideSourceGlob:
+            continue
+        inside.append(name)
+    return inside
+
+
 def links_out(source_path: str) -> frozenset[str]:
     """The links under a files source's local folder that lead out of it."""
     base = _local_folder(source_path)
@@ -578,6 +615,7 @@ def found_tables_check(
     base = _local_folder(source_path, directory)
     tree = [] if base is None else list(local_tree(base))
     links = [(name, os.path.isdir(os.path.join(base or "", name))) for name, out in tree if out]
+    links += _links_out_again(base or "", tree, links)
     files = [name for name, out in tree if out is False]
 
     def require(table_name: str) -> None:
@@ -589,6 +627,163 @@ def found_tables_check(
                 raise TableOutsideSource(table_name, name)
 
     return require
+
+
+@dataclass(frozen=True)
+class _Held:
+    """What a path held. ``changed``: when its inode last did, a rename of it included."""
+
+    device: int
+    inode: int
+    changed: int
+
+
+def _held(path: str) -> _Held | None:
+    """None for nothing there."""
+    import os
+
+    try:
+        found = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return _Held(found.st_dev, found.st_ino, found.st_ctime_ns)
+
+
+@dataclass(frozen=True)
+class _Listed:
+    """A folder a table's pattern is matched in: the folder, and the names in it."""
+
+    table: str
+    folder: _Held | None
+    names: frozenset[str]
+
+
+def _names_in(folder: str) -> frozenset[str]:
+    import os
+
+    try:
+        return frozenset(os.listdir(folder))
+    except (FileNotFoundError, NotADirectoryError):
+        return frozenset()
+
+
+@dataclass(frozen=True)
+class FilesAsRead:
+    """What tables of a files source are read through, as it stood before they were read: a link
+    led out of the folder and put back within one read is there neither before nor after it.
+
+    ``entries``: each file, folder and link on the way to a table's files, by its path, with the
+    table; and every link of the folder. ``folders``: what holds them. ``listed``: each folder a
+    pattern is matched in: a file that came and went is told by nothing else."""
+
+    base: str
+    entries: Mapping[str, tuple[str, _Held | None]]
+    folders: Mapping[str, _Held | None]
+    listed: Mapping[str, _Listed]
+
+    def require_unmoved(self) -> None:
+        """Raise :class:`FilesMovedAsRead` when one of ``entries`` was moved or replaced since, or a
+        file came to one of ``listed`` and left it. A file written in place was not moved, nor was
+        one another arrived beside; where both came at once the two are not told from a move, so
+        the rows are not kept."""
+        import os
+
+        def moved(table: str, path: str) -> FilesMovedAsRead:
+            return FilesMovedAsRead(table, os.path.relpath(path, self.base))
+
+        for path, (table, was) in self.entries.items():
+            now = _held(path)
+            if now == was:
+                continue
+            if now is None or was is None or (now.device, now.inode) != (was.device, was.inode):
+                raise moved(table, path)
+            at = os.path.dirname(path)
+            if _held(at) != self.folders[at]:
+                raise moved(table, path)
+        for path, listed in self.listed.items():
+            if _held(path) != listed.folder and _names_in(path) == listed.names:
+                raise moved(listed.table, path)
+
+
+def files_as_read(
+    source_path: str, tables: Mapping[str, str | None], *, directory: str | None = None
+) -> FilesAsRead:
+    """What ``tables`` (a table's name and its ``file_glob``) are read through as it stands now.
+    Nothing for a source that is not a local folder or file: no other tells when it changed.
+    ``directory``: see :func:`require_tables_inside`."""
+    import glob as _glob
+    import os
+
+    alone = source_path if directory is None else directory
+    folder = None if os.path.isfile(alone) else _local_folder(source_path, directory)
+    if folder is None and not os.path.isfile(alone):
+        return FilesAsRead("", {}, {}, {})
+    base = os.path.realpath(os.path.dirname(alone) if folder is None else folder)
+    inside = inside_of(base)
+    entries: dict[str, tuple[str, _Held | None]] = {}
+    folders: dict[str, _Held | None] = {}
+    listed: dict[str, _Listed] = {}
+
+    def through(table: str, path: str) -> None:
+        """``path`` and each folder it is in, up to ``base``."""
+        while path != base and path not in entries:
+            at = os.path.dirname(path)
+            entries[path] = (table, _held(path))
+            folders.setdefault(at, _held(at))
+            path = at
+
+    tree = [] if folder is None else [name for name, out in local_tree(base) if out is False]
+    beside = {at for name in tree for at in _folders_of(name)}
+    linked = [name for name in (*tree, *beside) if os.path.islink(os.path.join(base, name))]
+    for table, file_glob in tables.items():
+        if folder is None:
+            names = [os.path.basename(alone)]
+        elif file_glob:
+            pattern = inside_pattern(file_glob)
+            fixed = _fixed_part(pattern)
+            start = os.path.join(base, *fixed)
+            below = [start]
+            if len(pattern.split("/")) > len(fixed) + 1:  # it is matched in folders under it too
+                below += [at for at, _folders, _names in os.walk(start)]
+                below += [at for at in (os.path.join(base, b) for b in beside) if inside(at)]
+            for at in below:
+                at = os.path.realpath(at)
+                listed.setdefault(at, _Listed(table, _held(at), _names_in(at)))
+            names = _adapter_names(base, pattern)  # and as the engine's own reader matches it:
+            names += _glob.glob(pattern, root_dir=base, recursive=True, include_hidden=True)
+        else:
+            names = [name for name in tree if _is_table_of(table, name)]
+        for name in (*names, *linked):
+            path = os.path.normpath(os.path.join(base, name))
+            through(table, path)
+            if inside(path):
+                through(table, os.path.realpath(path))
+    return FilesAsRead(base, entries, folders, listed)
+
+
+def _links_out_again(
+    base: str, tree: Sequence[tuple[str, bool | None]], links: Sequence[tuple[str, bool]]
+) -> list[tuple[str, bool]]:
+    """Each of ``links``, the links out under ``base``, by its name through each link of ``tree``
+    that leads back to a folder it is in: the adapter follows that link too, once, and names what it
+    finds there by it."""
+    import os
+
+    root = os.path.realpath(base)
+    again = []
+    for back, out in tree:
+        if out is not None:
+            continue
+        to = os.path.relpath(os.path.realpath(os.path.join(base, back)), root)
+        under = "" if to == os.curdir else f"{to.replace(os.sep, '/')}/"
+        again += [(f"{back}/{n[len(under) :]}", d) for n, d in links if n.startswith(under)]
+    return again
+
+
+def _folders_of(name: str) -> list[str]:
+    """The folders of a path relative to a source's, each by its own."""
+    parts = name.split("/")
+    return ["/".join(parts[:depth]) for depth in range(1, len(parts))]
 
 
 def adapter_glob(source_path: str) -> str | None:
