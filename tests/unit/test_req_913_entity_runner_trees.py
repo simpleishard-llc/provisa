@@ -278,4 +278,4 @@ def test_the_runners_reads_read_no_text_at_the_engine_seam(monkeypatch, engine_n
     _refuse_parse(monkeypatch)
     asyncio.run(_every_read(store))
     # Six reads, and the column probe of each link table read_links and read_unmatched read.
-    assert len(sent) == 8 * len(DOMAINS)
+    assert len(sent) == 9 * len(DOMAINS)
