@@ -62,6 +62,7 @@ jobs:
           packaging/nixos/vm-run '
             uv sync --frozen --extra dev --extra embedded --extra docs
             uv pip install -e "provisa-client/[dev]" -q
+            uv run --no-sync python scripts/ci/stage_patched_extensions.py
             uv run --no-sync python scripts/stage_duckdb_extensions.py
             cd provisa-ui && npm ci
           '
@@ -251,6 +252,7 @@ jobs:
           packaging/nixos/vm-run '
             uv sync --frozen --extra dev --extra embedded --extra docs
             uv pip install -e "provisa-client/[dev]" -q
+            uv run --no-sync python scripts/ci/stage_patched_extensions.py
             uv run --no-sync python scripts/stage_duckdb_extensions.py
           '
 
@@ -666,6 +668,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           packaging/nixos/vm-run '
+            uv run --no-sync python scripts/ci/stage_patched_extensions.py
             uv run --no-sync python scripts/stage_duckdb_extensions.py
             uv run --no-sync python -m provisa.runtime_deps.stage_pgwire_bundles --only file --only splunk --only salesforce
           '

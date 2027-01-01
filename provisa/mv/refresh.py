@@ -26,6 +26,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -54,7 +55,7 @@ from provisa.mv.store_sql import (
     select_all,
 )
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
-from provisa.mv.models import Definition, MVDefinition, MVStatus
+from provisa.mv.models import Definition, MVDefinition, MVStatus, stored_table
 from provisa.mv.registry import MVRegistry
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
@@ -210,6 +211,40 @@ def _mv_store_broker(engine):
     """The store broker an MV refresh writes through, or None when the engine writes the store as
     SQL. An engine terminal without the seam (a test fake, a non-native engine) has no broker."""
     return engine.mv_store_broker() if hasattr(engine, "mv_store_broker") else None
+
+
+def _store_commit(engine):
+    """How the engine commits several statements over its store together, or None when it commits
+    each alone. An engine terminal without the seam (a test fake) commits each alone."""
+    return engine.store_commit() if hasattr(engine, "store_commit") else None
+
+
+async def _replace_rows(engine, mv: MVDefinition, select: exp.Expr, reason: str) -> None:
+    """Put the rows of ``select`` in the place of those the view stores.
+
+    REQ-1922: a view is read from its stored rows while it is refreshed too. Where the engine
+    commits its store's statements together, a reader is given the rows before or the rows after:
+    they are read into a table of this build's own first, by the engine's own terminal, and then
+    replaced in one transaction. One a stopped process left is swept as an orphan
+    (:func:`detect_orphans`)."""
+    target = mv.stored_table()
+    commit = _store_commit(engine)
+    if commit is None:
+        await run_as_system(engine, delete_all(target), reason)
+        await run_as_system(engine, insert_select(target, select), reason)
+        return
+    staged = stored_table(
+        mv.target_catalog,
+        mv.target_schema,
+        f"stage_{uuid.uuid4().hex}",
+        catalog_qualified=mv.target_catalog_qualified,
+    )
+    try:
+        await run_as_system(engine, create_as(staged, select), reason)
+        replaced = [delete_all(target), insert_select(target, select_all(staged))]
+        await _in_executor(lambda: commit(replaced))
+    finally:
+        await run_as_system(engine, drop_table(staged, if_exists=True), reason)
 
 
 def _require_broker_target(mv: MVDefinition) -> None:
@@ -1435,16 +1470,7 @@ async def _refresh_mv(
                     # it dropped and re-created the table empty while the view read as fresh.
                     table_exists = await _create_keyed(engine, mv, select, reason)
                 if table_exists:
-                    await run_as_system(
-                        engine,
-                        delete_all(mv.stored_table()),
-                        reason,
-                    )
-                    await run_as_system(
-                        engine,
-                        insert_select(mv.stored_table(), select),
-                        reason,
-                    )
+                    await _replace_rows(engine, mv, select, reason)
                 else:
                     await run_as_system(
                         engine,

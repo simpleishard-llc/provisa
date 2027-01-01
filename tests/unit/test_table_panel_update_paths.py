@@ -154,7 +154,7 @@ async def _files_source(db, tmp_path, *files):
         (tmp_path / name).write_text(text)
     async with db.acquire() as conn:
         await conn.execute_core(
-            update(sources).where(sources.c.id == "s").values(path=str(tmp_path / files[0][0]))
+            update(sources).where(sources.c.id == "s").values(path=str(tmp_path))
         )
 
 
