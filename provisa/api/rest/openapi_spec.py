@@ -51,6 +51,8 @@ from provisa.api.value_schemas import (
     float_fields,
     nullable,
 )
+from provisa.compiler.object_columns import is_object_column
+from provisa.compiler.request_names import DIRECTIONS
 from provisa.compiler.type_map import BigInt, JSONScalar
 from provisa.core.ir_arrays import ArrayType
 
@@ -407,6 +409,7 @@ def generate_rest_openapi_spec(
         # REQ-1929: each relationship of the row, read nested when ?fields= names a path through
         # it: a many-to-one as an object, a one-to-many as a list.
         relationships: list[tuple[str, GraphQLObjectType, bool]] = []
+        object_columns: dict[str, dict[str, Any]] = {}
         for rel_name, rel_field in inner.fields.items():
             if rel_name.startswith("_") or _is_scalar(rel_field.type):
                 continue
@@ -414,8 +417,18 @@ def generate_rest_openapi_spec(
             while isinstance(rel_type, (GraphQLNonNull, GraphQLList)):
                 is_list = is_list or isinstance(rel_type, GraphQLList)
                 rel_type = rel_type.of_type
-            if isinstance(rel_type, GraphQLObjectType):
-                relationships.append((rel_name, rel_type, is_list))
+            if not isinstance(rel_type, GraphQLObjectType):
+                continue
+            if is_object_column(
+                surface.context, surface.context.tables[field_name].type_name, table_id, rel_name
+            ):
+                object_columns[rel_name] = {
+                    "type": "object",
+                    "properties": {name: {} for name in rel_type.fields},
+                    "description": f"Present when fields names a path inside it ({rel_name}.<field>)",
+                }
+                continue
+            relationships.append((rel_name, rel_type, is_list))
 
         field_enum_name = f"{type_name}Field"
         filter_type_name = f"{type_name}Filter"
@@ -423,6 +436,7 @@ def generate_rest_openapi_spec(
 
         # Register named schemas in components
         row_properties: dict[str, Any] = {col: schema_obj for col, schema_obj in columns}
+        row_properties |= object_columns
         for rel_name, rel_type, is_list in relationships:
             nested = f"Present when fields names a path through {rel_name} ({rel_name}.<field>)"
             row_properties[rel_name] = (
@@ -463,8 +477,18 @@ def generate_rest_openapi_spec(
             "type": "object",
             "required": ["field", "direction"],
             "properties": {
-                "field": {"$ref": f"#/components/schemas/{field_enum_name}"},
-                "direction": {"$ref": "#/components/schemas/Direction"},
+                "field": {
+                    "anyOf": [
+                        {"$ref": f"#/components/schemas/{field_enum_name}"},
+                        {"type": "string"},
+                    ],
+                    "description": (
+                        "A field of the row, or a dot-path through to-one relationships "
+                        "(`<relationship>.<field>`). On a groupBy request: a groupBy field, or "
+                        "`aggregate.count` or `aggregate.<function>.<field>`."
+                    ),
+                },
+                "direction": {"type": "string", "enum": list(DIRECTIONS)},
             },
         }
 
@@ -538,6 +562,29 @@ def generate_rest_openapi_spec(
                         }
                     }
                 },
+            },
+            {
+                "name": "where",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "object", "default": {}}}},
+                "description": (
+                    "The whole condition, in place of filter: a JSON object shaped as the GraphQL "
+                    'where is, e.g. `{"_or": [{"<field>": {"eq": 1}}, {"<field>": {"is_null": '
+                    "true}}]}`. It takes `_and`, `_or`, `_not`, every operator, and a "
+                    "relationship's condition under the relationship's name."
+                ),
+            },
+            {
+                "name": "fieldArgs",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "object", "default": {}}}},
+                "description": (
+                    "The arguments of the fields read, by the field's dot-path: which related "
+                    'rows, in what order, how many, e.g. `{"<relationship>": {"where": {...}, '
+                    '"order_by": [{"<field>": "desc"}], "limit": 3}}`. The path `""` is the rows '
+                    "themselves, for an argument with no parameter of its own (`distinct_on`, a "
+                    "groupBy's `having`). Each argument is as GraphQL's field takes it."
+                ),
             },
             {
                 "name": "orderBy",

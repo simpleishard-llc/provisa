@@ -132,7 +132,7 @@ async def test_an_import_naming_a_table_with_no_domain_is_refused_by_name(monkey
     from provisa.api.admin import import_router
     from provisa.api.errors import ApiError
 
-    async def _refuse(config):
+    async def _refuse(config, *, contract_right):
         raise domain_policy.TableDomainRequired("beer")
 
     monkeypatch.setattr("provisa.api.apply_dry_run.dry_run_configuration", _refuse)

@@ -34,7 +34,11 @@ jobs:
       - name: ruff format --check
         run: uv run ruff format --check
 
+      # Node's default heap here is 4 GB. Checking the whole package keeps over 3 GB live and run
+      # 52962630879 ran out (exit 250, no type error), so the limit is stated. The runner has 16 GB.
       - name: pyright
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
         run: uv run pyright
 
       # REQ-1678: the layering contracts in pyproject.toml are a gate, not documentation.

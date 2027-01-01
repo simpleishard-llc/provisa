@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "Geeft aan of een tabel actueel is",
+    "declaresHelp": "Het leest alleen, neemt de naam van de tabel als enige tekstargument en geeft één waarde terug: een versie die verandert wanneer de tabel verandert.",
+    "minInterval": "Minimale tijd tussen aanroepen (seconden)",
+    "minIntervalHelp": "Voor één tabel wordt het niet vaker aangeroepen dan dit. Tot die tijd geldt het laatste antwoord.",
+    "timeLimit": "Maximale duur van een aanroep (seconden)",
+    "timeLimitHelp": "Een later antwoord telt niet, en de versheid van de tabel is onbekend.",
+    "role": "Aangeroepen als rol",
+    "roleHelp": "De rol waaronder het wordt aangeroepen, ongeacht wiens query het antwoord nodig heeft.",
+    "probeTypeOption": "opdracht → replace",
+    "command": "Versheidsopdracht",
+    "commandHelp": "Er wordt gevraagd naar de huidige versie van de tabel, die wordt vergeleken met de versie waaruit de kopie is gemaakt. Alleen opdrachten die aangeven of een tabel actueel is, worden getoond.",
+    "commandPlaceholder": "Kies een opdracht",
+    "freshness": "Versheid",
+    "unknown": "Versheid onbekend",
+    "roleNeeded": "Kies de rol waaronder de opdracht wordt aangeroepen wanneer deze aangeeft of een tabel actueel is."
+  }
+}

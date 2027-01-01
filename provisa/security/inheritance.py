@@ -356,6 +356,33 @@ def expand_grants(items: Iterable[dict], chains: dict[str, list[str]]) -> None:
                 ):
                     granted.append(rid)
                     present.add(rid)
+        # An object column's fields, and the fields inside one, carry grants of their own.
+        if isinstance(item.get("object_fields"), list):
+            expand_grants(_with_inner(item["object_fields"]), chains)
+
+
+def _with_inner(fields: list[dict]) -> Iterable[dict]:
+    for field in fields:
+        yield field
+        yield from _with_inner(field.get("fields") or [])
+
+
+def granted_whole(column: dict, role_id: str) -> dict:
+    """A copy of ``column`` granted to ``role_id`` alone, every object field with it: for a
+    schema of the whole model, which belongs to no role."""
+    granted = {**column, "visible_to": [role_id]}
+    if isinstance(column.get("object_fields"), list):
+        granted["object_fields"] = [_inheriting(f) for f in column["object_fields"]]
+    return granted
+
+
+def _inheriting(field: dict) -> dict:
+    """``field`` and the fields inside it with no grant of their own: served as their column is."""
+    return {
+        **field,
+        "visible_to": [],
+        "fields": [_inheriting(f) for f in field.get("fields") or []],
+    }
 
 
 def expand_column_grants(tables: Iterable[dict], chains: dict[str, list[str]]) -> None:

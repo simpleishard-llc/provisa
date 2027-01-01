@@ -5,8 +5,6 @@
     "newTab": "Neuer Abfrage-Tab",
     "detachedBadge": "getrennt",
     "nlPlaceholder": "In natürlicher Sprache fragen, um SQL zu erzeugen…",
-    "nlStrict": "Strikt",
-    "nlStrictHint": "Strikt: Generierung über den schemavalidierten GraphQL-Compiler (nur freigegebene Joins/Aggregate). Aus: direkte SQL-Generierung (ausdrucksstärker, nur durch Wiederholungsprüfungen validiert).",
     "nlCypherBadge": "Cypher verfügbar. Zum Kopieren klicken.",
     "clear": "Leeren",
     "generate": "SQL generieren",

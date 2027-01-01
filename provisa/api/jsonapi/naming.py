@@ -24,18 +24,49 @@ from __future__ import annotations
 
 from typing import Any
 
-from graphql import GraphQLSchema
+from graphql import GraphQLObjectType, GraphQLSchema
 
 from provisa.api._query_helpers import get_scalar_fields
 from provisa.api.command_fields import CommandField
 from provisa.api.value_schemas import command_table_id
 from provisa.compiler.naming import apply_sql_name
+from provisa.compiler.object_columns import (
+    is_object_column,
+    object_type,
+    selection_text,
+    served_fields,
+)
 
 
 def column_fields(schema: GraphQLSchema, table: str) -> list[str]:
     """The GraphQL names of the columns the root field ``table`` serves, which are the columns the
     router takes and the description declares: its scalar fields without the virtual sentinels."""
     return [f for f in get_scalar_fields(schema, table) if not is_sentinel(f)]
+
+
+def attribute_fields(schema: GraphQLSchema, ctx: Any, table: str) -> list[str]:
+    """The GraphQL names of every column the root field ``table`` serves as an attribute: its scalar
+    fields (:func:`column_fields`) and its object columns, each an attribute whose value is an
+    object, in the schema's order."""
+    query_type = schema.query_type
+    if query_type is None or table not in query_type.fields:
+        return []
+    row_type = object_type(query_type.fields[table].type)
+    if row_type is None:
+        return []
+    meta = ctx.tables[table]
+    scalars = set(column_fields(schema, table))
+    return [
+        name
+        for name in row_type.fields
+        if name in scalars or is_object_column(ctx, meta.type_name, meta.table_id, name)
+    ]
+
+
+def attribute_selections(row_type: GraphQLObjectType, names: list[str]) -> list[str]:
+    """The GraphQL selection of each attribute: its name, an object column's with every field the
+    role is served inside it."""
+    return [selection_text({n: served_fields(row_type.fields[n].type)}) for n in names]
 
 
 def is_sentinel(field: str) -> bool:

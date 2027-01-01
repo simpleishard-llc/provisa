@@ -92,7 +92,7 @@ async def test_a_data_cypher_cache_hit_does_no_route_work(graph):
     request.headers = {}  # no X-Provisa-Redirect: the read answers rows
 
     async def _call():
-        body = CypherRequest(query=_CYPHER, params={"v": 7})
+        body = CypherRequest(query=_CYPHER, variables={"v": 7})
         return await cypher_query(body, request, query_id=None, x_provisa_stats=None)
 
     miss = await _call()

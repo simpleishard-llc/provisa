@@ -4,6 +4,7 @@
     "expandBox": "Expandir {{name}} para suas tabelas",
     "collapseBox": "Recolher {{name}}",
     "hint": "Arraste para mover · role para percorrer · Ctrl/⌘ + rolagem para ampliar",
+    "keys": "As teclas de seta percorrem os termos; Enter entra no cartão de um termo, Escape o fecha.",
     "layingOut": "Organizando o layout…",
     "type": {
       "product": "Produto de dados",

@@ -106,6 +106,7 @@ describe("a grounding's name in the ontology graph", () => {
       (n) => `+${n}`,
       (k) => k,
       (g) => `is ${g}`,
+      (r) => r,
     );
     expect(
       Object.fromEntries(

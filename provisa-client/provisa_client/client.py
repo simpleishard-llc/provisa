@@ -89,7 +89,9 @@ class ProvisaClient:
         query: str,
         variables: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Execute a GraphQL, SQL, Cypher or SPARQL query. Returns the raw response dict."""
+        """Execute a GraphQL, SQL, Cypher or SPARQL query. Returns the raw response dict.
+        ``variables``: a GraphQL query's variables, or a Cypher query's parameters by name
+        without the ``$``."""
         payload: dict[str, Any] = {"query": query}
         if variables:
             payload["variables"] = variables
@@ -107,6 +109,7 @@ class ProvisaClient:
         variables: dict[str, Any] | None = None,
     ):
         """Execute a GraphQL, SQL, Cypher or SPARQL query. Returns a pandas DataFrame.
+        ``variables``: as :meth:`query` takes them.
 
         GraphQL responses (``{data: {field: [...]}}``): extracts the first root field.
         SQL/Cypher/SPARQL responses (``{columns: [...], rows: [...]}``) are mapped directly; a

@@ -301,6 +301,9 @@ def _dataset_facets(
         spec_facet = _spec_data_quality_facet(table, assertions)
         if spec_facet is not None:
             facets["dataQualityAssertions"] = spec_facet
+    rules = snapshot.rules_of(table)
+    if rules is not None:  # REQ-2375
+        facets["provisa_record_rules"] = _custom_facet(**rules.as_document())
     return facets
 
 

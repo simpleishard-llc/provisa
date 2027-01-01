@@ -1,10 +1,9 @@
 # Release: macOS installers
 #
-# The four macOS DMGs. The Obs and Demo DMGs embed image tarballs and plugins the prebuilt leg of the same run uploaded.
-# The Obs and Demo build jobs build and sign each DMG; the Core and Container build jobs build and
-# sign the .app. Each uploads macos-<x>-unnotarized. The notarize job (notarize-macos.yml)
-# notarizes and staples under its own limit (the Core and Container .app first, then the DMG built
-# from it) and uploads macos-<x>-dist.
+# Provisa.dmg, the one macOS installer (REQ-227), and the compose tree its first launch downloads for
+# a deployment that runs on Docker. The Core build job builds and signs the .app and uploads
+# macos-core-unnotarized. The notarize job (notarize-macos.yml) notarizes and staples the .app, then
+# the DMG built from it, under its own limit, and uploads macos-core-dist.
 #
 # One leg of the release. Called by build-dmg.yml (the release orchestrator) on a tag, and by a
 # manual dry run of it. `version` is the release's tag; nothing here reads the pushed ref.
@@ -58,9 +57,7 @@ jobs:
     outputs:
       channel: ${{ steps.meta.outputs.channel }}
       dmg_name: ${{ steps.meta.outputs.dmg_name }}
-      dmg_obs_name: ${{ steps.meta.outputs.dmg_obs_name }}
-      dmg_container_name: ${{ steps.meta.outputs.dmg_container_name }}
-      dmg_demo_name: ${{ steps.meta.outputs.dmg_demo_name }}
+      compose_name: ${{ steps.meta.outputs.compose_name }}
     steps:
       - uses: actions/checkout@v4
       - id: meta
@@ -78,7 +75,7 @@ jobs:
     timeout-minutes: 45
     # Native tier only — no compose, no observability, no container images, the same
     # payload the Windows native installer ships (packaging/windows/build-sfx.ps1).
-    # The Docker tier lives in the Container DMG (build-macos-container).
+    # First launch downloads the rest when the user chooses a deployment that needs it.
     needs: [metadata]
     steps:
       - name: Checkout
@@ -139,183 +136,56 @@ jobs:
           path: packaging/macos/dist/stage-core.tar
           retention-days: 7
 
-  build-macos-container:
-    name: Build macOS Container DMG (${{ needs.metadata.outputs.channel }})
-    runs-on: macos-15
-    # These finish in 9-30 minutes; a stall would otherwise sit on a macOS runner for the
-    # 6-hour default (run 32152155205 hung 4h in Build DMG). Notarization is its own job below.
-    timeout-minutes: 45
-    # Docker tier only: the compose tree + observability config. Images are fetched on
-    # demand (the core image assets provisa-core-images-arm64-<version>.sha256 lists),
-    # mirroring install-container.ps1.
+  # The Docker tier's compose YAMLs and config, which first launch takes from beside the installer or
+  # downloads (packaging/macos/first-launch.sh, stage_compose).
+  package-compose-tree:
+    name: Package the Docker tier's compose tree
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # attaches what it builds to the draft release
     needs: [metadata]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Import Apple signing certificate
-        uses: ./.github/actions/apple-signing
-        with:
-          p12-base64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
-          p12-password: ${{ secrets.APPLE_CERT_P12_PASSWORD }}
-
-      - name: Set up Node.js
-        uses: ./.github/actions/setup-ui
-        with:
-          install: "false"
-
-      # REQ-2194: installing provisa compiles provisa._encoders, with the toolchain every recipe names.
-      - name: Install the Rust toolchain
-        shell: bash
-        run: rustup toolchain install 1.95.0 --profile minimal
-
-      # build-dmg.sh stage builds the provisa-notebook wheel; its build takes Pyodide from here.
-      - name: Pyodide downloads
-        uses: ./.github/actions/pyodide-downloads
-
-      # The UI the prebuilt leg built, as the Linux and Windows installers take it.
-      - name: Download prebuilt provisa-ui dist
-        uses: actions/download-artifact@v4
-        with:
-          name: provisa-ui-dist
-          path: provisa-ui/dist/
-          run-id: ${{ inputs.prebuilt_run || github.run_id }}
-          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
-
-      - name: Build and sign the Container app
-        env:
-          PROVISA_EDITION: container
-          PROVISA_SKIP_UI_BUILD: "1"
-          VERSION: ${{ inputs.version }}
-          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+      - name: Package the compose tree
         run: |
-          chmod +x packaging/macos/build-dmg.sh
-          packaging/macos/build-dmg.sh stage
+          bash packaging/macos/build-compose-asset.sh "${{ inputs.version }}" compose-asset
+          test -f "compose-asset/${{ needs.metadata.outputs.compose_name }}"
 
-      - name: Upload signed app artifact
+      # A dry run keeps it in the run (its only home: nothing is attached); a release attaches it
+      # to the draft directly, never through an artifact.
+      - name: Upload the compose tree
+        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
-          name: macos-container-unnotarized
-          path: packaging/macos/dist/stage-container.tar
-          retention-days: 7
+          name: macos-compose-dist
+          path: "compose-asset/${{ needs.metadata.outputs.compose_name }}"
+          if-no-files-found: error
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
+          compression-level: 0
 
-  build-macos-obs:
-    name: Build macOS Obs DMG (${{ needs.metadata.outputs.channel }})
-    runs-on: macos-15
-    # These finish in 9-30 minutes; a stall would otherwise sit on a macOS runner for the
-    # 6-hour default (run 32152155205 hung 4h in Build DMG). Notarization is its own job below.
-    timeout-minutes: 45
-    needs: [metadata]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download obs image tarballs
-        uses: actions/download-artifact@v4
+      - name: Attach the compose tree to the draft release
+        if: inputs.publish
+        uses: ./.github/actions/attach-release-assets
         with:
-          name: docker-images-obs
-          path: packaging/macos/obs-images/
-          run-id: ${{ inputs.prebuilt_run || github.run_id }}
-          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
-
-      - name: Download Calcite plugins
-        uses: actions/download-artifact@v4
-        with:
-          name: trino-plugins
-          path: trino/plugins/
-          run-id: ${{ inputs.prebuilt_run || github.run_id }}
-          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
-
-      - name: Import Apple signing certificate
-        uses: ./.github/actions/apple-signing
-        with:
-          p12-base64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
-          p12-password: ${{ secrets.APPLE_CERT_P12_PASSWORD }}
-
-      - name: Build Obs DMG
-        env:
-          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
-        run: |
-          chmod +x packaging/macos/build-dmg-obs.sh
-          packaging/macos/build-dmg-obs.sh
-
-      - name: Rename DMG
-        run: |
-          mv packaging/macos/dist/Provisa-Obs.dmg \
-             "packaging/macos/dist/${{ needs.metadata.outputs.dmg_obs_name }}"
-
-      - name: Upload Obs DMG artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-obs-unnotarized
-          path: "packaging/macos/dist/${{ needs.metadata.outputs.dmg_obs_name }}"
-          retention-days: 7
-
-  build-macos-demo:
-    name: Build macOS Demo DMG (${{ needs.metadata.outputs.channel }})
-    runs-on: macos-15
-    # These finish in 9-30 minutes; a stall would otherwise sit on a macOS runner for the
-    # 6-hour default (run 32152155205 hung 4h in Build DMG). Notarization is its own job below.
-    timeout-minutes: 45
-    needs: [metadata]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download demo image tarballs
-        uses: actions/download-artifact@v4
-        with:
-          name: docker-images-demo
-          path: packaging/macos/demo-images/
-          run-id: ${{ inputs.prebuilt_run || github.run_id }}
-          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
-
-      - name: Download Calcite plugins
-        uses: actions/download-artifact@v4
-        with:
-          name: trino-plugins
-          path: trino/plugins/
-          run-id: ${{ inputs.prebuilt_run || github.run_id }}
-          github-token: ${{ inputs.prebuilt_run != '' && github.token || '' }}
-
-      - name: Import Apple signing certificate
-        uses: ./.github/actions/apple-signing
-        with:
-          p12-base64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
-          p12-password: ${{ secrets.APPLE_CERT_P12_PASSWORD }}
-
-      - name: Build Demo DMG
-        env:
-          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
-        run: |
-          chmod +x packaging/macos/build-dmg-demo.sh
-          packaging/macos/build-dmg-demo.sh
-
-      - name: Rename DMG
-        run: |
-          mv packaging/macos/dist/Provisa-Demo.dmg \
-             "packaging/macos/dist/${{ needs.metadata.outputs.dmg_demo_name }}"
-
-      - name: Upload Demo DMG artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-demo-unnotarized
-          path: "packaging/macos/dist/${{ needs.metadata.outputs.dmg_demo_name }}"
-          retention-days: 7
+          tag: ${{ inputs.version }}
+          files: "compose-asset/${{ needs.metadata.outputs.compose_name }}"
 
   # ── notarization ─────────────────────────────────────────────────────────────
-  # Each DMG above is built and signed, not notarized: Apple's notary queue is not ours to wait
-  # on inside a build (alpha.508's Obs DMG waited 44 minutes and the build's limit cancelled it,
-  # and rerunning rebuilt the DMG). This job notarizes and staples the four DMGs under its own
-  # limit and attaches them to the draft release (a dry run keeps them as macos-<x>-dist artifacts). Re-run it
+  # The .app above is built and signed, not notarized: Apple's notary queue is not ours to wait on
+  # inside a build (alpha.508's Obs DMG waited 44 minutes and the build's limit cancelled it, and
+  # rerunning rebuilt the DMG). This job notarizes and staples under its own limit and attaches the
+  # DMG to the draft release (a dry run keeps it as the macos-core-dist artifact). Re-run it
   # alone with "Re-run failed jobs", or by hand with notarize-macos.yml.
   notarize:
-    name: Notarize macOS DMGs
-    needs: [metadata, build-macos-core, build-macos-container, build-macos-obs, build-macos-demo]
+    name: Notarize the macOS DMG
+    needs: [metadata, build-macos-core]
     uses: ./.github/workflows/notarize-macos.yml
     permissions:
-      contents: write   # attaches the notarized DMGs to the draft release
-      actions: read     # the unnotarized DMGs, artifacts of this run
+      contents: write   # attaches the notarized DMG to the draft release
+      actions: read     # the unnotarized app, an artifact of this run
     with:
       version: ${{ inputs.version }}
       publish: ${{ inputs.publish }}

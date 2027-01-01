@@ -54,6 +54,7 @@ from sqlalchemy import Table, delete, select
 from provisa.core import model_change
 from provisa.core import schema_org as org
 from provisa.core.builtin_commands import shipped_kinds
+from provisa.core.freshness_contract import ContractRight
 from provisa.core.naming_rule_check import refuse_divergent_rule
 from provisa.core.env_classes import (
     BINDING_COLUMN,
@@ -278,6 +279,7 @@ async def deploy_tree(
     base_sha: str | None = None,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    contract_right: ContractRight | None = None,
 ) -> DeployReport:
     """Make ``tree`` the model of ``env``. One transaction: it holds whole or not at all.
 
@@ -287,7 +289,8 @@ async def deploy_tree(
     holds the incoming model and there is nothing left to notice.
 
     ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`), and
-    ``view_right`` for the views it materializes (:func:`_ask_for_views`).
+    ``view_right`` for the views it materializes (:func:`_ask_for_views`), and ``contract_right``
+    for every freshness contract it stores that the environment did not hold (REQ-858).
     """
     async with db.acquire() as conn, conn.transaction():
         return await _load(
@@ -301,6 +304,7 @@ async def deploy_tree(
             apply=True,
             agent_right=agent_right,
             view_right=view_right,
+            contract_right=contract_right,
         )
 
 
@@ -316,6 +320,7 @@ async def _load(
     apply: bool,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    contract_right: ContractRight | None = None,
 ) -> DeployReport:
     schema = org_schema(org_id, env)
     scope = PROJECTED if seed else PROJECTED - SEEDED_AT_CREATION
@@ -345,6 +350,7 @@ async def _load(
         apply=apply,
         agent_right=agent_right,
         view_right=view_right,
+        contract_right=contract_right,
         came=came,
     )
 
@@ -429,6 +435,7 @@ async def land(
     apply: bool,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    contract_right: ContractRight | None = None,
     came: Mapping[str, dict[str, Any]] | None = None,
 ) -> DeployReport:
     """THE ONE WAY A MODEL IS WRITTEN INTO AN ENVIRONMENT (REQ-1548): validate ``incoming`` whole,
@@ -484,6 +491,7 @@ async def land(
     from provisa.api.admin._metric_compile import MetricCheck
     from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
+    from provisa.core.repositories import function as function_repo
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
@@ -502,6 +510,7 @@ async def land(
             async with conn.in_schema(schema):
                 compiled = await MetricCheck.begin(conn)
                 views = await views_held(conn)
+                contracts = await function_repo.freshness_contracts(conn)
                 generated = await GeneratedViews.begin(conn)
                 await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
@@ -522,6 +531,7 @@ async def land(
                 kept_generated = await replaced_definitions(conn, dict(came or {}))
                 if apply:
                     await _ask_for_views(conn, views, view_right)
+                    await function_repo.ask_for_freshness_contracts(conn, contracts, contract_right)
             if not apply:
                 raise _TakenBack
     except _TakenBack:

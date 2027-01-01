@@ -114,6 +114,17 @@ async function answer(page: Page) {
         json: { relation_kind: "identity", relation_kind_confirmed: false, edges: [] },
       }),
   );
+  // REQ-1652: the foreign key's one side repeats values; a junction's ends have no one side.
+  await page.route(
+    (url) => /\/admin\/relationships\/tabs-[a-z]+\/repeats$/.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        json: {
+          repeats: route.request().url().includes("tabs-fk") ? [{ end: "target", count: 12 }] : [],
+          unread: 0,
+        },
+      }),
+  );
 }
 
 const SECTIONS = ["overview", "join", "names", "meaning"] as const;
@@ -146,6 +157,9 @@ for (const width of [1280, 1900]) {
         await expect
           .soft(panel.getByRole("tab"))
           .toHaveText([/^Overview/, /^Join/, /^Names/, /^Meaning/]);
+        // What its one side repeats is said on every tab, viewing and editing.
+        const repeats = panel.getByTestId("relationship-repeats");
+        await expect(repeats).toHaveCount(kind === "fk" ? 1 : 0);
         for (const section of SECTIONS) {
           await tab(section).click();
           await expect(panel.getByTestId(`relationship-section-${section}-panel`)).toBeVisible();

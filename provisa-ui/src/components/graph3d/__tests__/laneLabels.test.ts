@@ -53,6 +53,7 @@ function elementsAtCap() {
     (n) => `+${n} columns`,
     (k) => k,
     (g) => g,
+    (r) => r,
   );
   return graphElements(graph);
 }

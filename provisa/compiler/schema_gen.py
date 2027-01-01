@@ -85,6 +85,7 @@ from provisa.security.rights import (
     acts_in_domain,
     reaches_domain,
     served_across_domains,
+    with_served_fields,
 )
 from provisa.compiler.actions_schema import (
     CommandFieldTaken,
@@ -198,6 +199,9 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
             )
             and not c.get("native_filter_type")
             and not (_hide_meta_gov and c["column_name"] in GOVERNANCE_META_COLUMNS)
+        ]
+        visible_cols = [
+            served for c in visible_cols if (served := with_served_fields(role, c)) is not None
         ]
         # Native filter cols are API parameters (path/query params), not data columns, so they
         # carry no visible_to gate of their own: a role that can read the endpoint's rows may

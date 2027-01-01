@@ -56,7 +56,15 @@ from provisa.core import request_deadline
 from provisa.vector import text_embedding as companions
 from provisa.vector import text_runs
 from provisa.vector.similarity import lower
-from provisa.vector.text_embedding import Companion, Progress, declare, drop, progress, reconcile
+from provisa.vector.text_embedding import (
+    Companion,
+    Progress,
+    declare,
+    drop,
+    drop_outdated,
+    progress,
+    reconcile,
+)
 from provisa.vector.text_refresh import Asking, RefreshHalted, clean_up, new_batch, refresh
 from provisa.vector.text_rows import REASON, TableRead, column_texts, table_reads, value_of
 
@@ -84,6 +92,8 @@ _ASKED: dict[tuple[str, str], dict[int | None, bool]] = {}
 #: Held by the job doing what is asked, by (org, env). It orders this process's asks and guards no
 #: column: that is ``text_runs.held``'s, across processes.
 _DOING: dict[tuple[str, str], threading.Lock] = {}
+#: The orgs and environments whose companions this process found to have the columns it writes.
+_LAID_OUT: set[tuple[str, str]] = set()
 #: How long a full check waits before it asks again for a column another job holds.
 FULL_CHECK_AGAIN_S = 60.0
 
@@ -117,6 +127,12 @@ class MaterializationStore:
         from provisa.entities.runner import StoreTable
 
         return await self._inner.exists(StoreTable(schema_name, table_name))
+
+    async def columns(self, schema_name: str, table_name: str) -> list[str] | None:
+        """The table's column names; None where it does not stand."""
+        from provisa.entities.runner import StoreTable
+
+        return await self._inner.columns(StoreTable(schema_name, table_name))
 
     @property
     def takes_arrow(self) -> bool:
@@ -295,7 +311,13 @@ async def _reads(
 
 
 async def _reconcile(state: Any, store: Any, tagged: "Sequence[ScanTarget]") -> int:
-    """Declare and drop companions as the tags say; how many were dropped, their rows with them."""
+    """Declare and drop companions as the tags say; how many were dropped, their rows with them.
+    The first in a process also replaces those an earlier version of Provisa made with other
+    columns (:func:`drop_outdated`)."""
+    key = _bound()
+    if key not in _LAID_OUT:
+        await drop_outdated(store)
+        _LAID_OUT.add(key)
     dropped = await reconcile(store, [companion_of(t) for t in tagged])
     await text_runs.forget(state, [(c.table_id, c.column_name) for c in dropped])
     return len(dropped)

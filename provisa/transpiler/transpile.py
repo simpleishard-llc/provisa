@@ -77,6 +77,7 @@ from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver state
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE, marked_state
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
+from provisa.transpiler.object_lists import resolve_object_lists
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler import sqlite_direct
 from provisa.transpiler.nested_reads import (
@@ -87,6 +88,7 @@ from provisa.transpiler.nested_reads import (
     per_parent_row,
 )
 from provisa.transpiler.duckdb_json_once import json_written_once
+from provisa.transpiler.duckdb_merge import once_per_row
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
@@ -103,7 +105,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
-from provisa.transpiler.shortest_steps import each_step_read_once
+from provisa.transpiler.shortest_steps import STEP_OBJECTS, each_step_read_once, holds_step_object
 from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
@@ -683,7 +685,8 @@ def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
     """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
     object in it, is the JSON it is, not a string of it: Trino holds either as text, which
     JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404).
-    So is a node a graph walk's rows hold, in the relationship that names it."""
+    So is a node a graph walk's rows hold, in the relationship that names it, and an object a path
+    search's step holds (shortest_steps)."""
     from provisa.compiler.sql_selection import is_walk_json
 
     for pair in tree.find_all(exp.JSONKeyValue):
@@ -692,6 +695,7 @@ def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
         if (
             isinstance(value, exp.JSONObject)
             or (isinstance(read, exp.Column) and _is_json_text_aggregate(read))
+            or holds_step_object(value)
             or is_walk_json(value)
         ):
             pair.set("expression", exp.FormatJson(this=value))
@@ -878,6 +882,7 @@ def _parsed_json_items_for_trino(tree: exp.Expr) -> exp.Expr:
     if not lists:
         return tree
     named = {a.alias for a in tree.find_all(exp.Alias) if _is_json_object_text(a.this)}
+    named |= STEP_OBJECTS
     for items in lists:
         items.set(
             "expressions",
@@ -2963,6 +2968,8 @@ def _lowered(
     said, before = _said_now(tree, said, before)
     if generated:
         tree = each_step_read_once(said, tree, target_dialect)
+    tree = resolve_object_lists(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     # REQ-2320: an operation of a natively array column, as any other array's from here.
     tree = resolve_native_arrays(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
@@ -2975,9 +2982,10 @@ def _lowered(
         _groups_unparenthesised(tree)
         # REQ-263: a CTE read through a column alias list, which ClickHouse ignores on a name,
         # read by place before any step reads its columns by name.
-        from provisa.transpiler.clickhouse_column_lists import placed
+        # REQ-039: and a column a derived table gives of a join, by the name PostgreSQL gives it.
+        from provisa.transpiler.clickhouse_column_lists import outputs_named, placed
 
-        tree = placed(tree)
+        tree = outputs_named(placed(tree))
         said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
@@ -3175,6 +3183,9 @@ def _lowered(
     tree = digests.lower(said, tree, target_dialect, engine_kind)
     # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
     tree = null_order.plain_keys(tree, target_dialect)
+    if target_dialect == "duckdb":
+        # REQ-066: after every step that writes an expression of the MERGE, which it copies.
+        tree = once_per_row(tree)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")

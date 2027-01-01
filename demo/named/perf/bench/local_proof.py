@@ -792,6 +792,12 @@ def join_rows(
                 ep = ol.Endpoints(**{**ep_base.__dict__, "setup": setup})
                 row["request"] = text_of(query, transport)
                 row.update(one_request(ep, transport, query, role))
+                if (
+                    row["status"] == "error"
+                    and not spec.filters
+                    and refused_by_design(row, row_level(setup, resolved, spec.source))
+                ):
+                    row["status"] = "refused by design"
             except contract_model.SetupError as exc:
                 row.update(status="not available", detail=str(exc)[:200])
             rows.append(row)

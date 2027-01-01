@@ -59,8 +59,7 @@ def relationship_hints(
         if not paths:
             hints.append(
                 f"No registered relationship relates {named(left)} and {named(right)}: they "
-                "cannot be joined, and the question needs another way to combine them or one "
-                "of them alone"
+                "cannot be joined"
             )
             continue
         hints.append(

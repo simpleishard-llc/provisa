@@ -859,6 +859,84 @@ async def test_a_binding_the_publish_captured_is_kept_though_it_names_no_snapsho
         assert await catalog_binding.load_bindings(conn, "atlas") == captured
 
 
+class _Sent:
+    """A catalog taking every publish, which keeps what it was sent."""
+
+    needs_export_views = False
+    binds_products = True
+
+    def __init__(self) -> None:
+        self.stored_bindings: dict = {}
+        self.taken: list = []
+
+    async def publish(self, published_snapshot):
+        from provisa.api.metadata_export.provider import PublishResult
+
+        self.taken.append(published_snapshot)
+        return PublishResult(provider_name="atlas", published={"table": 1})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError('relation "public.customers" does not exist'),
+        TimeoutError("statement deadline"),
+        PermissionError("not approved"),
+    ],
+)
+async def test_what_one_entry_cannot_be_read_stops_no_other_entry(
+    snapshot, control_plane, monkeypatch, failure
+):
+    """REQ-2375: an entry's own read that fails is that entry's reported failure, in the scheduled
+    run as in Publish, and the entries after it are published."""
+    from provisa.api.metadata_export import publishing
+
+    first, second = _Sent(), _Sent()
+    _route_publish(monkeypatch, snapshot, control_plane.org(), {"first": first, "second": second})
+    answers = iter([failure, []])
+
+    async def _profiles(state, published, role):
+        if isinstance(answer := next(answers), Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(publishing, "entry_profiles", _profiles)
+    results = await publishing.reconcile_org("acme")
+
+    assert results is not None
+    (error,) = results["first"].errors
+    assert (error.asset.fqn(), first.taken) == ("first", [])
+    assert error.message == f"what it is sent could not be read: {failure}"
+    assert results["second"].ok and len(second.taken) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_entry_whose_record_rules_cannot_be_read_is_sent_the_rest_and_says_so(
+    snapshot, control_plane, monkeypatch
+):
+    """REQ-2375: the rules of a view's records are one fact of what an entry is sent."""
+    from provisa.api.metadata_export import publishing
+    from provisa.api.metadata_export.model import RecordRules
+
+    first, second = _Sent(), _Sent()
+    _route_publish(monkeypatch, snapshot, control_plane.org(), {"first": first, "second": second})
+    view = snapshot.tables[0].ref
+    unread = RecordRules(view, "customer", unreadable="unread", failure="deadline")
+    answers = iter([[unread], []])
+
+    async def _rules(state, published, role, domains):
+        return next(answers)
+
+    monkeypatch.setattr(publishing, "entry_record_rules", _rules)
+    results = await publishing.publish_snapshot("acme")
+
+    assert [len(c.taken) for c in (first, second)] == [1, 1]
+    (error,) = results["first"].errors
+    assert (error.asset, error.message) == (view, "its record rules could not be read: deadline")
+    assert results["first"].published == {"table": 1} and results["second"].ok
+
+
 @pytest.mark.asyncio
 async def test_a_refusal_an_adapter_does_not_report_is_its_targets_named_failure(
     snapshot, control_plane, monkeypatch

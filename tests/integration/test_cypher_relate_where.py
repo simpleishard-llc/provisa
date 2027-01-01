@@ -183,7 +183,7 @@ def _numbers(engine) -> dict:
 def _http(server, statement: str, role: str = _WRITER, **params) -> tuple[int, dict]:
     req = urllib.request.Request(
         f"http://127.0.0.1:{server.ports['http']}/data/cypher",
-        data=json.dumps({"query": statement, "params": params}).encode(),
+        data=json.dumps({"query": statement, "variables": params}).encode(),
         headers={"Content-Type": "application/json", "x-provisa-role": role, "Connection": "close"},
         method="POST",
     )

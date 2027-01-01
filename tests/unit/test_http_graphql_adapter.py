@@ -1180,6 +1180,8 @@ def _locked(boot: WorkerBoot, table: str) -> Iterator[Any]:
     """Every read of ``table`` waits. Gives the count of the statements that do."""
     engine = sa.create_engine(boot.url)
     with engine.connect() as holder, engine.connect() as watcher:
+        # Held until the block ends: the role's sessions are else ended idle after 60 s (REQ-2006).
+        holder.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 0"))
         holder.execute(sa.text(f"LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE"))
 
         def waiting() -> int:
@@ -1195,8 +1197,8 @@ def _locked(boot: WorkerBoot, table: str) -> Iterator[Any]:
     engine.dispose()
 
 
-def _until(holds: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 20
+def _until(holds: Callable[[], bool], within_s: float = 20) -> None:
+    deadline = time.monotonic() + within_s
     while not holds():
         assert time.monotonic() < deadline
         time.sleep(0.05)

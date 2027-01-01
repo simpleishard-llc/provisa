@@ -38,7 +38,7 @@ async def test_a_read_missing_a_required_parameter_is_a_400_naming_it(graph, mon
     request = MagicMock()
     request.state.role = "analyst"
     request.headers = {}
-    body = CypherRequest(query="MATCH (o:Orders) RETURN o.id AS id", params={})
+    body = CypherRequest(query="MATCH (o:Orders) RETURN o.id AS id", variables={})
     response = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
 
     assert response.status_code == 400, response.body

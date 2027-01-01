@@ -94,7 +94,7 @@ def _is_built(node: exp.Expr, built: set[int]) -> bool:
     if isinstance(node, exp.Case):
         values = [i.args["true"] for i in node.args.get("ifs") or []]
         default = node.args.get("default")
-        return all(_is_built(v, built) for v in values) and (
+        return all(isinstance(v, exp.Null) or _is_built(v, built) for v in values) and (
             default is None or _is_built(default, built)
         )
     return isinstance(node, exp.Literal) and node.is_string and node.this == "[]"
@@ -182,6 +182,8 @@ def _written(node: exp.Expr, built: set[int]) -> exp.Expr | None:
     aggregate under a FILTER is written with its filter, not alone."""
     if _is_json_list_default(node):
         return exp.Literal.string("[]")
+    if isinstance(node, exp.FormatJson):  # JSON text object_lists wrote
+        return node.this
     if isinstance(node, exp.JSONObject):
         return _object(node, built)
     if isinstance(node, exp.Filter):
@@ -201,7 +203,14 @@ def relationship_json(tree: exp.Expr) -> exp.Expr:
     told by ``built`` and embedded as the JSON it is."""
     built: set[int] = set()
     nodes = list(
-        tree.find_all(exp.JSONObject, exp.JSONArrayAgg, exp.Anonymous, exp.Cast, exp.Filter)
+        tree.find_all(
+            exp.JSONObject,
+            exp.JSONArrayAgg,
+            exp.Anonymous,
+            exp.Cast,
+            exp.Filter,
+            exp.FormatJson,
+        )
     )
     nodes.sort(key=lambda n: -n.depth)
     for node in nodes:

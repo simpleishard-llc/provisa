@@ -1521,6 +1521,20 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
                 continue
             row = [exp.column("table_id"), exp.column("column_name")]
             _and_rule(gov, tm.table_id, _not_in(row, pairs))
+        # REQ-2268: nor by the tags on them. A table's own row names no column.
+        keys = [exp.Literal.string(f"{table_id}:{name}") for table_id, name in sorted(unlisted)]
+        for tm in ctx.tables.values():
+            if getattr(tm, "domain_id", None) != META_DOMAIN_ID or tm.table_name != "tagged":
+                continue
+            _and_rule(
+                gov,
+                tm.table_id,
+                exp.or_(
+                    exp.Is(this=exp.column("column_key"), expression=exp.Null()),
+                    exp.not_(_in_list(exp.column("column_key"), keys)),
+                    copy=False,
+                ),
+            )
 
     served_ids = served_table_ids(role, tables)
     # REQ-2281: a relationship generated between two domains has no name for a role not served
@@ -7414,8 +7428,12 @@ def govern(
     from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
+    from provisa.transpiler.graph_table import GraphTableRefused
+    from provisa.transpiler.sqlglot_nodes import GraphTable
 
     pivot.refuse_left(tree)  # REQ-2474: rewritten before here, or refused; never dropped
+    if tree.find(GraphTable) is not None:  # REQ-2515: likewise; no engine is sent one
+        raise GraphTableRefused("it is not served in a statement read here")
     flatten_leftmost_join_groups(tree)
     hidden = parenthesised_join_tables(tree, gov_ctx)
     if hidden:

@@ -86,7 +86,7 @@ Ci sono due modi per superare V002. Il primo è una capacità: un ruolo con `ign
 Il secondo richiede due cose insieme:
 
 1. **Flag del ruolo**: `relationship_guard: false` nella definizione del ruolo (il valore predefinito è `true`).
-2. **Esclusione per singola query**: il commento `--relationship-guard=false` nell'SQL.
+2. **Esclusione per singola query**: il commento `--relationship-guard=false` nell'SQL, oppure `// relationship-guard=false` nel Cypher.
 
 Una sola delle due non fa nulla.
 

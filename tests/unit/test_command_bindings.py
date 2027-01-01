@@ -259,6 +259,7 @@ def test_a_stored_command_keeps_its_bindings():
             "schema_name": "public",
             "language_bindings": {"cypher": {"name": "apoc.text.join"}},
             "hints": {},
+            "freshness_contract": None,
         }
     )
     assert stored.language_bindings["cypher"].name == "apoc.text.join"

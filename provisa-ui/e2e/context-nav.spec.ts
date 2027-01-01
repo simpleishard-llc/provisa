@@ -43,5 +43,7 @@ test("Admin no longer lists Syncing", async ({ page }) => {
   const rail = page.getByTestId("section-nav");
   await expect(rail).toBeVisible();
   await expect(rail.getByRole("link", { name: "Syncing" })).toHaveCount(0);
-  await expect(rail.getByRole("link", { name: "Import" })).toBeVisible();
+  // REQ-1483 (amended 2026-11-14): the tab is Migrations, not Import.
+  await expect(rail.getByRole("link", { name: "Migrations", exact: true })).toBeVisible();
+  await expect(rail.getByRole("link", { name: "Import" })).toHaveCount(0);
 });

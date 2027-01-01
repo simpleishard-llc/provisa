@@ -1255,6 +1255,12 @@ class _MatchedRowWhere:
     def is_json_value(self, expr: Any) -> bool:
         return False
 
+    def reads_object_column(self, expr: Any) -> bool:
+        return False  # a key inside a column is no column of the row: resolve_property refuses it
+
+    def served_object(self, var: str, prop: str) -> None:
+        return None  # its fields are keys inside a column, refused as any other key is
+
     def is_json_property(self, expr: Any) -> bool:
         return False
 

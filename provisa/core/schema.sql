@@ -272,6 +272,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     change_signal TEXT,  -- REQ-929: override source change signal; NULL = inherit
     probe_query TEXT,    -- REQ-929: source-native freshness probe for change_signal in {probe, ttl_probe}
     probe_type TEXT,     -- REQ-982: input-probe method; NULL = resolve per source class
+    freshness_command TEXT,  -- REQ-858: the command its freshness is asked of
     mv_debounce_quiet     DOUBLE PRECISION NOT NULL DEFAULT 0,  -- MV NRT debounce quiet window (s)
     mv_debounce_max_delay DOUBLE PRECISION NOT NULL DEFAULT 5,  -- MV NRT debounce max delay (s)
     push_debounce_quiet     DOUBLE PRECISION NOT NULL DEFAULT 0,  -- REQ-1733: CDC push-source debounce quiet window (s)
@@ -296,7 +297,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     modeling_role TEXT,     -- REQ-1320: 'dimension' | 'fact' | NULL (entity/fact lowering metadata)
     modeling_history TEXT,  -- REQ-1320: originating entity history mode ('scd2' | 'snapshot' | NULL)
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
-    golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at} of a view adopting an entity's golden records
+    golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at, columns} of a view adopting an entity's golden records
     granted_roles JSONB,    -- REQ-2281: the roles an entity view was granted at its last sync; NULL for every other table
     generated_kind TEXT,    -- REQ-1443: what Provisa generated the view as (core.derived_tags.GENERATED_KINDS); NULL for every other table
     -- REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
@@ -459,6 +460,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS change_signal TEXT;  -- REQ-929
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS probe_query TEXT;  -- REQ-929
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS probe_type TEXT;  -- REQ-982
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS freshness_command TEXT;  -- REQ-858
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS unique_constraints JSONB NOT NULL DEFAULT '[]';  -- REQ-1093
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_sql TEXT;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS dq_contract TEXT;  -- REQ-1443
@@ -2556,6 +2558,7 @@ CREATE TABLE IF NOT EXISTS tracked_functions (
     language_bindings JSONB NOT NULL DEFAULT '{}',  -- REQ-2168: the command's name per language
     source_type   TEXT,  -- REQ-1986: the returned row's type as the source's schema names it
     hints         JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
+    freshness_contract JSONB,  -- REQ-858: the freshness contract it declares (NULL: none)
     exposed_as_table BOOLEAN,  -- REQ-1986: also a parameterized table, derived from it (NULL: no table form)
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -2567,6 +2570,7 @@ ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS language_bindings JSONB N
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS source_type TEXT;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS exposed_as_table BOOLEAN;
 ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE tracked_functions ADD COLUMN IF NOT EXISTS freshness_contract JSONB;
 
 -- Tracked webhooks exposed as GraphQL mutations (REQ-211)
 CREATE TABLE IF NOT EXISTS tracked_webhooks (
@@ -2583,11 +2587,13 @@ CREATE TABLE IF NOT EXISTS tracked_webhooks (
     description        TEXT,
     requires_approval  BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-209, REQ-1924: each call approved by the hook
     hints              JSONB NOT NULL DEFAULT '{}',  -- REQ-2478: what its author declares of it
+    freshness_contract JSONB,  -- REQ-858: the freshness contract it declares (NULL: none)
     created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS requires_approval BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS hints JSONB NOT NULL DEFAULT '{}';
+ALTER TABLE tracked_webhooks ADD COLUMN IF NOT EXISTS freshness_contract JSONB;
 
 -- REQ-1003, REQ-1004: the org's scheduled triggers, in its model (REQ-1919). The schema is the org:
 -- a trigger runs bound to the org whose model holds it, and only prod's are scheduled.
@@ -3024,8 +3030,10 @@ CREATE TABLE IF NOT EXISTS data_product_bids (
     offer_version  INTEGER NOT NULL,
     terms          JSONB NOT NULL,
     requester      TEXT NOT NULL,
-    -- A bid's purpose, or a cancel's reason.
-    reason         TEXT NOT NULL,
+    -- REQ-2180 (amended 2026-11-14, A BID STATES A PURPOSE): a bid's purpose (NULL on a cancel),
+    -- and a cancel's reason (NULL on a bid).
+    purpose        TEXT,
+    reason         TEXT,
     -- REQ-2180 (amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS): a bid's
     -- kind of consumer (person, team, data_product, agent), who it named as approving it (the
     -- product's owner role, or the host its hook reaches), and when its requester agreed to the
@@ -3046,6 +3054,8 @@ CREATE TABLE IF NOT EXISTS data_product_bids (
     granted        JSONB,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE data_product_bids ADD COLUMN IF NOT EXISTS purpose TEXT;
+ALTER TABLE data_product_bids ALTER COLUMN reason DROP NOT NULL;
 ALTER TABLE data_product_bids ADD COLUMN IF NOT EXISTS consumer_kind TEXT
     CONSTRAINT data_product_bids_consumer_kind_check
     CHECK (consumer_kind IN ('person', 'team', 'data_product', 'agent'));
@@ -3412,10 +3422,20 @@ CREATE TABLE IF NOT EXISTS node_freshness_state (
     probe_token     TEXT,                -- REQ-982: last probe token (watermark/hash/count baseline)
     last_refresh_at TIMESTAMPTZ,         -- REQ-961: instant of the last completed refresh (NULL = never)
     last_refresh_ok BOOLEAN,             -- REQ-961: outcome of that refresh (freshness-contract input)
+    command_name    TEXT,                -- REQ-858: the freshness command last called for the node
+    command_asked_at TIMESTAMPTZ,        -- REQ-858: when it was called
+    command_answered_at TIMESTAMPTZ,     -- REQ-858: when that call ended (NULL = it runs)
+    command_token   TEXT,                -- REQ-858: the version token it gave (NULL = none)
+    command_error   TEXT,                -- REQ-858: why it gave none
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS last_refresh_at TIMESTAMPTZ;
 ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS last_refresh_ok BOOLEAN;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_name TEXT;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_asked_at TIMESTAMPTZ;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_answered_at TIMESTAMPTZ;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_token TEXT;
+ALTER TABLE node_freshness_state ADD COLUMN IF NOT EXISTS command_error TEXT;
 
 -- Where the last completed read of a mail source reached (REQ-1923): a token for each mailbox
 -- (scope '') or each of its folders (scope = the folder's id); kind 'probe' or 'delta'.

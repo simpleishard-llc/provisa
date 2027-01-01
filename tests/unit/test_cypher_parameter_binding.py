@@ -246,7 +246,7 @@ async def test_http_answers_the_write_refusal_with_its_code(monkeypatch):
     request = MagicMock()
     request.state.role = "admin"
     request.headers = {}
-    body = cr.CypherRequest(query=_WRITES[0], params={})
+    body = cr.CypherRequest(query=_WRITES[0], variables={})
 
     # The route's answer to the statement, past the graph session it is bound in.
     response = await cr._answer(body, request, None, internal=True)

@@ -42,8 +42,10 @@ from provisa.executor.redirect import Delivery
 from provisa.api.json_response import AppJSONResponse
 from provisa.api.jsonapi.errors import error_response, jsonapi_error
 from provisa.api.jsonapi.pagination import (
+    PAGE_OFFSET_PARAM,
     PAGE_TOTAL_PARAM,
     page_to_limit_offset,
+    parse_page_offset,
     parse_page_params,
     parse_page_total,
 )
@@ -59,7 +61,8 @@ from provisa.api.jsonapi.negotiation import (
     unknown_reserved_parameter,
 )
 from provisa.api.jsonapi.naming import (
-    column_fields,
+    attribute_fields,
+    attribute_selections,
     command_name_map,
     is_sentinel,
     physical_rel_name,
@@ -71,12 +74,24 @@ from provisa.api._query_helpers import (
     RequestRefused,
     RequestVariables,
     build_graphql_query as _build_graphql_query_shared,
+    group_order_entry,
+    parse_field_args,
     parse_params,
+    parse_where,
     request_variables,
 )
 from provisa.api.generated_plan import compile_generated_graphql
 from provisa.compiler.naming import apply_gql_name
+from provisa.compiler.object_columns import is_object_column, served_fields
 from provisa.compiler.parser import GraphQLValidationError
+from provisa.compiler.request_names import (
+    JSONAPI_NAMES,
+    FieldArgumentError,
+    UnknownName,
+    from_surface,
+    order_from_surface,
+    with_field_args,
+)
 from provisa.security.masking import columns_read_as_null
 
 log = logging.getLogger(__name__)
@@ -121,7 +136,7 @@ def _parse_filters(params: dict[str, str]) -> dict[str, dict[str, Any]]:  # REQ-
 def _parse_sort(sort_param: str | None) -> list[dict[str, str]]:  # REQ-257
     """Parse JSON:API sort param: ?sort=-created_at,amount
 
-    Prefix '-' means descending.
+    Prefix '-' means descending; a ``:nulls_first`` or ``:nulls_last`` ending places the nulls.
     Returns [{"field": "created_at", "dir": "desc"}, {"field": "amount", "dir": "asc"}].
     """
     if not sort_param:
@@ -131,10 +146,14 @@ def _parse_sort(sort_param: str | None) -> list[dict[str, str]]:  # REQ-257
         part = part.strip()
         if not part:
             continue
+        direction = "asc"
         if part.startswith("-"):
-            ordering.append({"field": part[1:], "dir": "desc"})
-        else:
-            ordering.append({"field": part, "dir": "asc"})
+            part, direction = part[1:], "desc"
+        field, _, nulls = part.partition(":")
+        if nulls in ("nulls_first", "nulls_last"):
+            # Any other ending stays in the field, which is then refused as no field of the type.
+            part, direction = field, f"{direction}_{nulls}"
+        ordering.append({"field": part, "dir": direction})
     return ordering
 
 
@@ -182,11 +201,12 @@ def _parse_sparse_fieldsets(  # REQ-257
 
 def _get_relationship_fields(
     schema: GraphQLSchema,
+    ctx: Any,
     table: str,
 ) -> dict[str, str]:
     """Get relationship field names: {fk_column: related_type_name}.
 
-    Inspects the GraphQL type for object-typed fields.
+    Inspects the GraphQL type for object-typed fields that are not object columns.
     """
     query_type = schema.query_type
     if query_type is None:
@@ -201,8 +221,11 @@ def _get_relationship_fields(
     if not isinstance(return_type, GraphQLObjectType):
         return {}
 
+    meta = ctx.tables[table]
     rels: dict[str, str] = {}
     for name, f in return_type.fields.items():
+        if is_object_column(ctx, meta.type_name, meta.table_id, name):
+            continue
         inner = f.type
         while isinstance(inner, (GraphQLNonNull, GraphQLList)):
             inner = inner.of_type
@@ -248,6 +271,7 @@ class _IncludePlan:
 def _plan_includes(  # REQ-257, REQ-1929
     ctx: Any,
     gql_type_name: str,
+    base_table_id: int,
     obj_type: GraphQLObjectType,
     paths: list[str],
     sparse: dict[str, list[str]],
@@ -260,10 +284,11 @@ def _plan_includes(  # REQ-257, REQ-1929
     for inc in paths:
         segments = [seg for seg in inc.split(".") if seg]
         tree, type_name, here = plan.tree, gql_type_name, obj_type
+        table_id = base_table_id
         path = ""
         for depth, seg in enumerate(segments):
             path = f"{path}.{seg}" if path else seg
-            _, rel_types = _split_scalar_and_relationship_fields(here)
+            _, rel_types = _split_scalar_and_relationship_fields(ctx, type_name, table_id, here)
             gql_rel = {physical_rel_name(r): r for r in rel_types}.get(seg)
             join = ctx.joins.get((type_name, gql_rel)) if gql_rel is not None else None
             if gql_rel is None or join is None:
@@ -275,7 +300,9 @@ def _plan_includes(  # REQ-257, REQ-1929
                 )
             target_type = rel_types[gql_rel]
             if path not in plan.keys:
-                target_scalars, _ = _split_scalar_and_relationship_fields(target_type)
+                target_scalars, _ = _split_scalar_and_relationship_fields(
+                    ctx, join.target.type_name, join.target.table_id, target_type
+                )
                 to_physical, to_gql = scalar_name_maps(ctx, join.target.table_id, target_scalars)
                 keys = _included_id_columns(ctx, join, to_gql, state, role_id)
                 if keys is None:
@@ -302,17 +329,18 @@ def _plan_includes(  # REQ-257, REQ-1929
                     selected = list(target_scalars)
                 child = tree.setdefault(gql_rel, {})
                 for name in selected:
-                    child.setdefault(name, None)
+                    child.setdefault(name, served_fields(target_type.fields[name].type))
                 plan.keys[path] = keys
                 if depth > 0:
                     plan.names[path] = (gql_rel, to_physical)
             tree = tree[gql_rel]
-            type_name, here = join.target.type_name, target_type
+            type_name, table_id = join.target.type_name, join.target.table_id
+            here = target_type
     return plan
 
 
-def _relationship_scalars(schema: GraphQLSchema, table: str, rel_field: str) -> list[str]:
-    """Scalar field names of the related type for a relationship field on ``table`` (REQ-257)."""
+def _relationship_scalars(schema: GraphQLSchema, ctx: Any, table: str, rel_field: str) -> list[str]:
+    """The column field names of the related type for a relationship field on ``table`` (REQ-257)."""
     query_type = schema.query_type
     if query_type is None or table not in query_type.fields:
         return []
@@ -326,23 +354,18 @@ def _relationship_scalars(schema: GraphQLSchema, table: str, rel_field: str) -> 
         inner = inner.of_type
     if not isinstance(inner, GraphQLObjectType):
         return []
-    scalars: list[str] = []
-    for name, f in inner.fields.items():
-        if is_sentinel(name):
-            continue
-        ft = f.type
-        while isinstance(ft, (GraphQLNonNull, GraphQLList)):
-            ft = ft.of_type
-        if not isinstance(ft, GraphQLObjectType):
-            scalars.append(name)
-    return scalars
+    target = ctx.joins[(ctx.tables[table].type_name, rel_field)].target
+    return _split_scalar_and_relationship_fields(ctx, target.type_name, target.table_id, inner)[0]
 
 
 def _split_scalar_and_relationship_fields(
+    ctx: Any,
+    type_name: str,
+    table_id: int,
     obj_type: GraphQLObjectType,
 ) -> tuple[list[str], dict[str, GraphQLObjectType]]:
-    """A type's GQL scalar field names, and its object-typed (relationship) fields mapped to the
-    related type. Shared by every depth of ``_insert_jsonapi_include_path`` — the base table's
+    """The GQL names of a table's columns (its scalar fields and its object columns), and its
+    relationship fields mapped to the related type. ``type_name`` is the table's ``ctx.joins`` key. Shared by every depth of ``_insert_jsonapi_include_path`` — the base table's
     fields are read the same way as a relationship's target's fields."""
     scalars: list[str] = []
     rels: dict[str, GraphQLObjectType] = {}
@@ -350,7 +373,9 @@ def _split_scalar_and_relationship_fields(
         if is_sentinel(name):
             continue
         related = _unwrap_type(f.type)
-        if isinstance(related, GraphQLObjectType):
+        if isinstance(related, GraphQLObjectType) and not is_object_column(
+            ctx, type_name, table_id, name
+        ):
             rels[name] = related
         else:
             scalars.append(name)
@@ -386,12 +411,15 @@ def _insert_jsonapi_include_path(  # REQ-1408, REQ-1721
     GQL name.
 
     A leaf ``None`` value marks a selected scalar; a ``dict`` value marks a relationship with its
-    own nested selection, keyed by GQL name (the selection this builds is GraphQL text).
+    own nested selection, or an object column with the fields served inside it, keyed by GQL name
+    (the selection this builds is GraphQL text).
 
     Returns an error message when a segment names neither a relationship nor a column reachable
     from the type at that point in the path, else ``None``.
     """
-    scalar_gql, rel_types = _split_scalar_and_relationship_fields(obj_type)
+    scalar_gql, rel_types = _split_scalar_and_relationship_fields(
+        ctx, gql_type_name, table_id, obj_type
+    )
     _, scalar_physical_to_gql = scalar_name_maps(ctx, table_id, scalar_gql)
     rel_physical_to_gql_here = {physical_rel_name(r): r for r in rel_types}
 
@@ -416,16 +444,19 @@ def _insert_jsonapi_include_path(  # REQ-1408, REQ-1721
             if err is not None:
                 return err
         else:
-            target_scalars, _ = _split_scalar_and_relationship_fields(target_type)
+            target_scalars, _ = _split_scalar_and_relationship_fields(
+                ctx, join_meta.target.type_name, join_meta.target.table_id, target_type
+            )
             for s in target_scalars:
-                child.setdefault(s, None)
+                child.setdefault(s, served_fields(target_type.fields[s].type))
         if not child:
             tree.pop(gql_rel, None)
         return None
     if rest or rel_physical is None:
         return f"Unknown relationship {head!r}"
     if head in scalar_physical_to_gql:
-        tree.setdefault(scalar_physical_to_gql[head], None)
+        gql = scalar_physical_to_gql[head]
+        tree.setdefault(gql, served_fields(obj_type.fields[gql].type))
         return None
     return f"Unknown field {head!r} on relationship {rel_physical!r}"
 
@@ -451,7 +482,8 @@ def _build_group_by_node_selection(
 ) -> tuple[str, str | None]:  # REQ-1408, REQ-1721
     """The ``nodes { ... }`` selection for ``?includeNodes=true`` (REQ-1401).
 
-    Every base-table scalar, plus whatever ``?include=`` names. An entry is a relationship name
+    Every base-table column (``base_scalars``, each as its selection), plus whatever ``?include=``
+    names. An entry is a relationship name
     (``assignment`` — every scalar of the related table) or a ``rel.rel.col`` dot-path at any
     depth (``assignment.employee.id``), recursing through relationships the same way gRPC's
     ``include`` (query_ir::_include_node_fields) already does — one plan drives all three
@@ -587,9 +619,9 @@ def _build_group_by_graphql_query(  # REQ-1359
         args_parts.append(f"offset: {offset}")
     args_parts.extend(variables.arguments)
     if sort:
-        # REQ-2007: a group-by is ordered by its group keys (the caller has checked each sort
-        # field is one).
-        ob_parts = [f"{{groupKey: {{{o['field']}: {o['dir']}}}}}" for o in sort]
+        # REQ-2007: a group-by is ordered by its group keys or by its aggregates (the caller has
+        # checked each sort field is one).
+        ob_parts = [group_order_entry(o["field"], o["dir"]) for o in sort]
         args_parts.append("order_by: [" + ", ".join(ob_parts) + "]")
     args_str = f"({', '.join(args_parts)})"
     nodes_part = f" nodes {{ {node_selection} }}" if node_selection else ""
@@ -612,6 +644,32 @@ def _variables(
         return _jsonapi_error_response(400, "Invalid Parameter", str(e), source_parameter="params")
 
 
+def _sort_field(  # REQ-257, REQ-202
+    ctx: Any, meta: Any, field: str, physical_to_gql: dict[str, str], grouped: bool
+) -> str | None:
+    """A sort field (physical) as GraphQL names it, or None when the type has none so named: a
+    column; a dot-path through to-one relationships; or, of a group-by, ``aggregate.count`` or
+    ``aggregate.<function>.<column>``."""
+    if field in physical_to_gql:
+        return physical_to_gql[field]
+    if grouped:
+        head, _, rest = field.partition(".")
+        func, _, column = rest.partition(".")
+        if head != "aggregate":
+            return None
+        if field == "aggregate.count":
+            return field
+        known = func in _COLUMN_AGGREGATES and column in physical_to_gql
+        return f"aggregate.{func}.{physical_to_gql[column]}" if known else None
+    try:
+        return order_from_surface(field, ctx, meta, JSONAPI_NAMES)
+    except UnknownName:
+        return None
+
+
+_COLUMN_AGGREGATES = ("sum", "avg", "stddev", "variance", "min", "max")
+
+
 def _next_page_probe_rows(  # REQ-257, REQ-1224
     page_size: int, role_id: str, delivery: Delivery | None
 ) -> int:
@@ -631,7 +689,7 @@ def _next_page_probe_rows(  # REQ-257, REQ-1224
     return 1
 
 
-_COLLECTION_PARAMS = ("sort", "aggregate", "groupBy", "includeNodes")
+_COLLECTION_PARAMS = ("sort", "aggregate", "groupBy", "includeNodes", "filter", "fieldArgs")
 
 
 def _lookup_filters(  # REQ-1929
@@ -917,8 +975,6 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
         raw_params = dict(request.query_params)
 
-        all_scalars = column_fields(schema, gql_table)
-
         # REQ-1417: JSON:API is an API over the SQL plane, so every name it accepts in a param and
         # every key it emits is the *physical* column or relationship name. The GQL naming
         # convention is the GraphQL surface's alone (REQ-471); this handler borrows it only for the
@@ -932,12 +988,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                 "Not Found",
                 f"Resource type {domain_id!r}/{table_name!r} not found",
             )
+        all_scalars = attribute_fields(schema, ctx, gql_table)
+        base_type = _unwrap_type(query_type.fields[gql_table].type)
         gql_to_physical, physical_to_gql = scalar_name_maps(ctx, table_meta.table_id, all_scalars)
-        rel_fields = _get_relationship_fields(schema, gql_table)
+        rel_fields = _get_relationship_fields(schema, ctx, gql_table)
         gql_rel_names = list(rel_fields.values())
         rel_gql_to_physical, rel_physical_to_gql = relationship_name_maps(gql_rel_names)
         rel_scalars_by_rel = {
-            rel: _relationship_scalars(schema, gql_table, rel) for rel in gql_rel_names
+            rel: _relationship_scalars(schema, ctx, gql_table, rel) for rel in gql_rel_names
         }
         rel_scalar_gql_to_physical, _ = relationship_scalar_maps(
             ctx, table_meta.type_name, rel_scalars_by_rel
@@ -999,6 +1057,13 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         )
         page_number, page_size = page["number"], page["size"]
         limit, pg_offset = page_to_limit_offset(page)
+        try:
+            skipped = parse_page_offset(raw_params)
+        except ValueError as e:
+            return _jsonapi_error_response(
+                400, "Invalid Page", str(e), source_parameter=PAGE_OFFSET_PARAM
+            )
+        pg_offset += skipped
         # REQ-1197: the total is counted only for a request that asks for it.
         try:
             want_total = parse_page_total(raw_params)
@@ -1010,6 +1075,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         try:
             # REQ-1986: ?params= gives the table's parameters, by argument name.
             params = parse_params(raw_params.get("params"))
+            field_args = parse_field_args(raw_params.get("fieldArgs"))
         except RequestRefused as e:
             return _jsonapi_error_response(
                 400, "Invalid Parameter", str(e), source_parameter="params"
@@ -1026,17 +1092,28 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                 )
         filters = {physical_to_gql[col]: ops for col, ops in physical_filters.items()}
         filters.update(lookup_filters)  # a lookup takes no filter[...] (_lookup_filters)
+        # REQ-1929: ?filter= is the whole condition GraphQL takes, which filter[...] cannot hold.
+        try:
+            condition = parse_where(raw_params.get("filter"), "filter")
+            if condition and filters:
+                raise RequestRefused("give filter or filter[...], not both")
+            filters = from_surface(condition, ctx, table_meta, JSONAPI_NAMES) or filters
+        except (RequestRefused, UnknownName) as e:
+            return _jsonapi_error_response(400, "Invalid Filter", str(e), source_parameter="filter")
 
+        group_cols = _parse_group_by_param(raw_params.get("groupBy"))
         # Validate + translate sort columns
+        sort = []
         for s in physical_sort:
-            if s["field"] not in physical_to_gql:
+            named = _sort_field(ctx, table_meta, s["field"], physical_to_gql, bool(group_cols))
+            if named is None:
                 return _jsonapi_error_response(
                     400,
                     "Invalid Sort",
                     f"Unknown sort field {s['field']!r}",
                     source_parameter="sort",
                 )
-        sort = [{**s, "field": physical_to_gql[s["field"]]} for s in physical_sort]
+            sort.append({**s, "field": named})
 
         # REQ-1359: ?aggregate/?groupBy synthesize {field}_aggregate / {field}_group_by GraphQL
         # query text instead of the base table field — same synthesize-then-compile pipeline
@@ -1044,7 +1121,6 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         # the corresponding enable_aggregates/enable_group_by flag has no such root field, so
         # resolution below fails and maps to a 400 rather than the parser's 500 on unknown field.
         agg_funcs = _parse_aggregate_param(raw_params.get("aggregate"))
-        group_cols = _parse_group_by_param(raw_params.get("groupBy"))
         is_group_by = bool(group_cols)
         is_aggregate_only = agg_funcs is not None and not is_group_by
 
@@ -1113,7 +1189,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                         gql_table,
                         table_meta.type_name,
                         table_meta.table_id,
-                        list(all_scalars),
+                        attribute_selections(base_type, all_scalars),
                         raw_params.get("include"),
                     )
                     if bad_include is not None:
@@ -1123,8 +1199,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
                 keys = {apply_gql_name(c) for c in group_cols}
                 for o in sort:
-                    if o["field"] not in keys:
-                        # REQ-2007: a group-by is sorted by its group keys only.
+                    if o["field"] not in keys and not o["field"].startswith("aggregate."):
+                        # REQ-2007: a group-by is sorted by its group keys or its aggregates.
                         return _jsonapi_error_response(
                             400,
                             "Invalid Sort",
@@ -1150,6 +1226,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                     [],
                     None,
                     None,
+                )
+            try:
+                gql_query = with_field_args(
+                    gql_query, field_args, schema, ctx, table_meta, JSONAPI_NAMES
+                )
+            except (FieldArgumentError, UnknownName) as e:
+                return _jsonapi_error_response(
+                    400, "Invalid Parameter", str(e), source_parameter="fieldArgs"
                 )
             log.debug("JSON:API aggregate -> GraphQL: %s", gql_query)
 
@@ -1244,13 +1328,21 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             [n.strip() for n in include_param.split(",") if n.strip()] if include_param else []
         )
         all_sparse = _parse_sparse_fieldsets(raw_params)
-        base_type = _unwrap_type(query_type.fields[gql_table].type)
         includes = _plan_includes(
-            ctx, table_meta.type_name, base_type, physical_include_names, all_sparse, state, role_id
+            ctx,
+            table_meta.type_name,
+            table_meta.table_id,
+            base_type,
+            physical_include_names,
+            all_sparse,
+            state,
+            role_id,
         )
         if not isinstance(includes, _IncludePlan):
             return includes
-        query_fields = list(selected_fields) + _render_jsonapi_include_tree(includes.tree)
+        query_fields = attribute_selections(
+            base_type, selected_fields
+        ) + _render_jsonapi_include_tree(includes.tree)
         included_rels = {rel_gql_to_physical[inc] for inc in includes.tree}
         for rel, column in rel_links:
             # An included relationship's join column is selected, as the link it writes is read
@@ -1283,6 +1375,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             limit + probe_rows,
             pg_offset,
         )
+        try:
+            gql_query = with_field_args(
+                gql_query, field_args, schema, ctx, table_meta, JSONAPI_NAMES
+            )
+        except (FieldArgumentError, UnknownName) as e:
+            return _jsonapi_error_response(
+                400, "Invalid Parameter", str(e), source_parameter="fieldArgs"
+            )
         log.debug("JSON:API -> GraphQL: %s", gql_query)
 
         # REQ-1877: one compiled plan is kept per request shape; values are bound into it.
@@ -1349,7 +1449,23 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         total_count: int | None = None
         if want_total:
             count_field = "id" if "id" in all_scalars else all_scalars[0]
-            count_gql = _build_graphql_query(gql_table, [count_field], variables, [], None, None)
+            # Of the arguments, those of the rows themselves say which are counted.
+            own_args = {path: args for path, args in field_args.items() if not path}
+            count_gql = with_field_args(
+                _build_graphql_query(
+                    gql_table,
+                    attribute_selections(base_type, [count_field]),
+                    variables,
+                    [],
+                    None,
+                    None,
+                ),
+                own_args,
+                schema,
+                ctx,
+                table_meta,
+                JSONAPI_NAMES,
+            )
             try:
                 count_compiled = compile_generated_graphql(
                     state, role_id, schema, ctx, count_gql, variables.values
@@ -1384,14 +1500,14 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
                 log.exception("JSON:API count query failed for %s", gql_table)
                 return _jsonapi_error_response(500, "Internal Server Error", str(e))
             # COUNT(*) yields exactly one scalar row by SQL semantics — no empty-result fallback.
-            total_count = int(next(iter(count_result.rows))[0])
+            total_count = max(0, int(next(iter(count_result.rows))[0]) - skipped)
 
         # Pagination links — preserve role, sort, sparse fieldset, filters, include and parameters
         base_path = f"/data/jsonapi/{domain_id}/{table_name}"
         if resource_id is not None:
             base_path = f"{base_path}/{resource_id}"
         extra = {}
-        for k in ("role", "sort", "include", "params"):
+        for k in ("role", "sort", "include", "params", "fieldArgs"):
             if raw_params.get(k):
                 extra[k] = raw_params[k]
         if sparse:
@@ -1399,10 +1515,12 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
         for inc_type, inc_fields in includes.fields.items():
             extra[f"fields[{inc_type}]"] = ",".join(inc_fields)
         for k, v in raw_params.items():
-            if k.startswith("filter["):
+            if k == "filter" or k.startswith("filter["):
                 extra[k] = v
         if want_total:
             extra[PAGE_TOTAL_PARAM] = "true"  # following a link counts again, as the request did
+        if skipped:
+            extra[PAGE_OFFSET_PARAM] = str(skipped)  # every page is of the rows after these
 
         from fastapi.responses import Response
 

@@ -66,6 +66,7 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     from provisa.api.role_surface import role_surface
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.compiler import temp_tables
+    from provisa.compiler.params import GUARD_OPTED_OUT
     from provisa.compiler.sql_validator import validate_sql
     from provisa.ephemeral import seam
     from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -112,14 +113,15 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
         return GraphRead(str(exc), {})
     columns = graph_columns(graph_vars)
     role = effective_domain_access_role(role_id, state.roles)
+    semantic = make_semantic_sql(sql_ast, surface.context)
     violations = validate_sql(
-        make_semantic_sql(sql_ast, surface.context),
+        semantic,
         surface.context,
         role_governance(state, surface, role_id),
         role,
         getattr(state, "tables", []),
         bypass_relationship_guard=relationship_guard_bypassed(
-            role, state, statement_opts_out=False
+            role, state, statement_opts_out=GUARD_OPTED_OUT in semantic.meta
         ),
         bypass_uncovered_relationships=True,
     )

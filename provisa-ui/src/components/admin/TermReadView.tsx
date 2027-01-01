@@ -15,7 +15,8 @@
 
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Badge, Group, Stack, Table, Text } from "@mantine/core";
 import {
   addGlossaryEdge,
@@ -24,6 +25,7 @@ import {
   removeGlossaryEdge,
   restoreGlossaryEdge,
   retypeGlossaryEdge,
+  termRole,
   type GlossaryRelType,
   type GlossaryTermDetail,
 } from "../../api/glossary";
@@ -39,7 +41,9 @@ import { GlossaryGroundedTables } from "./GlossaryGroundedTables";
 import { GlossaryRelationships } from "./GlossaryRelationships";
 import { TermGroundingChip, TermRoleBadge, TermStatusBadge } from "./TermRoleBadge";
 import { RetiredTermRecord } from "./RetiredTermRecord";
+import { TermClassLists } from "./TermClassLists";
 import { TermDocuments } from "./TermDocuments";
+import { TERM_CLASS_SECTION } from "../../lib/entityHref";
 import { servedColumnName, servedTableName } from "../../lib/servedNames";
 import { DefinedSections } from "../DefinedSections";
 import { OntologySnippet } from "../graph3d/OntologyGraph";
@@ -58,6 +62,7 @@ function TermSection({
   title,
   defaultOpen,
   mountWhenOpen,
+  reveal = false,
   children,
 }: {
   section: string;
@@ -65,10 +70,12 @@ function TermSection({
   defaultOpen?: boolean;
   /** Its content reads something when mounted: it is read only when the section is opened. */
   mountWhenOpen?: boolean;
+  /** A link asks for it: it opens, however it was left. */
+  reveal?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Collapsibles id={`glossary-term.${section}`}>
+    <Collapsibles id={`glossary-term.${section}`} reveal={reveal ? section : null}>
       <CollapsibleItem
         value={section}
         title={title}
@@ -79,6 +86,32 @@ function TermSection({
         {children}
       </CollapsibleItem>
     </Collapsibles>
+  );
+}
+
+/** REQ-2141 (amended 2026-12-07, CLASSES AND PROPERTIES SHOWN): a Property's Classes, or a Class's
+ * Properties and related Classes, whole: where a role card's +N more leads (``?section=``). */
+function ClassSection({ term }: { term: GlossaryTermDetail }) {
+  const { t } = useTranslation();
+  const [params] = useSearchParams();
+  const asked = params.get("section") === TERM_CLASS_SECTION;
+  const at = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asked) at.current?.scrollIntoView({ block: "start" });
+  }, [asked, term.id]);
+  const role = termRole(term);
+  if (role === "concept") return null;
+  return (
+    <div ref={at} data-testid="glossary-term-class-section">
+      <TermSection
+        section={TERM_CLASS_SECTION}
+        title={t(`termClasses.section_${role}`)}
+        reveal={asked}
+        mountWhenOpen
+      >
+        <TermClassLists key={term.id} termId={term.id} role={role} testId="glossary-term-classes" />
+      </TermSection>
+    </div>
   );
 }
 
@@ -305,6 +338,8 @@ export function TermReadView({
           testId="glossary-term-dag"
         />
       </TermSection>
+
+      <ClassSection term={term} />
 
       <TermSection section="grounded-columns" title={t("glossaryTab.refsTitle")}>
         {term.refs.length === 0 ? (

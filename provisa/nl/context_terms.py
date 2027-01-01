@@ -528,11 +528,10 @@ async def _passages(
     its rights or row rules hide is not given."""
     from provisa.reference_library.retrieve import caller_library
     from provisa.reference_library.store import path_in_document
-    from provisa.vector.text_search import cosine
 
     library = await caller_library(app_state, role, embedder.model)
-    held = await library.vectors()
-    ranked = sorted((k for k in cited if k in held), key=lambda k: (-cosine(query, held[k]), k))
+    near = await library.nearness(query, cited)
+    ranked = sorted(near, key=lambda k: (-near[k], k))
     if not ranked:
         return ()
     sections = await library.sections(ranked)

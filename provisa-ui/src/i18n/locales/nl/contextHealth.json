@@ -116,6 +116,7 @@
       "unknown_key": "Geen rij heeft deze sleutels (master-ID {{master}})",
       "several_rows": "Meerdere rijen hebben deze sleutels (master-ID {{master}})",
       "mdms_disagree": "MDM's spreken elkaar tegen over dit record (master-ID {{master}})"
-    }
+    },
+    "relationshipsCheck_one_side_repeats": "Waarden die meer dan eens voorkomen aan de 'één'-kant van een relatie: {{count}}"
   }
 }

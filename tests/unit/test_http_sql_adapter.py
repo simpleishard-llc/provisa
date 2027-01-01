@@ -990,7 +990,10 @@ def test_the_check_of_the_sources_column_types_is_no_requests_statement(server):
     try:
         with ThreadPoolExecutor(1) as caller, _kinds_locked(server) as waiting:
             _write(server, described.format("'Built again.'"))
-            _until(lambda: len(waiting()[1]) == 1)
+            # It begins once the build's warm-up has ended. That builds every role's surface and holds
+            # at most a quarter of the loop (app_loaders._WARM_SHARE), so each takes four times what
+            # its build does: on a busy machine more than 20 s in all.
+            _until(lambda: len(waiting()[1]) == 1, within_s=120)
             for sent in ({}, _PYTHONS):
                 late = caller.submit(_ask, server, sql, **sent)
                 _until(lambda: len(waiting()[0]) == 1)  # the request's own statement is counted

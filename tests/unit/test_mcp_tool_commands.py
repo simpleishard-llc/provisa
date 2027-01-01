@@ -1194,20 +1194,31 @@ class TestDataChanges:
         created, it holds what owning it confers (REQ-1528); in another's, nothing more."""
         from provisa.api import data_change_commands
         from provisa.api.admin.capabilities import has_capability_request
+        from provisa.auth.models import AuthIdentity, RoleAssignment
         from provisa.core import env_authority
         from provisa.core.request_context import reset_current_env, set_current_env
+        from provisa.entitlements.runtime import entitlements_scope
 
         owner = {"dev": "ada", "qa": "bob"}
 
         async def environment_owner(_db, _org, env):
             return owner[env]
 
+        async def read_held(_pool, _identity, _source, _defaults):
+            return [RoleAssignment("no_right", "*")]
+
         monkeypatch.setattr(env_authority, "environment_owner", environment_owner)
+        monkeypatch.setattr("provisa.auth.held_assignments.read_held", read_held)
         changes.state.admin_db = object()
+        changes.state.org_id = "acme"
+        changes.state.auth_config = {"assignments_source": "provisa"}
+        changes.state.surfaces = {"no_right": object()}
+        ada = AuthIdentity(user_id="ada", email=None, display_name=None, roles=[])
         for env, owns in (("dev", True), ("qa", False)):
             token = set_current_env(env)
             try:
-                request = await data_change_commands.caller_request(changes.state, "no_right")
+                with entitlements_scope(ada):  # as every surface binds its caller
+                    request = await data_change_commands.caller_request(changes.state, "no_right")
             finally:
                 reset_current_env(token)
             held = env_authority.ENVIRONMENT_OWNER_CAPABILITIES if owns else frozenset()

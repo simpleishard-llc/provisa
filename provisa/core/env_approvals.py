@@ -48,6 +48,7 @@ from provisa.core.environments import PROD
 from provisa.core.schema_admin import env_merge_requests, environments
 
 if TYPE_CHECKING:
+    from provisa.core.freshness_contract import ContractRight
     from provisa.core.database import Database
 
 REQUESTED = "requested"
@@ -273,12 +274,14 @@ async def decide(
     note: str | None = None,
     agent_right: AgentChangeRight | None = None,
     view_right: MaterializeRight | None = None,
+    contract_right: ContractRight | None = None,
 ) -> dict:
     """Approve or reject a request, and on approval apply exactly what it described (REQ-1504).
 
     ``agent_right`` is the approver's, asked for every agent the apply changes (REQ-2465): the
     approval is the write; ``view_right`` is theirs too, asked for the views it materializes
-    (REQ-2516). One either refuses leaves the request waiting."""
+    (REQ-2516), and ``contract_right``, asked for the freshness contracts it brings (REQ-858). One
+    any of them refuses leaves the request waiting."""
     request = await get_request(admin_db, org_id, request_id)
     if request is None:
         raise MergeRequestError(f"organization {org_id!r} has no merge request {request_id}")
@@ -323,6 +326,7 @@ async def decide(
             seed=bool(request["seed"]),
             agent_right=agent_right,
             view_right=view_right,
+            contract_right=contract_right,
         )
     else:
         # REQ-1548: a merge lands through the one apply, which carries no connection: a row new
@@ -336,6 +340,7 @@ async def decide(
             selection=request["selection"],
             agent_right=agent_right,
             view_right=view_right,
+            contract_right=contract_right,
         )
     await _set(
         admin_db,

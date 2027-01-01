@@ -19,7 +19,7 @@ holding the links' own values, and :func:`row_key` makes each one's locator, by 
 looks up its key (``hub_keys.of_rows``) to tell which of them the links name. No source is asked to
 hash, and a locator is a digest of values, so it is in no answer."""
 
-# Requirements: REQ-2450, REQ-2281, REQ-2394
+# Requirements: REQ-2450, REQ-2281, REQ-2375, REQ-2394
 
 from __future__ import annotations
 
@@ -31,7 +31,16 @@ from typing import Any
 
 from sqlglot import exp
 
-from provisa.entities.build import HUB_COLUMNS, alias_side
+from provisa.entities.build import (
+    HUB_COLUMNS,
+    RUNG_IDENTIFIER,
+    RUNG_KEY,
+    RUNG_LOCATOR,
+    RUNG_NAME,
+    RUNG_UNRESOLVED,
+    RUNGS,
+    alias_side,
+)
 from provisa.entities.model import KEY_ROLE, SOURCE_ROLE
 
 #: How a link that made its row part of the record matched. A candidate, a fuzzy and an unmatched
@@ -178,9 +187,15 @@ def source_rows_sql(
     values of one of ``rows``. None: the reader is served no linked column, so no row can be
     asked for."""
     asked: dict[str, exp.Expr] = {}
+    # Rows linked by one column are asked for as one list of its values: a record of many spellings
+    # is read by one test, not by one for each.
+    alone: dict[str, set[str]] = {}
     for links in rows:
         held = {k.source_column: k.raw_value for k in links if k.source_column in table.exposed}
-        if held:
+        if len(held) == 1:
+            [(column, value)] = held.items()
+            alone.setdefault(column, set()).add(value)
+        elif held:
             test = exp.and_(
                 *(
                     exp.EQ(this=_as_text(table, c), expression=_text(v))
@@ -188,14 +203,18 @@ def source_rows_sql(
                 )
             )
             asked[test.sql(dialect="postgres")] = test
-    if not asked or not columns:
+    tests = [
+        exp.In(this=_as_text(table, c), expressions=[_text(v) for v in sorted(values)])
+        for c, values in sorted(alone.items())
+    ] + list(asked.values())
+    if not tests or not columns:
         return None
     return (
         exp.select(
             *(exp.alias_(_as_text(table, c), f"c{i}") for i, c in enumerate(columns)),
         )
         .from_(table.ref())
-        .where(exp.or_(*asked.values()))
+        .where(exp.or_(*tests))
         .sql(dialect="postgres")
     )
 
@@ -292,6 +311,86 @@ def own_side(source_ref: str) -> str:
     alias."""
     by = alias_side(source_ref)
     return source_ref if by is None else source_ref[: -len(f" matched by {by}")]
+
+
+#: REQ-2375: the rule a row belongs to its record by, for each rung that makes one a member. A
+#: crosswalk is an identity relationship (``build.RUNG_LOCATOR``). A row no rung resolved is the
+#: one row of its record, which its key, a surrogate, was made for.
+RULES: dict[str, str] = {
+    RUNGS[RUNG_LOCATOR]: "identity_relationship",
+    RUNGS[RUNG_IDENTIFIER]: "identifier",
+    RUNGS[RUNG_KEY]: "key",
+    RUNGS[RUNG_NAME]: "name",
+    RUNG_UNRESOLVED: "surrogate",
+}
+#: The rule of a row matched by a name its own stands for.
+ALIAS_RULE = "alias"
+
+
+def rule_of(rung: str, *, aliased: bool) -> str:
+    """The rule (:data:`RULES`) a row resolved by ``rung`` belongs to its record by."""
+    return ALIAS_RULE if aliased and rung == RUNGS[RUNG_NAME] else RULES[rung]
+
+
+def decides(link: RowLink) -> bool:
+    """Whether ``link`` holds a value of the rung that resolved its row: an identifier of the kind,
+    a name or its authoritative key. None does for a row locator, whose values no link holds, or
+    for a row no rung resolved."""
+    if link.rung == RUNGS[RUNG_IDENTIFIER]:
+        return link.role == "identifier" and link.key_space == link.rung_key_space
+    return (link.rung, link.role) in ((RUNGS[RUNG_NAME], "name"), (RUNGS[RUNG_KEY], KEY_ROLE))
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """REQ-2375: a value a source row holds that rows are matched by: the row's key, the column
+    holding it (by table id and name), the value as its reader reads it, what it is compared as
+    (its role, its key space and its normalized value) and whether the row belongs to its record
+    by it. ``compared_as`` is None for a value the reader reads masked: two masked values read
+    alike, so it is never said to equal another's."""
+
+    row: str
+    table_id: int
+    column: str
+    value: str
+    compared_as: tuple[str, str | None, str] | None
+    decides: bool
+
+
+@dataclass(frozen=True)
+class Spelling:
+    """REQ-2375: a value as one column (by table id and name) of a record's rows spells it, how many
+    of the rows spell it so, and the number its equals share (None: the reader reads it masked, so
+    it is said to equal nothing)."""
+
+    table_id: int
+    column: str
+    value: str
+    rows: int
+    equals: int | None
+
+
+def spellings(held: Sequence[Evidence]) -> tuple[list[Spelling], dict[str, list[int]]]:
+    """Each spelling of the values of ``held``, a record's, that a row belongs by or that equal one,
+    once however many rows hold it; and by row, the places in that list of those it belongs by.
+    So what is told grows with the rows: a row's equals are the spellings of its value's number
+    that a row other than it holds."""
+    decided = {e.compared_as for e in held if e.decides}
+    found: dict[tuple | None, dict[tuple[int, str, str], set[str]]] = {}
+    for e in held:
+        if e.decides or (e.compared_as is not None and e.compared_as in decided):
+            at = found.setdefault(e.compared_as, {})
+            at.setdefault((e.table_id, e.column, e.value), set()).add(e.row)
+    listed: list[Spelling] = []
+    by_row: dict[str, list[int]] = {}
+    decides_by = {(e.row, e.compared_as, e.table_id, e.column, e.value) for e in held if e.decides}
+    for number, (compared_as, places) in enumerate(found.items()):
+        for place, rows in sorted(places.items()):
+            for row in rows:
+                if (row, compared_as, *place) in decides_by:
+                    by_row.setdefault(row, []).append(len(listed))
+            listed.append(Spelling(*place, len(rows), None if compared_as is None else number))
+    return listed, by_row
 
 
 def golden_values(hub: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -> list[dict]:

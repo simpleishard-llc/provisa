@@ -415,7 +415,7 @@ def _tables_of_output(
     while isinstance(query, exp.Subquery):
         query = query.this
     if isinstance(query, exp.SetOperation):
-        first = _first_select(query)
+        first = first_select(query)
         if place is None and first is not None and not first.is_star:
             names = [p.alias_or_name.lower() for p in first.expressions]
             place = names.index(name.lower()) if name.lower() in names else None
@@ -520,7 +520,7 @@ def _gives_past(relation: exp.Expr, renamed: int, name: str, any_case: bool = Fa
         return False
     if not isinstance(relation, (exp.Subquery, exp.CTE, exp.Lateral)) or is_a_group(relation.this):
         return None
-    select = _first_select(relation.this)
+    select = first_select(relation.this)
     if select is None or select.is_star:
         return None
     return _names_one(select.expressions[renamed:], name, any_case)
@@ -535,7 +535,7 @@ def is_a_group(body: exp.Expr) -> bool:
     return not isinstance(body, exp.Query)
 
 
-def _first_select(query: exp.Expr) -> exp.Select | None:
+def first_select(query: exp.Expr) -> exp.Select | None:
     """The SELECT whose outputs name those of ``query``: a set operation's first branch."""
     while isinstance(query, (exp.SetOperation, exp.Subquery)):
         query = query.this
@@ -572,7 +572,7 @@ def _query_gives(
 ) -> bool | None:
     """Whether an output of ``query`` is called ``name``; a ``*`` gives what the relations it
     stands for do."""
-    select = _first_select(query)
+    select = first_select(query)
     if select is None:
         return None
     starred = [p for p in select.expressions if p.is_star]

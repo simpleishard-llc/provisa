@@ -29,6 +29,7 @@ from graphql import (
     FieldNode,
 )
 
+from provisa.compiler.object_columns import StoredNames, stored_name
 from provisa.compiler.params import ParamCollector
 from provisa.core.numeric_type import numeric_size
 from provisa.core.source_type_descriptor import types_with
@@ -85,6 +86,7 @@ from provisa.compiler.sql_where import (
     where_names_relationship,
 )
 from provisa.transpiler.json_member import DIGITS, array_kind, member_kind, member_marker
+from provisa.transpiler.object_lists import Fields, object_pairs
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -494,23 +496,30 @@ def _lateral_join(
     return left_join(lateral, exp.true())
 
 
-def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:
-    """Recursively build KEY/VALUE pairs by extracting fields from a JSON blob column."""
-    pairs: list[exp.JSONKeyValue] = []
+def object_fields(sels, names: StoredNames | None = None) -> Fields:
+    """The fields the selections ``sels`` read inside an object column, each by the name ``names``
+    says the value holds it under, by the selected one where it says none."""
+    fields: Fields = []
     for ss in sels:
-        if not isinstance(ss, FieldNode):
-            continue
-        sn = ss.name.value
-        sk = ss.alias.value if ss.alias else sn
-        if ss.selection_set:
-            sub_pairs = _extract_json_blob_kv(
-                ss.selection_set.selections, json_key(blob_base.copy(), sn, scalar=False)
-            )
-            if sub_pairs:
-                pairs.append(key_value(sk, json_object(sub_pairs)))
-        else:
-            pairs.append(key_value(sk, json_key(blob_base.copy(), sn, scalar=True)))
-    return pairs
+        if isinstance(ss, FieldNode):
+            held, below = stored_name(names, ss.name.value)
+            inside = object_fields(ss.selection_set.selections, below) if ss.selection_set else None
+            fields.append((ss.alias.value if ss.alias else ss.name.value, held, inside))
+    return fields
+
+
+def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:
+    """KEY/VALUE pairs extracting the selected fields from a JSON blob column, at any depth."""
+    return object_pairs(object_fields(sels), blob_base)
+
+
+def object_value(selections, column: exp.Expr) -> exp.Expr:
+    """An object column's value: a JSON object of the fields ``selections`` reads inside it, null
+    where the column is, as a row's own object column answers."""
+    return exp.Case(
+        ifs=[exp.If(this=exp.Is(this=column.copy(), expression=exp.Null()), true=exp.Null())],
+        default=json_object(_extract_json_blob_kv(selections, column)),
+    )
 
 
 def _build_rel_json_kv(
@@ -589,12 +598,11 @@ def _build_rel_json_kv(
             kv_pairs.append(key_value(key, sub_value))
         else:
             if sel.selection_set and (table_meta.table_id, name) in ctx.gql_json_columns:
-                sub_kv = _extract_json_blob_kv(sel.selection_set.selections, col(name, table_alias))
-                if sub_kv:
-                    kv_pairs.append(key_value(key, json_object(sub_kv)))
-                    if built is not None:
-                        built.text.add(f"{key_prefix}{key}")
-                        built.checked = True
+                value = object_value(sel.selection_set.selections, col(name, table_alias))
+                kv_pairs.append(key_value(key, value))
+                if built is not None:
+                    built.text.add(f"{key_prefix}{key}")
+                    built.checked = True
             elif name == "__typename":  # the object's GraphQL type, not a column
                 kv_pairs.append(key_value(key, str_value(type_name)))
             else:

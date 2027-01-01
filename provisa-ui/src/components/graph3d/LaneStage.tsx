@@ -19,8 +19,9 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { CameraCommand } from "../../pages/tables/profile3d/Stage3D";
+import type { TermRole } from "../../api/glossary";
 import type { GraphHover } from "./graphScene";
-import { hoverBody } from "./hoverBody";
+import { classCards, hoverBody } from "./hoverBody";
 import { MoreFacts } from "./nodeFacts";
 import {
   LANES,
@@ -75,10 +76,12 @@ export function LaneStage({
   const moreLabel = useCallback((count: number) => t("graph3d.moreColumns", { count }), [t]);
   const entityLabel = useCallback((kind: EntityKind) => t(`termEntity.kind_${kind}`), [t]);
   const groundingName = useCallback((g: GroundingEdge) => t(`glossaryTab.groundingEdge_${g}`), [t]);
+  const roleLabel = useCallback((role: TermRole) => t(`glossaryTab.role_${role}`), [t]);
   const graph = useMemo(
-    () => laneGraph(diagram, moreLabel, entityLabel, groundingName),
-    [diagram, moreLabel, entityLabel, groundingName],
+    () => laneGraph(diagram, moreLabel, entityLabel, groundingName, roleLabel),
+    [diagram, moreLabel, entityLabel, groundingName, roleLabel],
   );
+  const keyNodes = useMemo(() => classCards(diagram.graph), [diagram]);
   // REQ-2459 (amended 2026-12-24): the tables, and their columns, by what they are to the entity.
   const sectionTitle = useCallback(
     (s: Section) => {
@@ -140,6 +143,7 @@ export function LaneStage({
         neighbourhood={neighbourhood}
         edgeHasCard={edgeHasCard}
         hoverCard={hoverCard}
+        keyNodes={keyNodes}
         command={command}
         opensOn={opensOn}
         copy={{

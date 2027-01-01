@@ -198,7 +198,8 @@ _OF_THE_PARSER = frozenset(
 #: Provisa's own, and the forms its dialects read.
 _OF_PROVISA = frozenset(
     """
-    cosine_similarity embed json_array json_arrayagg json_exists json_objectagg json_query json_value provisa_json_member provisa_xml
+    cosine_similarity embed json_array json_arrayagg json_exists json_objectagg json_query json_value provisa_json_member
+    provisa_object_items provisa_xml
     xmlexists xmlparse xmlpi xmlroot xmlserialize
     """.split()
 )

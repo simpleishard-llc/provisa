@@ -81,7 +81,7 @@ def _companion(name: str = "notes") -> Companion:
 async def _hold(store: Any, companion: Companion, vectors: dict[str, list[float]]) -> None:
     await declare(store, companion)
     store.db.executemany(
-        f'INSERT INTO "sales"."{companion.name}" VALUES (?, ?, ?, ?, ?)',
+        f'INSERT INTO "sales"."{companion.name}" VALUES (?, 0, 0, 9, ?, ?, ?, ?)',
         [(k, v, f"h{k}", "m", "2026-12-12 12:00:00") for k, v in vectors.items()],
     )
 
@@ -340,11 +340,13 @@ def pg(control_plane):
         cur.execute('CREATE SCHEMA "sales"')
         cur.execute(
             f'CREATE TABLE "sales"."{_companion().name}" '
-            "(row_key TEXT, vector REAL[], text_hash TEXT, model TEXT, embedded_at TIMESTAMP)"
+            "(row_key TEXT, chunk BIGINT, chunk_start BIGINT, chunk_stop BIGINT, vector REAL[], "
+            "text_hash TEXT, model TEXT, embedded_at TIMESTAMP)"
         )
         rows = [(str(i), _vector(i * 30)) for i in range(300)] + [("zero", [0.0, 0.0])]
         cur.executemany(
-            f"INSERT INTO \"sales\".\"{_companion().name}\" VALUES (%s, %s, 'h', 'm', now())", rows
+            f"INSERT INTO \"sales\".\"{_companion().name}\" VALUES (%s, 0, 0, 9, %s, 'h', 'm', now())",
+            rows,
         )
     yield con
     con.close()

@@ -79,6 +79,14 @@ class AuthIdentity:  # REQ-120
     # role the identity holds (``roles``): a user exercises a right only acting as a role that
     # carries it. Bound by the auth middleware for each request; None until then.
     acting_roles: list[str] | None = None
+    # REQ-1528 (amended 2026-11-14): whether ``acting_roles`` are every role the identity holds
+    # that reads data. Acting as fewer, the request has exactly the picked roles' rights, and
+    # nothing for owning its environment (``owner_rights``). Settled with ``acting_roles``; None
+    # until then.
+    acts_as_all: bool | None = None
+    # REQ-1528: the role ``acts_as_all`` was settled for, as the sign-in resolved what the request
+    # named. Work run as another role the caller holds settles its own. None until then.
+    acts_as: str | None = field(default=None, compare=False)
     # REQ-1382: the attributes the org records for this user (provisa.auth.attributes), read from
     # the org the request is bound to. They overlay the provider's claims as session variables.
     # Bound by the auth middleware with the acting roles; None until then.
@@ -117,6 +125,20 @@ class AuthIdentity:  # REQ-120
     # in the form of ``roles``. Set where the token is validated (AuthProvider.with_owner_lists);
     # None for any other credential, and for a token its owner's provider was not asked about.
     owner_roles: list[str] | None = field(default=None, repr=False)
+
+    @property
+    def owner_rights(self) -> frozenset[str]:  # REQ-1528
+        """What owning the environment served adds to the rights of the roles acted as: all it
+        confers when the identity acts as every role it holds, nothing when it acts as fewer. What
+        every rights check reads; ``env_capabilities`` is the grant itself."""
+        if not self.env_capabilities:
+            return frozenset()
+        if self.acts_as_all is None:
+            raise RuntimeError(
+                f"identity {self.user_id!r} owns the environment it is served, and nothing settled "
+                "whether it acts as every role it holds: that is settled with its acting roles"
+            )
+        return self.env_capabilities if self.acts_as_all else frozenset()
 
 
 #: The claim a directory's groups are read as: the one the LDAP sign-in gives its own.
