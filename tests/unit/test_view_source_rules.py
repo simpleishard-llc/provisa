@@ -1598,7 +1598,7 @@ async def test_a_column_the_entity_gains_starts_with_its_sources_mask(golden_ani
     assert await judged_by_their_own(conn) == alone
     started, _readers = (await _held(conn, "golden_animal"))["tag_number"]
     assert not await _synced(conn)
-    # Lost with its source, and found again: a new column, given the rules again and once.
+    # Lost with its source, and found again: the same column, with the rules it was given.
     await _breed(conn, of_animal=False)
     assert await _synced(conn)
     assert "tag_number" not in await _held(conn, "golden_animal")
@@ -1606,6 +1606,24 @@ async def test_a_column_the_entity_gains_starts_with_its_sources_mask(golden_ani
     assert await _synced(conn)
     masks, _readers = (await _held(conn, "golden_animal"))["tag_number"]
     assert _bare(masks) == _bare(started)
+
+
+async def test_a_column_that_returns_keeps_what_its_owner_made_of_its_rules(golden_animal):
+    """It is not new: its source's mask, which its owner took off, is not given it again."""
+    conn, adopt = golden_animal
+    await adopt()
+    await _synced(conn)
+    await _breed(conn, of_animal=True)
+    await _synced(conn)
+    await _owner_opens(conn, "golden_animal")
+    await _breed(conn, of_animal=False)
+    await _synced(conn)
+    assert "tag_number" not in await _held(conn, "golden_animal")
+    await _breed(conn, of_animal=True)
+    assert await _synced(conn)
+    assert (await _held(conn, "golden_animal"))["tag_number"] == ([], BOTH)
+    assert await _reads(conn, "golden_animal", "tag_number", "reader") == "abc"
+    assert not await _synced(conn)
 
 
 # --- one a configuration declares ---

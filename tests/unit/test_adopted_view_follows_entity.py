@@ -15,7 +15,10 @@ an entity's golden records as again from the entity.
   the column, which then stays, empty, until nothing does;
 * what the adopter set stays: the column names they changed, the columns they left out, masks, the
   view's own name and its refresh interval;
-* a view recording no columns (one adopted before they were recorded) gains none at its first sync;
+* a column the entity loses and offers again is the same column, with its readers, mask and name;
+* no column takes the name of another column of the view, a computed or a retired one included;
+* a view recording no columns (one adopted before they were recorded) is told what its entity
+  offered by its SQL;
 * a second sync changes nothing."""
 
 # Requirements: REQ-2281
@@ -237,3 +240,168 @@ async def test_a_view_whose_entity_is_out_of_service_is_left_as_it_is(control_pl
                 select(registered_tables.c.retired).where(registered_tables.c.id == view)
             )
         ).scalar_one() is False
+
+
+async def _regain_phone(conn, customer: int, users: int) -> None:
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == users)
+        .values(class_term_id=customer)
+    )
+
+
+def _column_of(view: int, name: str):
+    return update(table_columns).where(
+        table_columns.c.table_id == view, table_columns.c.column_name == name
+    )
+
+
+async def _compute(conn, view: int, *computed: tuple[str, str]) -> None:
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == view)
+        .values(computed_columns=[{"name": n, "expression": e} for n, e in computed])
+    )
+
+
+async def test_the_name_of_a_computed_column_is_not_taken(control_plane, caplog):
+    async with _conn(control_plane) as conn:
+        customer, _users = await _model(conn)
+        await views.sync(conn)
+        view = await _adopt(conn)
+        await _compute(conn, view, ("credit_limit", "upper(email)"))
+        await _gain_credit_limit(conn, customer)
+        with caplog.at_level(logging.WARNING, logger="provisa.entities.adopted"):
+            await views.sync(conn)
+        row, columns = await _stored(conn, view)
+        assert not await views.sync(conn)
+        await _compute(conn, view)
+        assert await views.sync(conn)
+        _row, later = await _stored(conn, view)
+    assert "credit_limit" not in columns
+    assert [c["name"] for c in row["computed_columns"]] == ["credit_limit"]
+    assert any("computed column 'credit_limit'" in r.getMessage() for r in caplog.records)
+    assert "credit_limit" in later
+
+
+async def test_the_name_of_a_retired_column_is_not_taken(control_plane, caplog):
+    async with _conn(control_plane) as conn:
+        customer, users = await _model(conn)
+        await views.sync(conn)
+        view = await _adopt(conn)
+        await conn.execute_core(_column_of(view, "phone").values(alias="credit_limit"))
+        await _lose_phone(conn, users)
+        await views.sync(conn)
+        await _gain_credit_limit(conn, customer)
+        with caplog.at_level(logging.WARNING, logger="provisa.entities.adopted"):
+            await views.sync(conn)
+        _row, columns = await _stored(conn, view)
+        assert not await views.sync(conn)
+        await _regain_phone(conn, customer, users)
+        await views.sync(conn)
+        _row, later = await _stored(conn, view)
+        assert not await views.sync(conn)
+    assert "credit_limit" not in columns
+    assert any("retired column 'phone'" in r.getMessage() for r in caplog.records)
+    # The column whose name it is has it again.
+    assert later["phone"]["alias"] == "credit_limit"
+    assert "credit_limit" not in later
+
+
+async def test_a_column_left_out_stays_out_when_the_entity_loses_it_and_has_it_again(
+    control_plane,
+):
+    async with _conn(control_plane) as conn:
+        customer, users = await _model(conn)
+        await views.sync(conn)
+        view = await _adopt(conn, left_out=("phone",))
+        await views.sync(conn)
+        await _lose_phone(conn, users)
+        await views.sync(conn)
+        row, _columns = await _stored(conn, view)
+        assert not await views.sync(conn)
+        await _regain_phone(conn, customer, users)
+        await views.sync(conn)
+        _row, later = await _stored(conn, view)
+        assert not await views.sync(conn)
+    assert "phone" in row["golden_record"]["columns"]
+    assert "phone" not in later
+    assert "email" in later  # one it lost, and did not leave out
+
+
+async def test_a_column_taken_out_while_it_was_kept_empty_stays_out(control_plane):
+    async with _conn(control_plane) as conn:
+        customer, users = await _model(conn)
+        await views.sync(conn)
+        view = await _adopt(conn)
+        await _compute(conn, view, ("dialled", "upper(phone)"))
+        await _lose_phone(conn, users)
+        await views.sync(conn)
+        assert "phone" in (await _stored(conn, view))[1]
+        # Its adopter drops the column with the one computed from it.
+        await _compute(conn, view)
+        await conn.execute_core(_column_of(view, "phone").values(retired=True))
+        await views.sync(conn)
+        await _regain_phone(conn, customer, users)
+        await views.sync(conn)
+        _row, later = await _stored(conn, view)
+    assert "phone" not in later
+    assert "email" in later
+
+
+@pytest.mark.parametrize("left_out", [(), ("display_name",)])
+async def test_a_view_recording_no_columns_follows_an_entity_that_lost_one(control_plane, left_out):
+    async with _conn(control_plane) as conn:
+        customer, users = await _model(conn)
+        await views.sync(conn)
+        view = await _adopt(conn, recorded=False, left_out=left_out)
+        await _lose_phone(conn, users)
+        await _gain_credit_limit(conn, customer)
+        assert await views.sync(conn)
+        row, columns = await _stored(conn, view)
+        sql, names = await _offered(conn)
+        assert not await views.sync(conn)
+    assert sorted(columns) == sorted(set(names) - set(left_out))
+    assert "credit_limit" in columns and "phone" not in columns
+    assert row["view_sql"] == sql
+
+
+async def test_a_column_the_entity_has_again_is_as_it_was(control_plane):
+    mask = MaskEntry(mask=Mask(type="constant", value="hidden")).model_dump()
+    async with _conn(control_plane) as conn:
+        customer, users = await _model(conn)
+        await views.sync(conn)
+        view = await _adopt(conn)
+        await conn.execute_core(
+            _column_of(view, "phone").values(visible_to=["steward"], masks=[mask], alias="tel")
+        )
+        await _lose_phone(conn, users)
+        await views.sync(conn)
+        assert "phone" not in (await _stored(conn, view))[1]
+        await _regain_phone(conn, customer, users)
+        assert await views.sync(conn)
+        _row, columns = await _stored(conn, view)
+        assert not await views.sync(conn)
+    phone = columns["phone"]
+    assert (phone["visible_to"], phone["alias"]) == (["steward"], "tel")
+    assert [{**m, "why": None} for m in phone["masks"]] == [mask]
+
+
+async def test_a_column_whose_name_was_taken_since_returns_when_it_is_free(control_plane):
+    async with _conn(control_plane) as conn:
+        customer, users = await _model(conn)
+        await views.sync(conn)
+        view = await _adopt(conn)
+        await conn.execute_core(_column_of(view, "phone").values(alias="tel"))
+        await _lose_phone(conn, users)
+        await views.sync(conn)
+        await _compute(conn, view, ("tel", "upper(hub_key)"))
+        await _regain_phone(conn, customer, users)
+        await views.sync(conn)
+        _row, columns = await _stored(conn, view)
+        assert not await views.sync(conn)
+        await _compute(conn, view)
+        await views.sync(conn)
+        _row, later = await _stored(conn, view)
+    assert "phone" not in columns and "email" in columns
+    assert later["phone"]["alias"] == "tel"

@@ -418,6 +418,7 @@ async def test_the_view_is_the_evidence_of_the_choice(adopting):
                 "refresh_interval": 900,
                 "relationships": [],
                 "kept": [],
+                "kept_hidden": 0,
             }
         ],
         "hidden_count": 0,
@@ -522,17 +523,26 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     assert built == ["views.golden_party"]
 
 
+def _served(monkeypatch, served: dict) -> None:
+    """The caller is served the columns ``served``, by table id, and no more."""
+    from provisa.api.admin.catalog_scope import CatalogScope
+
+    scope = CatalogScope(
+        whole=False,
+        reach=frozenset({"crm", "entities"}),
+        served=served,
+        governance=False,
+        role="adopter",
+        compiled=frozenset(served),
+    )
+    monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda _info: scope)
+
+
 @pytest.mark.parametrize("reads_it, used_by, others", [(True, ["fax_book"], 0), (False, [], 1)])
 async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(
     adopting, monkeypatch, reads_it, used_by, others
 ):
     """Named to a caller who reads the view using it, counted to one who does not."""
-    from provisa.api.admin.catalog_scope import CatalogScope
-
-    scope = CatalogScope(
-        whole=reads_it, reach=frozenset(), served={}, governance=False, role="adopter"
-    )
-    monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda _info: scope)
     db = appmod.state.model_db
     assert db is not None
     columns = [
@@ -540,8 +550,8 @@ async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(
     ]
     made = _MADE.model_copy(update={"columns": ["hub_key"]})
     async with db.acquire() as conn:
-        await table_repo.upsert(conn, _view(columns=columns, golden_record=made))
-        await table_repo.upsert(
+        golden_party = await table_repo.upsert(conn, _view(columns=columns, golden_record=made))
+        fax_book = await table_repo.upsert(
             conn,
             _view(
                 table_name="fax_book",
@@ -550,9 +560,46 @@ async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(
                 columns=[Column(name="fax", data_type="varchar", visible_to=["viewer"])],
             ),
         )
+    served = {golden_party: {"hub_key", "fax"}} | ({fax_book: {"fax"}} if reads_it else {})
+    _served(monkeypatch, served)
     [view] = (await router.golden_records(_request("adopter"), "party"))["views"]
     [kept] = view["kept"]
     assert kept == {"column": "fax", "used_by": used_by, "others": others}
+    assert view["kept_hidden"] == 0
+
+
+@pytest.mark.parametrize(
+    "served, kept, hidden",
+    [
+        (
+            {"hub_key", "ssn", "ssn_last4"},
+            [{"column": "ssn", "used_by": ["ssn_last4"], "others": 0}],
+            0,
+        ),
+        ({"hub_key", "ssn"}, [{"column": "ssn", "used_by": [], "others": 1}], 0),
+        ({"hub_key"}, [], 1),
+    ],
+)
+async def test_a_kept_column_is_named_only_to_a_caller_served_it(
+    adopting, monkeypatch, served, kept, hidden
+):
+    """REQ-2152: and so is a computed column that reads it. What is not named is counted."""
+    db = appmod.state.model_db
+    assert db is not None
+    columns = [
+        Column(name=n, data_type="varchar", visible_to=["viewer"]) for n in ("hub_key", "ssn")
+    ]
+    made = _MADE.model_copy(update={"columns": ["hub_key"]})
+    async with db.acquire() as conn:
+        view_id = await table_repo.upsert(conn, _view(columns=columns, golden_record=made))
+        await conn.execute_core(
+            registered_tables.update()
+            .where(registered_tables.c.id == view_id)
+            .values(computed_columns=[{"name": "ssn_last4", "expression": "right(ssn, 4)"}])
+        )
+    _served(monkeypatch, {view_id: served})
+    [view] = (await router.golden_records(_request("adopter"), "party"))["views"]
+    assert (view["kept"], view["kept_hidden"]) == (kept, hidden)
 
 
 @pytest.mark.parametrize("built_before", [False, True])

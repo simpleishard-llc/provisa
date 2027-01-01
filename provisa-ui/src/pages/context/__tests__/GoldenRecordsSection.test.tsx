@@ -67,6 +67,7 @@ const ADOPTED: GoldenRecords = {
         },
       ],
       kept: [],
+      kept_hidden: 0,
     },
   ],
   hidden_count: 2,
@@ -108,6 +109,15 @@ describe("GoldenRecordsSection", () => {
     expect(said).toHaveTextContent("fax");
     expect(said).toHaveTextContent("fax_book");
     expect(said).toHaveTextContent("2");
+  });
+
+  it("counts the kept columns the caller is not served", async () => {
+    api.fetchGoldenRecords.mockResolvedValue({
+      ...ADOPTED,
+      views: [{ ...ADOPTED.views[0], kept_hidden: 3 }],
+    });
+    render(<GoldenRecordsSection entity={BUILT} />);
+    expect(await screen.findByTestId("entity-golden-kept-hidden-7")).toHaveTextContent("3");
   });
 
   it("adopts the records in the chosen domain and lists the view made", async () => {
