@@ -21,9 +21,12 @@ import collections
 import ctypes
 import functools
 import gc
+import os
 import sys
 import threading
 import tracemalloc
+import weakref
+from pathlib import Path
 from typing import Any
 
 from starlette.requests import Request
@@ -35,10 +38,23 @@ from starlette.routing import Route
 #: seen in minutes. That each store holds to a limit does not depend on which it is.
 LIMIT = 256
 _lru_cache = functools.lru_cache
+#: Every function cache made since. The collector does not tell of them: a server freezes what its
+#: start made (gc.freeze).
+_made: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
 def _limited(maxsize: Any = 128, typed: bool = False) -> Any:
-    return _lru_cache(min(maxsize, LIMIT) if type(maxsize) is int else maxsize, typed)
+    made = _lru_cache(min(maxsize, LIMIT) if type(maxsize) is int else maxsize, typed)
+    if callable(maxsize):  # the decorator with no arguments: what it made is the cache
+        _made.add(made)
+        return made
+
+    def kept(function: Any) -> Any:
+        cache = made(function)
+        _made.add(cache)
+        return cache
+
+    return kept
 
 
 functools.lru_cache = _limited  # type: ignore[assignment]  # before the modules that use it
@@ -46,7 +62,7 @@ functools.lru_cache = _limited  # type: ignore[assignment]  # before the modules
 from provisa.api import http_graphql  # noqa: E402
 from provisa.compiler import compiled_query_cache, prepared, walk_checks  # noqa: E402
 from provisa.observability import redaction_otel  # noqa: E402
-from provisa.pgwire import client_statement  # noqa: E402
+from provisa.pgwire import _pipeline, client_statement  # noqa: E402
 from provisa.security import redaction  # noqa: E402
 
 for _module, _limit in (
@@ -113,6 +129,7 @@ def _stores() -> dict[str, tuple[int, int | None]]:
         "requests not kept": (len(serving._refused), http_graphql._ENTRIES),
         "access log lines waiting": (len(serving._unlogged), None),
         "spans waiting": (len(serving._untraced), None),
+        "issued stamps": (len(_pipeline._ISSUED_SET), _pipeline._ISSUED_STAMPS.maxlen),
     }
     for org_id, org in serving._orgs.items():
         # Its plans, and apart from them its answers from the response cache.
@@ -143,7 +160,7 @@ def _per_text() -> dict[str, dict[str, Any]]:
 def _function_caches() -> dict[str, tuple[int, int | None]]:
     """The entries and the limit of each ``functools`` cache that holds any, a library's too."""
     found: dict[str, tuple[int, int | None]] = {}
-    for cache in [o for o in gc.get_objects() if type(o) is functools._lru_cache_wrapper]:
+    for cache in list(_made):
         info = cache.cache_info()
         if info.currsize:
             name = f"{cache.__module__}.{cache.__qualname__}"
@@ -197,8 +214,15 @@ def _read(grown: bool, lines: bool) -> dict[str, Any]:
     gc.collect()
     traced, _peak = tracemalloc.get_traced_memory()
     native = _mallinfo2()
-    told = {
+    # What is free goes back to the system first, so the process's resident memory is what it
+    # holds; and it is read before the walks below, which take memory of their own.
+    _libc.malloc_trim(0)
+    resident = int(Path("/proc/self/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    return {
+        "resident": resident,
         "traced": traced,
+        # The tables tracemalloc keeps of what it traces, which double as they fill.
+        "tracer": tracemalloc.get_tracemalloc_memory(),
         # What the C allocator has given out and not been given back: Rust's and the libraries'.
         "native": native.uordblks + native.hblkhd,
         "stores": _stores(),
@@ -206,9 +230,6 @@ def _read(grown: bool, lines: bool) -> dict[str, Any]:
         "grown": _grown() if grown else [],
         "lines": _lines_grown() if lines else [],
     }
-    # What is free goes back to the system, so the process's resident memory is what it holds.
-    _libc.malloc_trim(0)
-    return told
 
 
 async def _memory(request: Request) -> JSONResponse:

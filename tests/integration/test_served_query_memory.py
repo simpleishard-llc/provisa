@@ -28,7 +28,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import psutil
 import psycopg
 import pytest
 
@@ -43,15 +42,15 @@ _ROLES = [f"reader_{n}" for n in range(12)]
 #: The table of each engine, and the name Cypher has for it.
 _TABLES = {"postgresql": ("parts", "Parts"), "duckdb": ("copies", "Copies")}
 #: How many steps each case takes on each front: past what fills every store (served_memory_main).
-_STEPS = {"same": 2000, "values": 1600, "roles": 1600, "texts": 600}
+_STEPS = {"same": 2000, "values": 1600, "roles": 4800, "texts": 600}
 #: How many times each step of a case asks: a text is kept once it has been asked again.
 _TIMES = {"same": 1, "values": 1, "roles": 1, "texts": 3}
-#: The cases whose growth is told by the line of Python that holds it, too: each reading of that
+#: The case whose growth is told by the line of Python that holds it, too: each reading of that
 #: walks every allocation.
-_BY_LINE = ("same", "roles")
-#: The most the server may hold more at the end of a case than at its middle. A store still
-#: filling, or a few hundred bytes kept of each request, is past it.
-_PYTHON_GROWTH, _NATIVE_GROWTH = 2**20, 4 * 2**20
+_BY_LINE = ("texts",)
+#: The most the server may hold more at the end of a case than at its middle: room for what is
+#: made once, whenever it is. What is kept of each request is in the table, in bytes.
+_GROWTH = {"python": 2 * 2**20, "native": 4 * 2**20}
 #: At how many points of a case the server is read, its start and its end among them.
 _READINGS = 5
 
@@ -205,7 +204,9 @@ class _Reading(NamedTuple):
     at: int
     resident: int
     python: int
+    #: The C allocator's, less tracemalloc's own tables.
     native: int
+    tracer: int
     served: int
     engine: int
     stores: dict[str, list[int | None]]
@@ -230,13 +231,13 @@ def _read(boot: WorkerBoot, at: int, *, grown: bool = False, lines: bool = False
     time.sleep(1.5)  # what the adapter owes Python is taken each second
     asked = f"grown={str(grown).lower()}&lines={str(lines).lower()}"
     told = _get(boot, f"/test/memory?{asked}")
-    (pid,) = boot.worker_pids()
     state = _get(boot, "/test/state")
     return _Reading(
         at,
-        psutil.Process(pid).memory_info().rss,
+        told["resident"],
         told["traced"],
-        told["native"],
+        told["native"] - told["tracer"],
+        told["tracer"],
         state["served"],
         state["duckdb_prepared"],
         told["stores"],
@@ -257,8 +258,11 @@ def _said(name: str, readings: list[_Reading], took: float, why: str) -> str:
         f"## {name}: {last.at} steps, {took:.0f} s, {last.served - first.served} answered by the "
         f"adapter, {last.engine - first.engine} run by the DuckDB engine; last not kept: {why}"
     ]
-    for what in ("resident", "python", "native"):
-        lines.append(f"  {what:<9}" + " ".join(f"{_mib(getattr(r, what)):>8}" for r in readings))
+    middle = readings[_READINGS // 2]
+    for what in ("resident", "python", "native", "tracer"):
+        each = (getattr(last, what) - getattr(middle, what)) / (last.at - middle.at)
+        sizes = " ".join(f"{_mib(getattr(r, what)):>8}" for r in readings)
+        lines.append(f"  {what:<9}{sizes}  {each:+.0f} bytes a step since the middle")
     for kind in ("stores", "caches"):
         for store, (size, limit) in getattr(last, kind).items():
             sizes = [getattr(r, kind).get(store, [0])[0] for r in readings]
@@ -303,6 +307,30 @@ def _tell(capsys: pytest.CaptureFixture[str], said: str) -> None:
             out.write(said + "\n")
 
 
+def _wrong(engine: str, case: str, readings: list[_Reading]) -> list[str]:
+    """What of one case's readings is not as it should be."""
+    first, middle, last = readings[0], readings[_READINGS // 2], readings[-1]
+    wrong = []
+    # Texts never seen are never answered from what is kept: the engine named runs them.
+    if case == "texts" and (last.engine > first.engine) != (engine == "duckdb"):
+        wrong.append("not read by the engine it names")
+    for what, most in _GROWTH.items():
+        if (more := getattr(last, what) - getattr(middle, what)) > most:
+            wrong.append(f"{more} more {what} bytes than at the middle")
+    if not last.caches:
+        wrong.append("no function cache was read")
+    before = {**middle.stores, **middle.caches}
+    for store, (size, limit) in {**last.stores, **last.caches}.items():
+        assert size is not None
+        if limit is not None and size > limit:
+            wrong.append(f"{store} holds {size} of {limit}")
+        # One with no limit holds what the product's own code names, not what was asked.
+        had = before.get(store, [0, None])[0] or 0
+        if limit is None and size - had > (last.at - middle.at) // 2:
+            wrong.append(f"{store}, of no limit, went from {had} to {size}")
+    return wrong
+
+
 @pytest.mark.parametrize("case", list(_CASES))
 def test_what_the_server_holds_levels_off(server, capsys, case):
     wrong = []
@@ -310,19 +338,7 @@ def test_what_the_server_holds_levels_off(server, capsys, case):
         for front in ("http", "bolt"):
             readings, said = _run(server, front, engine, case)
             _tell(capsys, said)
-            # Texts never seen are never answered from what is kept: the engine named runs them.
-            if case == "texts" and (readings[-1].engine > readings[0].engine) != (
-                engine == "duckdb"
-            ):
-                wrong.append(f"{front} {engine}: not read by the engine it names")
-            middle, last = readings[_READINGS // 2], readings[-1]
-            for what, most in (("python", _PYTHON_GROWTH), ("native", _NATIVE_GROWTH)):
-                if (more := getattr(last, what) - getattr(middle, what)) > most:
-                    wrong.append(f"{front} {engine}: {more} more {what} bytes than at the middle")
-            for store, (size, limit) in {**readings[-1].stores, **readings[-1].caches}.items():
-                if limit is not None and size > limit:
-                    wrong.append(f"{front} {engine}: {store} holds {size} of {limit}")
+            wrong += [f"{front} {engine}: {what}" for what in _wrong(engine, case, readings)]
     held = {**readings[-1].stores, **readings[-1].caches}
     _tell(capsys, f"## kept after {case}: " + json.dumps(held))
-    assert readings[-1].caches, "no function cache was read"
     assert not wrong, "\n".join(wrong)
