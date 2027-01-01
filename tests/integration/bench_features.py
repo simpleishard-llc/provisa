@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -71,6 +72,10 @@ UNGATED = ("sparql",)
 TRANSPORTS = tuple(t for t in ol.TRANSPORTS if t not in UNGATED)
 JOIN_TRANSPORTS = tuple(t for t in cm.JOIN_TRANSPORTS if t in TRANSPORTS)
 SOURCES = tuple(lp.SOURCES)
+# The sources whose tables the stack's engine (DuckDB) replicates row by row: it attaches neither
+# (the mongo extension has no build for DuckDB 2.0.1), so their row_materialize applies (REQ-1865)
+# and a read of one is answered only through a filter on its key, or a join that supplies it.
+ROW_LEVEL_SOURCES = ("bench-mongodb", "bench-neo4j")
 READER = "bench_feat_reader"  # the second contract role: a child of org_admin
 PER_CELL = 3  # requests per (knob, transport[, source]) cell
 # The roles the MCP server may act as over loopback (mcp.role, a pin): every role a request names --
@@ -514,9 +519,12 @@ def run_cell(
     sent_as: set[str] | None = None,
     read: set[str] | None = None,
 ) -> int:
-    """Send ``cell``'s requests and check each; returns how many were sent (0: none spellable).
+    """Send ``cell``'s requests and check each; returns how many answered (0: none spellable).
     ``sent_as`` / ``read``, when given, collect the roles the requests were sent as and the names
-    of the tables they read (the audit rows of these requests are theirs: ``audit_since``)."""
+    of the tables they read (the audit rows of these requests are theirs: ``audit_since``).
+
+    A join that starts at a row-level table and does not filter it reads that table whole, so it is
+    held to REQ-1915's refusal, by name, and is not counted: what is returned is the answers."""
     sent = 0
     for spec, query in specs(setup, transport, f"features/{cell}/{transport}"):
         if not spellable(query, transport):
@@ -528,6 +536,10 @@ def run_cell(
         if read is not None:
             read.add(spec.table)
             read.update(step.child_table for step in spec.joins)
+        if spec.joins and not spec.filters and spec.source in ROW_LEVEL_SOURCES:
+            with pytest.raises(Exception, match=f"'{spec.table}'.* is not read whole"):
+                send(stack, setup, transport, query, as_role, cell)
+            continue
         columns, rows, _hit = send(stack, setup, transport, query, as_role, cell)
         if spec.joins:
             check_join(transport, setup, spec, rows, stack.oracle)
