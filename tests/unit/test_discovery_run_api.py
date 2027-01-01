@@ -89,6 +89,8 @@ _TABLES = (
     "glossary_term_domains",
     "glossary_term_edges",
     "glossary_term_experts",
+    # REQ-2178: the glossary graph reads the links of terms to commands.
+    "glossary_term_commands",
     "org_settings",  # REQ-2147: the org's classification kinds a run weighs and reads
     # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): grounding reads the metrics
     # naming a term.
