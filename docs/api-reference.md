@@ -1452,7 +1452,7 @@ Port `8815`. Native Arrow columnar transport over gRPC.
 
 Queries and catalog discovery are both available on the same connection. The full governance pipeline (RLS, masking, sampling) is applied to every query.
 
-Catalog discovery (`list_flights`, `get_flight_info`, `get_schema`, and a ticket with no `query`) lists what the caller's role is granted. With authentication on, the three ticketless calls take the credential from the `authorization: Bearer` call header and the role from `x-provisa-role`, and are refused without a credential; see [Integrations](integrations.md).
+Catalog discovery (`list_flights`, `get_flight_info`, `get_schema`, and a ticket with no `query`) lists what the caller's role is granted. With authentication on, the three ticketless calls take the credential from the `authorization: Bearer` call header and the role from `x-provisa-role`, and are refused without a credential; see [Integrations](integrations.md#arrow-flight-clients). A ticket carries the credential itself, in a `token` field.
 
 **Ticket format** (JSON):
 
@@ -1476,7 +1476,9 @@ for batch in client.do_get(ticket):
 table = client.do_get(ticket).read_all()
 ```
 
-When the Zaychik Flight SQL proxy is available (port 8480), record batches stream end-to-end without full materialization. Falls back to materializing via the federated query layer if Zaychik is unavailable.
+Most answers stream: Provisa sends each record batch as it reads it. Some are read whole before the first batch is sent, among them an answer from the response cache, a command's result, a SPARQL `SELECT`, a GraphQL query answered straight from one source, and a read from a source whose driver can't stream.
+
+When Trino is the engine, its query results reach Provisa through the Zaychik Flight SQL proxy (`ZAYCHIK_HOST`, and `ZAYCHIK_PORT`, 8480 by default). There is no other route. If the proxy can't be reached, Provisa retries for up to `PROVISA_RETRY_BUDGET_SECS` (30 seconds by default), and then the request fails with the connection error.
 
 **Warnings.** What an answer says about itself rides the stream as the `app_metadata` of a zero-row batch: `{"provisa_warnings": [{"code", "params", "message"}]}`. Warnings known before the rows are read come in a zero-row batch ahead of them. A warning known only once the rows are read comes in a second zero-row batch, the last of the stream: `statement.rows_cut` says the answer was cut at a row limit and more rows match. Read `app_metadata` on every batch, the last included.
 

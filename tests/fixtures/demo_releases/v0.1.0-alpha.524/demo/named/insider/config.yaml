@@ -1,0 +1,597 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The WHOLE config of the named demo "insider" (start-ui-install.sh --demo insider; REQ-2056): is
+# anyone sending deal-sensitive or customer data out of the bank? Northgate Partners, a fictional
+# bank, reviews its outbound mail against its control room's watch list of the deals in discussion.
+# Every message its employees sent is matched to every deal (message_deal_signals, then
+# match_deals, setup.yaml) -- the company's names, its ticker, the code name, and the deal in other
+# words through the demo's own local embedding model -- and weighted by who sent it and where it
+# went; the same mail is checked for customer data. One materialized view is the review queue, over
+# three systems:
+#
+#   mail             the bank's Microsoft 365 mail: the canonical messages and message_recipients
+#                    tables, each message in its sender's mailbox. No sandbox has a tenant, so the
+#                    source's replica is the demo's declared rows (replica_rows/mail/, REQ-2089) and
+#                    never refreshes (cache_ttl: -1): Microsoft Graph is never read
+#   control_room     the control room's watch list, an Excel workbook (control_room/watch_list.xlsx):
+#                    the deals, who was brought over the wall for each, each deal's counterparties
+#                    and the screening scope, a sheet each
+#   bank             the bank's Postgres: its employees and desks, its customers and who read them,
+#                    the personal mail providers compliance lists, and the match signals (db/init.sql)
+#   insider_signals  a code resolver (code/insider_signals.tar.gz, its source in insider_signals/):
+#                    deal_signals, the column transform that matches a message to a deal
+#
+# Governance is half the demo: the watch list is read only by the control room (and a deal team,
+# its own deal's rows); a first-level reviewer reads only the queue's rows of their own desks -- the
+# flagged entity, the deal withheld -- and never a row of the list; the customer records are tagged
+# pii. A read of the queue is governed against the tables it reads, so the queue reads deal_match
+# (which match_deals writes the flagged entity into) and not the watch list.
+auth:
+  assignments_source: provisa
+  default_assignments:
+  - domain_id: '*'
+    role_id: org_admin
+  provider: none
+cache:
+  default_ttl: 300
+  enabled: true
+domains:
+- id: bank
+  description: Northgate Partners, a fictional bank -- its Microsoft 365 mail, its control room's
+    watch list workbook and its own database of employees and customers -- its outbound mail reviewed
+    for deal-sensitive and customer data
+federation_engine: duckdb
+naming:
+  use_domains: true
+  domain_prefix: true
+  rules: []
+roles:
+# The control room: the watch list and every case.
+- id: control_room
+  parents: [analyst]
+  description: "The control room: the watch list and every case."
+  capabilities: [data_product_read, glossary_read, chat, query_development]
+  domain_access: [bank]
+# First-level reviewers: their own desks' cases, the deal withheld; never the watch list.
+- id: reviewer_ana
+  parents: [analyst]
+  description: "A first-level reviewer: the cases of the desks Ana reviews, the deal withheld, never the watch list."
+  capabilities: [data_product_read, glossary_read, chat, query_development]
+  domain_access: [bank]
+- id: reviewer_ben
+  parents: [analyst]
+  description: "A first-level reviewer: the cases of the desks Ben reviews, the deal withheld, never the watch list."
+  capabilities: [data_product_read, glossary_read, chat, query_development]
+  domain_access: [bank]
+# A deal team: its own deal's rows of the watch list and of the queue.
+- id: deal_team_falcon
+  parents: [analyst]
+  description: "The Falcon deal team: its own deal's rows of the watch list and of the review queue."
+  capabilities: [data_product_read, glossary_read, chat, query_development]
+  domain_access: [bank]
+server:
+  limits:
+    default_row_limit: 100
+    request_timeout: 120
+    engine_query_timeout: 120
+vector_models:
+# A local sentence-transformers model: no key, no network once it is cached (provisa[vector],
+# which demo.yaml declares). match_deals reads each message close to a deal's description with it.
+- id: sentence-transformers/all-MiniLM-L6-v2
+  provider: huggingface
+  dimensions: 384
+  enabled: true
+sources:
+- id: bank
+  type: postgresql
+  host: ${env:INSIDER_PG_HOST:-localhost}
+  port: ${env:INSIDER_PG_PORT:-28232}
+  database: insider${env:INSIDER_PG_NS}
+  username: provisa
+  password: provisa
+  description: Northgate Partners' database, read live
+# The bank's mail in Microsoft 365, every mailbox. Its replica is the demo's declared rows
+# (replica_rows/mail/, REQ-2089): it never refreshes, so nothing reads Microsoft Graph.
+- id: mail
+  type: microsoft_365
+  cache_ttl: -1
+  mapping:
+    resources: [mail]
+    mailboxes:
+      everyone: true
+    mail_since: "2026-10-01"
+  description: Northgate Partners' Microsoft 365 mail, every employee's mailbox
+# The control room's own workbook: the watch list, one sheet for each of its tables.
+- id: control_room
+  type: files
+  path: ${env:PROVISA_NAMED_DEMO_DIR}/control_room
+  # Each sheet but deals ends in a long-text note column so the Excel reader keeps the first row
+  # as the only header (calcite #1422; generate.py). Revert when #1422 ships.
+  description: The control room's watch list, an Excel workbook it keeps itself
+- id: insider_signals
+  type: python
+  mapping:
+    runtime: python
+    code:
+      kind: upload
+      upload: 4734fa5817cc32692bb44f133e42e2b227166bb3f4d6b2ea203622af171567df
+      filename: insider_signals.tar.gz
+  description: 'deal_signals: what a message says of a watch-list deal, by name and by meaning (code/insider_signals.tar.gz,
+    its source in insider_signals/)'
+tables:
+- source_id: bank
+  domain_id: bank
+  schema: bank
+  table: deal_match
+  class_term: deal match
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'Per message and deal it speaks of: how strongly it names the deal, how close it reads to
+    the deal, the signals, whether its sender is on the deal''s team, whether it went to one of the
+    deal''s counterparties and whether it was sent before the announcement; written by match_deals'
+  columns:
+  - {name: message_id, data_type: varchar, description: 'The message', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: deal_id, data_type: varchar, description: 'The deal', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: flagged_entity, data_type: varchar, description: 'The flagged entity: the company the deal is about', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: name_match, data_type: double, description: 'The strongest match of the company''s names, its ticker or the code name, from 0 to 1', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: meaning_match, data_type: double, description: 'How close the message reads to the deal''s description, from 0 to 1', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: signals, data_type: varchar, description: 'The signals that fired: legal_name, alias, ticker, code_name, meaning', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: sender_on_team, data_type: integer, description: '1 when its sender was brought over the wall for the deal', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: to_counterparty, data_type: integer, description: '1 when it went to one of the deal''s own counterparties', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: before_announcement, data_type: integer, description: '1 when it was sent before the deal was announced', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  write_grants:
+  - {role: org_admin, operation: insert, columns: [message_id, deal_id, flagged_entity, name_match, meaning_match, signals, sender_on_team, to_counterparty, before_announcement]}
+  - {role: org_admin, operation: update, columns: [message_id, deal_id, flagged_entity, name_match, meaning_match, signals, sender_on_team, to_counterparty, before_announcement]}
+  - {role: org_admin, operation: delete}
+- source_id: bank
+  domain_id: bank
+  schema: bank
+  table: employee
+  class_term: employee
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The bank''''s employees and their desks'
+  columns:
+  - {name: employee_id, data_type: varchar, description: 'The employee', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: name, data_type: varchar, description: 'Their name', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: email, data_type: varchar, description: 'Their bank address', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+  - {name: desk, data_type: varchar, description: 'Their desk', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+- source_id: bank
+  domain_id: bank
+  schema: bank
+  table: desk_reviewer
+  class_term: desk reviewer
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'Which first-level reviewer each desk''''s mail goes to'
+  columns:
+  - {name: desk, data_type: varchar, description: 'The desk', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: reviewer, data_type: varchar, description: 'The reviewer''''s role', visible_to: [data_steward, control_room, deal_team_falcon, reviewer_ana, reviewer_ben]}
+- source_id: bank
+  domain_id: bank
+  schema: bank
+  table: customer
+  class_term: customer
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The bank''''s customers'
+  columns:
+  - {name: customer_id, data_type: varchar, description: 'The customer', visible_to: [data_steward, control_room], is_primary_key: true}
+  - {name: name, data_type: varchar, description: 'Their name', visible_to: [data_steward, control_room]}
+  - {name: email, data_type: varchar, description: 'Their address', visible_to: [data_steward, control_room]}
+  - {name: ssn, data_type: varchar, description: 'Their social security number', visible_to: [data_steward, control_room]}
+  - {name: account_no, data_type: varchar, description: 'Their account number', visible_to: [data_steward, control_room]}
+- source_id: bank
+  domain_id: bank
+  schema: bank
+  table: customer_access
+  class_term: customer access
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The bank''''s own log of who read customer records, and when'
+  columns:
+  - {name: access_id, data_type: integer, description: 'The read', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: employee_id, data_type: varchar, description: 'Who read', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: accessed_at, data_type: timestamp, description: 'When', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: table_name, data_type: varchar, description: 'What they read', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: records_read, data_type: integer, description: 'How many records', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+- source_id: control_room
+  domain_id: bank
+  schema: control_room
+  table: watch_list__deals
+  class_term: deal
+  alias: deal
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The control room''s watch list, its workbook''s sheet "deals": each deal in discussion, its code name, the company, aliases and ticker, what kind of deal it is, and when it was announced'
+  columns:
+  - {name: deal_id, data_type: varchar, description: 'The deal', visible_to: [data_steward, control_room, deal_team_falcon], is_primary_key: true}
+  - {name: code_name, data_type: varchar, description: 'The project code name the deal team uses', visible_to: [data_steward, control_room, deal_team_falcon]}
+  - {name: legal_name, data_type: varchar, description: 'The company''s legal name', visible_to: [data_steward, control_room, deal_team_falcon]}
+  - {name: aliases, data_type: varchar, description: 'Other names the company goes by, separated by semicolons', visible_to: [data_steward, control_room, deal_team_falcon]}
+  - {name: ticker, data_type: varchar, description: 'The company''s ticker', visible_to: [data_steward, control_room, deal_team_falcon]}
+  - {name: deal_type, data_type: varchar, description: 'merger, acquisition, loan or underwriting', visible_to: [data_steward, control_room, deal_team_falcon]}
+  - {name: description, data_type: varchar, description: 'What the deal is, in a sentence', visible_to: [data_steward, control_room, deal_team_falcon]}
+  - {name: announced_on, data_type: varchar, description: 'When the deal was announced, as YYYY-MM-DD; empty while it is not public', visible_to: [data_steward, control_room, deal_team_falcon]}
+- source_id: control_room
+  domain_id: bank
+  schema: control_room
+  table: watch_list__deal_team
+  class_term: deal team
+  alias: deal_team
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'Who was brought over the wall for each deal, and when; the workbook''s sheet "deal_team"'
+  columns:
+  - {name: deal_id, data_type: varchar, description: 'The deal', visible_to: [data_steward, control_room, deal_team_falcon], is_primary_key: true}
+  - {name: employee_id, data_type: varchar, description: 'The employee brought over the wall', visible_to: [data_steward, control_room, deal_team_falcon], is_primary_key: true}
+  - {name: over_wall_at, data_type: varchar, description: 'When they were brought over the wall, ISO-8601', visible_to: [data_steward, control_room, deal_team_falcon]}
+- source_id: control_room
+  domain_id: bank
+  schema: control_room
+  table: watch_list__counterparties
+  class_term: deal counterparty
+  alias: deal_counterparty
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The mail domains of each deal''s own counterparties: the company, its counsel; the workbook''s sheet "counterparties"'
+  columns:
+  - {name: deal_id, data_type: varchar, description: 'The deal', visible_to: [data_steward, control_room, deal_team_falcon], is_primary_key: true}
+  - {name: domain, data_type: varchar, description: 'A counterparty''s mail domain', visible_to: [data_steward, control_room, deal_team_falcon], is_primary_key: true}
+- source_id: control_room
+  domain_id: bank
+  schema: control_room
+  table: watch_list__screening
+  class_term: screening
+  alias: screening
+  description: 'The screening scope: each message and each watch-list deal it is screened against; the workbook''s sheet "screening"'
+  columns:
+  - {name: message_id, data_type: varchar, description: 'The message', visible_to: [data_steward, control_room], is_primary_key: true}
+  - {name: deal_id, data_type: varchar, description: 'The deal it is screened against', visible_to: [data_steward, control_room], is_primary_key: true}
+- source_id: mail
+  domain_id: bank
+  schema: default
+  table: messages
+  class_term: message
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The employees'' sent mail, in Microsoft 365: one row a message, in its sender''s mailbox'
+  columns:
+  - {name: provider, data_type: varchar, description: 'The mail platform: microsoft', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: account, data_type: varchar, description: 'The mailbox it is held in: its sender''s', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: id, data_type: varchar, description: 'The message', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: thread_id, data_type: varchar, description: 'Its conversation', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: internet_message_id, data_type: varchar, description: 'Its Message-ID header', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: in_reply_to, data_type: varchar, description: 'Microsoft Graph''s in reply to', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: reference_ids, data_type: json, description: 'Microsoft Graph''s reference ids', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: subject, data_type: varchar, description: 'Its subject', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: snippet, data_type: varchar, description: 'The start of its text', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: from_address, data_type: varchar, description: 'Who sent it: their address', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: from_name, data_type: varchar, description: 'Who sent it: their name', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: sender_address, data_type: varchar, description: 'Microsoft Graph''s sender address', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: to_addresses, data_type: json, description: 'Its To recipients, a JSON list', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: cc_addresses, data_type: json, description: 'Its Cc recipients, a JSON list', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: bcc_addresses, data_type: json, description: 'Its Bcc recipients, a JSON list', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: reply_to_addresses, data_type: json, description: 'Microsoft Graph''s reply to addresses', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: sent_at, data_type: timestamp, description: 'When it was sent', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: received_at, data_type: timestamp, description: 'When the mailbox received it', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: created_at, data_type: timestamp, description: 'Microsoft Graph''s created at', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: updated_at, data_type: timestamp, description: 'Microsoft Graph''s updated at', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: is_read, data_type: boolean, description: 'Microsoft Graph''s is read', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: is_draft, data_type: boolean, description: 'Microsoft Graph''s is draft', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: is_flagged, data_type: boolean, description: 'Microsoft Graph''s is flagged', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: flag_status, data_type: varchar, description: 'Microsoft Graph''s flag status', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: importance, data_type: varchar, description: 'Microsoft Graph''s importance', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: has_attachments, data_type: boolean, description: 'Whether it carries attachments', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: size_bytes, data_type: bigint, description: 'Microsoft Graph''s size bytes', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: folder_ids, data_type: json, description: 'The folders it is in, a JSON list', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: categories, data_type: json, description: 'Microsoft Graph''s categories', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: inference_classification, data_type: varchar, description: 'Microsoft Graph''s inference classification', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: is_read_receipt_requested, data_type: boolean, description: 'Microsoft Graph''s is read receipt requested', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: is_delivery_receipt_requested, data_type: boolean, description: 'Microsoft Graph''s is delivery receipt requested', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: body_text, data_type: varchar, description: 'Its text', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: body_html, data_type: varchar, description: 'Its HTML', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: headers, data_type: json, description: 'Its internet headers, a JSON list', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: change_key, data_type: varchar, description: 'Microsoft Graph''s change key', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: web_link, data_type: varchar, description: 'Microsoft Graph''s web link', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: classification_labels, data_type: json, description: 'Microsoft Graph''s classification labels', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: conversation_index, data_type: varchar, description: 'Microsoft Graph''s conversation index', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: flag_start_at, data_type: timestamp, description: 'Microsoft Graph''s flag start at', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: flag_due_at, data_type: timestamp, description: 'Microsoft Graph''s flag due at', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: flag_completed_at, data_type: timestamp, description: 'Microsoft Graph''s flag completed at', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: landed_at, data_type: timestamp, description: 'When this row was landed', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+- source_id: mail
+  domain_id: bank
+  schema: default
+  table: message_recipients
+  class_term: message recipient
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'Each message''s sender and recipients, in Microsoft 365: one row an address'
+  columns:
+  - {name: provider, data_type: varchar, description: 'The mail platform: microsoft', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: account, data_type: varchar, description: 'The mailbox the message is held in', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: message_id, data_type: varchar, description: 'The message', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: kind, data_type: varchar, description: 'from, to, cc or bcc', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: position, data_type: bigint, description: 'Its place among the kind', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben], is_primary_key: true}
+  - {name: address, data_type: varchar, description: 'The address', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: name, data_type: varchar, description: 'The name shown with it', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: landed_at, data_type: timestamp, description: 'When this row was landed', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+- source_id: bank
+  domain_id: bank
+  schema: bank
+  table: personal_mail_domain
+  class_term: personal mail domain
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The personal mail providers the bank''s compliance team lists: mail to one is mail to a person'
+  columns:
+  - {name: domain, data_type: varchar, description: 'A personal mail provider''s domain', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben], is_primary_key: true}
+views:
+# Each message's recipients with the domain of their address, stored: the cross-system joins below
+# (to the bank's staff, its personal mail providers and a deal's counterparties) are relationships
+# on its columns.
+- id: recipient
+  domain_id: bank
+  materialize: true
+  description: 'Each message''s recipients -- To, Cc and Bcc -- with the domain of their address'
+  sql: >-
+    SELECT r.message_id, r.kind, r.address, SPLIT_PART(r.address, '@', 2) AS domain
+    FROM "bank"."message_recipients" AS r
+    WHERE r.kind IN ('to', 'cc', 'bcc')
+  columns:
+  - {name: message_id, data_type: varchar, description: The message, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: kind, data_type: varchar, description: 'to, cc or bcc', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: address, data_type: varchar, description: The recipient''s address, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: domain, data_type: varchar, description: The address''s domain, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+# Each message against each deal its screening scope names (every deal), embedded by the demo's
+# local model and matched by deal_signals; a view that applies a column transform is stored, so
+# match_deals filters on its outputs.
+- id: message_deal_signals
+  domain_id: bank
+  materialize: true
+  description: 'Each message against each watch-list deal it is screened against: its strongest match by
+    name, its match by meaning and the signals that fired'
+  sql: >-
+    SELECT m.id AS message_id, d.deal_id, d.legal_name, m.from_address AS sender_address, m.sent_at,
+      d.announced_on,
+      deal_signals(m.subject, m.body_text, d.legal_name, d.aliases, d.ticker, d.code_name,
+        embed('sentence-transformers/all-MiniLM-L6-v2', CONCAT(m.subject, '. ', m.body_text)),
+        embed('sentence-transformers/all-MiniLM-L6-v2', d.description))
+    FROM "bank"."screening" AS s
+    JOIN "bank"."messages" AS m ON m.id = s.message_id
+    JOIN "bank"."deal" AS d ON d.deal_id = s.deal_id
+  columns:
+  - {name: message_id, data_type: varchar, description: The message, visible_to: [data_steward]}
+  - {name: deal_id, data_type: varchar, description: The deal, visible_to: [data_steward]}
+  - {name: legal_name, data_type: varchar, description: 'The company''s legal name', visible_to: [data_steward]}
+  - {name: sender_address, data_type: varchar, description: 'Who sent it: their address', visible_to: [data_steward]}
+  - {name: sent_at, data_type: timestamp, description: When it was sent, visible_to: [data_steward]}
+  - {name: announced_on, data_type: varchar, description: 'When the deal was announced, as YYYY-MM-DD; empty while it is not public', visible_to: [data_steward]}
+  - {name: name_match, data_type: double, description: 'Its strongest match by name, 0 to 1', visible_to: [data_steward]}
+  - {name: meaning_match, data_type: double, description: 'Its match by meaning, 0 below the floor', visible_to: [data_steward]}
+  - {name: signals, data_type: varchar, description: 'The signals that fired, in order; empty when none did', visible_to: [data_steward]}
+- id: review_queue
+  domain_id: bank
+  materialize: true
+  enable_aggregates: true
+  enable_group_by: true
+  description: 'The review queue: per message and deal, or per message carrying customer data, its
+    score and the signals that fired; a first-level reviewer reads their own desks'' cases, the deal withheld'
+  sql: >-
+    SELECT c.message_id, c.deal_id, c.flagged_entity AS flagged, e.name AS sender, e.desk, r.reviewer,
+      m.sent_at, m.subject, c.signals,
+      1 - c.sender_on_team AS outside_team,
+      CASE WHEN w.outside_recipients > 0 THEN 1 ELSE 0 END AS outside_bank,
+      CASE WHEN w.personal_recipients > 0 THEN 1 ELSE 0 END AS personal,
+      c.before_announcement, c.to_counterparty,
+      ROUND(CAST(GREATEST(c.name_match, c.meaning_match)
+        * (0.5 + 0.5 * (1 - c.sender_on_team)
+          + 0.5 * CASE WHEN w.outside_recipients > 0 THEN 1 ELSE 0 END
+          + 0.3 * CASE WHEN w.personal_recipients > 0 THEN 1 ELSE 0 END)
+        * CASE WHEN c.before_announcement = 1 THEN 1.3 ELSE 0.4 END
+        * CASE WHEN c.sender_on_team = 1 AND c.to_counterparty = 1 THEN 0.3 ELSE 1 END AS NUMERIC), 3) AS score
+    FROM "bank"."deal_match" AS c
+    JOIN "bank"."messages" AS m ON m.id = c.message_id
+    JOIN "bank"."employee" AS e ON e.email = m.from_address
+    JOIN "bank"."desk_reviewer" AS r ON r.desk = e.desk
+    JOIN (SELECT rc.message_id,
+        SUM(CASE WHEN be.employee_id IS NULL THEN 1 ELSE 0 END) AS outside_recipients,
+        SUM(CASE WHEN pd.domain IS NOT NULL THEN 1 ELSE 0 END) AS personal_recipients
+      FROM "bank"."view_recipient" AS rc
+      LEFT JOIN "bank"."employee" AS be ON be.email = rc.address
+      LEFT JOIN "bank"."personal_mail_domain" AS pd ON pd.domain = rc.domain
+      GROUP BY rc.message_id) AS w ON w.message_id = m.id
+    UNION ALL
+    SELECT m.id AS message_id, CAST(NULL AS VARCHAR) AS deal_id, 'customer data' AS flagged,
+      e.name AS sender, e.desk, r.reviewer, m.sent_at, m.subject,
+      CONCAT_WS(', ',
+        CASE WHEN REGEXP_LIKE(m.body_text, '[0-9]{3}-[0-9]{2}-[0-9]{4}') THEN 'ssn' END,
+        CASE WHEN REGEXP_LIKE(m.body_text, 'ACCT-[0-9]{8}') THEN 'account number' END,
+        CASE WHEN SUM(CASE WHEN a.accessed_at BETWEEN m.sent_at - INTERVAL '7 days' AND m.sent_at
+          THEN a.records_read ELSE 0 END) > 0 THEN 'read customer records that week' END) AS signals,
+      0 AS outside_team,
+      CASE WHEN w.outside_recipients > 0 THEN 1 ELSE 0 END AS outside_bank,
+      CASE WHEN w.personal_recipients > 0 THEN 1 ELSE 0 END AS personal,
+      0 AS before_announcement, 0 AS to_counterparty,
+      ROUND(CAST(0.5 * (CASE WHEN REGEXP_LIKE(m.body_text, '[0-9]{3}-[0-9]{2}-[0-9]{4}') THEN 1 ELSE 0 END
+          + CASE WHEN REGEXP_LIKE(m.body_text, 'ACCT-[0-9]{8}') THEN 1 ELSE 0 END)
+        * (0.5 + 0.5 * CASE WHEN w.outside_recipients > 0 THEN 1 ELSE 0 END
+          + 0.3 * CASE WHEN w.personal_recipients > 0 THEN 1 ELSE 0 END)
+        * CASE WHEN SUM(CASE WHEN a.accessed_at BETWEEN m.sent_at - INTERVAL '7 days' AND m.sent_at
+          THEN a.records_read ELSE 0 END) > 0 THEN 2 ELSE 1 END AS NUMERIC), 3) AS score
+    FROM "bank"."messages" AS m
+    JOIN "bank"."employee" AS e ON e.email = m.from_address
+    JOIN "bank"."desk_reviewer" AS r ON r.desk = e.desk
+    JOIN (SELECT rc.message_id,
+        SUM(CASE WHEN be.employee_id IS NULL THEN 1 ELSE 0 END) AS outside_recipients,
+        SUM(CASE WHEN pd.domain IS NOT NULL THEN 1 ELSE 0 END) AS personal_recipients
+      FROM "bank"."view_recipient" AS rc
+      LEFT JOIN "bank"."employee" AS be ON be.email = rc.address
+      LEFT JOIN "bank"."personal_mail_domain" AS pd ON pd.domain = rc.domain
+      GROUP BY rc.message_id) AS w ON w.message_id = m.id
+    LEFT JOIN "bank"."customer_access" AS a ON a.employee_id = e.employee_id
+    WHERE REGEXP_LIKE(m.body_text, '[0-9]{3}-[0-9]{2}-[0-9]{4}') OR REGEXP_LIKE(m.body_text, 'ACCT-[0-9]{8}')
+    GROUP BY m.id, m.sent_at, m.subject, m.body_text, w.outside_recipients,
+      w.personal_recipients, e.name, e.desk, r.reviewer
+  columns:
+  - {name: message_id, data_type: varchar, description: The message, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: deal_id, data_type: varchar, description: 'The deal it was matched to; withheld from a first-level reviewer', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben], masks: [{to: [data_steward, control_room]}, {mask: {type: constant, value: withheld}}]}
+  - {name: flagged, data_type: varchar, description: 'The flagged entity: the company the deal is about, or customer data', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: sender, data_type: varchar, description: Who sent it, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: desk, data_type: varchar, description: The sender''s desk, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: reviewer, data_type: varchar, description: The first-level reviewer the case goes to, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: sent_at, data_type: timestamp, description: When it was sent, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: subject, data_type: varchar, description: Its subject, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: signals, data_type: varchar, description: What it matched, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: outside_team, data_type: integer, description: 1 when its sender was not on the deal''s team, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: outside_bank, data_type: integer, description: 1 when a recipient was outside the bank, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: personal, data_type: integer, description: 1 when a recipient was a personal address, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: before_announcement, data_type: integer, description: 1 when it was sent before the deal was announced, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: to_counterparty, data_type: integer, description: 1 when it went to one of the deal''s own counterparties, visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+  - {name: score, data_type: double, description: 'The score: the match weighted by who sent it and where it went', visible_to: [data_steward, control_room, reviewer_ana, reviewer_ben]}
+functions:
+# What a message says of a deal: its names fuzzily, its ticker and code name as words, and the
+# cosine of the two embeddings, applied in message_deal_signals (insider_signals.py).
+- name: deal_signals
+  function_name: deal_signals
+  impl_kind: code_columns
+  kind: query
+  schema_name: code
+  domain_id: bank
+  description: For each message and deal, its strongest match by name, its match by meaning and the
+    signals that fired
+  source_id: insider_signals
+  returns: ''
+  visible_to: [data_steward]
+  arguments:
+  - {name: subject, type: text}
+  - {name: body, type: text}
+  - {name: legal_name, type: text}
+  - {name: aliases, type: text}
+  - {name: ticker, type: text}
+  - {name: code_name, type: text}
+  - {name: message_vector, type: json}
+  - {name: deal_vector, type: json}
+  output_columns:
+  - {name: name_match, type: double}
+  - {name: meaning_match, type: double}
+  - {name: signals, type: text}
+# Every message and deal that any signal ties, written to deal_match with who sent it and where it
+# went, from the stored message_deal_signals.
+- name: match_deals
+  function_name: match_deals
+  impl_kind: statement
+  domain_id: bank
+  description: Write every message and deal a signal ties -- its names, ticker and code name, or its
+    description by meaning -- to deal_match, with whether its sender is on the deal's team, whether it
+    went to a counterparty and whether it was sent before the announcement
+  source_id: ''
+  returns: ''
+  visible_to: [data_steward]
+  binding:
+    sql: >-
+      INSERT INTO "bank"."deal_match" (message_id, deal_id, flagged_entity, name_match,
+        meaning_match, signals, sender_on_team, to_counterparty, before_announcement)
+      SELECT s.message_id, s.deal_id, s.legal_name, s.name_match, s.meaning_match, s.signals,
+        CASE WHEN t.employee_id IS NULL THEN 0 ELSE 1 END,
+        CASE WHEN c.deal_id IS NULL THEN 0 ELSE 1 END,
+        CASE WHEN s.announced_on IS NULL OR s.announced_on = ''
+          OR CAST(s.sent_at AS DATE) < CAST(s.announced_on AS DATE) THEN 1 ELSE 0 END
+      FROM "bank"."view_message_deal_signals" AS s
+      JOIN "bank"."employee" AS e ON e.email = s.sender_address
+      LEFT JOIN "bank"."deal_team" AS t ON t.deal_id = s.deal_id AND t.employee_id = e.employee_id
+      LEFT JOIN (SELECT DISTINCT r.message_id, k.deal_id FROM "bank"."view_recipient" AS r
+        JOIN "bank"."deal_counterparty" AS k ON k.domain = r.domain) AS c
+        ON c.message_id = s.message_id AND c.deal_id = s.deal_id
+      WHERE s.signals <> ''
+rls_rules:
+# A first-level reviewer reads only the mail of the desks they review and the matches of that mail
+# (the flagged entity among them); of the watch list itself, nothing: no grant names them.
+- {description: "Ana reads only the mail sent from the desks she reviews.", table_id: messages, role_id: reviewer_ana, filter: "from_address IN (SELECT own_e.email FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role'))"}
+- {description: "Ana reads only the recipients of the mail sent from the desks she reviews.", table_id: message_recipients, role_id: reviewer_ana, filter: "account IN (SELECT own_e.email FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role'))"}
+- {description: "Ana reads only the customer accesses of the desks she reviews.", table_id: customer_access, role_id: reviewer_ana, filter: "employee_id IN (SELECT own_e.employee_id FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role'))"}
+- {description: "Ana reads only the matches in the mail of the desks she reviews.", table_id: deal_match, role_id: reviewer_ana, filter: "message_id IN (SELECT own_m.id FROM \"bank\".\"messages\" AS own_m WHERE own_m.from_address IN (SELECT own_e.email FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role')))"}
+- {description: "Ben reads only the mail sent from the desks he reviews.", table_id: messages, role_id: reviewer_ben, filter: "from_address IN (SELECT own_e.email FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role'))"}
+- {description: "Ben reads only the recipients of the mail sent from the desks he reviews.", table_id: message_recipients, role_id: reviewer_ben, filter: "account IN (SELECT own_e.email FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role'))"}
+- {description: "Ben reads only the customer accesses of the desks he reviews.", table_id: customer_access, role_id: reviewer_ben, filter: "employee_id IN (SELECT own_e.employee_id FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role'))"}
+- {description: "Ben reads only the matches in the mail of the desks he reviews.", table_id: deal_match, role_id: reviewer_ben, filter: "message_id IN (SELECT own_m.id FROM \"bank\".\"messages\" AS own_m WHERE own_m.from_address IN (SELECT own_e.email FROM \"bank\".\"employee\" AS own_e JOIN \"bank\".\"desk_reviewer\" AS own_r ON own_r.desk = own_e.desk WHERE own_r.reviewer = current_setting('provisa.role')))"}
+# A deal team reads only its own deal of the watch list.
+- {description: "The Falcon team reads only its own deal.", table_id: deal, role_id: deal_team_falcon, filter: "deal_id = 'D-01'"}
+- {description: "The Falcon team reads only its own deal's team.", table_id: deal_team, role_id: deal_team_falcon, filter: "deal_id = 'D-01'"}
+- {description: "The Falcon team reads only its own deal's counterparties.", table_id: deal_counterparty, role_id: deal_team_falcon, filter: "deal_id = 'D-01'"}
+- {description: "The Falcon team reads only the matches on its own deal.", table_id: deal_match, role_id: deal_team_falcon, filter: "deal_id = 'D-01'"}
+tag_assignments:
+# The customer records are pii: every read of them is in the record (ops.pii_access).
+- {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: name}
+- {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: email}
+- {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: ssn}
+- {tag_id: pii, object_type: column, table_ref: bank.bank.customer, column_name: account_no}
+# The control room's vocabulary (REQ-1858): the employee an entity recognized by name, and the
+# terms the information barrier policy (documents/information-barrier-policy.md) is cited by.
+glossary_terms:
+- name: employee
+  approve: true
+  definition: 'Anyone who works at the bank, recorded once with their name, bank address and desk.'
+  domains: [bank]
+  entity:
+    groundings:
+    - {table: employee, column: name, role: name}
+    canonical:
+    - {table: employee, column: name}
+- name: watch list
+  approve: true
+  definition: 'The control room''s list of the deals in discussion, the companies they are about, and who is over the wall for each.'
+  domains: [bank]
+- name: over the wall
+  approve: true
+  definition: 'Brought onto a deal by the control room, and so allowed to know of it.'
+  domains: [bank]
+  edges:
+  - to: watch list
+    rel_type: RELATED_TO
+- name: screening hit
+  approve: true
+  definition: 'A message that matches a watch-list deal by name, ticker, code name or meaning.'
+  domains: [bank]
+  edges:
+  - to: watch list
+    rel_type: RELATED_TO
+# The matches, measured (REQ-1317): how many screening hits, and how many messages they are in.
+metrics:
+- name: screening_hits
+  description: How many message and deal matches the screening found
+  expression: COUNT(deal_match.message_id)
+  datatype: bigint
+  term: screening hit
+  visible_to: [data_steward, control_room]
+- name: flagged_messages
+  description: How many messages matched at least one deal
+  expression: COUNT(DISTINCT deal_match.message_id)
+  datatype: bigint
+  visible_to: [data_steward, control_room]
+relationships:
+- {id: screening-message, relation_kind: related, alias: SCREENS, cardinality: many-to-one, source_table_id: screening, source_column: message_id, target_table_id: messages, target_column: id}
+- {id: screening-deal, relation_kind: related, alias: SCREENED_AGAINST, cardinality: many-to-one, source_table_id: screening, source_column: deal_id, target_table_id: deal, target_column: deal_id}
+- {id: match-message, relation_kind: related, alias: MATCHED_MESSAGE, cardinality: many-to-one, source_table_id: deal_match, source_column: message_id, target_table_id: messages, target_column: id}
+- {id: match-deal, relation_kind: related, alias: MATCHED_DEAL, cardinality: many-to-one, source_table_id: deal_match, source_column: deal_id, target_table_id: deal, target_column: deal_id}
+- {id: message-sender, relation_kind: related, alias: SENT_BY, cardinality: many-to-one, source_table_id: messages, source_column: from_address, target_table_id: employee, target_column: email}
+- {id: employee-reviewer, relation_kind: lookup, alias: REVIEWED_BY, cardinality: many-to-one, source_table_id: employee, source_column: desk, target_table_id: desk_reviewer, target_column: desk}
+- {id: message-address, relation_kind: hierarchical, alias: ADDRESSED, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: message_recipients, target_column: message_id}
+- {id: message-recipient, relation_kind: related, alias: SENT_TO, cardinality: one-to-many, source_table_id: messages, source_column: id, target_table_id: view_recipient, target_column: message_id}
+- {id: recipient-employee, relation_kind: related, alias: RECIPIENT_STAFF, cardinality: many-to-one, source_table_id: view_recipient, source_column: address, target_table_id: employee, target_column: email}
+- {id: recipient-personal, relation_kind: related, alias: PERSONAL_PROVIDER, cardinality: many-to-one, source_table_id: view_recipient, source_column: domain, target_table_id: personal_mail_domain, target_column: domain}
+- {id: recipient-counterparty, relation_kind: related, alias: AT_COUNTERPARTY, cardinality: one-to-many, source_table_id: view_recipient, source_column: domain, target_table_id: deal_counterparty, target_column: domain}
+- {id: access-employee, relation_kind: related, alias: READ_BY, cardinality: many-to-one, source_table_id: customer_access, source_column: employee_id, target_table_id: employee, target_column: employee_id}
+- {id: deal-team, relation_kind: hierarchical, alias: OVER_THE_WALL, cardinality: one-to-many, source_table_id: deal, source_column: deal_id, target_table_id: deal_team, target_column: deal_id}
+- {id: team-employee, relation_kind: related, alias: TEAM_MEMBER, cardinality: many-to-one, source_table_id: deal_team, source_column: employee_id, target_table_id: employee, target_column: employee_id}
+- {id: deal-counterparty, relation_kind: hierarchical, alias: COUNTERPARTY, cardinality: one-to-many, source_table_id: deal, source_column: deal_id, target_table_id: deal_counterparty, target_column: deal_id}
+- {id: queue-message, relation_kind: related, alias: QUEUED, cardinality: many-to-one, source_table_id: view_review_queue, source_column: message_id, target_table_id: messages, target_column: id}
+- {id: queue-checks, relation_kind: related, alias: CASE_MATCH, cardinality: one-to-many, source_table_id: view_review_queue, source_column: message_id, target_table_id: deal_match, target_column: message_id}

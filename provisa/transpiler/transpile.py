@@ -43,6 +43,7 @@ from provisa.transpiler import (
     clickhouse_case_fold,
     clickhouse_quantified,
     dialects,
+    digests,
     distinct_rows,
     duckdb_quantified,
     function_macros,
@@ -3149,6 +3150,8 @@ def _lowered(
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
         tree = clickhouse_case_fold.folded(tree, engine_kind)
+    # REQ-2135: after every step that reads a function's name or a lower(), so none reads a form's.
+    tree = digests.lower(said, tree, target_dialect, engine_kind)
     # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
     tree = null_order.plain_keys(tree, target_dialect)
     if json_build_object:
