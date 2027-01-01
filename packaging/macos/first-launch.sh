@@ -7,8 +7,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUNDLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-RESOURCES="${BUNDLE_DIR}/Resources"
+# Provisa.app itself: this script is Provisa.app/Contents/MacOS/first-launch.sh, so the directory
+# holding the app is where files placed beside the installer are.
+BUNDLE_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+RESOURCES="${BUNDLE_DIR}/Contents/Resources"
 IMAGES_DIR="${RESOURCES}/images"
 PROVISA_HOME="${PROVISA_INSTALL_DIR:-${HOME}/.provisa}"
 SENTINEL="${PROVISA_HOME}/.first-launch-complete"
@@ -89,16 +91,43 @@ stage_images() {
   info "Staging images to ${staged}..."
   cp "$src"/*.tar.gz "$staged/"
 }
-# ── Stage Trino plugins to ~/.provisa/trino/plugins/ ────────────────────────
-# Plugins ship as a separate release asset (provisa-trino-plugins-*.tar.gz).
-# Extract it and place at ~/.provisa/trino/plugins/ to enable Trino connectors.
+# ── Put a release asset's files in a directory (local-first, else download) ───
+# Empties <dir> and extracts this release's asset <filename> into it: the copy beside the installer
+# (_core_asset_local), which needs no network, else one downloaded from the release. Exits, naming
+# the file, when neither has it; <dir> is untouched then.
+# Usage: unpack_release_asset <label> <filename> <dir>
+unpack_release_asset() {
+  local label="$1" filename="$2" dir="$3" src downloaded=""
+  if src="$(_core_asset_local "$filename")"; then
+    info "Extracting ${label} from ${src} (offline)..."
+  else
+    src="${PROVISA_HOME}/${filename}"
+    downloaded="$src"
+    info "Downloading ${filename}..."
+    if ! download_release_asset simpleishard-llc/provisa "$PROVISA_VERSION" "$filename" "$src"; then
+      rm -f "$src"
+      err "${label} not found. Place ${filename} beside the installer, or connect to the network, and re-run."
+      exit 1
+    fi
+  fi
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  tar -xzf "$src" -C "$dir"
+  if [ -n "$downloaded" ]; then rm -f "$downloaded"; fi
+}
+
+# ── Stage the Trino plugins into the compose tree ────────────────────────────
+# docker-compose.core.yml mounts ./trino/plugins/<name> into the engine, and Trino does not start on
+# an empty plugin directory ("No service providers of type io.trino.spi.Plugin"). The plugins are
+# their own release asset. Runs after stage_compose, which creates compose/trino.
 stage_trino_plugins() {
-  local staged="${PROVISA_HOME}/trino/plugins"
-  if [ -d "$staged" ] && [ "$(ls -A "$staged" 2>/dev/null)" ]; then
+  local dir="${PROVISA_HOME}/compose/trino/plugins"
+  if [ -f "${dir}/.version" ] && [ "$(cat "${dir}/.version")" = "$PROVISA_VERSION" ]; then
     return 0
   fi
-  info "Trino plugins not present — download provisa-trino-plugins-*.tar.gz from the release"
-  info "and extract to ${staged} to enable SharePoint, Splunk, and File connectors."
+  unpack_release_asset "Trino plugins" "provisa-trino-plugins-${PROVISA_VERSION}.tar.gz" "$dir"
+  printf '%s' "$PROVISA_VERSION" > "${dir}/.version"
+  ok "Trino plugins staged to ${dir}"
 }
 
 # ── Self-install to /Applications when running from DMG ──────────────────────
@@ -202,32 +231,27 @@ ask_flight_port() {
 # ── Stage compose files into ~/.provisa/compose/ ─────────────────────────────
 # The Docker tier runs `docker compose -f ~/.provisa/compose/...` on the user's
 # own Docker; the compose files + observability/ config live here (project_dir).
+# They come from the release asset provisa-compose-<version>.tar.gz (build-compose-asset.sh), once
+# per release: Provisa.dmg carries the native tier only.
 stage_compose() {
-  # The compose tree ships in the Container DMG only (PROVISA_EDITION=container), the
-  # same split as Windows: build-sfx.ps1 has no Docker tier, build-container.ps1 owns it.
-  if [ ! -f "${RESOURCES}/docker-compose.core.yml" ]; then
-    err "This is the native Provisa installer — it carries no Docker tier."
-    err "Install Provisa-Container-<version>-macOS.dmg to run the Trino engine or the Docker observability/demo stacks."
-    exit 1
-  fi
   local dest="${PROVISA_HOME}/compose"
   mkdir -p "$dest"
-  # Always overwrite compose YAMLs — never allow stale files from a prior install
-  for f in \
-    docker-compose.core.yml \
-    docker-compose.app.yml \
-    docker-compose.airgap.yml \
-    docker-compose.trino-internal-tls.yml; do
-    if [ -f "${RESOURCES}/${f}" ]; then
-      cp "${RESOURCES}/${f}" "${dest}/${f}"
-    fi
-  done
-  # Stage support dirs only if not present (preserve user edits)
-  for d in config db trino observability; do
-    if [ ! -d "${dest}/${d}" ] && [ -d "${RESOURCES}/${d}" ]; then
-      cp -r "${RESOURCES}/${d}" "${dest}/${d}"
-    fi
-  done
+  if [ ! -f "${dest}/.version" ] || [ "$(cat "${dest}/.version")" != "$PROVISA_VERSION" ]; then
+    local tree="${PROVISA_HOME}/compose-download" d
+    unpack_release_asset "The Docker tier's compose files" "provisa-compose-${PROVISA_VERSION}.tar.gz" "$tree"
+    # Always overwrite compose YAMLs — never allow stale files from a prior install
+    cp "$tree"/docker-compose.*.yml "$dest/"
+    # Stage support dirs only if not present (preserve user edits). Docker creates a bind mount's
+    # missing directory empty, so an empty one holds no edits.
+    for d in config db trino observability demo/files; do
+      if [ -z "$(ls -A "${dest}/${d}" 2>/dev/null)" ]; then
+        mkdir -p "${dest}/${d}"
+        cp -R "${tree}/${d}/." "${dest}/${d}/"
+      fi
+    done
+    rm -rf "$tree"
+    printf '%s' "$PROVISA_VERSION" > "${dest}/.version"
+  fi
   # dest_otel used below for OTel jar detection
   local dest_otel="${dest}/observability/trino-otel"
   mkdir -p "$dest_otel"
@@ -589,6 +613,23 @@ install_addons() {
   fi
 }
 
+# ── Turn a compose extension on or off (REQ-633) ──────────────────────────────
+# scripts/provisa adds every ~/.provisa/extensions/*/docker-compose.*.yml to the stack it starts. An
+# extension is on when the deployment chose it and its images were acquired (install_addons, which
+# reports a failure); otherwise its file is removed.
+# Usage: set_extension <observability|demo> <images_dir> <chosen: y|n>
+set_extension() {
+  local file="${PROVISA_HOME}/extensions/$1/docker-compose.$1.yml"
+  if [ "$3" != "y" ] || [ ! -d "$2" ]; then
+    rm -f "$file"
+    return 0
+  fi
+  load_images "$2"
+  mkdir -p "$(dirname "$file")"
+  cp "${PROVISA_HOME}/compose/docker-compose.$1.yml" "$file"
+  ok "$1 services added to the Docker stack."
+}
+
 # ── Locate a bundled hidden-DMG payload dir by name (next to .app or on a volume) ─
 # The prebuilt native runtime ships as hidden DMG content (like images/): discovered
 # beside the .app (running from the mounted DMG) or on any mounted volume.
@@ -744,14 +785,20 @@ main() {
   if [ -f "$SENTINEL" ]; then
     # Already set up — update bundle, CLI, and compose YAMLs to latest version
     echo "PROGRESS:staging"
-    install_to_applications
-    # Each DMG refreshes only the tier it carries: the Container DMG the compose tree,
-    # the core DMG the native runtime. An upgrade re-opens a NEWER DMG over an existing
-    # install, and the staged copy stays on the old release until this restages it
-    # (no-op when the versions already match).
-    if [ -f "${RESOURCES}/docker-compose.core.yml" ]; then
+    # An upgrade re-opens a NEWER DMG over an existing install, and each tier the install has
+    # stays on the old release until this restages it (no-op when the versions already match).
+    # The Docker tier's files may have to be downloaded: before the app is replaced.
+    if grep -q '^runtime: docker' "${PROVISA_HOME}/config.yaml"; then
       stage_compose
+      stage_trino_plugins
+      local ext
+      for ext in observability demo; do
+        if [ -f "${PROVISA_HOME}/extensions/${ext}/docker-compose.${ext}.yml" ]; then
+          cp "${PROVISA_HOME}/compose/docker-compose.${ext}.yml" "${PROVISA_HOME}/extensions/${ext}/"
+        fi
+      done
     fi
+    install_to_applications
     if [ -d "${PROVISA_HOME}/venv" ]; then
       DQ_CHECKER=none stage_native_runtime
     fi
@@ -802,8 +849,8 @@ main() {
   write_config
 
   echo "PROGRESS:staging"
-  stage_trino_plugins     # Trino connector plugins → ~/.provisa/trino/plugins/
-  stage_compose           # compose files + observability/ → ~/.provisa/compose/
+  stage_compose           # compose files + config → ~/.provisa/compose/
+  stage_trino_plugins     # Trino connector plugins → ~/.provisa/compose/trino/plugins/
   install_to_applications # self-installs to /Applications if running from DMG
 
   echo "PROGRESS:build"
@@ -814,8 +861,11 @@ main() {
 
   echo "PROGRESS:extensions"
   install_addons          # acquire obs/demo image tarballs for the chosen deployment
-  [ "$OBS_MODE" = "docker" ] && load_images "${PROVISA_HOME}/obs-images"
-  { [ "$(_lc "$INSTALL_DEMO")" = "y" ] && [ "$DEMO_MODE" = "docker" ]; } && load_images "${PROVISA_HOME}/demo-images"
+  local obs_docker=n demo_docker=n
+  if [ "$OBS_MODE" = "docker" ]; then obs_docker=y; fi
+  if [ "$(_lc "$INSTALL_DEMO")" = "y" ] && [ "$DEMO_MODE" = "docker" ]; then demo_docker=y; fi
+  set_extension observability "${PROVISA_HOME}/obs-images" "$obs_docker"
+  set_extension demo "${PROVISA_HOME}/demo-images" "$demo_docker"
 
   echo "PROGRESS:finalize"
   install_cli
