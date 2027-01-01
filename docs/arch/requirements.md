@@ -7266,15 +7266,15 @@ A masked column is its mask wherever the statement references it -- the select l
 
 ### REQ-742 · Security {#REQ-742}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
-Masking respects column type constraints. NULL masks are allowed only on nullable columns; regex and truncate masks validated for applicable types (regex on text, truncate on temporal). Validation enforced at config load time. (Amended 2026-11-20 by the maintainer. A NULL constant mask is allowed on a NOT NULL column, since a masked column is reported nullable to the readers it masks ([REQ-2131](#REQ-2131)).)
+Masking respects column type constraints. A NULL mask is allowed on any column; regex and truncate masks validated for applicable types (regex on text, truncate on temporal). Validation enforced at config load time. (Amended 2026-11-20 by the maintainer. A NULL constant mask is allowed on a NOT NULL column, since a masked column is reported nullable to the readers it masks ([REQ-2131](#REQ-2131)).)
 
 **Use case:** Type-aware masking validation at config time prevents runtime errors and ensures masks produce valid SQL.
 
 **Code:** `provisa/security/masking.py`
 
-**Tests:** `tests/unit/test_masking_edge_cases.py`, `tests/unit/test_masking_pipeline.py`
+**Tests:** `tests/integration/test_null_mask_on_key_every_surface_e2e.py`, `tests/unit/test_masking_edge_cases.py`, `tests/unit/test_masking_pipeline.py`
 
 ### REQ-743 · Security {#REQ-743}
 
