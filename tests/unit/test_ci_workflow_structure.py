@@ -5253,8 +5253,22 @@ def _prune_script(job: str) -> str:
     return "\n".join(s["run"] for s in doc["jobs"][job]["steps"] if "run" in s)
 
 
-def _cache(id_: int, ref: str, key: str, size: int = 1, used: str = "2026-12-25T00:00:00Z"):
-    return {"id": id_, "ref": ref, "key": key, "size_in_bytes": size, "last_accessed_at": used}
+def _cache(
+    id_: int,
+    ref: str,
+    key: str,
+    size: int = 1,
+    used: str = "2026-12-25T00:00:00Z",
+    created: str = "2026-12-20T00:00:00Z",
+):
+    return {
+        "id": id_,
+        "ref": ref,
+        "key": key,
+        "size_in_bytes": size,
+        "last_accessed_at": used,
+        "created_at": created,
+    }
 
 
 _SMALL_STORE = [
@@ -5426,6 +5440,32 @@ def test_a_pull_requests_entry_stays_while_any_pull_request_run_is_active(
     runs = (_ci_run("fix/from-a-fork", status, "pull_request"),)
     deleted, _ = _run_prune(tmp_path, "sweep", store, runs=runs)
     assert deleted == expected
+
+
+def test_the_sweep_keeps_only_the_newest_of_mains_rust_builds(tmp_path):
+    """rust-build-cache.yml writes one of about 230 MB most nights. The newest is the one saved last,
+    not the one read last: a branch behind main still reads an older one. A store under the limit
+    loses the older ones too, whatever toolchain they name, and no other entry."""
+    main, old, new = (
+        "refs/heads/main",
+        "rust-build-Linux-a-rustc1.94.0-",
+        "rust-build-Linux-a-rustc1.95.0-",
+    )
+    store = [
+        _cache(
+            1, main, f"{old}t1", 230_000_000, "2027-01-04T09:00:00.5Z", "2027-01-01T05:04:00.1Z"
+        ),
+        _cache(
+            2, main, f"{new}t3", 230_000_000, "2027-01-03T05:04:00.3Z", "2027-01-03T05:04:00.3Z"
+        ),
+        _cache(
+            3, main, f"{new}t2", 230_000_000, "2027-01-04T08:00:00.2Z", "2027-01-02T05:04:00.2Z"
+        ),
+        _cache(4, main, "trino-plugins-abc", created="2026-12-01T00:00:00Z"),
+        _cache(5, "refs/heads/feat/live", f"{new}t4", created="2027-01-04T05:04:00.4Z"),
+    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", store)
+    assert sorted(deleted) == [1, 3]
 
 
 # REQ-1989 (CI caches): no test image floats. A floating CosmosDB emulator tag broke release 512's
