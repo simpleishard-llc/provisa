@@ -22,7 +22,8 @@
       "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna",
       "definition_refused": "Não é possível salvar o comando '{{name}}': {{reason}}",
       "procedure_ambiguous": "Comando '{{name}}': a origem tem mais de uma rotina chamada '{{function}}'. Informe os nomes dos argumentos da que ele chama.",
-      "procedure_not_listed": "Comando '{{name}}': a fonte '{{source}}' não lista nenhum procedimento armazenado '{{function}}' que um comando possa chamar."
+      "procedure_not_listed": "Comando '{{name}}': a fonte '{{source}}' não lista nenhum procedimento armazenado '{{function}}' que um comando possa chamar.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",
@@ -366,7 +367,8 @@
       "catalog_view_refused": "{{view}} é uma exibição de catálogo do domínio meta e não pode ser lida em uma instrução junto com uma tabela de uma fonte de dados: leia-as em duas instruções.",
       "engine_starting": "O mecanismo de consulta {{engine}} ainda está iniciando e esta consulta precisa dele. Tente novamente em breve.",
       "function_unsupported": "{{function}}() não tem equivalente em {{dialect}}.",
-      "audit_unavailable": "A consulta não foi executada: não foi possível salvar seu registro de auditoria, e esta implantação não executa nenhuma consulta sem ele. Tente novamente em breve."
+      "audit_unavailable": "A consulta não foi executada: não foi possível salvar seu registro de auditoria, e esta implantação não executa nenhuma consulta sem ele. Tente novamente em breve.",
+      "freshness_unknown": "Não se sabe se {{table}} está atualizada: {{reason}}"
     },
     "replication": {
       "answer_not_json": "A resposta lida para a réplica de {{table}} não é JSON válido: [{{content_type}}] {{cause}} (nos {{kib}} KiB anteriores ao byte {{before_byte}} da resposta).",
@@ -649,7 +651,8 @@
       "view_sql_from_entities": "O SQL da exibição '{{view}}' é gerado a partir das entidades da organização: altere a entidade ou crie uma exibição própria que a leia",
       "view_sql_from_library": "O SQL da exibição '{{view}}' é gerado a partir da biblioteca de referência: altere os documentos dela ou crie uma exibição própria que a leia",
       "view_sql_from_metrics": "O SQL da exibição '{{view}}' é gerado a partir das suas métricas: altere-as, mude as métricas e dimensões que a compõem ou crie uma exibição própria que a leia",
-      "golden_record_materialized": "A exibição '{{view}}' contém os registros mestres da entidade '{{entity}}', por isso continua materializada; remova a exibição para deixar de adotá-los"
+      "golden_record_materialized": "A exibição '{{view}}' contém os registros mestres da entidade '{{entity}}', por isso continua materializada; remova a exibição para deixar de adotá-los",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",

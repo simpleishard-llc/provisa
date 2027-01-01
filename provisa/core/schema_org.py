@@ -311,6 +311,7 @@ registered_tables = Table(
     Column("change_signal", Text),  # REQ-929: override source change signal; NULL = inherit
     Column("probe_query", Text),  # REQ-929: source-native freshness probe
     Column("probe_type", Text),  # REQ-982: input-probe method; NULL = resolve per source class
+    Column("freshness_command", Text),  # REQ-858: the command its freshness is asked of
     # REQ-1093: table-level UNIQUE constraints — [{name, columns:[...]}], seeded from source introspection.
     Column("unique_constraints", JSON, nullable=False, default=list, server_default="[]"),
     # REQ-2378: computed columns -- [{name, expression}], scalar SQL over the row's own columns.
@@ -2174,6 +2175,8 @@ tracked_functions = Table(
     Column("exposed_as_table", Boolean),
     # REQ-2478: what its author declares of it (core.command_hints).
     Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
+    # REQ-858: the freshness contract it declares (core.freshness_contract); NULL for none.
+    Column("freshness_contract", JSON(none_as_null=True)),
 )
 
 
@@ -2347,6 +2350,8 @@ tracked_webhooks = Table(
     Column("requires_approval", Boolean, nullable=False, server_default=false()),
     # REQ-2478: what its author declares of it (core.command_hints).
     Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
+    # REQ-858: the freshness contract it declares (core.freshness_contract); NULL for none.
+    Column("freshness_contract", JSON(none_as_null=True)),
 )
 
 # REQ-1003, REQ-1004: the org's scheduled triggers. Model rows (REQ-1919): the org schema is the org,
@@ -3122,6 +3127,14 @@ node_freshness_state = Table(
     # = the node never refreshed → itself an outage (never assume fresh).
     Column("last_refresh_at", DateTime(timezone=True)),
     Column("last_refresh_ok", Boolean),
+    # REQ-858: the last call of the table's freshness command, shared by every server: the command,
+    # when it was called, when it answered (NULL while the call runs), and the version token it
+    # gave or why it gave none.
+    Column("command_name", Text),
+    Column("command_asked_at", DateTime(timezone=True)),
+    Column("command_answered_at", DateTime(timezone=True)),
+    Column("command_token", Text),
+    Column("command_error", Text),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 

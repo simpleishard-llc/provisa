@@ -132,6 +132,7 @@ from provisa.api.admin._table_settings import (
     label_clash_result,
     carried,
     keep_uncarried,
+    freshness_command_refusal,
     load_protection_refusal,
     save_carried_paging,
     save_carried_region,
@@ -6157,6 +6158,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     _lp_refusal = await load_protection_refusal(_conn, model)  # REQ-1141
                     if _lp_refusal is not None:
                         raise TableSaveRefused(_lp_refusal)
+                    _fc_refusal = await freshness_command_refusal(  # REQ-858
+                        _conn,
+                        model,
+                        is_view=model.view_sql is not None or model.view_metrics is not None,
+                    )
+                    if _fc_refusal is not None:
+                        raise TableSaveRefused(_fc_refusal)
                     if model.view_metrics is not None and model.view_sql is None:
                         # REQ-1318: metrics given to the view are compiled, as a registration's are.
                         from provisa.api.admin import _metric_views

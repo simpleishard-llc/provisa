@@ -17,6 +17,7 @@ detects change and — the key property — IMPLIES the landing shape:
     hash      -> replace   (a content token differs; no row-level info → full refresh)
     count     -> replace   (count(*) changed; coarse, can't localize → full refresh)
     none      -> replace   (no input probe; re-fetch on cadence, REQ-981 output hash gates the ripple)
+    command   -> replace   (a registered command's version token differs; REQ-858)
 
 Availability is gated by the source's capability class (``probe_capabilities``): a file source cannot
 watermark, an HTTP API's cheapest probe is an ETag (hash), etc. Each type maps to a per-source
@@ -43,7 +44,8 @@ WATERMARK = "watermark"
 HASH = "hash"
 COUNT = "count"
 NONE = "none"
-VALID_PROBE_TYPES = frozenset({WATERMARK, HASH, COUNT, NONE})
+COMMAND = "command"  # REQ-858: the command the table names answers (federation.freshness_command)
+VALID_PROBE_TYPES = frozenset({WATERMARK, HASH, COUNT, NONE, COMMAND})
 
 # -- capability classes (by source type) ---------------------------------------
 # Streaming/push sources are not on the probe axis (their change_signal is push, not ttl/probe).
@@ -97,7 +99,7 @@ def probe_capabilities(source_type: str) -> frozenset[str]:
 
 def probe_shape(probe_type: str) -> str:
     """The landing shape a probe_type implies (REQ-982): watermark → append (delta past the cursor);
-    hash/count/none → replace (full refresh). This is the single source of truth that supersedes the
+    hash/count/none/command → replace (full refresh). This is the single source of truth that supersedes the
     ``watermark_column``-presence heuristic once a probe_type is declared."""
     if probe_type not in VALID_PROBE_TYPES:
         raise ValueError(
@@ -132,6 +134,10 @@ def resolve_probe_type(
 
     caps = probe_capabilities(source_type)
     if explicit is not None:
+        # REQ-858: a command answers for a table of any source that is polled at all; the source
+        # itself is not asked, so its capabilities do not limit it.
+        if explicit == COMMAND and caps:
+            return COMMAND
         if explicit not in caps:
             raise ValueError(
                 f"probe_type {explicit!r} not supported by source type {source_type!r}; "
@@ -214,7 +220,7 @@ def can_probe(
     SQL scalar runner and table ref for the types that need them. False is the cases
     ``build_probe`` answers with no token every time: ``none``, and ``hash`` with nothing to
     read a token from. The two are held together by tests/unit/test_probes.py."""
-    if file_glob and source_path:
+    if probe_type == COMMAND or (file_glob and source_path):
         return True
     if probe_type == WATERMARK:
         return watermark_column is not None
@@ -234,10 +240,14 @@ def loader_probe(loaders: dict[str, Any], source: Any, table: Any) -> "Transport
 def source_transport(
     state: Any, loaders: dict[str, Any], source: Any, table: Any
 ) -> "Transport | None":
-    """The token transport for ``table`` beyond a SQL scan: what its source's adapter gives, or,
-    for a table dbt builds, dbt's run results (REQ-2228, REQ-858)."""
+    """The token transport for ``table`` beyond a SQL scan: the command that answers for it, what
+    its source's adapter gives, or, for a table dbt builds, dbt's run results (REQ-2228,
+    REQ-858)."""
     from provisa.dbt.store import model_probe
+    from provisa.federation import freshness_command
 
+    if freshness_command.asks_command(table):
+        return freshness_command.transport(state, source, table)
     return loader_probe(loaders, source, table) or model_probe(state, source, table)
 
 
@@ -267,6 +277,10 @@ def build_probe(
     async def _none() -> str | None:
         return None
 
+    if probe_type == COMMAND:  # REQ-858: source_transport's, which asks the table's command
+        if loader_probe is None:
+            raise ValueError("probe_type=command needs the transport that asks the table's command")
+        return loader_probe
     if file_glob and source_path:  # REQ-788: a files-glob table probes its matched files
         return lambda: glob_token(source_path, file_glob, storage_options)
 
