@@ -6669,10 +6669,11 @@ _CODE = {"provisa/a.py": "a"}
 
 
 @pytest.mark.parametrize("conclusion", ["success", "failure"])
+@pytest.mark.parametrize("changes", [[_CODE, _DOCS], [_CODE]], ids=["documentation", "nothing"])
 def test_a_scheduled_unit_run_with_only_documentation_to_test_ends_as_cancelled(
-    unit_due, conclusion
+    unit_due, changes, conclusion
 ):
-    done, cancelled = unit_due([_CODE, _DOCS], [{"at": 1, "conclusion": conclusion}])
+    done, cancelled = unit_due(changes, [{"at": 1, "conclusion": conclusion}])
     assert cancelled == "777", done.stderr
     # The runner ends the step: it never answers, so no later job has its run=true.
     assert done.returncode != 0 and done.stdout == ""
