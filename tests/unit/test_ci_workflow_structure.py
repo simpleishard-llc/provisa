@@ -6491,10 +6491,10 @@ def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
     ("event", "green", "touched", "run"),
     [
         ("workflow_dispatch", "", "docs/a.md", "true"),
-        ("push", "base", "rust/pgwire/src/lib.rs", "true"),
-        ("push", "base", ".github/workflows/unit-tests.yml", "true"),
-        ("push", "base", "docs/a.md", "false"),
-        ("push", "", "docs/a.md", "true"),  # no green run yet
+        ("schedule", "base", "rust/pgwire/src/lib.rs", "true"),
+        ("schedule", "base", ".github/workflows/unit-tests.yml", "true"),
+        ("schedule", "base", "docs/a.md", "false"),
+        ("schedule", "", "docs/a.md", "true"),  # no green run yet
         ("pull_request", "", "rust/pgwire/src/lib.rs", "true"),
         ("pull_request", "", "docs/a.md", "false"),
     ],
@@ -6502,8 +6502,8 @@ def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
 def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
     tmp_path, event, green, touched, run
 ):
-    """A push is compared with the newest green run's commit, two pushes back here: the push
-    between them was cancelled or red."""
+    """A scheduled run is compared with the newest green run's commit, two landings back here: a
+    run between them was cancelled (one with nothing to test is) or red."""
     origin, work, fake = tmp_path / "origin", tmp_path / "work", tmp_path / "bin"
 
     def git(*args: str, cwd: Path = origin) -> str:
@@ -6544,6 +6544,193 @@ def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
         text=True,
     )
     assert (done.returncode, done.stdout) == (0, f"run={run}\n"), done.stderr
+
+
+# ── The unit suite runs on main on a schedule, when it is due (REQ-1989, REQ-1759) ─────────
+
+
+def test_the_unit_suite_runs_on_main_every_three_hours_and_not_on_a_push():
+    on = _workflow("unit-tests.yml")[True]
+    assert set(on) == {"schedule", "pull_request", "workflow_dispatch"}
+    [schedule] = on["schedule"]
+    minute, rest = schedule["cron"].split(" ", 1)
+    assert rest == "*/3 * * *" and 0 < int(minute) < 60  # off the hour
+
+
+def test_no_unit_job_runs_before_the_suite_is_due():
+    """A run with nothing to test cancels itself, so it ends as cancelled. Skipped jobs alone would
+    end it as a success, which the release gate and rust_changed.sh take for a tested commit."""
+    workflow = _workflow("unit-tests.yml")
+    jobs = workflow["jobs"]
+    due = jobs["due"]
+    assert due["outputs"] == {"run": "${{ steps.due.outputs.run }}"}
+    (step,) = [s for s in due["steps"] if s.get("id") == "due"]
+    assert step["run"] == 'scripts/ci/unit_due.sh >> "$GITHUB_OUTPUT"'
+    assert "if" not in due and "continue-on-error" not in step
+    # The cancel is this job's alone; every other job keeps the workflow's read-only token.
+    assert due["permissions"] == {"contents": "read", "actions": "write"}
+    assert workflow["permissions"] == {"contents": "read", "actions": "read"}
+    assert [n for n, j in jobs.items() if "permissions" in j] == ["due"]
+    for name in ("plan", "rust-toolchain", "collect", "rust-changed", "jdbc-driver"):
+        assert jobs[name]["needs"] == "due", name
+        assert jobs[name]["if"] == "needs.due.outputs.run == 'true'", name
+    # Every other job waits for one of those, and none runs in a cancelled run.
+    for name in set(jobs) - {"due"}:
+        assert jobs[name].get("needs"), name
+        assert "always()" not in str(jobs[name].get("if", "")), name
+
+
+# gh over a list of main's runs, newest first. `run list` answers its own -q query, `api` counts a
+# run's junit artifacts, and `run cancel` records the run it ends. GH_FAILS names a command that
+# answers with an error.
+_DUE_GH = """#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in "$GH_FAILS"*) echo "HTTP 502" >&2; exit 1 ;; esac
+case "$1 $2" in
+  "run list")
+    [[ "$*" == *"--workflow unit-tests.yml --branch main "* ]] || exit 9
+    while [ "$1" != -q ]; do shift; done
+    jq -r "$2" "$GH_RUNS" ;;
+  "run cancel") echo "$3" > "$GH_CANCELLED"; echo "Request to cancel submitted" ;;
+  "api "*)
+    id=${2#*/runs/}
+    jq -r --argjson id "${id%%/*}" '.[] | select(.databaseId == $id).junits' "$GH_RUNS" ;;
+  *) exit 9 ;;
+esac
+"""
+
+
+@pytest.fixture
+def unit_due(tmp_path):
+    """unit_due.sh at the tip of a clone as actions/checkout leaves it. ``changes`` is a commit
+    each, oldest first, as {path: text, or None to remove it}; a run's ``at`` is how many of them
+    its commit had. Answers the process and the run it cancelled."""
+    origin, work, fake = tmp_path / "origin", tmp_path / "work", tmp_path / "bin"
+
+    def git(*args: str, cwd: Path = origin) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.test")
+        done = subprocess.run(
+            ["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True
+        )
+        return done.stdout.strip()
+
+    def due(changes, runs, event="schedule", fails="nothing", killed=True):
+        origin.mkdir()
+        git("init", "-q", "-b", "main")
+        (origin / "code.py").write_text("x = 1\n" * 20)
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        shas = [git("rev-parse", "HEAD")]
+        for change in changes:
+            for name, text in change.items():
+                path = origin / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.unlink() if text is None else path.write_text(text)
+            git("add", "-A")
+            git("commit", "-q", "-m", "a change")
+            shas.append(git("rev-parse", "HEAD"))
+        git("clone", "-q", "--depth=1", origin.as_uri(), str(work), cwd=tmp_path)
+        usual = {"event": "schedule", "conclusion": "success", "junits": 28}
+        listed = [
+            usual | {"databaseId": 100 - n, "headSha": shas[r["at"]] if "at" in r else "f" * 40} | r
+            for n, r in enumerate(runs)
+        ]
+        (tmp_path / "runs.json").write_text(json.dumps(listed))
+        fake.mkdir()
+        (fake / "gh").write_text(_DUE_GH)
+        # The wait for the cancel: the runner ends the step in it, or it runs out.
+        (fake / "sleep").write_text(f"#!/bin/sh\nexit {143 if killed else 0}\n")
+        for tool in fake.iterdir():
+            tool.chmod(0o755)
+        cancelled = tmp_path / "cancelled"
+        done = subprocess.run(
+            [str(REPO / "scripts" / "ci" / "unit_due.sh")],
+            cwd=work,
+            env={
+                "PATH": f"{fake}:{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_EVENT_NAME": event,
+                "GITHUB_REF_NAME": "main",
+                "GITHUB_RUN_ID": "777",
+                "GH_RUNS": str(tmp_path / "runs.json"),
+                "GH_CANCELLED": str(cancelled),
+                "GH_FAILS": fails,
+            },
+            capture_output=True,
+            text=True,
+        )
+        return done, cancelled.read_text().strip() if cancelled.exists() else None
+
+    return due
+
+
+_DOCS = {"docs/arch/a.yaml": "a", "provisa/README.md": "b", "mkdocs.yml": "c", "docs/é.png": "d"}
+_CODE = {"provisa/a.py": "a"}
+
+
+@pytest.mark.parametrize("conclusion", ["success", "failure"])
+def test_a_scheduled_unit_run_with_only_documentation_to_test_ends_as_cancelled(
+    unit_due, conclusion
+):
+    done, cancelled = unit_due([_CODE, _DOCS], [{"at": 1, "conclusion": conclusion}])
+    assert cancelled == "777", done.stderr
+    # The runner ends the step: it never answers, so no later job has its run=true.
+    assert done.returncode != 0 and done.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("changes", "runs"),
+    [
+        pytest.param([_DOCS | _CODE], [{"at": 0}], id="mixed"),
+        pytest.param([_CODE, _DOCS], [{"at": 0}], id="code-then-documentation"),
+        pytest.param([{"sub/mkdocs.yml": "a"}], [{"at": 0}], id="another-mkdocs"),
+        pytest.param([{"provisa/docs/a.py": "a"}], [{"at": 0}], id="code-under-a-docs-package"),
+        pytest.param(
+            [{"code.py": None, "docs/code.py": "x = 1\n" * 20}],
+            [{"at": 0}],
+            id="code-moved-into-docs",
+        ),
+        pytest.param([_DOCS], [], id="no-earlier-run"),
+        pytest.param([_DOCS], [{"at": 0, "conclusion": ""}], id="only-a-run-still-going"),
+        pytest.param(
+            [_CODE, _DOCS],
+            [{"at": 1, "conclusion": "cancelled", "junits": 0}, {"at": 0}],
+            id="a-run-that-ended-itself-is-no-tested-one",
+        ),
+        pytest.param(
+            [_CODE, _DOCS],
+            [{"at": 1, "conclusion": "failure", "junits": 0}, {"at": 0}],
+            id="a-run-that-ended-before-its-tests",
+        ),
+        pytest.param(
+            [_CODE, _DOCS],
+            [{"at": 1, "event": "pull_request"}, {"at": 0}],
+            id="a-forks-main",
+        ),
+        pytest.param([_DOCS], [{}], id="a-commit-that-cannot-be-fetched"),
+    ],
+)
+def test_a_scheduled_unit_run_with_something_to_test_runs(unit_due, changes, runs):
+    done, cancelled = unit_due(changes, runs)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", None), done.stderr
+
+
+@pytest.mark.parametrize("fails", ["run list", "api", "run cancel"])
+def test_a_scheduled_unit_run_github_does_not_answer_runs(unit_due, fails):
+    done, cancelled = unit_due([_DOCS], [{"at": 0}], fails=fails)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", None), done.stderr
+
+
+def test_a_unit_run_whose_cancel_never_arrives_runs_the_suite(unit_due):
+    """It may not go on to end as a success with no test run."""
+    done, cancelled = unit_due([_DOCS], [{"at": 0}], killed=False)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", "777"), done.stderr
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "pull_request"])
+def test_a_unit_run_asked_for_by_hand_or_by_a_pull_request_always_runs(unit_due, event):
+    done, cancelled = unit_due([_DOCS], [{"at": 0}], event=event)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", None), done.stderr
 
 
 # ── A fixed lane's recorded time leaves room in its budget (REQ-1989) ─────────
