@@ -1542,7 +1542,8 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
     first -- which starts a server not yet started -- then the statement waits for any still
     starting, at most ``STATEMENT_START_WAIT_SECONDS`` in all; past that it is refused naming the
     source and that it is starting (503), never handed to the engine naming a relation it could
-    not attach (a binder error), and never left to run out its request."""
+    not attach (a binder error), and never left to run out its request. The files the statement
+    reads are asked for where the engine runs it (``EngineRuntime``)."""
     import asyncio
 
     from provisa.transpiler.router import Route

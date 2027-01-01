@@ -16,4 +16,5 @@ sources:
   host: localhost
   port: ${env:PROVISA_DEMO_MONGO_PORT:-27117}
   database: provisa
+  cache_ttl: 60
   description: "Product reviews — customer ratings and comments on store products (MongoDB)"
