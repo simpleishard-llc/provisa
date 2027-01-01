@@ -189,8 +189,7 @@ def _rest(boot: WorkerBoot, role: str, read: Read) -> Any:
     if read.by:
         return [group["groupKey"][read.by] for group in answer]
     if read.count:
-        (answer,) = answer if isinstance(answer, list) else [answer]
-        return answer["aggregate"]["count"]
+        return answer["count"]
     return _rows(read, answer)
 
 
@@ -218,12 +217,12 @@ def _jsonapi_params(read: Read) -> dict[str, str]:
 
 def _jsonapi(boot: WorkerBoot, role: str, read: Read) -> Any:
     path = f"/data/jsonapi/sales/{read.root}?{urlencode(_jsonapi_params(read))}"
-    answer = _said(*_http(boot, role, "GET", path))["data"]
+    document = _said(*_http(boot, role, "GET", path))
+    if read.count:
+        return document["meta"]["aggregate"]["count"]
+    answer = document["data"]
     if read.by:
         return [group["attributes"]["groupKey"][read.by] for group in answer]
-    if read.count:
-        (answer,) = answer if isinstance(answer, list) else [answer]
-        return answer["attributes"]["aggregate"]["count"]
     related = _RELATED[read.root]
     return [(int(r["id"]), _related(r["relationships"][related]["data"])) for r in answer]
 
@@ -526,12 +525,6 @@ _CONDITIONS: dict[str, tuple[Callable[[str, int], Read], str, int, Any]] = {
         40,
         2,
     ),
-    "of_a_count_through_a_relationship": (
-        lambda column, v: Read("tickets", {"owner": {column: {"gt": v}}}, count=True),
-        "salary",
-        150,
-        4,
-    ),
     "on_a_groups_aggregate": (
         lambda column, v: Read(
             "tickets",
@@ -562,7 +555,8 @@ def test_the_refusal_does_not_tell_whether_a_row_has_the_value(server, case, sur
     def said(name: str, compared: int) -> str:
         with pytest.raises(Refused) as refusal:
             _APIS[surface](server, role, build(name, compared))
-        return str(refusal.value)
+        # REST's refusal repeats the condition it was sent.
+        return str(refusal.value).replace(str(compared), "<value>")
 
     held = said(column, value)
     assert said(column, 987654) == held
@@ -639,12 +633,12 @@ _RULED: dict[str, tuple[Read, dict[str, Any]]] = {
         {_ADMIN: {1: [4], 2: [], 3: []}, _EASTERN: {1: [], 3: []}},
     ),
     "a_count": (
-        Read("tickets", {"owner": _WEST}, count=True),
+        Read("tickets", _WEST, count=True),
         {_ADMIN: 1, _EASTERN: 0},
     ),
     "groups": (
-        Read("tickets", {"owner": {"filed": _WEST}}, (("region", "asc"),), by="region"),
-        {_ADMIN: ["east", "west"], _EASTERN: []},
+        Read("tickets", sort=(("region", "asc"),), by="region"),
+        {_ADMIN: ["east", "west"], _EASTERN: ["east"]},
     ),
 }
 
@@ -654,6 +648,13 @@ _RULED: dict[str, tuple[Read, dict[str, Any]]] = {
 def test_a_roles_row_rules_hold_on_the_related_table(server, case, surface):
     read, expected = _RULED[case]
     _holds(server, surface, read, expected)
+
+
+@pytest.mark.parametrize("surface", _APIS)
+def test_a_count_takes_no_condition_on_a_related_row(server, surface):
+    """GraphQL's aggregate takes none, so no API's does, of any role."""
+    read = Read("tickets", {"owner": _WEST}, count=True)
+    _holds(server, surface, read, dict.fromkeys(_EVERYONE, REFUSED))
 
 
 def test_a_jsonapi_total_counts_what_the_role_may_read(server):

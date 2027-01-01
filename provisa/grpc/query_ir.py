@@ -275,13 +275,25 @@ def _condition(
 
 def _object(given: Any | None) -> dict[str, Any]:
     """A ``google.protobuf.Struct``, or the HTTP gRPC proxy's JSON object, as a dict."""
+    from google.protobuf import json_format
+    from google.protobuf.message import Message
+
     if given is None:
         return {}
-    if isinstance(given, Mapping):
-        return dict(given)
-    from google.protobuf import json_format
+    # Before the Mapping it also is: read as one, its values stay messages.
+    if isinstance(given, Message):
+        return _whole_numbers(json_format.MessageToDict(given))
+    return dict(given)
 
-    return json_format.MessageToDict(given)
+
+def _whole_numbers(value: Any) -> Any:
+    """A Struct's value with each whole number an int, as JSON writes it: a Struct holds every
+    number as a double."""
+    if isinstance(value, dict):
+        return {name: _whole_numbers(below) for name, below in value.items()}
+    if isinstance(value, list):
+        return [_whole_numbers(item) for item in value]
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
 def _with_args(
