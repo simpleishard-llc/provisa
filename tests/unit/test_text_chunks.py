@@ -516,7 +516,8 @@ class TestQuoteOfAnotherText:
         text = LONG.replace("weather. ", "weather.\n\n")
         store = await self._section(text)
         (hit,) = await _search(store, {"1": text}, source=None)
-        assert ANSWER in hit["snippet"]
+        assert hit["snippet"] == text_search.snippet(text, ["qqq"], chunks(text)[-1])
+        assert hit["snippet"] != _as_main_quotes(text, "qqq")
 
     async def test_a_library_section_read_masked_quotes_as_a_text_with_no_chunk(self):
         store = await self._section(LONG)
