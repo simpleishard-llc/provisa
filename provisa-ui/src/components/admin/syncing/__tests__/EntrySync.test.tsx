@@ -23,7 +23,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor, fireEvent, within } from "../../../../test-utils/render";
 import { EntrySync } from "../EntrySync";
-import type { EntryReview, EntryStandingChoices } from "../../../../api/syncing";
+import type {
+  DiffKindGroup,
+  EntryReview,
+  EntryStandingChoices,
+  NewTermDetail,
+} from "../../../../api/syncing";
 
 vi.mock("../../../../api/syncing", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../../api/syncing")>()),
@@ -298,5 +303,116 @@ describe("an entry's standing choices", () => {
     await user.click(select);
     const option = await optionOf(select, "Take the catalog's (not supported yet)");
     expect(option).toHaveAttribute("data-combobox-disabled");
+  });
+});
+
+describe("a term only the catalog holds", () => {
+  const newTerm = (
+    name: string,
+    object: string,
+    detail: Partial<NewTermDetail> = {},
+  ): DiffKindGroup["groups"][number] => ({
+    group: name,
+    count: 1,
+    rows: [
+      {
+        kind: "new_term",
+        group: name,
+        object,
+        provisa: "",
+        catalog: `${name} as the catalog defines it`,
+        last_exchanged: null,
+        changed: null,
+        new_term: { broader: [], matches: [], name_taken: false, ...detail },
+      },
+    ],
+  });
+  const NEW: EntryReview = {
+    ...REVIEW,
+    total: 4,
+    kinds: [
+      {
+        kind: "new_term",
+        count: 4,
+        standing_choice: { export: null, import: null },
+        groups: [
+          newTerm("Customer", "om-1", {
+            name_taken: true,
+            matches: [
+              { term_id: 7, name: "customer", rel_type: "SAME_AS" },
+              { term_id: 9, name: "enterprise customer", rel_type: "KIND_OF" },
+            ],
+          }),
+          newTerm("Invoice", "om-2", { broader: ["Document"] }),
+          newTerm("Region", "om-3"),
+          newTerm("region", "om-4"),
+        ],
+      },
+    ],
+  };
+
+  beforeEach(() => mockReview.mockResolvedValue(NEW));
+
+  it("is listed by its name with its broader terms, and accepted as a draft", async () => {
+    render(<EntrySync entryId="mz" />);
+    const row = await screen.findByTestId("syncing-diff-row-new_term-om-2");
+    expect(row).toHaveTextContent("Invoice");
+    expect(row).toHaveTextContent("Under: Document");
+    expect(row).toHaveTextContent("Invoice as the catalog defines it");
+    // Provisa has nothing to send, and nothing to merge into was proposed.
+    expect(screen.queryByTestId("syncing-accept-provisa-new_term-om-2")).toBeNull();
+    expect(screen.queryByTestId("syncing-merge-om-2")).toBeNull();
+    fireEvent.click(screen.getByTestId("syncing-draft-om-2"));
+    await waitFor(() =>
+      expect(mockApply).toHaveBeenCalledWith("mz", [
+        { side: "catalog", kind: "new_term", object: "om-2" },
+      ]),
+    );
+  });
+
+  it("is merged into the proposed term chosen, and not drafted under a name that is taken", async () => {
+    const user = userEvent.setup();
+    render(<EntrySync entryId="mz" />);
+    const draft = await screen.findByTestId("syncing-draft-om-1");
+    expect(draft).toBeDisabled();
+    const into = screen.getByTestId("syncing-merge-into-om-1");
+    expect(into).toHaveValue("customer (same name)");
+    await user.click(into);
+    await user.click(await optionOf(into, "enterprise customer (broader or narrower)"));
+    await user.click(screen.getByTestId("syncing-merge-om-1"));
+    await waitFor(() =>
+      expect(mockApply).toHaveBeenCalledWith("mz", [
+        { side: "catalog", kind: "new_term", object: "om-1", into: 9 },
+      ]),
+    );
+  });
+
+  it("accepts together the ones that duplicate no term, one of each name", async () => {
+    render(<EntrySync entryId="mz" />);
+    const all = await screen.findByTestId("syncing-draft-all");
+    expect(all).toHaveTextContent("(2)");
+    fireEvent.click(all);
+    await waitFor(() =>
+      expect(mockApply).toHaveBeenCalledWith("mz", [
+        { side: "catalog", kind: "new_term", object: "om-2" },
+        { side: "catalog", kind: "new_term", object: "om-3" },
+      ]),
+    );
+  });
+
+  it("has a standing choice on Import alone: accept as a draft, or hold", async () => {
+    const user = userEvent.setup();
+    render(<EntrySync entryId="mz" />);
+    const always = await screen.findByTestId("syncing-always-import-new_term");
+    expect(screen.queryByTestId("syncing-always-export-new_term")).toBeNull();
+    expect(screen.queryByTestId("syncing-standing-export-new_term")).toBeNull();
+    await user.click(always);
+    const draft = await optionOf(always, "Accept as draft");
+    const list = draft.closest('[role="listbox"]') as HTMLElement;
+    expect(within(list).getAllByRole("option", { hidden: true })).toHaveLength(2);
+    await user.click(draft);
+    await waitFor(() =>
+      expect(mockSetStanding).toHaveBeenCalledWith("mz", "import", "new_term", "catalog"),
+    );
   });
 });

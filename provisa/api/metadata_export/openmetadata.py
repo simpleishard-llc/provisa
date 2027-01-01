@@ -2086,9 +2086,14 @@ class OpenMetadataExport(MetadataExport, CatalogReader):  # REQ-1069
                             definition=(row.get("description") or "").strip() or None,
                             broader=(parent["name"],) if parent else (),
                             ref=row["id"],
+                            glossary=row["glossary"]["name"],
                         )
                     )
                 after = (page.get("paging") or {}).get("after")
                 if not after:
                     return terms
                 params = {"limit": self.glossary_page_size, "fields": "parent", "after": after}
+
+    def publishes(self, org_id: str, term: CatalogTerm) -> bool:  # REQ-2247
+        """A term of the org's Provisa glossary; its role groups are terms of it too."""
+        return term.glossary == _glossary_name(org_id)

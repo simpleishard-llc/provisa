@@ -53,7 +53,7 @@ def test_matches_proposes_the_aligned_existing_terms():
         align.Term(2, "enterprise customer", "concept", None),
         align.Term(3, "region", "concept", None),
     ]
-    found = catalog_terms.matches(CatalogTerm("Customers", "A buyer.", (), "om-1"), terms)
+    found = catalog_terms.matches([CatalogTerm("Customers", "A buyer.", (), "om-1")], terms)
     assert [(p.term_id, p.rel_type, p.basis) for p in found] == [
         (1, align.SAME_AS, align.NAME),
         (2, "KIND_OF", align.HEAD_NOUN),
@@ -65,7 +65,7 @@ async def test_matches_reads_the_terms_in_service(control_plane):
     async with _conn(control_plane) as conn:
         await glossary_repo.create_abstract_term(conn, "customer", definition="x", domains=set())
         terms = await catalog_terms.terms_in_service(conn, domains=None)
-        found = catalog_terms.matches(CatalogTerm("Customer", None, (), "r"), terms)
+        found = catalog_terms.matches([CatalogTerm("Customer", None, (), "r")], terms)
         assert [(t.name, p.rel_type) for p in found for t in terms if t.id == p.term_id] == [
             ("customer", align.SAME_AS)
         ]

@@ -25,10 +25,11 @@ import pytest
 from provisa.api.catalog_import import (
     CatalogReader,
     CatalogTerm,
+    GlossaryListingFailed,
     GlossaryListingUnsupported,
     catalog_reader,
 )
-from provisa.api.metadata_export.datahub import DataHubExport
+from provisa.api.metadata_export.datahub import DataHubExport, glossary_term_urn
 from provisa.api.metadata_export.openmetadata import OpenMetadataExport
 from provisa.core.models import MetadataExportTarget
 
@@ -43,21 +44,32 @@ def _response(method: str, url: str, body: dict) -> httpx.Response:
     return httpx.Response(200, json=body, request=httpx.Request(method, url))
 
 
+#: A glossary of the catalog's own, and the one Provisa publishes org ``acme``'s terms in.
+BUSINESS = {"id": "g-1", "name": "Business", "type": "glossary"}
+PUBLISHED = {"id": "g-2", "name": "provisa_acme", "type": "glossary"}
+
 OM_PAGES = {
     None: {
         "data": [
-            {"id": "om-1", "name": "Customer", "description": "A buyer.", "parent": None},
+            {
+                "id": "om-1",
+                "name": "Customer",
+                "description": "A buyer.",
+                "parent": None,
+                "glossary": BUSINESS,
+            },
             {
                 "id": "om-2",
                 "name": "Enterprise Customer",
                 "description": "  A large buyer. ",
                 "parent": {"id": "om-1", "name": "Customer", "type": "glossaryTerm"},
+                "glossary": BUSINESS,
             },
         ],
         "paging": {"after": "cursor-2", "total": 3},
     },
     "cursor-2": {
-        "data": [{"id": "om-3", "name": "Region", "description": ""}],
+        "data": [{"id": "om-3", "name": "Region", "description": "", "glossary": PUBLISHED}],
         "paging": {"total": 3},
     },
 }
@@ -75,9 +87,9 @@ async def test_openmetadata_lists_every_page_with_definition_and_parent(monkeypa
     terms = await OpenMetadataExport(_target("openmetadata")).list_glossary()
 
     assert terms == [
-        CatalogTerm("Customer", "A buyer.", (), "om-1"),
-        CatalogTerm("Enterprise Customer", "A large buyer.", ("Customer",), "om-2"),
-        CatalogTerm("Region", None, (), "om-3"),
+        CatalogTerm("Customer", "A buyer.", (), "om-1", "Business"),
+        CatalogTerm("Enterprise Customer", "A large buyer.", ("Customer",), "om-2", "Business"),
+        CatalogTerm("Region", None, (), "om-3", "provisa_acme"),
     ]
     assert [c["url"] for c in calls] == ["https://catalog.example/api/v1/glossaryTerms"] * 2
     assert [c["params"].get("after") for c in calls] == [None, "cursor-2"]
@@ -149,7 +161,7 @@ async def test_datahub_graphql_error_is_raised_not_read_as_empty(monkeypatch):
         return _response("POST", str(url), {"errors": [{"message": "Unauthorized"}], "data": None})
 
     monkeypatch.setattr(httpx.AsyncClient, "post", _post)
-    with pytest.raises(RuntimeError, match="Unauthorized"):
+    with pytest.raises(GlossaryListingFailed, match="Unauthorized"):
         await DataHubExport(_target("datahub")).list_glossary()
 
 
@@ -166,7 +178,7 @@ async def test_datahub_term_with_more_isa_terms_than_read_is_refused(monkeypatch
         return _response("POST", str(url), {"data": {"scrollAcrossEntities": page}})
 
     monkeypatch.setattr(httpx.AsyncClient, "post", _post)
-    with pytest.raises(RuntimeError, match="5000 IsA terms"):
+    with pytest.raises(GlossaryListingFailed, match="5000 IsA terms"):
         await DataHubExport(_target("datahub")).list_glossary()
 
 
@@ -192,3 +204,17 @@ def test_catalog_reader_resolves_the_reading_adapters(provider, cls):
     reader = catalog_reader(_target(provider))
     assert isinstance(reader, cls)
     assert isinstance(reader, CatalogReader)
+
+
+def test_the_glossary_provisa_publishes_is_told_from_the_catalogs_own():
+    """REQ-2247: the difference list leaves out the glossary Provisa publishes to the catalog and
+    its group terms, by the org it is published for; another org's is the catalog's own."""
+    om = OpenMetadataExport(_target("openmetadata"))
+    assert om.publishes("acme", CatalogTerm("Classes", None, (), "om-9", "provisa_acme"))
+    assert not om.publishes("acme", CatalogTerm("Customer", None, (), "om-1", "Business"))
+    assert not om.publishes("acme", CatalogTerm("Customer", None, (), "om-1", "provisa_acme2"))
+
+    dh = DataHubExport(_target("datahub"))
+    assert dh.publishes("acme", CatalogTerm("customer", None, (), glossary_term_urn("acme", "c")))
+    assert not dh.publishes("acme", CatalogTerm("c", None, (), glossary_term_urn("acme2", "c")))
+    assert not dh.publishes("acme", CatalogTerm("Customer", None, (), "urn:li:glossaryTerm:x"))

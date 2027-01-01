@@ -16,6 +16,10 @@
 // rows at once. Provisa's side is an Export and the catalog's an Import, so a side whose direction
 // is off is not offered, nor the catalog's side of a kind Provisa cannot take yet; each says why.
 //
+// A term only the catalog holds is a row of its own kind: its name, its definition and its broader
+// terms there. It is accepted as a draft term, or merged into one of the existing terms proposed for
+// it. Provisa has nothing of it to send, so Export neither lists it nor has a choice for it.
+//
 // A standing choice is kept per direction and kind: take Provisa's value, take the catalog's, or
 // hold. A kind's heading sets it ("always"), and the entry's table of standing choices shows and
 // changes every kind's, for each direction the entry runs.
@@ -33,7 +37,7 @@ import {
   fetchStandingChoices,
   IMPORTABLE_KINDS,
   setStandingChoice,
-  STANDING_CHOICES,
+  standingChoicesOf,
   type DiffDecision,
   type DiffKind,
   type DiffRow,
@@ -42,6 +46,7 @@ import {
   type EntryReview,
   type EntryStandingChoices,
   type ExchangeDirection,
+  type NewTermDetail,
   type StandingChoice,
 } from "../../../api/syncing";
 import {
@@ -128,12 +133,14 @@ function Value({ value }: { value: DiffValue }) {
 /** The select of one kind's standing choice in one direction; cleared, the kind has none. */
 function StandingSelect({
   kind,
+  direction,
   value,
   testId,
   ariaLabel,
   onChange,
 }: {
   kind: DiffKind;
+  direction: ExchangeDirection;
   value: StandingChoice | null;
   testId: string;
   ariaLabel: string;
@@ -141,12 +148,14 @@ function StandingSelect({
 }) {
   const { t } = useTranslation();
   const importable = IMPORTABLE_KINDS.includes(kind);
-  const data = STANDING_CHOICES.map((choice) => ({
+  const label = (choice: StandingChoice) => {
+    if (choice === "catalog" && !importable) return t("syncingTab.choiceCatalogUnsupported");
+    if (choice === "catalog" && kind === "new_term") return t("syncingTab.choiceAcceptDraft");
+    return t(`syncingTab.choice_${choice}`);
+  };
+  const data = standingChoicesOf(kind, direction).map((choice) => ({
     value: choice,
-    label:
-      choice === "catalog" && !importable
-        ? t("syncingTab.choiceCatalogUnsupported")
-        : t(`syncingTab.choice_${choice}`),
+    label: label(choice),
     disabled: choice === "catalog" && !importable,
   }));
   return (
@@ -168,6 +177,93 @@ function StandingSelect({
 
 const COLS = 5;
 
+/** The new terms taken as drafts together: each that is likely the same as no existing term, and
+ *  one of each name, as an unattended Import takes them. The others are left to decide one by one. */
+function draftable(rows: DiffRow[]): DiffRow[] {
+  const names = new Set<string>();
+  return rows.filter((row) => {
+    const name = row.group.trim().toLowerCase();
+    const same = row.new_term?.matches.some((m) => ["SAME_AS", "SYNONYM_OF"].includes(m.rel_type));
+    if (row.new_term === undefined || row.new_term.name_taken || same || names.has(name)) {
+      return false;
+    }
+    names.add(name);
+    return true;
+  });
+}
+
+/** A new term's actions: accept it as a draft term, or merge it into a term proposed for it. */
+function NewTermActions({
+  row,
+  detail,
+  refusal,
+  busy,
+  onDecide,
+}: {
+  row: DiffRow;
+  detail: NewTermDetail;
+  refusal: string | null;
+  busy: boolean;
+  onDecide: (decision: DiffDecision) => void;
+}) {
+  const { t } = useTranslation();
+  const [into, setInto] = useState<string | null>(
+    detail.matches.length === 0 ? null : String(detail.matches[0].term_id),
+  );
+  const decision = { side: "catalog", kind: row.kind, object: row.object } as const;
+  const notDraft = refusal ?? (detail.name_taken ? t("syncingTab.newTermNameTaken") : null);
+  const draft = (
+    <Button
+      data-changes="true"
+      size="xs"
+      variant="light"
+      disabled={notDraft !== null || busy}
+      data-testid={`syncing-draft-${row.object}`}
+      onClick={() => onDecide(decision)}
+    >
+      {t("syncingTab.acceptDraft")}
+    </Button>
+  );
+  return (
+    <Stack gap={4} align="flex-start">
+      {notDraft === null ? (
+        draft
+      ) : (
+        <Tip text={notDraft}>
+          <span>{draft}</span>
+        </Tip>
+      )}
+      {detail.matches.length > 0 && (
+        <Group gap={4} wrap="nowrap">
+          <Select
+            size="xs"
+            w={180}
+            data={detail.matches.map((m) => ({
+              value: String(m.term_id),
+              label: t(`syncingTab.match_${m.rel_type}`, { name: m.name }),
+            }))}
+            value={into}
+            allowDeselect={false}
+            aria-label={t("syncingTab.mergeInto")}
+            data-testid={`syncing-merge-into-${row.object}`}
+            onChange={setInto}
+          />
+          <Button
+            data-changes="true"
+            size="xs"
+            variant="light"
+            disabled={refusal !== null || into === null || busy}
+            data-testid={`syncing-merge-${row.object}`}
+            onClick={() => onDecide({ ...decision, into: Number(into) })}
+          >
+            {t("syncingTab.merge")}
+          </Button>
+        </Group>
+      )}
+    </Stack>
+  );
+}
+
 /** An object's name within its table or term: a column by its own name, the table or term by
  *  its last part. The whole name is the cell's hint when it is cut. */
 const shortName = (row: DiffRow) =>
@@ -188,7 +284,7 @@ function DifferenceList({
   /** The entry's standing choices; null while they are not read, when a kind offers none. */
   standing: EntryStandingChoices["standing_choices"] | null;
   busy: boolean;
-  onDecide: (decision: DiffDecision) => void;
+  onDecide: (...decisions: DiffDecision[]) => void;
   onStanding: (direction: ExchangeDirection, kind: DiffKind, choice: StandingChoice | null) => void;
 }) {
   const { t } = useTranslation();
@@ -203,6 +299,9 @@ function DifferenceList({
     });
   const running = standing === null ? [] : EXCHANGE_DIRECTIONS.filter((d) => review.directions[d]);
 
+  /** The directions whose standing choice a kind offers. */
+  const offering = (kind: DiffKind) => running.filter((d) => standingChoicesOf(kind, d).length > 0);
+
   if (review.total === 0) {
     // A direction that is off lists no differences (REQ-2247): both off says why.
     const bothOff = !review.directions.export && !review.directions.import;
@@ -216,6 +315,7 @@ function DifferenceList({
   const rows: ReactNode[] = [];
   for (const kind of review.kinds) {
     const kindKey = kind.kind;
+    const drafts = draftable(kind.groups.flatMap((g) => g.rows));
     rows.push(
       <ListGroupRow
         key={`kind-${kindKey}`}
@@ -226,23 +326,88 @@ function DifferenceList({
         count={kind.count}
         collapsed={collapsed.has(kindKey)}
         onToggle={() => toggle(kindKey)}
-        actions={running.map((direction) => (
-          <Group key={direction} gap={4} wrap="nowrap">
-            <Text size="xs" c="dimmed">
-              {t(`syncingTab.always_${direction}`)}
-            </Text>
-            <StandingSelect
-              kind={kindKey}
-              value={standing?.[direction][kindKey] ?? null}
-              testId={`syncing-always-${direction}-${kindKey}`}
-              ariaLabel={t(`syncingTab.always_${direction}`)}
-              onChange={(choice) => onStanding(direction, kindKey, choice)}
-            />
-          </Group>
-        ))}
+        actions={[
+          ...offering(kindKey).map((direction) => (
+            <Group key={direction} gap={4} wrap="nowrap">
+              <Text size="xs" c="dimmed">
+                {t(`syncingTab.always_${direction}`)}
+              </Text>
+              <StandingSelect
+                kind={kindKey}
+                direction={direction}
+                value={standing?.[direction][kindKey] ?? null}
+                testId={`syncing-always-${direction}-${kindKey}`}
+                ariaLabel={t(`syncingTab.always_${direction}`)}
+                onChange={(choice) => onStanding(direction, kindKey, choice)}
+              />
+            </Group>
+          )),
+          drafts.length > 0 && (
+            <Button
+              key="drafts"
+              data-changes="true"
+              size="xs"
+              variant="light"
+              disabled={refusal("catalog", kindKey) !== null || busy}
+              data-testid="syncing-draft-all"
+              onClick={() =>
+                onDecide(
+                  ...drafts.map(({ kind, object }) => ({
+                    side: "catalog" as const,
+                    kind,
+                    object,
+                  })),
+                )
+              }
+            >
+              {t("syncingTab.acceptDrafts", { total: drafts.length })}
+            </Button>
+          ),
+        ]}
       />,
     );
     if (collapsed.has(kindKey)) continue;
+    for (const row of kind.groups.flatMap((g) => g.rows)) {
+      // A new term is its own group, so it has one row and no heading of its own.
+      if (row.new_term === undefined) continue;
+      rows.push(
+        <ListRow
+          key={`row-${kindKey}:${row.object}`}
+          itemKey={`${kindKey}:${row.object}`}
+          testId={`syncing-diff-row-${kindKey}-${row.object}`}
+        >
+          <Table.Td>
+            <ListCell text={row.group} />
+            {row.new_term.broader.length > 0 && (
+              <Text size="xs" c="dimmed">
+                {t("syncingTab.newTermBroader", { names: row.new_term.broader.join(", ") })}
+              </Text>
+            )}
+          </Table.Td>
+          <Table.Td>
+            <Value value={row.provisa} />
+          </Table.Td>
+          <Table.Td>
+            <Value value={row.catalog} />
+          </Table.Td>
+          <Table.Td>
+            <Text size="sm" c="dimmed">
+              {t("syncingTab.diffNeverExchanged")}
+            </Text>
+          </Table.Td>
+          <ListActions>
+            <NewTermActions
+              row={row}
+              detail={row.new_term}
+              refusal={refusal("catalog", kindKey)}
+              busy={busy}
+              onDecide={onDecide}
+            />
+          </ListActions>
+        </ListRow>,
+      );
+    }
+    if (kindKey === "new_term") continue;
     for (const group of kind.groups) {
       const groupKey = `${kindKey}:${group.group}`;
       rows.push(
@@ -362,13 +527,16 @@ function StandingChoicesTable({
             </Table.Td>
             {running.map((direction) => (
               <Table.Td key={direction}>
-                <StandingSelect
-                  kind={kind}
-                  value={held.standing_choices[direction][kind] ?? null}
-                  testId={`syncing-standing-${direction}-${kind}`}
-                  ariaLabel={`${t(`syncingTab.kind_${kind}`)}: ${t(`syncingTab.direction_${direction}`)}`}
-                  onChange={(choice) => onStanding(direction, kind, choice)}
-                />
+                {standingChoicesOf(kind, direction).length > 0 && (
+                  <StandingSelect
+                    kind={kind}
+                    direction={direction}
+                    value={held.standing_choices[direction][kind] ?? null}
+                    testId={`syncing-standing-${direction}-${kind}`}
+                    ariaLabel={`${t(`syncingTab.kind_${kind}`)}: ${t(`syncingTab.direction_${direction}`)}`}
+                    onChange={(choice) => onStanding(direction, kind, choice)}
+                  />
+                )}
               </Table.Td>
             ))}
           </ListRow>
@@ -392,11 +560,11 @@ export function EntrySync({ entryId }: { entryId: string }) {
     fetchStandingChoices(entryId).then(setHeld, (e) => setStandingProblem(errorText(e)));
   }, [entryId]);
 
-  const decide = async (decision: DiffDecision) => {
+  const decide = async (...decisions: DiffDecision[]) => {
     setBusy(true);
     setProblem(null);
     try {
-      await applyReview(entryId, [decision]);
+      await applyReview(entryId, decisions);
       // The list read again: what was taken is gone from it, and a group may have shrunk.
       setReview(await fetchReview(entryId, null));
     } catch (e) {
@@ -442,7 +610,7 @@ export function EntrySync({ entryId }: { entryId: string }) {
             review={review}
             standing={held === null ? null : held.standing_choices}
             busy={busy}
-            onDecide={(d) => void decide(d)}
+            onDecide={(...ds) => void decide(...ds)}
             onStanding={(d, k, c) => void stand(d, k, c)}
           />
         )}

@@ -85,7 +85,11 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from provisa.api.catalog_import.reader import CatalogReader, CatalogTerm
+from provisa.api.catalog_import.reader import (
+    CatalogReader,
+    CatalogTerm,
+    GlossaryListingFailed,
+)
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.metadata_export.provider import (
     AssetError,
@@ -1627,7 +1631,7 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
                 response.raise_for_status()
                 body = response.json()
                 if body.get("errors"):
-                    raise RuntimeError(
+                    raise GlossaryListingFailed(
                         f"DataHub glossary listing failed: {body['errors'][0].get('message')}"
                     )
                 page = body["data"]["scrollAcrossEntities"]
@@ -1635,6 +1639,10 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
                 scroll_id = page.get("nextScrollId")
                 if not scroll_id:
                     return terms
+
+    def publishes(self, org_id: str, term: CatalogTerm) -> bool:  # REQ-2247
+        """A term under the org's Provisa node, which its URN says; the role groups are nodes."""
+        return term.ref.startswith(glossary_term_urn(org_id, ""))
 
 
 #: The most IsA terms read for one glossary term; a term with more is refused, never truncated.
@@ -1656,17 +1664,17 @@ def _catalog_term(entity: dict[str, Any]) -> CatalogTerm:  # REQ-2247
     urn = entity["urn"]
     props = entity.get("properties")
     if props is None:
-        raise RuntimeError(f"DataHub glossary term {urn} has no glossaryTermInfo")
+        raise GlossaryListingFailed(f"DataHub glossary term {urn} has no glossaryTermInfo")
     isa = entity["isA"]
     if isa["total"] > len(isa["relationships"]):
-        raise RuntimeError(
+        raise GlossaryListingFailed(
             f"DataHub glossary term {urn} has {isa['total']} IsA terms; at most {_MAX_BROADER} are read"
         )
     broader = []
     for rel in isa["relationships"]:
         parent = rel["entity"].get("properties")
         if parent is None:
-            raise RuntimeError(
+            raise GlossaryListingFailed(
                 f"DataHub glossary term {urn} inherits from {rel['entity']['urn']}, "
                 "which has no glossaryTermInfo"
             )

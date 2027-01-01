@@ -50,7 +50,11 @@ from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import require_org_settings
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.errors import ApiError
-from provisa.api.catalog_import import GlossaryListingUnsupported, catalog_reader
+from provisa.api.catalog_import import (
+    GlossaryListingFailed,
+    GlossaryListingUnsupported,
+    catalog_reader,
+)
 from provisa.api.metadata_export import metadata_export
 from provisa.api.metadata_export.provider import PublishResult
 from provisa.api.metadata_export.registry import beta_providers, registered_providers
@@ -562,7 +566,8 @@ async def import_entry(request: Request, entry_id: str) -> dict:  # REQ-2247
 
 
 async def entry_differences(org_id: str, entry: CatalogConnection) -> tuple[Any, list[Any]]:
-    """The snapshot the entry is published and its differences with the catalog (REQ-2247).
+    """The snapshot the entry is published and its differences with the catalog (REQ-2247), the
+    terms only the catalog holds among them when the entry imports: no other direction lists them.
 
     Refused by name: an entry with no catalog to read, one naming no role (it is read for what it
     is sent, which a role decides, REQ-2152), a provider that does not read yet, and a read the
@@ -588,7 +593,9 @@ async def entry_differences(org_id: str, entry: CatalogConnection) -> tuple[Any,
         )
     snapshot = await entry_snapshot(org_id, list(entry.domains), entry.role)
     try:
-        theirs = await catalog_reader(entry.export_target()).read(snapshot)
+        reader = catalog_reader(entry.export_target())
+        theirs = await reader.read(snapshot)
+        glossary = await reader.list_glossary() if entry.imports else []
     except GlossaryListingUnsupported as exc:
         raise ApiError(
             400,
@@ -603,9 +610,22 @@ async def entry_differences(org_id: str, entry: CatalogConnection) -> tuple[Any,
             client_text(f"reading {entry.id!r} failed: {describe_http_failure(exc)}"),
             entry=entry.id,
         ) from exc
+    except GlossaryListingFailed as exc:
+        raise ApiError(
+            502,
+            "syncing.read_failed",
+            client_text(f"reading {entry.id!r} failed: {exc}"),
+            entry=entry.id,
+        ) from exc
     async with _model_db().acquire() as conn:
         last = await catalog_exchange.latest(conn, entry.id)
-    return snapshot, syncing_review.differences(provisa_values(snapshot), theirs, last)
+        new = await syncing_review.new_terms(
+            conn,
+            entry,
+            [t for t in glossary if not reader.publishes(snapshot.org_id, t)],
+            last,
+        )
+    return snapshot, syncing_review.differences(provisa_values(snapshot), theirs, last) + new
 
 
 async def _standing_choices(entry_id: str) -> dict[str, dict[str, str]]:
@@ -630,7 +650,7 @@ async def review_entry(
     org_id = require_active_org_id(request)
     entry = _entry(await stored_settings(), entry_id)
     snapshot, diffs = await entry_differences(org_id, entry)
-    diffs = syncing_review.in_domains(snapshot, diffs, selection(domains))
+    diffs = syncing_review.in_domains(entry, snapshot, diffs, selection(domains))
     return {
         "id": entry_id,
         "provider": entry.provider,
@@ -663,8 +683,10 @@ async def get_standing_choices(request: Request, entry_id: str) -> dict:  # REQ-
 async def set_standing_choice(request: Request, entry_id: str) -> dict:  # REQ-2247
     """Set or clear (``choice`` null) the entry's standing choice for one direction and kind:
     ``provisa`` takes Provisa's value, ``catalog`` the other system's, ``hold`` leaves the
-    difference for a steward. A direction, kind or choice outside these is refused by name."""
-    from provisa.api.metadata_export.sync_values import KINDS
+    difference for a steward. A term only the catalog holds (``new_term``) has no Provisa value and
+    is listed by Import alone, so its choices are ``catalog``, a draft term, and ``hold``, on
+    Import. A direction, kind or choice outside these is refused by name."""
+    from provisa.api.metadata_export.sync_values import KINDS, NEW_TERM
     from provisa.core.repositories import catalog_standing_choice
     from provisa.core.repositories.catalog_exchange import DIRECTIONS
 
@@ -673,11 +695,17 @@ async def set_standing_choice(request: Request, entry_id: str) -> dict:  # REQ-2
     body = await request.json()
     entry = _entry(await stored_settings(), entry_id)
     direction, kind, choice = body.get("direction"), body.get("kind"), body.get("choice")
-    if direction not in DIRECTIONS:
+    directions = ("import",) if kind == NEW_TERM else DIRECTIONS
+    choices = (
+        (catalog_standing_choice.CATALOG, catalog_standing_choice.HOLD)
+        if kind == NEW_TERM
+        else catalog_standing_choice.CHOICES
+    )
+    if direction not in directions:
         raise ApiError(
             400,
             "syncing.unknown_direction",
-            f"direction must be one of {', '.join(DIRECTIONS)}",
+            f"direction must be one of {', '.join(directions)}",
             direction=str(direction),
         )
     if kind not in KINDS:
@@ -687,11 +715,11 @@ async def set_standing_choice(request: Request, entry_id: str) -> dict:  # REQ-2
             f"kind must be one of {', '.join(KINDS)}",
             kind=str(kind),
         )
-    if choice is not None and choice not in catalog_standing_choice.CHOICES:
+    if choice is not None and choice not in choices:
         raise ApiError(
             400,
             "syncing.unknown_choice",
-            f"a standing choice is one of {', '.join(catalog_standing_choice.CHOICES)}, or null",
+            f"a standing choice is one of {', '.join(choices)}, or null",
             choice=str(choice),
         )
     identity = getattr(request.state, "identity", None)
@@ -712,7 +740,8 @@ async def set_standing_choice(request: Request, entry_id: str) -> dict:  # REQ-2
 async def apply_review(request: Request, entry_id: str) -> dict:  # REQ-2247, REQ-2122
     """Take a side on differences, per row (``kind`` + ``object``) or per group (``kind`` +
     ``group``): ``provisa`` publishes the entry, ``catalog`` writes the catalog's value into
-    Provisa. Each value taken is recorded as last exchanged, decided by the caller. The decisions
+    Provisa. A new term's ``catalog`` side makes a draft term, or merges it into the proposed term
+    ``into`` names. Each value taken is recorded as last exchanged, decided by the caller. The decisions
     are checked against a fresh read; nothing is applied when any is refused."""
     from provisa.api.admin import syncing_review
 
@@ -737,8 +766,13 @@ async def apply_review(request: Request, entry_id: str) -> dict:  # REQ-2247, RE
     identity = getattr(request.state, "identity", None)
     decided_by = getattr(identity, "user_id", "anonymous")
     async with _model_db().acquire() as conn:
-        await syncing_review.write_into_provisa(conn, snapshot, taken[syncing_review.CATALOG])
-        await syncing_review.record_taken(conn, entry_id, taken, decided_by)
+        # Together, so a write that fails leaves no value taken but unrecorded.
+        async with conn.transaction():
+            await syncing_review.write_into_provisa(
+                conn, entry, snapshot, taken[syncing_review.CATALOG]
+            )
+            await syncing_review.record_taken(conn, entry_id, taken, decided_by)
+    await syncing_review.announce_terms(org_id, taken[syncing_review.CATALOG])
     return {
         "id": entry_id,
         "applied": {side: len(rows) for side, rows in taken.items()},

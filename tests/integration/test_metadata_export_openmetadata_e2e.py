@@ -287,4 +287,7 @@ async def test_the_glossary_listing_reads_every_page_with_each_terms_parent(publ
     terms = {t.name: t for t in await reader.list_glossary()}
     assert terms[CLASS_TERM].broader == ("Classes",)
     assert terms["Classes"].broader == ()
+    # REQ-2247: both are of the glossary Provisa publishes, so neither is new from the catalog.
+    assert reader.publishes(ORG, terms[CLASS_TERM])
+    assert reader.publishes(ORG, terms["Classes"])
     assert terms[CLASS_TERM].ref

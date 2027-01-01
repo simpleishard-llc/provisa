@@ -18,6 +18,11 @@ A description is a string; owners, tags and glossary links are sorted tuples of 
 ``read`` returns the catalog's values in this form; :func:`provisa_values` gives Provisa's from the
 snapshot the entry is published.
 
+A term only the catalog holds is a difference of its own kind, ``new_term`` (TERMS SOURCED FROM
+CATALOGS): its group is the catalog's name for it, its object the catalog's own id (two of a
+catalog's glossaries may use one name), and its value its definition. Provisa has no value of it, so
+it is not among :func:`provisa_values`.
+
 Governance tags are not compared: Provisa derives them from its rules and enforces them, so a
 catalog's copy is never a value to take back.
 """
@@ -38,9 +43,10 @@ OWNER = "owner"
 TAG = "tag"
 GLOSSARY_LINK = "glossary_link"
 TERM_DEFINITION = "term_definition"
+NEW_TERM = "new_term"
 
 #: The kinds of difference, in the order the review lists them.
-KINDS = (DESCRIPTION, COLUMN_DESCRIPTION, OWNER, TAG, GLOSSARY_LINK, TERM_DEFINITION)
+KINDS = (DESCRIPTION, COLUMN_DESCRIPTION, OWNER, TAG, GLOSSARY_LINK, TERM_DEFINITION, NEW_TERM)
 
 Value = Union[str, tuple[str, ...]]
 Key = tuple[str, str]

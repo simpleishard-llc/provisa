@@ -18,6 +18,9 @@ review does, and decides each one Import lists by the steward's standing choice 
   edited in Provisa since the last exchange, or never exchanged, is held: an unattended run never
   overwrites a local edit (REQ-2122), and decides only a difference whose moved side it can tell.
   A kind Provisa cannot take from a catalog yet is held too.
+  A term only the catalog holds was never exchanged either, but Provisa has no value of it that
+  could be a local edit, so it is taken as a draft term, unless it may duplicate an existing term:
+  whether to merge the two is a steward's to decide, so it is held.
 * **take Provisa's value**: Import writes nothing into Provisa and never changes the catalog; the
   difference is left to Export.
 * **hold**, or no standing choice: held. A held difference waits in the review list, which reads it
@@ -41,6 +44,7 @@ from provisa.api.errors import ApiError
 from provisa.core.models import SyncDirectionOff
 from provisa.core.repositories import catalog_standing_choice as standing
 from provisa.core.repositories import catalog_sync_run
+from provisa.ontology_import.catalog_terms import term_name
 
 if TYPE_CHECKING:
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -57,6 +61,7 @@ HELD_BY_CHOICE = "held_by_choice"  # the standing choice is hold
 EDITED_IN_PROVISA = "edited_in_provisa"  # edited in Provisa since the last exchange
 NEVER_EXCHANGED = "never_exchanged"  # never exchanged, so which side moved is unknown
 NOT_IMPORTABLE = "not_importable"  # Provisa cannot take this kind from a catalog yet
+MATCHES_TERM = "matches_term"  # a new term that may duplicate the term named in its parameters
 # Why a difference is left alone by Import: the standing choice is Provisa's value, which Export sends.
 LEFT_TO_EXPORT = "left_to_export"
 REASON_CODES = (
@@ -65,6 +70,7 @@ REASON_CODES = (
     EDITED_IN_PROVISA,
     NEVER_EXCHANGED,
     NOT_IMPORTABLE,
+    MATCHES_TERM,
     LEFT_TO_EXPORT,
 )
 
@@ -81,6 +87,7 @@ class ImportPlan:  # REQ-2247
 def plan(diffs: list[sr.Difference], choices: dict[str, str]) -> ImportPlan:
     """Decide each difference Import lists by ``choices``, the Import standing choice per kind."""
     out = ImportPlan()
+    drafts: set[str] = set()
     for diff in diffs:
         if sr.IMPORT not in diff.directions:
             continue  # only Provisa moved: Export's to send, nothing for Import to decide
@@ -91,6 +98,13 @@ def plan(diffs: list[sr.Difference], choices: dict[str, str]) -> ImportPlan:
             out.held.append((diff, HELD_BY_CHOICE))
         elif choice == standing.PROVISA:
             out.left.append((diff, LEFT_TO_EXPORT))
+        elif isinstance(diff, sr.NewTerm):
+            name = term_name(diff.candidate.term)
+            if diff.candidate.duplicates is not None or name in drafts:
+                out.held.append((diff, MATCHES_TERM))
+            else:
+                drafts.add(name)
+                out.take.append(diff)
         elif diff.changed is None:
             out.held.append((diff, NEVER_EXCHANGED))
         elif diff.changed != sr.CATALOG:
@@ -103,14 +117,21 @@ def plan(diffs: list[sr.Difference], choices: dict[str, str]) -> ImportPlan:
 
 
 def _named(diff: sr.Difference, reason_code: str | None = None) -> dict[str, Any]:
-    """``diff`` as a run names it: its kind and object, and for one held or left, the reason code
+    """``diff`` as a run names it: its kind and object (a new term by its name), and for one held or left, the reason code
     with its parameters (``{kind, object, reason_code, params}``) the UI renders through i18n."""
-    named: dict[str, Any] = {"kind": diff.ours.kind, "object": diff.ours.object}
+    new = diff if isinstance(diff, sr.NewTerm) else None
+    named: dict[str, Any] = {
+        "kind": diff.ours.kind,
+        "object": diff.ours.object if new is None else diff.ours.group,
+    }
     if reason_code is not None:
         if reason_code not in REASON_CODES:
             raise ValueError(f"unknown hold reason code {reason_code!r}")
         named["reason_code"] = reason_code
         named["params"] = {}
+        if new is not None and reason_code == MATCHES_TERM:
+            # With no existing term it duplicates, it is another new term's name it shares.
+            named["params"]["term"] = new.candidate.duplicates or term_name(new.candidate.term)
     return named
 
 
@@ -150,10 +171,12 @@ async def run_import(org_id: str, entry_id: str, *, trigger: str) -> dict[str, A
         raise
     async with _model_db().acquire() as conn:
         decided = plan(diffs, (await standing.held(conn, entry_id))[sr.IMPORT])
-        await sr.write_into_provisa(conn, snapshot, decided.take)
-        await sr.record_taken(
-            conn, entry_id, {sr.PROVISA: [], sr.CATALOG: decided.take}, STANDING_CHOICE
-        )
+        # Together, so a write that fails leaves no value taken but unrecorded.
+        async with conn.transaction():
+            await sr.write_into_provisa(conn, entry, snapshot, decided.take)
+            await sr.record_taken(
+                conn, entry_id, {sr.PROVISA: [], sr.CATALOG: decided.take}, STANDING_CHOICE
+            )
         applied = [_named(d) for d in decided.take]
         held = [_named(d, reason) for d, reason in decided.held]
         await catalog_sync_run.record(
@@ -166,6 +189,7 @@ async def run_import(org_id: str, entry_id: str, *, trigger: str) -> dict[str, A
             held=held,
             started_at=started,
         )
+    await sr.announce_terms(org_id, decided.take)
     return {
         "id": entry_id,
         "applied": applied,
