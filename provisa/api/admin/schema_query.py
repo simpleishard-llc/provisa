@@ -223,7 +223,8 @@ def _engine_reaches_live(state: Any, source_type: str) -> bool:
 # (hive_s3: its S3 endpoint). That address is the ENGINE-visible one, so under an engine that reads
 # the type live (Trino's hive connector) the app is not the reader and the listing goes through the
 # engine's catalog, as the column metadata already does (resolve_available_columns_metadata).
-_ENGINE_ADDRESSED_LISTERS = frozenset({"hive_s3"})
+# mongodb likewise: the app lists its collections only where no engine attach does.
+_ENGINE_ADDRESSED_LISTERS = frozenset({"hive_s3", "mongodb"})
 
 
 async def _engine_lists(state: Any, source_id: str, source_type: str) -> bool:
@@ -3498,6 +3499,20 @@ async def _cosmosdb_columns(source_id: str, container: str) -> list[AvailableCol
     ]
 
 
+async def _mongodb_columns(
+    source_id: str, database: str, collection: str
+) -> list[AvailableColumnType]:
+    """REQ-1730: a collection's columns as its documents suggest them."""
+    from provisa.api.app import state
+    from provisa.mongodb import introspect as _mongo
+
+    suggested = await _mongo.columns(state, source_id, database, collection)
+    return [
+        AvailableColumnType(name=c.name, data_type=c.data_type, comment=None, path=c.path)
+        for c in suggested or []
+    ]
+
+
 async def _code_columns(source_id: str, function: str) -> list[AvailableColumnType]:
     """REQ-1984, REQ-1993: a code table's columns as its function declares them (or, for a loosely
     typed row, as a preview suggests them), its parameters as query_arg parameters."""
@@ -3833,6 +3848,8 @@ async def _introspect_available_columns(
             return await _elasticsearch_columns(source_id, table_name)
         if source_type == "cosmosdb":
             return await _cosmosdb_columns(source_id, table_name)
+        if source_type == "mongodb":
+            return await _mongodb_columns(source_id, schema_name, table_name)
         if source_type == "qdrant":
             return await _qdrant_columns(source_id, table_name)
         if source_type in CODE_SOURCE_TYPES:
@@ -4132,9 +4149,23 @@ async def _introspect_available_columns(
 
 
 async def offered_tables(source_id: str, schema_name: str) -> list[AvailableTableType]:
-    """The tables a source offers under ``schema_name``: native introspection first, else the
-    bound engine's listing. What the Register Table form offers, and what a files source's
-    registration is checked against (REQ-788)."""
+    """The tables a source offers under ``schema_name``. What the Register Table form offers, and
+    what a files source's registration is checked against (REQ-788)."""
+    from provisa.api.app import state
+
+    listed = await _tables_as_listed(source_id, schema_name)
+    if state.source_types.get(source_id) != "files":
+        return listed
+    from provisa.api.admin._file_glob import tables_inside
+
+    pool = await _get_pool()
+    async with pool.acquire() as config_conn, _bound_to_request_org():
+        return await tables_inside(config_conn, source_id, listed)
+
+
+async def _tables_as_listed(source_id: str, schema_name: str) -> list[AvailableTableType]:
+    """The tables listed under ``schema_name``: native introspection first, else the bound
+    engine's listing."""
     from provisa.api.app import state
     from provisa.api.admin.introspect import native_tables
 
