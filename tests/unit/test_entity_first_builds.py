@@ -14,7 +14,7 @@ background worker, as the redefined views' rebuilds are (mv.view_rebuild.rebuild
 the build's after-answer pass, a boot's included, never waits for it. A view is built once: a
 run that finds its stored table standing, or another run building it, does not build it again."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-1920, REQ-1922, REQ-2224
 
 from __future__ import annotations
 
@@ -24,9 +24,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from provisa.core import request_deadline
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.entities import served, views
-from provisa.mv.models import MVDefinition
+from provisa.federation.query_residency import ViewAgeUnknown
+from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
 
 
@@ -534,3 +536,151 @@ async def test_a_view_the_stored_model_no_longer_holds_leaves_the_others_to_be_b
     await behind.restarted()
     ran = await views.first_builds(behind.state)
     assert sorted(ran) == sorted([served.link_table("crm").mv_id, served.hub_table("pet").mv_id])
+
+
+# --- a request that reads a view before its first build has ended ---------------------------------
+
+
+@pytest.fixture
+def first_read(entity_views, monkeypatch):
+    """The link view's first build held until ``release`` is set, and a read of its stored rows."""
+    from provisa.federation.query_residency import note_stored_views
+    from tests.helpers import stand_in_plan
+
+    state, links = entity_views.state, served.link_table("crm")
+    state.tables = []
+    release = asyncio.Event()
+    build = views._build
+    table = SimpleNamespace(
+        schema_name=links.schema_name, table_name=links.table_name, read_wait=None, columns=[]
+    )
+
+    async def held(*args):
+        await release.wait()
+        await build(*args)
+
+    async def tables(_state):
+        return [table]
+
+    async def none_started(_state, _mvs):
+        return []
+
+    monkeypatch.setattr(views, "_build", held)
+    monkeypatch.setattr("provisa.federation.registry_view.registered_tables", tables)
+    monkeypatch.setattr("provisa.mv.view_rebuild.build_first", none_started)
+    monkeypatch.setattr("provisa.mv.view_rebuild.rebuild_stale", lambda _state, _mvs: [])
+
+    async def read(mv_id: str = links.mv_id) -> list[str]:
+        """The names of the views the read is answered from."""
+        plan = stand_in_plan(stored_views=(mv_id,))
+        await note_stored_views(state, plan)
+        return sorted(plan.views_read)
+
+    name = state.mv_registry.get(links.mv_id).name
+    return SimpleNamespace(
+        state=state, links=links, release=release, table=table, read=read, name=name
+    )
+
+
+async def _building(first_read) -> asyncio.Task:
+    """The first builds, started and held in the link view's."""
+    running = asyncio.create_task(views.first_builds(first_read.state))
+    await asyncio.sleep(0)
+    assert id(first_read.state.mv_registry) in views._FIRST_BUILDS
+    return running
+
+
+async def test_a_request_waits_for_the_first_build_of_the_view_it_reads(first_read):
+    """The entity views are built after the instance is ready, and a walk over the demo's entities
+    was answered 500 until they were (run 53103606744)."""
+    running = await _building(first_read)
+    with request_deadline.within(30):
+        read = asyncio.create_task(first_read.read())
+        await asyncio.sleep(0.5)
+        assert not read.done()
+        first_read.release.set()
+        assert await asyncio.wait_for(read, 10) == [first_read.name]
+    await running
+
+
+async def test_a_view_whose_turn_has_not_come_is_waited_for(first_read):
+    """The hub is built after the link view: its build has not started while that one runs."""
+    hub = first_read.state.mv_registry.get(served.hub_table("party").mv_id)
+    running = await _building(first_read)
+    with request_deadline.within(30):
+        read = asyncio.create_task(first_read.read(hub.id))
+        await asyncio.sleep(0.5)
+        assert not read.done()
+        first_read.release.set()
+        assert await asyncio.wait_for(read, 10) == [hub.name]
+    await running
+
+
+async def test_a_wait_longer_than_the_request_is_refused_by_the_views_name(first_read):
+    """Before the deadline cuts the request off with a timeout that says nothing of the view."""
+    running = await _building(first_read)
+    with request_deadline.within(1.5), pytest.raises(ViewAgeUnknown, match=first_read.name):
+        await first_read.read()
+    first_read.release.set()
+    await running
+
+
+async def test_the_views_own_read_wait_stands_in_for_the_requests(first_read):
+    """REQ-2224: the table's own limit, in place of the request's timeout."""
+    first_read.table.read_wait = 20
+    running = await _building(first_read)
+    asyncio.get_running_loop().call_later(1.5, first_read.release.set)
+    with request_deadline.within(1):
+        assert await first_read.read() == [first_read.name]
+    await running
+
+
+async def test_a_view_whose_first_build_failed_is_refused_at_once(first_read, monkeypatch):
+    """No other build of it is coming, though the run goes on to the views after it."""
+    hub_held = asyncio.Event()
+
+    async def refresh_mv(engine, mv, registry, **kw):
+        if mv.id == first_read.links.mv_id:
+            registry.mark_refresh_failed(mv.id, "its source did not answer")
+            # As a build that ran and failed: not one another worker's claim kept from running.
+            views._BUILT_HERE.get().add(mv.id)
+        else:
+            await hub_held.wait()
+
+    monkeypatch.setattr("provisa.mv.refresh.refresh_mv", refresh_mv)
+    running = await _building(first_read)
+    with request_deadline.within(30), pytest.raises(ViewAgeUnknown, match=first_read.name):
+        await asyncio.wait_for(first_read.read(), 10)
+    assert not running.done()
+    hub_held.set()
+    await running
+
+
+@pytest.mark.parametrize("reader", ["a build", "the graph page's counts"])
+async def test_a_reader_that_cannot_wait_is_refused_at_once(first_read, monkeypatch, reader):
+    """A build has no deadline to end its wait, and the view's may be queued behind it. The page's
+    counts are many statements of one request: one's wait would spend the time of the others."""
+    from provisa.api.rest import cypher_router
+
+    async def counts(_request):
+        return await first_read.read()
+
+    monkeypatch.setattr(cypher_router, "_graph_counts", counts)
+    running = await _building(first_read)
+    with pytest.raises(ViewAgeUnknown, match=first_read.name):
+        if reader == "a build":
+            await asyncio.wait_for(first_read.read(), 10)
+        else:
+            with request_deadline.within(30):
+                await asyncio.wait_for(cypher_router.graph_counts(None, None), 10)  # type: ignore[arg-type]
+    first_read.release.set()
+    await running
+
+
+async def test_a_view_that_is_no_entitys_is_refused_at_once(first_read):
+    """REQ-1922: a materialized view never built is refused, saying so."""
+    mv = first_read.state.mv_registry.get(first_read.links.mv_id)
+    mv.entity_view = None
+    mv.status = MVStatus.REFRESHING
+    with request_deadline.within(30), pytest.raises(ViewAgeUnknown, match=first_read.name):
+        await asyncio.wait_for(first_read.read(), 10)
