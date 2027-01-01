@@ -56,15 +56,18 @@ from provisa.core.term_edge_proposals import (
 )
 
 from provisa.core.glossary import (
+    CLASS_EDGE,
     EQUIVALENCE_EDGE_TYPES,
     GROUNDED,
     NARROWING_EDGE_TYPES,
     NOT_GROUNDED,
     TERM_EDGE_TYPES,
     AgentView,
+    TableLink,
     agent_view,
     approvals_that_ground,
     grounded_term_ids,
+    grounding_edge_kind,
     infer_key,
     metric_groundings,
     table_business_name,
@@ -2256,17 +2259,68 @@ async def bindings(conn: "Connection") -> list[tuple[int, int, str | None]]:
     return [(r[0], r[1], r[2]) for r in refs] + [(r[0], r[1], None) for r in classes]
 
 
+async def _edge_kinds(conn: "Connection", refs: "list[dict]") -> list[str]:
+    """The name of each column grounding of ``refs`` (its ``term_id``, ``table_id`` and
+    ``column_name``), in their order: ``own`` or ``ref`` (REQ-2141, NAMED GROUNDING EDGES;
+    :func:`provisa.core.glossary.grounding_edge_kind`), derived from the model as it is now."""
+    if not refs:
+        return []
+    classed: dict[int, set[int]] = {}
+    for r in (
+        await conn.execute_core(
+            select(registered_tables.c.class_term_id, registered_tables.c.id).where(
+                registered_tables.c.class_term_id.in_(sorted({r["term_id"] for r in refs}))
+            )
+        )
+    ).fetchall():
+        classed.setdefault(r.class_term_id, set()).add(r.id)
+    table_ids = sorted({r["table_id"] for r in refs})
+    primary: dict[int, set[str]] = {}
+    for r in (
+        await conn.execute_core(
+            select(table_columns.c.table_id, table_columns.c.column_name).where(
+                table_columns.c.table_id.in_(table_ids), table_columns.c.is_primary_key
+            )
+        )
+    ).fetchall():
+        primary.setdefault(r.table_id, set()).add(r.column_name)
+    links: dict[int, list[TableLink]] = {}
+    for r in (
+        await conn.execute_core(
+            select(relationships).where(
+                relationships.c.source_table_id.in_(table_ids)
+                | relationships.c.target_table_id.in_(table_ids)
+            )
+        )
+    ).fetchall():
+        link = TableLink.read(r._mapping, r.source_table_id, r.target_table_id, r.via_table_id)
+        if link is not None:
+            for end in {r.source_table_id, r.target_table_id}:
+                links.setdefault(end, []).append(link)
+    return [
+        grounding_edge_kind(
+            r["table_id"],
+            r["column_name"],
+            classed=classed.get(r["term_id"], set()),
+            primary_key=primary.get(r["table_id"], set()),
+            links=links.get(r["table_id"], ()),
+        )
+        for r in refs
+    ]
+
+
 async def named_bindings(conn: "Connection") -> list[dict]:
     """REQ-2277 (amended 2026-12-23): what each term is grounded to, named as a term's detail names
     its refs: first the tables it grounds as a class (``column_name`` None), then its columns, then
-    the columns it is bound to at a value (REQ-2385); each kind by table, then column."""
+    the columns it is bound to at a value (REQ-2385); each kind by table, then column. Each has its
+    grounding edge's name, ``edge_kind`` (REQ-2141)."""
     table = (
         registered_tables.c.table_name,
         registered_tables.c.alias,
         registered_tables.c.domain_id,
     )
     out: list[dict] = [
-        dict(r._mapping) | {"column_name": None, "column_alias": None}
+        dict(r._mapping) | {"column_name": None, "column_alias": None, "edge_kind": CLASS_EDGE}
         for r in (
             await conn.execute_core(
                 select(
@@ -2300,7 +2354,9 @@ async def named_bindings(conn: "Connection") -> list[dict]:
                 )
             )
         ).fetchall()
-        out.extend(dict(r._mapping) for r in rows)
+        columns = [dict(r._mapping) for r in rows]
+        kinds = await _edge_kinds(conn, columns)
+        out.extend(c | {"edge_kind": kind} for c, kind in zip(columns, kinds, strict=True))
     return out
 
 
@@ -2361,12 +2417,14 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
     ).fetchall()
     # REQ-2145 (amended 2026-12-21): whether each column is text, the only kind natural_language
     # on the term reaches; the detail lists the others as linked but not text.
+    kinds = await _edge_kinds(conn, [dict(r._mapping) | {"term_id": term_id} for r in refs])
     term["refs"] = [
         {
             **{k: v for k, v in r._mapping.items() if k != "data_type"},
             "text": is_text_type(r.data_type),
+            "edge_kind": kind,  # REQ-2141: own or ref
         }
-        for r in refs
+        for r, kind in zip(refs, kinds, strict=True)
     ]
     term["ref_count"] = len(term["refs"])
     # REQ-1159 (amended 2026-11-25): the commands' output columns the term is the meaning of.
@@ -4727,7 +4785,8 @@ async def term_exists(conn: "Connection", term_id: int) -> bool:
 
 
 async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
-    """The tables and views ``term_id`` grounds, by their address."""
+    """The tables and views ``term_id`` grounds, by their address, each grounding edge named
+    ``class`` (REQ-2141)."""
     if not await term_exists(conn, term_id):
         raise TermNotFound(f"term {term_id} not found")
     rows = (
@@ -4739,7 +4798,7 @@ async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
             .order_by(*_TABLE_ADDRESS[:3])
         )
     ).fetchall()
-    return [dict(r._mapping) for r in rows]
+    return [dict(r._mapping) | {"edge_kind": CLASS_EDGE} for r in rows]
 
 
 async def table_relationships(conn: "Connection", term_id: int) -> list[dict]:

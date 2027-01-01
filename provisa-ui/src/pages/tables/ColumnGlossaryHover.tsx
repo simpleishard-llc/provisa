@@ -137,7 +137,12 @@ export function ColumnGlossaryHover({
               {term.refs.length > 0 && (
                 <Text fz="0.75rem" mt={4}>
                   {t("glossaryTab.hoverRefsLabel")}{" "}
-                  {term.refs.map((r) => `${r.alias ?? r.table_name}.${r.column_name}`).join(", ")}
+                  {term.refs
+                    .map(
+                      (r) =>
+                        `${r.alias ?? r.table_name}.${r.column_name} (${t(`glossaryTab.groundingEdge_${r.edge_kind}`)})`,
+                    )
+                    .join(", ")}
                 </Text>
               )}
               {term.experts.length > 0 && (

@@ -34,6 +34,7 @@ const spec = (d: ReturnType<typeof diagram>) =>
     d,
     (n) => `+${n}`,
     (k) => k,
+    (g) => g,
   );
 
 const canvas: CyCanvas = {
@@ -194,6 +195,7 @@ describe("the Mermaid text", () => {
       (l) => l,
       (n) => `+${n}`,
       (s) => `part ${s}`,
+      (g) => g,
     );
     const parts = [...text.matchAll(/subgraph lane_table_(\w+)\["part (\w+)"\]/g)].map((m) => m[1]);
     expect(parts).toEqual(["source", "reference", "other"]);

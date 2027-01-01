@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 from provisa.core.inflection import singular
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Set as AbstractSet
+    from collections.abc import Hashable, Iterable, Mapping, Set as AbstractSet
 
 #: What each term edge type says of its from term X and its to term Y. Every reader that chooses a
 #: type (the relationship assistant, Polly, the MCP server) is told these words, so none guesses a
@@ -58,6 +58,12 @@ TERM_EDGE_MEANINGS: dict[str, str] = {
     "ANTONYM_OF": "X is the semantic opposite of Y",
 }
 TERM_EDGE_TYPES: tuple[str, ...] = tuple(TERM_EDGE_MEANINGS)
+
+#: REQ-2141 (amended 2026-12-05, NAMED GROUNDING EDGES): a grounding edge's name. A table grounding
+#: is ``class``; a column grounding is ``own`` or ``ref`` (:func:`grounding_edge_kind`).
+CLASS_EDGE = "class"
+OWN_EDGE = "own"
+REF_EDGE = "ref"
 
 #: REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): the term edge types that
 #: add meaning to the table relationships between two entities (PART_OF makes them hierarchical).
@@ -685,6 +691,80 @@ def term_grounding(
         else NOT_GROUNDED
         for t in terms
     }
+
+
+@dataclass(frozen=True)
+class TableLink:
+    """What a grounding edge's name reads of one relationship between two tables (each named by any
+    hashable: its id, or its path in a commit's tree), its columns as :func:`key_list` splits them."""
+
+    source: "Hashable"
+    target: "Hashable"
+    source_columns: tuple[str, ...]
+    target_columns: tuple[str, ...]
+    cardinality: str
+    relation_kind: str
+
+    @classmethod
+    def read(
+        cls, row: "Mapping", source: "Hashable", target: "Hashable | None", via: "Hashable | None"
+    ) -> "TableLink | None":
+        """A stored relationship ``row`` joining two tables by their own columns. None for a retired
+        one, a junction's (its keys are the junction's columns) and a computed one (no table)."""
+        from provisa.compiler.sql_types import key_list
+
+        if row.get("retired") or via is not None or target is None:
+            return None
+        return cls(
+            source,
+            target,
+            key_list(row["source_column"]),
+            key_list(row["target_column"]),
+            row["cardinality"],
+            row["relation_kind"],
+        )
+
+
+def grounding_edge_kind(
+    table: "Hashable",
+    column: str,
+    *,
+    classed: "AbstractSet[Hashable]",
+    primary_key: "AbstractSet[str]",
+    links: "Iterable[TableLink]",
+) -> str:
+    """The name of the grounding edge from a term to ``column`` of ``table`` (REQ-2141, amended
+    2026-12-05, NAMED GROUNDING EDGES), derived and never stored: ``classed`` is the tables the
+    term classes, ``primary_key`` the table's own. ``own`` for a column of a table the term
+    classes, ``ref`` for one of any other table, and by the relationships' kinds:
+
+    * a column referring to its own table on a relationship that is no identity (a manager_id) is
+      ``ref``; a column of the primary key, which such a relationship refers to, stays ``own``;
+    * a column joining its table one-to-one to a table the term classes on an identity
+      relationship (an extension table's customer_id) is ``own``.
+
+    _ontology_views' GROUNDING_EDGE_KIND_SQL states the same rule."""
+    if table in classed:
+        if column in primary_key:
+            return OWN_EDGE
+        refers = any(
+            link.source == link.target == table
+            and link.relation_kind != "identity"
+            and column
+            in (link.target_columns if link.cardinality == "one-to-many" else link.source_columns)
+            for link in links
+        )
+        return REF_EDGE if refers else OWN_EDGE
+    extends = any(
+        link.cardinality == "one-to-one"
+        and link.relation_kind == "identity"
+        and (
+            (link.source == table and link.target in classed and column in link.source_columns)
+            or (link.target == table and link.source in classed and column in link.target_columns)
+        )
+        for link in links
+    )
+    return OWN_EDGE if extends else REF_EDGE
 
 
 def metric_groundings[T](

@@ -113,6 +113,7 @@ async function stage() {
     labels,
     { onHover: () => {}, onSelect: () => {}, onUserMove: () => {} },
     THEME,
+    (g) => g,
   );
   return { scene, inside: scene as unknown as Inside, labels };
 }
@@ -220,6 +221,19 @@ describe("a line's name in the 3D graph", () => {
       vi.advanceTimersByTime(400);
       expectOnEdges(inside, labels, graph, straightMid);
     }
+    scene.dispose();
+  });
+
+  it("names a grounding by what it is to its term, and not one whose name was not read", async () => {
+    const { scene, labels } = await stage();
+    const graph = chain();
+    graph.edges = [
+      { id: "g1", a: "t3", b: "t2", kind: "term_binding", label: "IS", grounding: "own" },
+      { id: "g2", a: "t2", b: "t1", kind: "term_binding", label: "IS", grounding: "ref" },
+      { id: "g3", a: "t1", b: "abn", kind: "term_binding", label: "IS" },
+    ];
+    scene.setData(graph, PLACES, true);
+    expect(edgeLabels(labels).map((el) => el.textContent)).toEqual(["own", "ref"]);
     scene.dispose();
   });
 

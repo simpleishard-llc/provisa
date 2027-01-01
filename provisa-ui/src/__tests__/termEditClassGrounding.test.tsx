@@ -186,6 +186,7 @@ const ref = (table_id: number, table_name: string, column_name: string) => ({
   column_alias: null,
   domain_id: "sales",
   text: true,
+  edge_kind: "ref" as const,
 });
 
 const term = (refs: GlossaryTermDetail["refs"]): GlossaryTermDetail => ({

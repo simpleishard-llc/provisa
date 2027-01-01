@@ -1170,6 +1170,13 @@
        }
       },
       {
+       "name": "edgeKind",
+       "type": {
+        "kind": "SCALAR",
+        "name": "String"
+       }
+      },
+      {
        "name": "id",
        "type": {
         "kind": "SCALAR",

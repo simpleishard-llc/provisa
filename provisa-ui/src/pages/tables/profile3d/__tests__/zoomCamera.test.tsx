@@ -90,6 +90,7 @@ async function made() {
     document.createElement("div"),
     { onHover: () => {}, onSelect: () => {}, onUserMove: () => {} },
     THEME,
+    (g) => g,
   );
   scene.setData(G, AT, true);
   return { scene, inside: scene as unknown as Inside };

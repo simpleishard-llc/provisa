@@ -62,9 +62,11 @@ export const rolesText = (t: TFunction, of: readonly EntitySource[]): string =>
   [...new Set(of.map((s) => s.role))].map((r) => t(`groundingRoles.role.${r}`)).join(", ");
 
 /** What the line ``e`` is called: an entity's source column by its role and a table it is by feeding
- * it, a reference as referring to it; any other line by its label, or its kind. */
+ * it, a reference as referring to it (REQ-2459); any other grounding by its name, class, own or ref
+ * (REQ-2141); any other line by its label, or its kind. */
 export function edgeText(t: TFunction, e: GraphEdge, sources: SourcesByEntity | null): string {
   const fed = bindingSources(e, sources);
+  if (fed === null && e.grounding) return t(`glossaryTab.groundingEdge_${e.grounding}`);
   if (fed === null) return e.label ?? t(`graph3d.edge_${e.kind}`);
   if (fed.length === 0) return t("graph3d.refersTo");
   return e.b.startsWith("t:") ? t("graph3d.sourceTable") : rolesText(t, fed);

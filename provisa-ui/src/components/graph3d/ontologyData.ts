@@ -23,7 +23,7 @@
 // links, lineage) -- so nothing the product graph showed is lost.
 
 import type { EntityKind } from "../../api/entities";
-import { termRole, type TermGrounding } from "../../api/glossary";
+import { termRole, type GroundingEdge, type TermGrounding } from "../../api/glossary";
 import {
   operation,
   rootField,
@@ -304,7 +304,7 @@ function termSelection(s: Asked): Selection {
   if (s.layers.has("columns"))
     rels.refs = {
       sel: {
-        fields: ["column_key", "table_id", ...REF_NAMES],
+        fields: ["column_key", "table_id", "edge_kind", ...REF_NAMES],
         rels: {
           // REQ-2174: the column's and its table's facts, for the hover card and detail panel;
           // under the Product map their tags too, which its tag filter judges.
@@ -480,7 +480,7 @@ function memberQuality(s: QueryScope): NonNullable<Selection["rels"]> {
 function memberColumns(s: Asked): NonNullable<Selection["rels"]> {
   const sel = {
     fields: ["column_name", "alias", "column_key", ...COLUMN_FACTS, PASSES_THROUGH],
-    rels: { glossaryRef: { sel: { fields: ["term_id"] } }, ...TAGS },
+    rels: { glossaryRef: { sel: { fields: ["term_id", "edge_kind"] } }, ...TAGS },
   };
   return s.focus !== null || s.layers.has("columns")
     ? { tableColumns: { to: "table_columns", sel, ...narrowed(columnDrawn(s)) } }
@@ -669,6 +669,8 @@ export interface TermRow {
         tableName: string;
         tableAlias?: string | null;
         domainId: string;
+        // REQ-2141: own or ref.
+        edgeKind?: GroundingEdge | null;
         column?:
           | (ColumnFacts & Tagged & PassesThrough & { sensitivity?: { tags: string }[] | null })
           | null;
@@ -732,7 +734,7 @@ export type MemberTable = TableFacts &
             columnName: string;
             alias?: string | null;
             columnKey: string;
-            glossaryRef?: { termId: number }[] | null;
+            glossaryRef?: { termId: number; edgeKind?: GroundingEdge | null }[] | null;
           })[]
       | null;
     sourceRelationships?: RelationshipRow[] | null;
@@ -784,6 +786,7 @@ function builder() {
     kind: GraphEdge["kind"],
     label?: string,
     layers?: LayerId[],
+    grounding?: GroundingEdge | null,
   ) => {
     const id = `${kind}:${a}>${b}${label ? `:${label}` : ""}`;
     const seen = out.get(id);
@@ -795,6 +798,7 @@ function builder() {
         kind,
         ...(label ? { label } : {}),
         ...(layers ? { layers } : {}),
+        ...(grounding ? { grounding } : {}),
       });
     else widen(seen, layers);
   };
@@ -909,7 +913,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         ...parameterized(g),
         ...viewOf(g, g),
       });
-      b.edge(id, tid, "term_binding", "IS", ["ontology"]);
+      b.edge(id, tid, "term_binding", "IS", ["ontology"], "class");
       for (const p of productsOf(g.dataProductTables)) productOf(tid, p);
     }
     for (const r of t.refs ?? []) {
@@ -952,7 +956,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
       // the table below it.
       b.edge(cid, tid, "has_column");
       // glossary.py's physical refs: the term IS this column.
-      b.edge(id, cid, "term_binding", "IS");
+      b.edge(id, cid, "term_binding", "IS", undefined, r.edgeKind);
       for (const p of held) productOf(tid, p);
     }
   }
@@ -1041,7 +1045,7 @@ export function productMapGraph(
         ...parameterized(g),
         ...viewOf(g, g),
       });
-      edge(id, `t:${g.id}`, "term_binding", "IS", ["ontology"]);
+      edge(id, `t:${g.id}`, "term_binding", "IS", ["ontology"], "class");
     }
     for (const r of t.refs ?? []) {
       const tid = `t:${r.tableId}`;
@@ -1079,7 +1083,7 @@ export function productMapGraph(
         inProduct ? ["data", "ownerTables"] : ["ownerTables"],
       );
       // glossary.py's physical refs: the term IS this column.
-      edge(id, cid, "term_binding", "IS", held);
+      edge(id, cid, "term_binding", "IS", held, r.edgeKind);
       // A product read for its column's look alone (Data off) has neither name nor domain and is
       // no node; under Data both are read.
       for (const p of owners)
@@ -1119,7 +1123,7 @@ export function productMapGraph(
       edge(pid, tid, "member");
       for (const c of m.tableColumns ?? []) {
         const cid = `c:${c.columnKey}`;
-        const bound = (c.glossaryRef ?? []).map((g) => termNode(g.termId));
+        const bound = c.glossaryRef ?? [];
         // A dataset's column is the Data layer's; one a term IS is Columns' as well.
         node({
           id: cid,
@@ -1142,8 +1146,8 @@ export function productMapGraph(
           bound.length > 0 ? ["data", "ownerTables"] : ["data"],
         );
         // A term the role cannot read has no end to draw.
-        for (const term of bound)
-          if (nodes.has(term)) edge(term, cid, "term_binding", "IS", ["data", "columns"]);
+        for (const g of bound.filter((x) => nodes.has(termNode(x.termId))))
+          edge(termNode(g.termId), cid, "term_binding", "IS", ["data", "columns"], g.edgeKind);
       }
       relationships(m.id, m.sourceRelationships);
     }

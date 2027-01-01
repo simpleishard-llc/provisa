@@ -72,6 +72,7 @@ const term: GlossaryTermDetail = {
       alias: null,
       domain_id: "sales",
       text: true,
+      edge_kind: "ref",
     },
   ],
   edges_in: [{ term_id: 2, rel_type: "KIND_OF", name: "Buyer", domains: [] }],

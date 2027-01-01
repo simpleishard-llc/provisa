@@ -50,6 +50,7 @@ export function termTexts(term: ListedGlossaryTerm, t: TFunction): (string | nul
     term.definition,
     t(`glossaryTab.status_${term.status}`),
     groundedLabel(term, t),
+    term.grounded_to === null ? null : t(`glossaryTab.groundingEdge_${term.grounded_to.edge_kind}`),
     moreGrounded(term),
     String(term.relationships),
   ];

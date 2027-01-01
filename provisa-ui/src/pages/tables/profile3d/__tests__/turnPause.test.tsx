@@ -96,6 +96,7 @@ async function turningStage() {
     document.createElement("div"),
     { onHover: () => {}, onSelect: () => {}, onUserMove: () => {} },
     THEME,
+    (g) => g,
   );
   scene.setData(G, AT, true);
   scene.setRotate(true);

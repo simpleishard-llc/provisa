@@ -98,6 +98,7 @@ describe("a 3D network graph drawn flat for an SVG", () => {
       document.createElement("div"),
       { onHover: () => {}, onSelect: () => {}, onUserMove: () => {} },
       THEME,
+      (g) => g,
     );
     scene.setData(G, AT, true);
     // Where the camera settles, turned to its target as a frame turns it (jsdom runs no frames).

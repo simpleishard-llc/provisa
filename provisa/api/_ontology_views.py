@@ -20,6 +20,7 @@ are from ``*_meta`` views. Dialect-neutral, as meta's are (provisa.api._meta_vie
 from __future__ import annotations
 
 from provisa.compiler.ontology_classes import DEFINITION_TABLES
+from provisa.core.glossary import OWN_EDGE, REF_EDGE
 from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, EXCLUDING_TAG
 from provisa.sparql_query.vocabulary import OWL, RDF, RDFS, SKOS, xsd_of_sql
 
@@ -109,6 +110,41 @@ def _in_ontology_sql(term_id: str) -> str:
     return f"""(NOT EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id})
                  OR EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id}
                             AND NOT {_technical_domain_sql("xd.domain_id")}))"""
+
+
+def _in_key_sql(column: str, key: str) -> str:
+    """Whether ``column`` is one of the columns of ``key``, a stored key declaration: a
+    comma-separated list (provisa.compiler.sql_types.key_list). Written with REPLACE, since a LIKE
+    reads a column name's underscore as any character."""
+    key_sql = f"',' || REPLACE(REPLACE({key}, ', ', ','), ' ,', ',') || ','"
+    return f"REPLACE({key_sql}, ',' || {column} || ',', '') <> {key_sql}"
+
+
+#: REQ-2141 (amended 2026-12-05, NAMED GROUNDING EDGES): the name of the column grounding ``r``, of
+#: the table ``rt`` and the column ``tc`` -- provisa.core.glossary.grounding_edge_kind in SQL.
+GROUNDING_EDGE_KIND_SQL = f"""CASE
+                 WHEN rt.class_term_id = r.term_id THEN CASE
+                   WHEN tc.is_primary_key THEN '{OWN_EDGE}'
+                   WHEN EXISTS (
+                     SELECT 1 FROM relationships rel
+                     WHERE rel.source_table_id = r.table_id AND rel.target_table_id = r.table_id
+                       AND rel.via_table_id IS NULL AND NOT rel.retired
+                       AND rel.relation_kind <> 'identity'
+                       AND ((rel.cardinality = 'one-to-many'
+                             AND {_in_key_sql("r.column_name", "rel.target_column")})
+                         OR (rel.cardinality <> 'one-to-many'
+                             AND {_in_key_sql("r.column_name", "rel.source_column")})))
+                   THEN '{REF_EDGE}' ELSE '{OWN_EDGE}' END
+                 WHEN EXISTS (
+                   SELECT 1 FROM relationships rel
+                   JOIN registered_tables ot ON ot.class_term_id = r.term_id
+                   WHERE rel.via_table_id IS NULL AND NOT rel.retired
+                     AND rel.cardinality = 'one-to-one' AND rel.relation_kind = 'identity'
+                     AND ((rel.source_table_id = r.table_id AND rel.target_table_id = ot.id
+                           AND {_in_key_sql("r.column_name", "rel.source_column")})
+                       OR (rel.target_table_id = r.table_id AND rel.source_table_id = ot.id
+                           AND {_in_key_sql("r.column_name", "rel.target_column")})))
+                 THEN '{OWN_EDGE}' ELSE '{REF_EDGE}' END"""
 
 
 ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
@@ -237,7 +273,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                 WHERE e.term_id = t.id AND NOT e.retired) AS entity_kind
         FROM glossary_terms t
     """,
-    "_term_refs": """
+    "_term_refs": f"""
         CREATE OR REPLACE VIEW _term_refs_ontology AS
         SELECT r.id, r.term_id, r.table_id, r.column_name,
                CAST(r.table_id AS TEXT) || ':' || r.column_name AS column_key,
@@ -247,7 +283,9 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                -- The names SQL serves the table and the column by, NULL where none is set: read as
                -- table_name and column_name are, by whoever reads the ref. Last, so
                -- CREATE OR REPLACE VIEW only appends columns.
-               rt.alias AS table_alias, tc.alias AS column_alias
+               rt.alias AS table_alias, tc.alias AS column_alias,
+               -- own or ref, derived (a table grounding, class, is registered_tables.class_term_id).
+               {GROUNDING_EDGE_KIND_SQL} AS edge_kind
         FROM glossary_term_refs r
         JOIN registered_tables rt ON rt.id = r.table_id
         LEFT JOIN table_columns tc ON tc.table_id = r.table_id AND tc.column_name = r.column_name

@@ -14,7 +14,7 @@
 // set of layers with a layout. Pure data: the scene only draws what this decides.
 
 import type { EntityKind } from "../../api/entities";
-import type { TermGrounding, TermRole } from "../../api/glossary";
+import type { GroundingEdge, TermGrounding, TermRole } from "../../api/glossary";
 import { NEIGHBOURHOOD, type Neighbourhood } from "./neighbourhood";
 import type { SearchGroups } from "../../lib/searchItems";
 import { forceLayout } from "../../pages/tables/profile3d/forceLayout";
@@ -180,6 +180,9 @@ export interface GraphEdge {
   b: string;
   kind: EdgeKind;
   label?: string;
+  /** REQ-2141 (NAMED GROUNDING EDGES): a term_binding's name, class, own or ref, derived by the
+   * server; absent where the graph did not read it. */
+  grounding?: GroundingEdge;
   /** How many paths the edge stands for (REQ-2126's path count). */
   paths?: number;
   /** The layers that draw this edge, where its kind's own layer is not the whole answer (see

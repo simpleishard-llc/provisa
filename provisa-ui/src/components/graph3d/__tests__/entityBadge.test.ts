@@ -61,6 +61,7 @@ describe("a term with an entity block", () => {
       (l) => l,
       (n) => `+${n}`,
       (s) => s,
+      (g) => g,
     );
     expect([...text.matchAll(/subgraph (lane_\w+)/g)].map((m) => m[1])).toEqual([
       "lane_product",
@@ -77,6 +78,7 @@ describe("the entity badge", () => {
       laneDiagram(DATA, DATA, new Set()),
       (n) => `+${n}`,
       (k) => `entity:${k}`,
+      (g) => g,
     );
     const lines = (id: string) => spec.nodes.find((n) => n.id === id)?.lines;
     expect(lines("term:1")).toEqual([{ text: "entity:resolved", key: true }]);

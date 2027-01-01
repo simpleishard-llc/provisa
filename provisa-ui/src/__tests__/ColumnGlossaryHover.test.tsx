@@ -64,6 +64,7 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
       table_name: "orders",
       alias: null,
       domain_id: "pet-store",
+      edge_kind: "own",
       text: true,
     },
   ],
@@ -106,7 +107,7 @@ describe("ColumnGlossaryHover (REQ-1387)", () => {
 
     expect(await screen.findByText("Revenue")).toBeInTheDocument();
     expect(screen.getByText("Money in.")).toBeInTheDocument();
-    expect(screen.getByText(/orders\.amount/)).toBeInTheDocument();
+    expect(screen.getByText(/orders\.amount \(own\)/)).toBeInTheDocument();
     expect(screen.getByText(/alice/)).toBeInTheDocument();
     expect(screen.getByText(`${t("glossaryTab.rel_KIND_OF")}: Income`)).toBeInTheDocument();
     expect(mockFetchByRef).toHaveBeenCalledWith(10, "amount");

@@ -607,6 +607,11 @@ export function TermEditForm({
                 <Table.Tr key={key} data-testid={`glossary-ref-${ref.table_id}-${ref.column_name}`}>
                   <Table.Td>{servedColumn(ref)}</Table.Td>
                   <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {t(`glossaryTab.groundingEdge_${ref.edge_kind}`)}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
                     {held !== null && (
                       <Text size="xs" c="dimmed" data-testid={`glossary-key-ref-${key}`}>
                         {t(HELD_LABEL[held])}

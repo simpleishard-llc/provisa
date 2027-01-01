@@ -38,7 +38,9 @@ CREATE TABLE glossary_term_value_refs (
     tenant_id TEXT);
 CREATE TABLE relationships (
     id TEXT PRIMARY KEY, source_table_id INTEGER, target_table_id INTEGER,
-    same_entity BOOLEAN NOT NULL DEFAULT 0, tenant_id TEXT, retired BOOLEAN NOT NULL DEFAULT 0);
+    same_entity BOOLEAN NOT NULL DEFAULT 0, tenant_id TEXT, retired BOOLEAN NOT NULL DEFAULT 0,
+    source_column TEXT, target_column TEXT, cardinality TEXT, relation_kind TEXT,
+    via_table_id INTEGER);
 CREATE TABLE glossary_term_edges (
     id TEXT PRIMARY KEY, from_term_id TEXT, to_term_id TEXT, rel_type TEXT, tenant_id TEXT,
     alias TEXT, status TEXT NOT NULL DEFAULT 'confirmed');
@@ -218,15 +220,24 @@ class TestGlossaryMetaViews:
             "INSERT INTO registered_tables VALUES (?, 'crm', 'public', ?, NULL, 'sales', 'org1', ?, 0, 0)",
             [(8, "accounts", "t-party"), (9, "contacts", "t-party"), (6, "people", "t-user")],
         )
-        db.execute("INSERT INTO relationships VALUES ('r78', 7, 8, 1, 'org1', 0)")
+        db.execute(
+            "INSERT INTO relationships (id, source_table_id, target_table_id,"
+            " same_entity, tenant_id, retired) VALUES ('r78', 7, 8, 1, 'org1', 0)"
+        )
         # A relationship not marked same entity joins nothing as one.
-        db.execute("INSERT INTO relationships VALUES ('r79', 7, 9, 0, 'org1', 0)")
+        db.execute(
+            "INSERT INTO relationships (id, source_table_id, target_table_id,"
+            " same_entity, tenant_id, retired) VALUES ('r79', 7, 9, 0, 'org1', 0)"
+        )
         gap = lambda: {  # noqa: E731
             r["id"]: r["identity_gap"]
             for r in db.execute("SELECT id, identity_gap FROM _terms_ontology")
         }
         assert gap() == {"t-user": 0, "t-party": 1, "t-old": 0}
-        db.execute("INSERT INTO relationships VALUES ('r98', 9, 8, 1, 'org1', 0)")
+        db.execute(
+            "INSERT INTO relationships (id, source_table_id, target_table_id,"
+            " same_entity, tenant_id, retired) VALUES ('r98', 9, 8, 1, 'org1', 0)"
+        )
         assert gap()["t-party"] == 0
 
     def test_a_parameterized_table_is_no_identity_gap(self, db: sqlite3.Connection) -> None:
@@ -242,7 +253,10 @@ class TestGlossaryMetaViews:
             "INSERT INTO table_columns (id, table_id, column_name, native_filter_type,"
             " native_filter_required, tenant_id) VALUES (20, 9, '_nf_status', 'query_param', 0, 'org1')"
         )
-        db.execute("INSERT INTO relationships VALUES ('r78', 7, 8, 1, 'org1', 0)")
+        db.execute(
+            "INSERT INTO relationships (id, source_table_id, target_table_id,"
+            " same_entity, tenant_id, retired) VALUES ('r78', 7, 8, 1, 'org1', 0)"
+        )
         row = db.execute("SELECT identity_gap FROM _terms_ontology WHERE id = 't-party'").fetchone()
         assert row["identity_gap"] == 0
 

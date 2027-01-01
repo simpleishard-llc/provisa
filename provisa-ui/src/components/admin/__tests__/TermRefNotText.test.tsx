@@ -81,6 +81,7 @@ const ref = (table_id: number, column_name: string, text: boolean): GlossaryRef 
   alias: null,
   domain_id: "sales",
   text,
+  edge_kind: "ref",
 });
 
 const refs = [ref(1, "notes", true), ref(2, "notes_code", false)];
@@ -113,6 +114,26 @@ describe("a term tagged natural_language lists its columns that are not text", (
   it("marks no column when the term does not carry natural_language", () => {
     render(view([{ tag_id: "pii", reason: "a home address" }]));
     expect(screen.queryByTestId("glossary-ref-not-text-2-notes_code")).toBeNull();
+  });
+});
+
+describe("Grounded in columns names each grounding (REQ-2141)", () => {
+  it("own for a column of a table the term classes, ref for one of any other", () => {
+    const own: GlossaryRef = { ...ref(1, "id", false), edge_kind: "own" };
+    render(
+      <TermReadView
+        term={{ ...term, refs: [own, ref(2, "customer_id", false)], ref_count: 2 }}
+        relTypeOptions={[]}
+        otherTermOptions={[]}
+        relLabel={(_o, relType) => relType}
+        navigateToTerm={vi.fn()}
+        canEdit={false}
+        onTagsChanged={vi.fn()}
+        onEdgesChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("glossary-grounding-1-id")).toHaveTextContent(/^own$/);
+    expect(screen.getByTestId("glossary-grounding-2-customer_id")).toHaveTextContent(/^ref$/);
   });
 });
 

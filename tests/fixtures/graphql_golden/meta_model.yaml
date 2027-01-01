@@ -229,6 +229,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: edge_kind
+    data_type: text
+    visible_to:
+    - viewer
   - name: id
     data_type: integer
     visible_to:

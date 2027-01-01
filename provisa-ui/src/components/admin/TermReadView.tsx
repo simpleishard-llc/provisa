@@ -324,6 +324,12 @@ export function TermReadView({
                 sortValue: servedTableName,
               },
               {
+                key: "grounding",
+                label: t("glossaryTab.colGrounding"),
+                sortValue: (r) => r.edge_kind,
+                groupValue: (r) => t(`glossaryTab.groundingEdge_${r.edge_kind}`),
+              },
+              {
                 key: "source",
                 label: t("glossaryTab.colSource"),
                 sortValue: (r) => r.source_id,
@@ -336,8 +342,14 @@ export function TermReadView({
                 groupValue: (r) => r.domain_id,
               },
             ]}
-            headers={[{ col: "column" }, { col: "table" }, { col: "source" }, { col: "domain" }]}
-            colSpan={4}
+            headers={[
+              { col: "column" },
+              { col: "table" },
+              { col: "grounding" },
+              { col: "source" },
+              { col: "domain" },
+            ]}
+            colSpan={5}
             rowKey={(ref) => `${ref.table_id}:${ref.column_name}`}
             render={(ref) => (
               <ListRow
@@ -367,6 +379,9 @@ export function TermReadView({
                   <EntityLink kind="table" id={ref.table_id}>
                     {servedTableName(ref)}
                   </EntityLink>
+                </Table.Td>
+                <Table.Td data-testid={`glossary-grounding-${ref.table_id}-${ref.column_name}`}>
+                  {t(`glossaryTab.groundingEdge_${ref.edge_kind}`)}
                 </Table.Td>
                 <Table.Td>{entityName("source", ref.source_id)}</Table.Td>
                 <Table.Td>{entityName("domain", ref.domain_id)}</Table.Td>
