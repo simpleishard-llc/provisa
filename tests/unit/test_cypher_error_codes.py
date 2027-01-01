@@ -715,7 +715,7 @@ async def test_independent_call_blocks_refuse_a_number_json_cannot_carry(monkeyp
         return await cypher_router._execute_multi_call(
             [SimpleNamespace(body=b) for b in bodies],
             label_map,
-            SimpleNamespace(params={}),  # type: ignore[arg-type]
+            cypher_router.CypherRequest(query="two calls"),
             SimpleNamespace(model_db=None),  # type: ignore[arg-type]
             "analyst",
             SimpleNamespace(context=SimpleNamespace(number_columns=frozenset())),

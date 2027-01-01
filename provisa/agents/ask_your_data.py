@@ -13,8 +13,8 @@
 It is defined as any agent is, by the parts every agent has, and nothing in Provisa treats it apart
 once it is served: a copy of it answers as it does. Its page is a layout of the shared blocks, its
 steps are the query generator (the tool generate_explore_queries) and its instructions, and its
-settings are the domains it works in, whether the model's definitions are followed strictly, and
-the languages its queries are written in.
+settings are the domains it works in, what its queries may use (REQ-603), and the languages they
+are written in.
 
 What sets it apart is where it is kept. It is no row of the organization's model, so no export,
 deploy or import carries it, and its name is taken. It is made when it is served: it works within
@@ -30,7 +30,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from provisa.agents.contract import LANGUAGES, QUERY_LANGUAGES, STRICT
+from provisa.agents.contract import API, LANGUAGES, QUERY_CHOICES, QUERY_LANGUAGES, STRICT
 from provisa.agents.plan import reasoning
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ def _setting(name: str, type_: str, default: Any = None, options: Iterable[str] 
 
 _SETTINGS = [
     _setting("domains", "domains"),
-    _setting(STRICT, "boolean", True),
+    _setting(STRICT, "choice", API, QUERY_CHOICES),
     _setting(LANGUAGES, "choices", list(QUERY_LANGUAGES), QUERY_LANGUAGES),
 ]
 

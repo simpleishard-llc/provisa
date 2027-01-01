@@ -103,7 +103,7 @@ def _r818_when_execute(r818: dict, monkeypatch) -> None:
     empty_graph_sessions(monkeypatch)
     identity = AuthIdentity(user_id="ada", email=None, display_name=None, roles=["writer"])
     request = types.SimpleNamespace(state=types.SimpleNamespace(role="writer", identity=identity))
-    body = cypher_router.CypherRequest(query=r818["create"], params={})
+    body = cypher_router.CypherRequest(query=r818["create"], variables={})
     response = asyncio.run(cypher_router.cypher_query(body, request, None, None))  # type: ignore[arg-type]
     r818["status"] = response.status_code
     r818["body"] = json.loads(response.body)
@@ -185,7 +185,7 @@ def _r818_merge_through_route(r818: dict, monkeypatch) -> None:
     request = types.SimpleNamespace(state=types.SimpleNamespace(role="writer", identity=identity))
     answers = []
     for statement in (r818["merge"], r818["merge"], "MERGE (n:Temp {k: 2})"):
-        body = cypher_router.CypherRequest(query=statement, params={})
+        body = cypher_router.CypherRequest(query=statement, variables={})
         response = asyncio.run(cypher_router.cypher_query(body, request, None, None))  # type: ignore[arg-type]
         answers.append((response.status_code, json.loads(response.body)))
     r818["answers"] = answers

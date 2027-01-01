@@ -399,6 +399,7 @@ def test_each_hold_reason_is_a_stable_code_the_ui_translates():
         "edited_in_provisa",
         "never_exchanged",
         "not_importable",
+        "matches_term",
         "left_to_export",
     )
     for code in si.REASON_CODES:

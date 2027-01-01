@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
+from provisa.nl.declined import RETRY, how_to_decline
 from provisa.nl.sql_group_by import GROUP_BY_GUIDANCE, PIVOT_GUIDANCE
 
 if TYPE_CHECKING:
@@ -80,8 +81,6 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         f"{NEEDS_A_VALUE} Such a table's root field in the SDL has a required argument "
         "other than `by`.\n"
         f"{EVERY_COLUMN['cypher']}\n"
-        "Cypher can express everything SQL can and more — always generate a Cypher query. "
-        "Never respond NOT_APPLICABLE.\n"
         "Return only the Cypher query — no explanation, no markdown fences."
     ),
     "graphql": (
@@ -125,9 +124,9 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "      nodes { id pet { id name species } }\n"
         "    }\n"
         "  }\n"
-        "If neither an _aggregate nor a _group_by field exists for the relevant type in the "
-        "schema below, fall back to the plain list field with the raw rows the client would need "
-        "to aggregate itself. Never respond NOT_APPLICABLE — always return the best approximation.\n"
+        "GraphQL computes nothing between two of its results: no ratio, share, difference or "
+        "rank of aggregates, and no aggregate of a type with neither an _aggregate nor a _group_by "
+        "field in the schema below.\n"
         "Return only the GraphQL query — no explanation, no markdown fences, and no reasoning "
         "before or after it: if you reconsider, return only the corrected query."
     ),
@@ -139,8 +138,6 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
         "Use only tables and columns present in the schema SDL below.\n"
         f"{EVERY_COLUMN['sql']}\n"
         "Do not use vendor-specific syntax; write standard SQL (postgres dialect).\n"
-        "SQL can express everything GraphQL and Cypher can and more (GROUP BY, aggregates, joins, "
-        "window functions) — always generate a SQL query. Never respond NOT_APPLICABLE.\n"
         f"{GROUP_BY_GUIDANCE}\n"
         f"{PIVOT_GUIDANCE}\n"
         "Return only the SQL statement — no explanation, no markdown fences."
@@ -245,12 +242,25 @@ def format_context(
     return "\n\n".join(parts)
 
 
-#: A best-effort retry's second sentence (non-strict NL): only an error saying part of the question
-#: cannot be expressed falls back to the closest expressible query; any other error is fixed.
-BEST_EFFORT_RETRY = (
-    "If the error says part of the question cannot be expressed in this language, answer with "
-    "the closest query it can express."
-)
+#: REQ-603: how nodes may be related in a Cypher query, along approved relationships only or with
+#: any join.
+_CYPHER_JOINS = {
+    False: "Relate nodes only along the relationship types of the schema, either way.",
+    True: (
+        "Relate nodes along the relationship types of the schema where one relates them. Where "
+        "none does, match each node by its label and compare the properties that hold the same "
+        "thing in WHERE, e.g. MATCH (a:Shop:Orders), (b:Shop:Returns) WHERE a.id = b.orderId."
+    ),
+}
+
+
+def _declining(target: NlTarget, any_join: bool) -> str:
+    """What the writer of ``target`` does with a question it cannot answer (REQ-603)."""
+    if target == "graphql":
+        return how_to_decline("RELATIONSHIP", "LANGUAGE", "DATA")
+    if any_join:
+        return how_to_decline("DATA")
+    return how_to_decline("RELATIONSHIP", "DATA")
 
 
 def build_prompt(  # REQ-355, REQ-356
@@ -259,14 +269,19 @@ def build_prompt(  # REQ-355, REQ-356
     schema_sdl: str,
     prior_error: str | None = None,
     relevant_entities: str = "",
-    best_effort: bool = False,
+    any_join: bool = False,
     paths: str = "",
 ) -> str:
-    """Build the full LLM prompt for a single generation iteration. ``best_effort`` (non-strict):
-    a retry whose error says part of the question cannot be expressed in the language is answered
-    with the closest query it can express; every other error is fixed. ``paths``: the registered
-    path connecting the tables the question names, in this language (REQ-603, paths first)."""
-    instructions = _TARGET_INSTRUCTIONS[target]
+    """Build the full LLM prompt for a single generation iteration. ``any_join`` (REQ-603): the
+    query may relate tables outside the approved relationships. ``paths``: the registered path
+    connecting the tables the question names, in this language (paths first)."""
+    instructions = "\n".join(
+        [
+            _TARGET_INSTRUCTIONS[target],
+            *([_CYPHER_JOINS[any_join]] if target == "cypher" else []),
+            _declining(target, any_join),
+        ]
+    )
 
     parts = [f"INSTRUCTIONS:\n{instructions}"]
 
@@ -282,8 +297,7 @@ def build_prompt(  # REQ-355, REQ-356
     if prior_error:
         parts.append(
             f"\nPREVIOUS ATTEMPT FAILED WITH ERROR:\n{prior_error}\n"
-            "Correct the query to fix this error."
-            + (f" {BEST_EFFORT_RETRY}" if best_effort else "")
+            f"Correct the query to fix this error. {RETRY}"
         )
 
     return "\n".join(parts)

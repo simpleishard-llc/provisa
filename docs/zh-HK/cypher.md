@@ -42,7 +42,7 @@ Neo4j Browser 和 Neo4j 驅動程式[透過 Bolt](#connect) 連線。以下程�
 
 Cypher 透過三種方式存取你的數據，它們都處於相同的治理之下。
 
-**HTTP。** 用 JSON 本文傳送 `POST /data/cypher`：`{"query": "...", "params": {...}}`。讀取傳回帶類型的行，寫入傳回 `affected_rows`，其中包含它建立、設定和刪除的計數。`RETURN` 中的節點、關係和路徑以 JSON 傳回：
+**HTTP。** 用 JSON 本文傳送 `POST /data/cypher`：`{"query": "...", "variables": {...}}`。讀取傳回帶類型的行，寫入傳回 `affected_rows`，其中包含它建立、設定和刪除的計數。`RETURN` 中的節點、關係和路徑以 JSON 傳回：
 
 | 值 | 欄位 |
 |---|---|

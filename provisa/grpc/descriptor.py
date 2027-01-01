@@ -27,7 +27,7 @@ A model change is served as soon as its build has written the new text."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Iterable, Iterator
 
 SERVICE_NAME = "provisa.v1.ProvisaService"
 _PACKAGE = "provisa.v1"
@@ -35,10 +35,17 @@ _PACKAGE = "provisa.v1"
 
 class OrgDescriptor:
     """One compiled service. Its message classes are its attributes, by message name — the
-    names a generated module gives them."""
+    names a generated module gives them.
+
+    It keeps the class of every message of its files, nested and imported ones
+    (``google.protobuf.Struct``'s) included, and each class keeps the others. protobuf itself holds
+    a class only weakly and remakes it when next asked. One let go is a reference cycle, and a
+    collection takes it apart while another thread can still be handed it: that thread's message
+    then has no descriptor, and reading it ends the process. Held by the classes too, the set
+    outlives this service for as long as a request decoded with it does."""
 
     def __init__(self, proto: str) -> None:
-        from google.protobuf import descriptor_pb2, descriptor_pool
+        from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
         from provisa.grpc.schema_gen import compile_descriptor_set
 
@@ -47,20 +54,28 @@ class OrgDescriptor:
         files = descriptor_pb2.FileDescriptorSet.FromString(compile_descriptor_set(proto))
         for file in files.file:  # protoc writes a set in dependency order
             self.pool.Add(file)
-        self._classes: dict[str, Any] = {}
+        # Every descriptor is held before the first class is made: making a class makes those of
+        # its fields, each held by its descriptor.
+        described = [
+            message
+            for file in files.file
+            for message in _with_nested(
+                self.pool.FindFileByName(file.name).message_types_by_name.values()
+            )
+        ]
+        classes: dict[str, Any] = {
+            message.full_name: message_factory.GetMessageClass(message) for message in described
+        }
+        for message_class in classes.values():
+            message_class._provisa_service_classes = classes
+        self._classes = classes
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
             raise AttributeError(name)
-        found = self._classes.get(name)
+        found = self._classes.get(f"{_PACKAGE}.{name}")
         if found is None:
-            from google.protobuf import message_factory
-
-            try:
-                message = self.pool.FindMessageTypeByName(f"{_PACKAGE}.{name}")
-            except KeyError:
-                raise AttributeError(f"the service has no message {name!r}") from None
-            found = self._classes[name] = message_factory.GetMessageClass(message)
+            raise AttributeError(f"the service has no message {name!r}")
         return found
 
     def method(self, name: str) -> Any | None:
@@ -68,12 +83,14 @@ class OrgDescriptor:
         return self.pool.FindServiceByName(SERVICE_NAME).methods_by_name.get(name)
 
     def request_class(self, method: Any) -> Any:
-        return self._class_of(method.input_type)
+        return self._classes[method.input_type.full_name]
 
-    def _class_of(self, message: Any) -> Any:
-        from google.protobuf import message_factory
 
-        return message_factory.GetMessageClass(message)
+def _with_nested(messages: Iterable[Any]) -> Iterator[Any]:
+    """Each of ``messages`` (descriptors) and every message declared inside it, at any depth."""
+    for message in messages:
+        yield message
+        yield from _with_nested(message.nested_types)
 
 
 def bound_descriptor(state: Any) -> OrgDescriptor | None:

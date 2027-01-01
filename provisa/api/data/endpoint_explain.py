@@ -130,7 +130,7 @@ async def _cypher_plan(door: _Door, text: str, params: dict[str, Any]) -> list[A
     else:
         raise _invalid("EXPLAIN is only supported for read statements")
     planned = await planned_read(
-        CypherRequest(query=text, params=params), door.request, explain=door.analyze
+        CypherRequest(query=text, variables=params), door.request, explain=door.analyze
     )
     if isinstance(planned, Response):
         return planned

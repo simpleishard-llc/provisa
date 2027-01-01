@@ -49,7 +49,7 @@ GOLDEN: dict[str, Any] = {
     "cypher_http": (
         "POST",
         "http://localhost:8001/data/cypher",
-        {"query": CYPHER, "params": {}},
+        {"query": CYPHER, "variables": {}},
         None,
     ),
     "rest": (

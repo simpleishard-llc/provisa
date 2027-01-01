@@ -77,7 +77,12 @@ describe("SQL editor hover controls", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ columns: [], rows: [] }), { status: 200 })),
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ columns: [], rows: [], choices: ["api", "sql_cypher"] }), {
+            status: 200,
+          }),
+      ),
     );
     persistTabsMeta([emptyTab("t1", "Query 1", UGLY)], "t1");
   });

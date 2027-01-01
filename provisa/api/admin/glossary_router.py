@@ -47,11 +47,14 @@ from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.api.admin.definition_context import BoundColumn
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.llm.client import Completion
     from datetime import date as _date
 
+    from provisa.core.class_attributes import PropertyClass, RelatedClass
     from provisa.core.database import Connection, Database
 
 # REQ-2253: the navbar filter's selection, as repeated ``domains=`` parameters (see _view_scope).
@@ -2342,6 +2345,77 @@ async def list_class_tables(request: Request, term_id: int) -> list[dict]:
             }
         )
     return out
+
+
+@router.get("/terms/{term_id}/class-properties")
+async def class_properties(request: Request, term_id: int) -> dict:
+    """REQ-2141 (amended 2026-12-07, CLASSES AND PROPERTIES SHOWN): what a term's card and its page
+    list. ``classes``: the Classes a Property is a Property of. ``properties``: a Class's Properties,
+    each the Property term naming it (``term_id``) or, where none does, its column. ``refers_to`` and
+    ``referred_to_by``: the Classes related to it. Whole lists, of what the caller reads (REQ-2152):
+    a column it is not served lists nothing, a Class it does not read is left out, and a Property
+    term it does not read is named by its column."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.core.class_attributes import (
+        class_attribute_columns,
+        property_classes,
+        related_classes,
+    )
+
+    reader = reader_for_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        if not await glossary_repo.term_exists(_conn, term_id):
+            raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
+        await _require_term_readable(_conn, term_id, request)
+        scopes = await glossary_repo.term_domains(_conn)
+        attributes = await class_attribute_columns(_conn, term_id)
+        classes = await property_classes(_conn, term_id)
+        related = await related_classes(_conn, term_id)
+
+    def reads(term: int) -> bool:
+        return reader.term(scopes.get(term, set()))
+
+    properties: dict[object, dict] = {}
+    for a in attributes:
+        if not reader.column(a.table_id, a.column_name):
+            continue
+        named = a.property_term_id is not None and reads(a.property_term_id)
+        # One Property over several of the Class's tables is one entry.
+        properties.setdefault(
+            a.property_term_id if named else (a.table_id, a.column_name),
+            {
+                "term_id": a.property_term_id if named else None,
+                "name": a.property_term if named else None,
+                "table_id": a.table_id,
+                "table_name": a.table_name,
+                "alias": a.table_alias,
+                "domain_id": a.domain_id,
+                "column_name": a.column_name,
+                "column_alias": a.column_alias,
+            },
+        )
+
+    def once(found: "Iterable[PropertyClass | RelatedClass]") -> list[dict]:
+        return [
+            {"term_id": i, "name": n}
+            for i, n in dict.fromkeys(
+                (c.term_id, c.name)
+                for c in found
+                if reads(c.term_id) and reader.column(c.table_id, c.column_name)
+            )
+        ]
+
+    shown = [r for r in related if reader.column(r.target_table_id, None)]
+    return {
+        "classes": once(classes),
+        "properties": list(properties.values()),
+        "refers_to": once(r for r in shown if r.direction == "refers_to"),
+        "referred_to_by": once(r for r in shown if r.direction == "referred_to_by"),
+    }
 
 
 @router.post("/terms/{term_id}/tables")
