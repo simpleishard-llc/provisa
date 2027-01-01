@@ -30,7 +30,46 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from tests import kept_reads_main
+#: The limit every store of answers, plans and translations has here, a library's function caches
+#: too, where its own is more: each fills within a few hundred requests, so what grows past it is
+#: seen in minutes. That each store holds to a limit does not depend on which it is.
+LIMIT = 256
+_lru_cache = functools.lru_cache
+
+
+def _limited(maxsize: Any = 128, typed: bool = False) -> Any:
+    return _lru_cache(min(maxsize, LIMIT) if type(maxsize) is int else maxsize, typed)
+
+
+functools.lru_cache = _limited  # type: ignore[assignment]  # before the modules that use it
+
+from provisa.api import http_graphql  # noqa: E402
+from provisa.compiler import compiled_query_cache, prepared, walk_checks  # noqa: E402
+from provisa.observability import redaction_otel  # noqa: E402
+from provisa.pgwire import client_statement  # noqa: E402
+from provisa.security import redaction  # noqa: E402
+
+for _module, _limit in (
+    (http_graphql, "_ENTRIES"),
+    (compiled_query_cache, "_MAX_ENTRIES"),
+    (prepared, "_MAX_ENTRIES"),
+    (walk_checks, "_KEPT"),
+    (client_statement, "_KEPT_MAX"),
+    (redaction, "STATEMENT_MEMO_SIZE"),
+    (redaction_otel, "CLEAN_MEMO_SIZE"),
+):
+    assert getattr(_module, _limit) > LIMIT
+    setattr(_module, _limit, LIMIT)
+
+from tests import kept_reads_main  # noqa: E402
+
+
+def _counted(self: Any, _count: int, attributes: dict[str, Any]) -> None:
+    self._own.last = attributes
+
+
+# That app's own list of every query it counted would be the growth this reads.
+kept_reads_main._Counted.add = _counted  # type: ignore[method-assign]
 
 
 class _Mallinfo2(ctypes.Structure):
@@ -58,12 +97,7 @@ _lengths: dict[int, int] = {}
 
 def _stores() -> dict[str, tuple[int, int | None]]:
     """The entries and the limit of each store of the served path that has one of its own."""
-    from provisa.api import http_graphql
     from provisa.api.app import state
-    from provisa.compiler import compiled_query_cache, prepared
-    from provisa.observability import redaction_otel
-    from provisa.pgwire import client_statement
-    from provisa.security import redaction
 
     serving = http_graphql._serving
     assert serving is not None

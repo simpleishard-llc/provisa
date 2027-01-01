@@ -43,7 +43,7 @@ _ROLES = [f"reader_{n}" for n in range(12)]
 #: The table of each engine, and the name Cypher has for it.
 _TABLES = {"postgresql": ("parts", "Parts"), "duckdb": ("copies", "Copies")}
 #: How many requests each case sends of each front.
-_STEPS = {"same": 1000, "values": 1000, "roles": 1000, "texts": 600}
+_STEPS = {"same": 400, "values": 400, "roles": 400, "texts": 600}
 #: At how many points of a case the server is read, its start and its end among them.
 _READINGS = 5
 
@@ -179,7 +179,7 @@ class _Bolt:
 
     def close(self) -> None:
         if self._held is not None:
-            self._held[1].__exit__()
+            self._held[1].__exit__(None, None, None)
             self._held = None
 
 
@@ -198,6 +198,7 @@ class _Reading(NamedTuple):
     python: int
     native: int
     served: int
+    engine: int
     stores: dict[str, list[int | None]]
     caches: dict[str, list[int | None]]
     grown: list[dict[str, Any]]
@@ -219,12 +220,14 @@ def _read(boot: WorkerBoot, at: int, *, grown: bool = False) -> _Reading:
     time.sleep(1.5)  # what the adapter owes Python is taken each second
     told = _get(boot, f"/test/memory?grown={str(grown).lower()}")
     (pid,) = boot.worker_pids()
+    state = _get(boot, "/test/state")
     return _Reading(
         at,
         psutil.Process(pid).memory_info().rss,
         told["traced"],
         told["native"],
-        _get(boot, "/test/state")["served"],
+        state["served"],
+        state["duckdb_prepared"],
         told["stores"],
         told["caches"],
         told["grown"],
@@ -240,7 +243,7 @@ def _said(name: str, readings: list[_Reading], took: float, why: str) -> str:
     first, last = readings[0], readings[-1]
     lines = [
         f"## {name}: {last.at} steps, {took:.0f} s, {last.served - first.served} answered by the "
-        f"adapter; last not kept: {why}"
+        f"adapter, {last.engine - first.engine} run by the DuckDB engine; last not kept: {why}"
     ]
     for what in ("resident", "python", "native"):
         lines.append(f"  {what:<9}" + " ".join(f"{_mib(getattr(r, what)):>8}" for r in readings))
@@ -292,6 +295,11 @@ def test_what_the_server_holds_levels_off(server, capsys, case):
         for front in ("http", "bolt"):
             readings, said = _run(server, front, engine, case)
             _tell(capsys, said)
+            # Texts never seen are never answered from what is kept: the engine named runs them.
+            if case == "texts" and (readings[-1].engine > readings[0].engine) != (
+                engine == "duckdb"
+            ):
+                wrong.append(f"{front} {engine}: not read by the engine it names")
             for store, (size, limit) in {**readings[-1].stores, **readings[-1].caches}.items():
                 if limit is not None and size > limit:
                     wrong.append(f"{front} {engine}: {store} holds {size} of {limit}")
