@@ -78,7 +78,7 @@ from provisa.gql.label_map import (
 )
 from provisa.gql.path_expr import PathExprMixin
 from provisa.gql.terms import TermsMixin
-from provisa.gql.path_functions import PathFunctionsMixin
+from provisa.gql.path_functions import PathFunctionsMixin, _written_on
 from provisa.gql.path_walk import SessionWalkMixin
 from provisa.gql.shortest_by_length import SEARCHED
 from provisa.gql.shortest_per_pair import free_names
@@ -1451,6 +1451,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         # The required WHERE of the MATCH steps being read, whose conditions on a walk's start
         # alone also narrow the rows the walk starts from (PathFunctionsMixin._seed_filter).
         self._stage_where: WhereClause | None = None
+        # What the statement holds of each node a WITH carries, by its name here: the conditions
+        # on it alone that kept the rows the WITH read (_conditions_on).
+        self._narrowed: dict[str, list[CypherExpr]] = {}
+        # A node a walk reads again under a name of its own -> the name the statement holds it by.
+        self._again_of: dict[str, str] = {}
         # WITH RECURSIVE CTEs for self-referential variable-length paths
         self._recursive_ctes: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         # REQ-2135: the variables a triple binds → the column holding each one's RDF term
@@ -1688,6 +1693,26 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         where_expr, joins, optionals = self._apply_where_and_fold(stage_where, joins)
         return StageRows(from_clause, joins, where_expr, [select_exprs], [], optionals)
 
+    def _narrow_carried(self, clause: WithClause, where: WhereClause | None) -> None:
+        """What holds of each node ``clause`` carries, by the name it gives it: the conditions on
+        it alone among those its rows were kept by (``where``, and the WITH's own), and what held
+        of it before. None in a statement that writes: it may change what they compare."""
+        if self._ast.writes:
+            return
+        names = {
+            i.alias or i.expression.name: i.expression.name
+            for i in clause.items
+            if isinstance(i.expression, Variable)
+        }
+        self._stage_where = where
+        self._narrowed = {
+            name: [_written_on(name, held, c) for c in self._conditions_on(held)]
+            for name, held in names.items()
+        }
+        self._stage_where = clause.where
+        self._narrowed = {name: self._conditions_on(name) for name in names}
+        self._stage_where = None
+
     def _read_anew(self, steps: list[MatchStep]) -> list[MatchStep]:
         """``steps`` with each node a WITH carries that a pattern cannot go on from read again
         under a name of its own, tied to the carried one by its identity (``MATCH (m) WHERE
@@ -1757,6 +1782,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return step
         where = step.where.expression if step.where is not None else None
         for held, name in tied.items():
+            self._again_of[name] = held
             same = Binary("=", Variable(name), Variable(held))
             where = same if where is None else Binary("AND", Paren(where), same)
         assert where is not None
@@ -2454,6 +2480,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             for t, _rows in readings:
                 self._typed_stages.update(t._typed_stages)
             stages.append((name, self._put_together(queries, walks)))
+            self._narrow_carried(clause, _steps_where(matches, set())[0])
             if clause.nodes_apart:
                 apart.add(name)
             walks_by_stage.append(len(self._recursive_ctes))

@@ -17,6 +17,7 @@ _recursive_ctes.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import itertools
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -46,7 +47,7 @@ from provisa.gql.expr_ast import (
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
-from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
+from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat, reads_trail
 from provisa.gql.shortest_by_length import SEARCHED, _any_in, _tells_short
 from provisa.gql.translator_helpers import (  # REQ-1586
     _make_junction_joins,
@@ -54,11 +55,13 @@ from provisa.gql.translator_helpers import (  # REQ-1586
     is_bound,
     via_column,
 )
+from provisa.gql.translator_union import key_names
 from provisa.gql.written_walk import (
     HOPS,
     NODES,
     RELS,
     WrittenWalk,
+    furthest,
     known_by_its_key,
     on_keys,
     same_key,
@@ -162,6 +165,15 @@ def _on_start_alone(expr: CypherExpr, start: str) -> bool:
     return isinstance(expr, (CypherLiteral, Parameter))
 
 
+def _written_on(name: str, held: str, condition: CypherExpr) -> CypherExpr:
+    """``condition``, on the variable ``held``, as one on ``name``."""
+    condition = copy.deepcopy(condition)
+    for node in expr_nodes(condition):
+        if isinstance(node, Variable) and node.name == held:
+            node.name = name
+    return condition
+
+
 def _reads_alias_alone(sql: exp.Expression, alias: str) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Whether ``sql`` reads columns of ``alias`` and of nothing else, and no subquery."""
     columns = list(sql.find_all(exp.Column))
@@ -170,6 +182,49 @@ def _reads_alias_alone(sql: exp.Expression, alias: str) -> bool:  # pyright: ign
         and all(c.table == alias for c in columns)
         and sql.find(exp.Subquery, exp.Select) is None
     )
+
+
+def _narrowed_to(condition: Any, nm: NodeMapping) -> int:
+    """How few of ``nm``'s rows ``condition`` keeps, as far as its form says: 4 where it gives the
+    key, 3 a list of keys, 2 another column's value, 1 a list or a range of values, and 0 where it
+    may keep them all (``<>``, or no condition). Of several, all of which hold, the narrowest."""
+    if condition is None:
+        return 0
+    given: set[str] = set()
+
+    def of(part: Any) -> int:
+        if isinstance(part, exp.Paren):
+            return of(part.this)
+        if isinstance(part, exp.And):
+            return max(of(part.this), of(part.expression))
+        if isinstance(part, exp.Or):
+            return min(of(part.this), of(part.expression))
+        columns = list(part.find_all(exp.Column))
+        if len(columns) != 1:
+            return 0  # two of its columns compared, or none
+        named = [columns[0].name] == key_names(nm)
+        if isinstance(part, exp.EQ):
+            return 4 if named else 2
+        if isinstance(part, exp.In) or part.find(exp.Any) is not None:
+            return 3 if named else 1
+        return 1 if isinstance(part, (exp.LT, exp.LTE, exp.GT, exp.GTE)) else 0
+
+    for part in condition.flatten() if isinstance(condition, exp.And) else [condition]:
+        part = part.unnest()
+        if isinstance(part, exp.EQ):
+            columns = list(part.find_all(exp.Column))
+            given |= {c.name for c in columns} if len(columns) == 1 else set()
+    return 4 if given >= set(key_names(nm)) else of(condition)
+
+
+@dataclasses.dataclass(frozen=True)
+class _FromEnd:
+    """A walk taken from the pattern's end to its start, which the statement narrows less: the
+    relationships it takes that way, and of those the ids ``_build_recursive_cte`` is told."""
+
+    rels: list[RelationshipMapping]
+    backward: frozenset[int]
+    against_stored: frozenset[int]
 
 
 def _extract_rel_attrs(
@@ -853,8 +908,17 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         # held already is joined where it is read, and the other is whatever the walk reaches.
         src_held = bool(src_node.variable and src_node.variable in held)
         tgt_held = bool(tgt_node.variable and tgt_node.variable in held)
-        from_tgt = not src_node.labels or (tgt_held and not src_held)
-        if from_tgt or not tgt_node.labels:
+        # Unless the statement narrows the other one more: the walk then starts there, and is
+        # joined to the end held.
+        to_held = (
+            pf.func_name.lower() == "allpaths"
+            and tgt_held
+            and not (src_held or clause.optional or self._call_of is not None)  # type: ignore[attr-defined]
+            and self._starts_narrower(src_node, tgt_node, held)
+        )
+        from_tgt = not src_node.labels or (tgt_held and not src_held and not to_held)
+
+        def of_free_end(from_tgt: bool) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             return self._translate_free_end_walk(
                 clause,
                 pf,
@@ -865,9 +929,12 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 from_tgt=from_tgt,
                 against_walk=against_walk,
             )
+
+        if from_tgt or not tgt_node.labels:
+            return of_free_end(from_tgt)
         is_all_paths = pf.func_name.lower() == "allpaths"
         same_node = tgt_node.variable and tgt_node.variable == src_node.variable
-        if is_all_paths and (tgt_held or same_node):
+        if is_all_paths and (tgt_held or same_node) and not to_held:
             return self._to_held_end(clause, pf, tgt_node, held)
         src_type, tgt_type, src_nm, tgt_nm = self._resolve_path_node_types(
             src_node, tgt_node, held, CypherTranslateError
@@ -951,16 +1018,24 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 either_way, src_types, max_hops + 1 if by_limit else max_hops
             )
 
-        from_end = known_by_its_key(tgt_nm) and not (src_held or known_by_its_key(src_nm))
-        if needs_recursive and is_all_paths and from_end and not in_parts:
+        end_alone = known_by_its_key(tgt_nm) and not (src_held or known_by_its_key(src_nm))
+        if to_held and not needs_recursive:
+            return of_free_end(from_tgt=True)
+        if needs_recursive and is_all_paths and (end_alone or to_held) and not in_parts:
             # A start whose table registers no primary key is the row the walk reaches, not one
             # read again (written_walk): the walk starts from its other end, each relationship
-            # taken backward.
+            # taken backward. An end the statement holds is the row it reads too, whichever end
+            # the walk is taken from.
+            forward = _FromEnd(
+                allowed_rels, frozenset(id(r) for r in backward), frozenset(id(r) for r in backward)
+            )
             taken = either_way
             if not is_undirected:
                 taken = [_reversed(r) for r in allowed_rels]
             stored = backward if is_undirected else taken
             taken = _within_reach(taken, tgt_types, max_hops + 1 if by_limit else max_hops)
+            if to_held and not any(r.target_label == src_type for r in taken):
+                return of_free_end(from_tgt=True)
             if not any(r.target_label == src_type for r in taken):
                 if clause.variable and src_var and tgt_var:
                     self._path_vars[clause.variable] = (src_var, tgt_var, False)
@@ -984,6 +1059,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 backward=frozenset(id(r) for r in backward),
                 against_walk=not against_walk,
                 against_stored=frozenset(id(r) for r in stored),
+                from_end=forward if to_held else None,
             )
 
         if between or (needs_recursive and not (in_parts or by_limit)):
@@ -1008,6 +1084,19 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             assert not between, "a search between two labels has a route or is refused"
 
         if needs_recursive:
+            # A walk goes the same ways from either of its ends: from the one the statement
+            # narrows more, it meets fewer rows that the other end's join then drops (REQ-603).
+            from_end = None
+            if is_all_paths and not (in_parts or clause.optional):
+                from_end = self._from_narrower_end(
+                    (src_var, src_nm),
+                    (tgt_var, tgt_nm),
+                    allowed_rels if not is_undirected else either_way,
+                    frozenset(id(r) for r in backward),
+                    min_hops == 0,
+                    max_hops,
+                    by_limit,
+                )
             return self._translate_path_recursive_branch(
                 clause,
                 pf,
@@ -1026,6 +1115,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 backward=frozenset(id(r) for r in backward),
                 against_walk=against_walk,
                 keeps_walk=tgt_held or in_parts,
+                from_end=from_end,
             )
 
         return self._translate_path_flat_branch(
@@ -1096,6 +1186,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         again = f"__at_{name}"
         while again in self._var_table:
             again = f"{again}_"
+        self._again_of[again] = name  # type: ignore[attr-defined]
         nodes = list(pf.pattern.nodes)
         # The end is the pattern's last node, or its first where the arrow points at that one.
         at = 0 if pf.pattern.rels[0].direction == "left" else len(nodes) - 1
@@ -1105,17 +1196,22 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             dataclasses.replace(clause, pattern=walked), held
         )
         alias, nm = self._var_table[name]
-        _, read = self._var_table[again]
+        read_as, read = self._var_table[again]
         same = [
             exp.EQ(
-                this=walk_checks.as_key(_trail_col(column, again)),
+                this=walk_checks.as_key(_trail_col(column, read_as)),
                 expression=walk_checks.as_key(_trail_col(own, alias)),
             )
             for column, own in zip(key_names(read), key_names(nm), strict=True)
         ]
-        for join in joins:
-            if join["table"].alias == again:
-                join["on"] = exp.and_(join["on"], *same)
+        ends = [join for join in joins if join["table"].alias == again]
+        for join in ends:
+            join["on"] = exp.and_(join["on"], *same)
+        if not ends and not clause.optional:
+            # A walk of no hop ends where it starts (_zero_hop_path): no row of its own ties it.
+            self._held_end_conditions.extend(same)  # type: ignore[attr-defined]
+        elif not ends and clause.variable is not None:
+            self._optional_paths[clause.variable] = same  # type: ignore[attr-defined]
         return source, joins
 
     def _searched_between(
@@ -1159,14 +1255,16 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         (``(t {id: 112})``, ``WHERE t.id IN $ids``), lowered as the statement's WHERE lowers it.
         The statement keeps no row whose start fails one, so a walk from such a row is never read:
         the walk starts only from the rows kept, not from every row of the start's table. None when
-        there is none."""
-        where: WhereClause | None = self._stage_where  # type: ignore[attr-defined]
-        if start is None or where is None:
+        there is none.
+
+        A node the walk reads again under a name of its own (``_again_of``) is the one the
+        statement holds: what holds of that one, here or where a WITH carried it from
+        (``_narrowed``), holds of it."""
+        if start is None:
             return None
         kept = [
             lowered
-            for conjunct in _conjuncts(where.expression)
-            if _on_start_alone(conjunct, start)
+            for conjunct in self._conditions_on(start)
             for lowered in [self._lower_expr(conjunct)]  # type: ignore[attr-defined]
             if _reads_alias_alone(lowered, start)
         ]
@@ -1180,6 +1278,22 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             )
         )
         return on_seed
+
+    def _conditions_on(self, var: str) -> list[CypherExpr]:
+        """The conditions the statement keeps rows by on the node ``var`` alone, as _seed_filter
+        reads them, each written on ``var``."""
+        where: WhereClause | None = self._stage_where  # type: ignore[attr-defined]
+        here = [] if where is None else _conjuncts(where.expression)
+        on: list[CypherExpr] = []
+        name: str | None = var
+        while name is not None:
+            for conjunct in (*here, *self._narrowed.get(name, ())):  # type: ignore[attr-defined]
+                if _on_start_alone(conjunct, name):
+                    conjunct = _written_on(var, name, conjunct)
+                    if conjunct not in on:
+                        on.append(conjunct)
+            name = self._again_of.get(name)  # type: ignore[attr-defined]
+        return on
 
     def _every_hop_values(self, rel: RelPattern | None, error: type) -> dict[str, Any]:
         """Each key of ``rel``'s inline property map (``-[:T* {k: v}]->``, RelPattern.every_hop)
@@ -1460,6 +1574,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         backward: frozenset[int] = frozenset(),
         against_walk: bool = False,
         keeps_walk: bool = False,
+        from_end: _FromEnd | None = None,
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Dispatch to recursive CTE translation after validating base rels exist. ``backward``:
         the ids of the relationships an undirected walk takes from target to source (#310). A
@@ -1471,7 +1586,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         start node its own path, where the range includes zero and the ends share a label; else
         it has none (_no_path). A far end an earlier clause holds is joined where the walk's own
         rows are read, and a session label's nodes start or end it as several types: such a walk
-        keeps its recursive form (``keeps_walk``)."""
+        keeps its recursive form (``keeps_walk``). ``from_end``: the walk taken from its other end
+        (_from_narrower_end)."""
         leaves = keeps_walk or any(
             r.source_label == src_nm.type_name
             and r.source_label in self._lm.nodes
@@ -1502,7 +1618,78 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             suppress_hops_order=is_all_paths,
             backward=backward,
             against_walk=against_walk,
+            from_end=from_end,
         )
+
+    def _starts_narrower(self, start: NodePattern, end: NodePattern, held: set[str]) -> bool:
+        """Whether the statement narrows ``start``, which it does not hold yet, more than ``end``,
+        which it does (_narrowed_to), each a node of one type told by its registered key."""
+        if not (start.labels and end.labels and start.variable):
+            return False
+        types = [self._resolve_node_type(n.labels)[0] for n in (start, end)]  # type: ignore[attr-defined]
+        if any(t is None or t in self._lm.read_as for t in types):
+            return False
+        end_nm = self._var_table[end.variable][1]
+        nm = self._lm.nodes[types[0]]
+        if end_nm is None or end_nm.table_name in self._lm.parts:
+            return False
+        if not (known_by_its_key(nm) and known_by_its_key(end_nm)):
+            return False
+        # Its conditions are read as its table's columns, which it is not in scope as yet.
+        placed = self._var_table.get(start.variable)
+        self._var_table[start.variable] = (start.variable, nm)
+        try:
+            kept = _narrowed_to(self._seed_filter(start.variable), nm)
+        finally:
+            if placed is None:
+                del self._var_table[start.variable]
+            else:
+                self._var_table[start.variable] = placed
+        return kept > _narrowed_to(self._seed_filter(end.variable), end_nm)
+
+    def _from_narrower_end(
+        self,
+        start: tuple[str | None, NodeMapping],
+        end: tuple[str | None, NodeMapping],
+        rels: list[RelationshipMapping],
+        backward: frozenset[int],
+        of_no_hop: bool,
+        max_hops: int,
+        by_limit: bool,
+    ) -> _FromEnd | None:
+        """The walk from ``start`` to ``end`` over ``rels`` as taken from its end, where the
+        statement narrows that one more (_narrowed_to); None where it starts at ``start``.
+
+        A walk bounded by the depth limit alone fails where it goes on past it (REQ-2135). It is
+        taken from its end where that fails no statement it would answer from its start: where the
+        schema ends it within the limit, or where every node is of one type and ``start`` is any of
+        them, so that a walk that goes on from the end is one that goes on from a start."""
+        (src_var, src_nm), (tgt_var, tgt_nm) = start, end
+        if not (known_by_its_key(src_nm) and known_by_its_key(tgt_nm)):
+            return None  # an end read from the walk's own row (_to_reached_row)
+        kept_of_start = _narrowed_to(self._seed_filter(src_var), src_nm)
+        if _narrowed_to(self._seed_filter(tgt_var), tgt_nm) <= kept_of_start:
+            return None
+        src_type, tgt_type = src_nm.type_name, tgt_nm.type_name
+        taken, stored = rels, backward
+        if not backward:
+            taken = [_reversed(r) for r in rels]
+            stored = frozenset(id(r) for r in taken)
+        taken = _within_reach(taken, [tgt_type], max_hops + 1 if by_limit else max_hops)
+        if not any(r.target_label == src_type for r in taken):
+            return None
+        if by_limit:
+            known = [
+                r
+                for r in taken
+                if r.source_label in self._lm.nodes and r.target_label in self._lm.nodes
+            ]
+            longest = furthest(known, tgt_type, self._lm)
+            one_type = {t for r in known for t in (r.source_label, r.target_label)} == {src_type}
+            within = longest is not None and longest <= max_hops
+            if not within and not (one_type and not self._conditions_on(src_var or "")):
+                return None
+        return _FromEnd(taken, backward, stored)
 
     def _translate_path_flat_branch(
         self,
@@ -1895,6 +2082,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         free_end: _FreeEnd | None = None,
         against_walk: bool = False,
         against_stored: frozenset[int] | None = None,
+        from_end: _FromEnd | None = None,
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Emit WITH RECURSIVE CTE for paths that may repeat edge traversals in data.
 
@@ -1910,6 +2098,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         that far out (#283), and a lower bound of zero adds each start node as its own target.
         A walk bounded by the depth limit goes one hop further than the limit and keeps only the
         rows within it: a row past it means the walk was cut there (REQ-2135).
+
+        ``from_end``: the same walk taken from the target (_from_narrower_end): its rows name the
+        target as their start and the source as the node they reached, and its trail is put
+        together the other way. What the statement reads, and joins it by, is as it was.
         """
         # Each walk of the statement is joined under its own alias: a statement of two walks
         # (an OPTIONAL MATCH walking on from the first walk's end) reads each one's rows apart.
@@ -1930,26 +2122,38 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             or self._textual_keys(src_nm, tgt_nm, allowed_rels)
         )
         trail: Trail | None = None
-        if clause.variable is not None:
+        if clause.variable is not None and self._reads_what_it_took(clause.variable):
             trail = "prepend" if against_walk else "append"
+        forward = _FromEnd(
+            allowed_rels, backward, backward if against_stored is None else against_stored
+        )
+        other_way: dict[Trail | None, Trail | None] = {
+            "append": "prepend",
+            "prepend": "append",
+            None: None,
+        }
         # Every path is written out hop by hop; the shortest are chosen from a recursion's rows
         # (shortest_per_pair), or searched for (shortest_by_length).
         written = None
-        if suppress_hops_order and not (src_parts or tgt_parts):
+        # From its end where it can be written out so, else from its start.
+        for way in (from_end, forward) if from_end is not None else (forward,):
+            if not suppress_hops_order or src_parts or tgt_parts:
+                break
             written = self._written_out(
                 clause,
                 (cte_name, walk),
                 (src_var or src_nm.table_name, src_nm),
                 (tgt_var or tgt_nm.table_name, tgt_nm, tgt_type),
-                _one_hop_per_junction(
-                    allowed_rels, backward, backward if against_stored is None else against_stored
-                ),
+                _one_hop_per_junction(way.rels, way.backward, way.against_stored),
                 (min_hops, max_hops),
-                trail,
-                self._seed_filter(src_var),
+                trail if way is forward else other_way[trail],
+                self._seed_filter(src_var if way is forward else tgt_var),
                 free_end,
                 by_limit,
+                from_end=way is not forward,
             )
+            if written is not None:
+                break
         if written is not None:
             source, joins, hops_taken = written
             if clause.variable is not None and hops_taken is not None:
@@ -1963,17 +2167,20 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             key = self._path_key(nm, alias, textual)
             return _as_keys(key) if by_real_key else key
 
+        way = forward if from_end is None else from_end
+        #: The column of the walk's rows that names the pattern's start, and the one its end.
+        at_src, at_tgt = ("src_id", "cur_id") if from_end is None else ("cur_id", "src_id")
         cte_expr = self._build_recursive_cte(
             cte_name,
-            src_nm,
-            allowed_rels,
+            src_nm if from_end is None else tgt_nm,
+            way.rels,
             max_hops + 1 if by_limit else max_hops,
             zero_length=min_hops == 0,
             textual=textual,
-            backward=backward,
-            trail=trail,
-            against_stored=backward if against_stored is None else against_stored,
-            seed_filter=self._seed_filter(src_var),
+            backward=way.backward,
+            trail=trail if from_end is None else other_way[trail],
+            against_stored=way.against_stored,
+            seed_filter=self._seed_filter(src_var if from_end is None else tgt_var),
             seeds=self._lm.read_as.get(src_type),
             by_real_key=by_real_key,
         )
@@ -1995,7 +2202,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         # JOIN _traverse_X AS _t ON _t.src_id = src.id AND _t.cur_type = tgt_label
         traverse_join_on: exp.Expression = exp.EQ(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             this=exp.Column(
-                this=exp.Identifier(this="src_id"),
+                this=exp.Identifier(this=at_src),
                 table=exp.Identifier(this=walk),
             ),
             expression=_graph_id(src_alias) if src_parts else end_key(src_nm, src_alias),
@@ -2018,7 +2225,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                         this=exp.Identifier(this="cur_type"),
                         table=exp.Identifier(this=walk),
                     ),
-                    expression=exp.Literal.string(tgt_type),
+                    expression=exp.Literal.string(tgt_type if from_end is None else src_type),
                 ),
             )
         if by_limit:
@@ -2058,7 +2265,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         tgt_join_on: exp.Expression = exp.EQ(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             this=end_key(tgt_nm, tgt_alias),
             expression=exp.Column(
-                this=exp.Identifier(this="cur_id"),
+                this=exp.Identifier(this=at_tgt),
                 table=exp.Identifier(this=walk),
             ),
         )
@@ -2140,6 +2347,13 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             joins[0]["table"] = exp.alias_(nearest_rows, walk, table=True)
         return cast(exp.Expression, from_expr), joins  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
+    def _reads_what_it_took(self, path: str) -> bool:
+        """Whether the statement reads the nodes or relationships of the walk ``path`` names, by
+        its own name or its relationships' variable, which only then does the walk carry: each is
+        its JSON object, made again at every hop (REQ-603). Its length is its count of hops."""
+        named = [path, *(r for r, of_path in self._varlen_rel_vars.items() if of_path == path)]
+        return any(reads_trail(held, name) for held in self._reads() for name in named)  # type: ignore[attr-defined]
+
     def _hold_trail(self, path: str, nodes: exp.Column, rels: exp.Column) -> None:
         """The columns a walk's nodes and relationships are read as, by the name of its ``path``
         and by the variable its relationships are given (``[r*1..2]``: REQ-751)."""
@@ -2159,20 +2373,26 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         seed_filter: exp.Expression | None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         free_end: _FreeEnd | None,
         by_limit: bool,
+        *,
+        from_end: bool,
     ) -> tuple[exp.Expression, list[dict], exp.Expression | None] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The walk written out hop by hop (written_walk), as its start's table, the joins that
         read it, and how many hops it took (None where it reaches no node its end can be: it has
         no path); None for one that recurses.
-        ``names``: the walk's name and its alias. A free end's union reads, in each type's arm,
+        ``names``: the walk's name and its alias. ``from_end``: ``hops`` lead from ``end`` to
+        ``start``, which the walk's rows then name as the node they reached. A free end's union reads, in each type's arm,
         the walks ending at that type (_build_domain_union), and is then the walk itself."""
         if free_end is not None and free_end.bound:
             return None
         (name, walk), (src_alias, src_nm), (tgt_alias, tgt_nm, tgt_type) = names, start, end
         ends = {tgt_type} if free_end is None else {t for t, _ in free_end.types}
+        first, at_src, at_tgt = src_nm, "s", "k"
+        if from_end:
+            first, ends, at_src, at_tgt = tgt_nm, {src_nm.type_name}, "k", "s"
         written = written_walk(
             self._lm,
             f"{WALK}{walk}",
-            src_nm,
+            first,
             ends,
             hops,
             *bounds,
@@ -2187,7 +2407,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             return None
         if by_limit and written.searched is None:
             # As far as the schema goes, or as the depth limit does.
-            if _goes_past(self._lm, hops.rels, src_nm.type_name, ends, bounds[1]):
+            if _goes_past(self._lm, hops.rels, first.type_name, ends, bounds[1]):
                 self._cut_checks.append(exp.true())
         if not written.ends and free_end is None:
             if clause.variable:
@@ -2225,7 +2445,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         joins = [
             {
                 "table": table,
-                "on": exp.and_(*same_key(src_nm, src_alias, "s", read_as, written.apart)),
+                "on": exp.and_(*same_key(src_nm, src_alias, at_src, read_as, written.apart)),
                 "join_type": join_type,
             }
         ]
@@ -2233,7 +2453,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             joins.append(
                 {
                     "table": _node_table(tgt_nm, tgt_alias),
-                    "on": exp.and_(*same_key(tgt_nm, tgt_alias, "k", walk)),
+                    "on": exp.and_(*same_key(tgt_nm, tgt_alias, at_tgt, walk)),
                     "join_type": join_type,
                 }
             )

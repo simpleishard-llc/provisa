@@ -30,6 +30,9 @@ from provisa.transpiler.transpile import transpile
 #: A path as compared: its nodes as (label, id), and the types of its relationships.
 Path = tuple[tuple[tuple[str, int], ...], tuple[str, ...]]
 
+#: A relationship: its type and the nodes it leads from and to.
+Link = tuple[str, tuple[str, int], tuple[str, int]]
+
 PEOPLE, COMPANIES = 9, 3
 
 
@@ -47,6 +50,7 @@ def _node(label: str, table_id: int, table: str, *columns: str) -> NodeMapping:
         schema_name="public",
         table_name=table,
         properties={c: c for c in ("id", "name", *columns)},
+        physical_properties={c: c for c in ("id", "name", *columns)},
         property_types=tuple((c, "integer") for c in ("id", *columns)),
     )
 
@@ -201,6 +205,39 @@ class Graph:
             if found:
                 return found
         return Counter()
+
+    def trails(
+        self,
+        start: tuple[str, int],
+        types: tuple[str, ...],
+        direction: str,
+        least: int,
+        most: int,
+    ) -> Counter[Path]:
+        """Every path of ``least`` to ``most`` relationships from ``start``, wherever it ends, that
+        takes no relationship twice (openCypher). Two rows that join the same two nodes by one type
+        are told apart by nothing a walk reads: each is a path's own, and no path takes both."""
+        steps: dict[tuple[str, int], list[tuple[Link, tuple[str, int]]]] = defaultdict(list)
+        for link in self.relationships():
+            kind, a, b = link
+            if types and kind not in types:
+                continue
+            if direction in ("right", "none"):
+                steps[a].append((link, b))
+            if direction in ("left", "none") and not (direction == "none" and a == b):
+                steps[b].append((link, a))
+        walks: list[tuple[Path, frozenset[Link]]] = [(((start,), ()), frozenset())]
+        found: Counter[Path] = Counter()
+        for hops in range(most + 1):
+            if hops >= least:
+                found.update(path for path, _ in walks)
+            walks = [
+                (((*nodes, to), (*kinds, link[0])), taken | {link})
+                for (nodes, kinds), taken in walks
+                for link, to in steps[nodes[-1]]
+                if link not in taken
+            ]
+        return found
 
     def tables(self) -> duckdb.DuckDBPyConnection:
         con = duckdb.connect()

@@ -317,3 +317,35 @@ def test_the_most_hops_a_walk_can_take_whatever_its_rows(monkeypatch, related, s
     session = Session(monkeypatch, _MODEL, relationships=related)
     either_way = [w for r in related for w in (r, _reversed(r))]
     assert written_walk.furthest(either_way, start, session.model) == hops
+
+
+_ENDS = "MATCH p = (z:Person)-[r*1..3]-(g:Pet) "
+
+
+@pytest.mark.parametrize(
+    ("rest", "carried"),
+    [
+        ("RETURN z.name, g.name", False),
+        ("RETURN z, g LIMIT 5", False),
+        ("RETURN length(p)", False),
+        ("WITH z, length(p) AS hops RETURN z.name, hops", False),
+        ("RETURN p", True),
+        ("RETURN r", True),
+        ("RETURN *", True),
+        ("RETURN nodes(p)", True),
+        ("RETURN length(p), p", True),
+        ("WHERE all(x IN r WHERE x IS NOT NULL) RETURN z.name", True),
+        ("WITH p RETURN p", True),
+        ("RETURN EXISTS { MATCH (o:Person) WHERE o.id = size(nodes(p)) RETURN o } AS e", True),
+    ],
+)
+def test_a_walk_carries_its_nodes_and_relationships_where_the_statement_reads_them(
+    s, rest, carried
+):
+    """Each is its JSON object, made again at every hop: a path that is named and not read, or
+    read for its length alone, which the walk counts, is carried by no hop (REQ-603)."""
+    tree = sqlglot.parse_one(s.sql(_ENDS + rest), read="postgres")
+    walks = [c for c in tree.find_all(exp.CTE) if c.alias.startswith("_traverse_")]
+    names = {n.lower() for c in walks for n in c.this.named_selects}
+    assert ("__nodes" in names, "__rels" in names) == (carried, carried)
+    assert "__hops" in names

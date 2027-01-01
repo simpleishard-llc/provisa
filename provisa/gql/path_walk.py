@@ -36,7 +36,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
-from provisa.gql.expr_ast import CypherExpr, FunctionCall, Variable, walk
+from provisa.gql.expr_ast import CypherExpr, FunctionCall, Variable
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, PathPattern, RelPattern
 from provisa.gql.label_map import (
     GRAPH_ID,
@@ -267,10 +267,11 @@ def _appended(trail: exp.Expression, item: exp.Expression) -> exp.Expression:  #
 
 
 def _expressions(value: object) -> Iterator[CypherExpr]:
-    """Every expression a statement's IR holds, at any depth."""
+    """Every expression a statement's IR holds, at any depth, those of a statement an expression
+    holds (``EXISTS { ... }``) among them."""
     if isinstance(value, CypherExpr):
-        yield from walk(value)
-    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        yield value
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
         for f in dataclasses.fields(value):
             yield from _expressions(getattr(value, f.name))
     elif isinstance(value, (list, tuple)):
