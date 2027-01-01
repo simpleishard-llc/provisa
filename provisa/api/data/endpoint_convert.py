@@ -164,16 +164,18 @@ def answer_of(equivalents: dict[str, Equivalent]) -> dict[str, dict[str, Any]]:
         surface: {"query": e.query, "clause": e.clause, "reason": e.reason}
         for surface, e in equivalents.items()
     }
-    answer["graphql"]["missing"] = [
-        {
-            "source_table_id": m.source.table_id,
-            "source_columns": m.source_columns,
-            "target_table_id": m.target.table_id,
-            "target_columns": m.target_columns,
-            "cardinality": m.cardinality,
-        }
-        for m in equivalents["graphql"].missing
-    ]
+    # A GraphQL query's equivalents (REQ-062) are the other APIs': it has none of its own.
+    if "graphql" in equivalents:
+        answer["graphql"]["missing"] = [
+            {
+                "source_table_id": m.source.table_id,
+                "source_columns": m.source_columns,
+                "target_table_id": m.target.table_id,
+                "target_columns": m.target_columns,
+                "cardinality": m.cardinality,
+            }
+            for m in equivalents["graphql"].missing
+        ]
     page = equivalents["jsonapi"].first_page
     answer["jsonapi"]["first_page"] = None if page is None else asdict(page)
     return answer
