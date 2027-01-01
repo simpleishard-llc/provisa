@@ -13,9 +13,9 @@ reader gives another. An interval lost its months, a JSON value its digits, mone
 text, and a date or timestamp Python's calendar does not hold failed the read or answered
 9999-12-31 for ``infinity``.
 
-The PostgreSQL engine's reads take :func:`read_as_postgresql_writes`; an engine reached by a
-SQLAlchemy URL over psycopg2, :func:`read_as_held` (drivers.postgresql's loaders are the same for
-a source read through psycopg)."""
+The PostgreSQL engine's reads take :func:`read_as_held`, as do those of an engine reached by a
+SQLAlchemy URL over psycopg2 (drivers.postgresql's loaders are the same for a source read through
+psycopg, and for a read the PostgreSQL engine lends a connection, REQ-2404)."""
 
 # Requirements: REQ-1867, REQ-2167, REQ-2171
 

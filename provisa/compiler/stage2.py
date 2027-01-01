@@ -1176,7 +1176,10 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         has_capability,
         reaches_domain,
         served_across_domains,
+        served_table_ids,
         unlisted_columns,
+        unserved_key_map_objects,
+        unstated_relationships,
     )
 
     from provisa.transpiler.metadata_settings import in_scope
@@ -1504,6 +1507,31 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             row = [exp.column("table_id"), exp.column("column_name")]
             _and_rule(gov, tm.table_id, _not_in(row, pairs))
 
+    served_ids = served_table_ids(role, tables)
+    # REQ-2281: a relationship generated between two domains has no name for a role not served
+    # both its ends, whichever of them the row is filed under.
+    unstated = unstated_relationships(served_ids, relationships)
+    for tm in {tm.table_id: tm for tm in ctx.tables.values()}.values():
+        if getattr(tm, "domain_id", None) != META_DOMAIN_ID:
+            continue
+        if tm.table_name == "model_names_meta" and unstated:
+            named = _not_in(
+                [exp.column("table_id"), exp.column("physical_name")],
+                [
+                    [exp.Literal.number(table_id), exp.Literal.string(field)]
+                    for table_id, field in sorted(unstated)
+                ],
+            )
+            other = exp.NEQ(
+                this=exp.column("object_kind"), expression=exp.Literal.string("relationship")
+            )
+            _and_rule(gov, tm.table_id, exp.paren(exp.Or(this=other, expression=named)))
+        # REQ-1443: a derived tag names the tables the role reads. A role described the whole
+        # catalog (no scope) is told every table's.
+        elif tm.table_name == "derived_tags" and meta_scope is not None:
+            ids = [exp.Literal.number(i) for i in sorted(served_ids) or [-1]]
+            _and_rule(gov, tm.table_id, _in_list(exp.column("table_id"), ids))
+
     # REQ-1593, REQ-2163: the ontology schema's definition views answer what the glossary API
     # does -- a term is read where glossary.readable_term admits it -- by the same WHERE-injection.
     from provisa.core import domain_policy
@@ -1543,6 +1571,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     # where the tag on the object it names is.
     from provisa.security.rights import LIBRARY_ROW_VIEWS
 
+    untold_objects = unserved_key_map_objects(served_ids, tables)
     names_objects = {
         **TAG_ROW_VIEWS,
         **{k: TagRowColumns() for k, named in LIBRARY_ROW_VIEWS.items() if named},
@@ -1553,6 +1582,14 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             _and_rule(gov, tm.table_id, library_row_predicate(role, readable_in, key[1]))
         if agents_defined_in is not None and key in names_objects:
             gov.agent_rows[tm.table_id] = (names_objects[key], agents_defined_in)
+        # REQ-2281: a key map is a table of one of the two domains it is named by, so its tags are
+        # told by whether the role is served it, never by reaching that one domain.
+        if untold_objects and key in names_objects:
+            about = exp.Coalesce(
+                this=exp.column("object_key"), expressions=[exp.Literal.string("")]
+            )
+            keys = [exp.Literal.string(k) for k in untold_objects]
+            _and_rule(gov, tm.table_id, exp.not_(_in_list(about, keys)))
 
     # REQ-2153: a listed name is the reader's only for a domain it does not reach -- what it reaches
     # is in registered_tables_meta / table_columns_meta -- by the same WHERE-injection.

@@ -46,6 +46,8 @@
     "blockingKeysDefault": "語音鍵和第一個詞",
     "blockSizeLimitLabel": "分塊大小上限",
     "blockSizeLimitHelp": "行數超過此值的分塊永遠不會被比較；它會列在 Context Health 上，以便收窄其鍵。",
+    "hubSizeLimitLabel": "合併大小上限",
+    "hubSizeLimitHelp": "如果合併後的一筆記錄行數會超過此值，這些行將保持分開，並列在 Context Health 上，由資料管理員放行或保持分開。",
     "blockingKey": {
       "phonetic": "語音鍵",
       "first_token": "第一個詞",

@@ -1173,7 +1173,10 @@
       "mdm_mapping_withdrawn": "{{table}} 已標記為 MDM 對應，但已撤回。請還原它或清除標記。",
       "unknown_text_type": "{{type}} 不是文字中發現的名稱類型。",
       "text_type_keyed": "實體 {{entity}} 有鍵：只有其權威資料來源可以向其新增列。",
-      "text_type_taken": "文字中發現的 {{type}} 類型名稱已是實體 {{entity}} 的記錄。"
+      "text_type_taken": "文字中發現的 {{type}} 類型名稱已是實體 {{entity}} 的記錄。",
+      "bad_hub_size_limit": "合併大小上限是至少為 2 的整數行數，而不是 {{limit}}。",
+      "bad_held_decision": "已暫停的合併只能放行或保持分開，而不是 {{decision}}。",
+      "held_not_found": "{{entity}} 沒有您可以決定的已暫停合併 {{key}}。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀請",
@@ -1216,12 +1219,12 @@
     "agents": {
       "database_unavailable": "無法連接控制平面",
       "not_found": "沒有名為 {{name}} 的代理",
+      "no_chat_page": "代理 {{name}} 沒有聊天頁面",
+      "name_taken": "未儲存：{{reason}}",
       "invalid": "代理無效：{{reason}}",
       "unknown_reference": "代理引用了不存在的物件（{{kind}}）：{{names}}",
       "change_not_permitted": "這會變更代理 {{name}}：需要在 {{domains}} 中擁有 {{right}}",
       "setting_refused": "設定 {{setting}} 未儲存：{{reason}}",
-      "no_chat_page": "代理 {{name}} 沒有聊天頁面",
-      "name_taken": "未儲存：{{reason}}",
       "no_widget": "{{name}} 的頁面沒有區塊 {{at}}",
       "no_source": "{{name}} 頁面的區塊 {{at}} 不從自己的數據源讀取行",
       "value_refused": "頁面值被拒絕：{{reason}}",

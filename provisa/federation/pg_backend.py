@@ -25,6 +25,7 @@ from provisa.core.read_refusal import ReadRefused
 from provisa.executor.session import PsycopgSession
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
+from provisa.transpiler.server_functions import postgres_defines
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -117,6 +118,16 @@ class PgBackend(NativeEngineBackend):
         """REQ-2404: whether ``statement`` is read on a connection the engine's read pool lends,
         as a direct PostgreSQL read is (``PgFederationRuntime.lends``)."""
         return self._runtime_for(state).lends(statement, streamed=streamed)
+
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: ``PgFederationRuntime.names_its_databases``."""
+        return self._runtime_for(state).names_its_databases(statement)
+
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether PostgreSQL, Provisa or an extension it creates defines all ``tree``
+        calls."""
+        del state
+        return postgres_defines(tree)
 
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) read as a direct PostgreSQL read is, each

@@ -1303,6 +1303,11 @@ class EngineBackend:
         del state, statement, streamed
         return False
 
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` (one :meth:`lends`) may call what the engine's database
+        defines under a name of the engine's own, so is lent no connection. Waits for the engine."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) as a ``DirectResultStream``."""
         raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
@@ -1322,6 +1327,12 @@ class EngineBackend:
     def keeps(self, state: Any, tree: exp.Expr) -> bool:
         """REQ-2404: whether the engine's driver runs a kept read of the lowered ``tree``: it
         has a :meth:`kept_line`, and nothing is refreshed for the statement before each read."""
+        del state, tree
+        return False
+
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's. An
+        engine that keeps no read answers for none."""
         del state, tree
         return False
 
