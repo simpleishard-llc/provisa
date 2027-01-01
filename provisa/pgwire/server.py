@@ -1348,11 +1348,13 @@ def _infer_row_bvtype(rows: list[Any], col_idx: int) -> BVType:
         if isinstance(v, decimal.Decimal):
             return BVType.DECIMAL
         if isinstance(v, datetime.datetime):
-            return BVType.TIMESTAMP
+            return BVType.TIMESTAMP if v.tzinfo is None else BVType.TIMESTAMPTZ
         if isinstance(v, datetime.date):
             return BVType.DATE
         if isinstance(v, datetime.time):
             return BVType.TIME
+        if isinstance(v, (bytes, bytearray, memoryview)):
+            return BVType.BYTES
         if isinstance(v, CalendarText):  # a date or timestamp past Python's calendar (REQ-2171)
             return _sql_type_to_bvtype(v.ir_type)
         if isinstance(v, list):

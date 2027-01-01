@@ -52,10 +52,11 @@ _MAKES = [
     "ignore_relationships",
 ]
 #: Who each role is: ``maker`` reads everything, ``east`` only the east's rows and no e-mail
-#: address; the others lack one right each.
+#: address; ``limited`` is answered two rows at most; the others lack one right to make a table.
 _RIGHTS = {
     "maker": _MAKES,
     "east": _MAKES,
+    "limited": [r for r in _MAKES if r != "full_results"],
     "no_register": [r for r in _MAKES if r != "table_registration"],
     "no_write": [r for r in _MAKES if r != "write"],
 }
@@ -95,7 +96,10 @@ def _run_on_source(boot: WorkerBoot, *statements: str) -> None:
 @pytest.fixture(scope="module")
 def server() -> Iterator[WorkerBoot]:
     boot = WorkerBoot(
-        1, pg_host=_PG_HOST, pg_port=_PG_PORT, env={"PROVISA_REDIRECT_ENABLED": "false"}
+        1,
+        pg_host=_PG_HOST,
+        pg_port=_PG_PORT,
+        env={"PROVISA_REDIRECT_ENABLED": "false", "PROVISA_DEFAULT_ROW_LIMIT": "2"},
     )
     birds, prices = Path(boot.data_dir) / "birds.sqlite", Path(boot.data_dir) / "prices.csv"
     with sqlite3.connect(birds) as db:
@@ -358,6 +362,25 @@ def test_a_failure_halfway_leaves_neither_table_nor_registration(server, surface
         f"CREATE TABLE sales.{made} AS SELECT order_id, name FROM zoo.birds WHERE order_id < 3",
     )
     assert _at_source(server, made) == [(1, "owl"), (2, "wren")]
+
+
+def test_a_registration_that_is_refused_leaves_no_table(server, surface):
+    """The table is created and filled, and then its registration refused: its graph label would be
+    the domain zoo's."""
+    _name, ask = surface
+    with pytest.raises(Refused, match="could not be registered|label"):
+        ask(server, "maker", "CREATE TABLE sales.zoo AS SELECT id FROM sales.orders")
+    _nothing_left(server, "zoo")
+
+
+def test_rows_cut_at_a_row_limit_make_no_table(server, surface):
+    name, ask = surface
+    with pytest.raises(Refused, match="row limit"):
+        ask(server, "limited", "CREATE TABLE sales.cut_short AS SELECT order_id FROM zoo.birds")
+    _nothing_left(server, "cut_short")
+    # An answer that fills the limit and is whole is a table.
+    ask(server, "limited", f"CREATE TABLE sales.whole_{name} AS SELECT id FROM sales.orders")
+    assert _at_source(server, f"whole_{name}") == [(1,), (2,)]
 
 
 @pytest.mark.parametrize("domain,source", [("pricing", "price-list"), ("zoo", "bird-file")])

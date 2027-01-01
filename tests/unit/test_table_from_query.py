@@ -244,6 +244,18 @@ def test_sql_server_is_sent_a_time_and_an_instant_whole():
     assert sent == ["23:59:58.123456", datetime(2026, 2, 28, 6, 2, 3, 4), "x"]
 
 
+def test_a_source_that_names_no_types_is_read_by_its_values():
+    """SQL Server's driver reports none: bytes are bytes, and an instant keeps its zone."""
+    from datetime import datetime, timezone
+
+    from provisa.pgwire.server import BVType, _infer_row_bvtype
+
+    assert _infer_row_bvtype([(None,), (b"\x00\xff",)], 0) is BVType.BYTES
+    instant = datetime(2026, 2, 28, tzinfo=timezone.utc)
+    assert _infer_row_bvtype([(instant,)], 0) is BVType.TIMESTAMPTZ
+    assert _infer_row_bvtype([(instant.replace(tzinfo=None),)], 0) is BVType.TIMESTAMP
+
+
 # --- who and where ------------------------------------------------------------------------------
 
 _MAKER = {"id": "maker", "capabilities": ["table_registration", "write"], "domain_access": ["*"]}
