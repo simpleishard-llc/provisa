@@ -149,6 +149,7 @@ class _Server(_Deployment):
         self.patch.setattr(app, "next_schema_version", lambda: None)
         with serving(_ORG, env):
             await app._install_cloned_env_schema(copied)
+        made.model_db = None  # as the other environments here: DuckDB attaches no control plane
 
 
 class _Copied(SimpleNamespace):
