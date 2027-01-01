@@ -794,6 +794,16 @@ async def _invoke_webhook(
             # The URL is kept as written; an environment or secret reference in it is resolved here.
             url = resolve_secrets(wh["url"])
             resp = await client.request(wh["method"].upper(), url, json=_webhook_body(wh, args))
+        if not resp.is_success:
+            # The status alone: httpx's own text of it, and the answer, may hold the URL's secret.
+            answered = f"its webhook answered HTTP {resp.status_code}"
+            raise ApiError(
+                502,
+                "functions.statement_failed",
+                f"Command {name!r} failed: {answered}",
+                name=name,
+                error=answered,
+            )
     body = resp.json()
     rows = body if isinstance(body, list) else [body]
     return await govern_action_rows(rows, wh, role_id, state, capped=capped)

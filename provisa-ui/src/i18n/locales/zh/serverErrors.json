@@ -22,7 +22,8 @@
       "template_column_not_returned": "命令 {{name}}：其模板 {{template}} 需要列 {{column}}，而该命令不返回此列",
       "definition_refused": "无法保存命令 '{{name}}'：{{reason}}",
       "procedure_ambiguous": "命令 '{{name}}'：数据源中有多个名为 '{{function}}' 的例程。请提供所调用例程的参数名称。",
-      "procedure_not_listed": "命令 '{{name}}'：源 '{{source}}' 未列出可供命令调用的存储过程 '{{function}}'。"
+      "procedure_not_listed": "命令 '{{name}}'：源 '{{source}}' 未列出可供命令调用的存储过程 '{{function}}'。",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "每个 vector_models 条目都需要 id、provider 和 dimensions",
@@ -366,7 +367,8 @@
       "catalog_view_refused": "{{view}} 是 meta 域的目录视图,不能与数据源的表在同一条语句中读取:请用两条语句分别读取。",
       "engine_starting": "查询引擎 {{engine}} 仍在启动,而此查询需要它。请稍后重试。",
       "function_unsupported": "{{function}}() 在 {{dialect}} 上没有对应形式。",
-      "audit_unavailable": "查询未运行：无法保存其审计记录，而此部署不会在没有审计记录的情况下运行查询。请稍后重试。"
+      "audit_unavailable": "查询未运行：无法保存其审计记录，而此部署不会在没有审计记录的情况下运行查询。请稍后重试。",
+      "freshness_unknown": "不知道 {{table}} 是否为最新：{{reason}}"
     },
     "replication": {
       "answer_not_json": "为 {{table}} 的副本读取的响应不是有效的 JSON：[{{content_type}}] {{cause}}（位于响应第 {{before_byte}} 字节之前的 {{kib}} KiB 内）。",
@@ -649,7 +651,8 @@
       "view_sql_from_entities": "视图 '{{view}}' 的 SQL 由组织的实体生成：请更改实体，或创建您自己的视图来读取它",
       "view_sql_from_library": "视图 '{{view}}' 的 SQL 由参考资料库生成：请更改其中的文档，或创建您自己的视图来读取它",
       "view_sql_from_metrics": "视图 '{{view}}' 的 SQL 由其指标生成：请更改这些指标，或更改组成它的指标和维度，或创建您自己的视图来读取它",
-      "golden_record_materialized": "视图 '{{view}}' 保存实体 '{{entity}}' 的黄金记录，因此保持物化；要停止采用这些记录，请删除该视图"
+      "golden_record_materialized": "视图 '{{view}}' 保存实体 '{{entity}}' 的黄金记录，因此保持物化；要停止采用这些记录，请删除该视图",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

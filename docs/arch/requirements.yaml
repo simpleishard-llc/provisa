@@ -27040,7 +27040,14 @@
     changes every table carrying it. A table carries at most one freshness-policy tag (a second is refused
     by name); an untagged table keeps its own freshness settings; a tagged table takes its freshness from
     the tag, which its settings show as the source, and is not overridden there (an override is a different
-    tag). This replaces the dedicated description and citation fields: the tag carries them.'
+    tag). This replaces the dedicated description and citation fields: the tag carries them. (Amended 2027-01-01,
+    lead, as built and reviewed): A command''s freshness contract names a role the caller holds: it is asked
+    wherever a contract is stored, by import, configuration, deploy, merge, approval, pull, undo and redo;
+    one unchanged on an unchanged command passes, and a load with no caller keeps what was held and refuses
+    the rest by name. The operator''s own configuration file at first start is trusted. A webhook that answers
+    anything but a 2xx fails, for every caller, naming the status and never its address or body. A freshness
+    call outlives the reader that started it, and how it ended is always recorded. A new environment carries
+    the approval of webhooks that declare a freshness contract, and of no others.'
   use_case: Decouples freshness evaluation from refresh logic. Strategies are swappable and composable,
     enabling rich policies (e.g., TTL for cost-sensitive tables, PROBE for zero-lag accuracy, TRANSITIVE
     for derived caches/medallion chains).

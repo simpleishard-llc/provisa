@@ -106,6 +106,8 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
