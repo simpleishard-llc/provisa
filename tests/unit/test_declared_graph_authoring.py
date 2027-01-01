@@ -16,6 +16,7 @@ it."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -24,6 +25,7 @@ from sqlalchemy import insert, select
 
 import provisa.api.app as app_mod
 from provisa.api import property_graphs
+from provisa.api.admin import read_rights
 from provisa.api.errors import ApiError
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.core import env_merge
@@ -52,6 +54,8 @@ from tests.unit.test_library_tags_stay_with_their_environment import (  # noqa: 
     envs,
 )
 
+#: The second role of a caller who acts as two.
+ALSO = "also"
 AUTHOR = ("create_view", "create_relationship", "full_results")
 GRAPH = (
     "CREATE PROPERTY GRAPH sales.g VERTEX TABLES (sales.customers, sales.orders) "
@@ -99,7 +103,8 @@ async def author(control_plane, monkeypatch):
         await _fill(conn)
 
     async def request_of(state, role):
-        identity = SimpleNamespace(user_id="ada", roles=[role], acting_roles=[role])
+        acts_as = [role, *([ALSO] if ALSO in state.roles else [])]
+        identity = SimpleNamespace(user_id="ada", roles=acts_as, acting_roles=acts_as)
         return SimpleNamespace(
             state=SimpleNamespace(identity=identity, role=role, active_org_id="default")
         )
@@ -112,10 +117,19 @@ async def author(control_plane, monkeypatch):
             [declared_graph(g) for g in kept], st.view_context, st.tables
         )
 
-    def acting(**rights):
+    def acting(also=None, **rights):
+        """``also``: the capabilities and domains of a second role the caller acts as."""
         rights.setdefault("capabilities", AUTHOR)
         st = model.state(**rights)
         st.model_db = db
+        if also is not None:
+            capabilities, reached = also
+            st.roles[ALSO] = {
+                "id": ALSO,
+                "capabilities": list(capabilities),
+                "domain_access": list(reached),
+                "own_domain_access": list(reached),
+            }
         st.roles[ROLE]["own_domain_access"] = st.roles[ROLE]["domain_access"]
         monkeypatch.setattr(app_mod, "state", st)
         return st
@@ -148,6 +162,7 @@ async def author(control_plane, monkeypatch):
             return [g["name"] for g in await graph_repo.list_all(conn)]
 
     call.db, call.asked, call.kept, call.acting, call.rebuilt = db, asked, kept, acting, rebuilt
+    call.request_of = request_of
     return call
 
 
@@ -198,7 +213,6 @@ async def test_a_name_taken_is_refused_and_the_graph_there_is_left(author):
     ("sql", "says"),
     [
         (GRAPH.replace("sales.g", "g"), "a graph is made in a domain"),
-        (GRAPH.replace("sales.g", "nowhere.g"), "there is no domain nowhere"),
         (GRAPH.replace("sales.g", "sales.provisa_graph"), "registered model's own graph"),
         (GRAPH.replace("sales.g", 'sales."provisa_graph"'), "registered model's own graph"),
         (GRAPH.replace("sales.g", "provisa_graph"), "registered model's own graph"),
@@ -211,6 +225,13 @@ async def test_what_is_refused(author, sql, says):
     with pytest.raises(NotAvailableHere, match=says):
         await author(sql)
     assert await author.kept() == []
+
+
+async def test_who_reaches_every_domain_is_told_there_is_none_of_the_name(author):
+    with pytest.raises(NotAvailableHere, match="there is no domain nowhere"):
+        await author(GRAPH.replace("sales.g", "nowhere.g"), domain_access=("*",))
+    assert await author.kept() == []
+    assert await author.asked() == []
 
 
 async def test_drop_if_exists_of_none_is_no_error(author):
@@ -272,6 +293,51 @@ async def test_a_graph_in_a_domain_that_is_not_the_authors_is_asked_for(author):
     with pytest.raises(ApiError):
         await author(GRAPH.replace("sales.g", "hr.g"), domain_access=("sales",))
     assert [(k, p["domain_id"]) for k, _r, p in await author.asked()] == [("property_graph", "hr")]
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [GRAPH, GRAPH.replace("(id) REF", "(none_such) REF")],
+    ids=["whole", "naming no column"],
+)
+@pytest.mark.parametrize("rights", [AUTHOR, ("full_results",)], ids=["author", "reader"])
+async def test_a_domain_is_named_to_its_author_as_it_was_written(author, definition, rights):
+    """One outside the author's domains is answered, and kept in the request, as the name given."""
+    async with author.db.acquire() as conn:
+        for domain in ("Field-Ops", "closed"):
+            await conn.execute_core(insert(domains).values(id=domain, retired=domain == "closed"))
+    said = []
+    for domain in ("hr", "field_ops", "closed", "nowhere"):
+        before = len(await author.asked())
+        with pytest.raises((ApiError, NotAvailableHere)) as refused:
+            await author(
+                definition.replace("sales.g", f"{domain}.g"),
+                domain_access=("sales",),
+                capabilities=rights,
+            )
+        kept = [(k, r, sorted(p.items())) for k, r, p in (await author.asked())[before:]]
+        answer = (type(refused.value), str(refused.value), kept)
+        said.append(re.sub(r"#\d+", "#N", repr(answer)).replace(domain, "?"))
+    assert len(set(said)) == 1, said
+    assert await author.kept() == []
+
+
+async def test_a_request_is_carried_out_in_the_domain_it_names(author):
+    async with author.db.acquire() as conn:
+        await conn.execute_core(insert(domains).values(id="Field-Ops"))
+    for domain in ("field_ops", "nowhere"):
+        with pytest.raises(ApiError):
+            await author(GRAPH.replace("sales.g", f"{domain}.g"), domain_access=("sales",))
+    found, absent = [payload for _kind, _right, payload in await author.asked()]
+    author.acting(capabilities=("approve_view",))
+    await author.rebuilt()
+    done = await property_graphs.carry_out(SimpleNamespace(context={}), found)
+    assert done.success
+    async with author.db.acquire() as conn:
+        [held] = await graph_repo.list_all(conn)
+    assert (held["name"], held["domain_id"]) == ("Field_Ops.g", "Field-Ops")
+    with pytest.raises(NotAvailableHere, match="there is no domain nowhere"):
+        await property_graphs.carry_out(SimpleNamespace(context={}), absent)
 
 
 async def test_a_graph_is_dropped_by_who_may_author_one(author):
@@ -377,6 +443,46 @@ async def test_for_anyone_else_it_is_asked_for_with_the_graph_which_waits_for_it
     assert await author.kept() == []
 
 
+@pytest.mark.parametrize(
+    ("also", "made"),
+    [
+        ((("create_relationship",), ("hr",)), False),
+        ((("create_relationship",), ("sales",)), True),
+        ((("create_relationship",), ("*",)), True),
+    ],
+)
+async def test_the_right_to_relate_is_asked_in_the_source_tables_domain(author, also, made):
+    before = await _joined(author.db)
+    rights = {"capabilities": ("create_view", "full_results"), "domain_access": ("sales",)}
+    if made:
+        await author(UNREGISTERED, also=also, **rights)
+        assert await _joined(author.db) - before == {(2, "price", CUSTOMERS, "id")}
+        return
+    with pytest.raises(ApiError) as refused:
+        await author(UNREGISTERED, also=also, **rights)
+    assert refused.value.status_code == 403
+    assert await _joined(author.db) == before
+    assert await author.kept() == []
+    assert [kind for kind, _r, _p in await author.asked()] == ["relationship", "property_graph"]
+
+
+async def test_each_relationship_is_asked_in_its_own_domain(author):
+    """One join of two outside the right: neither is made, and both are asked for."""
+    before = await _joined(author.db)
+    with pytest.raises(ApiError):
+        await author(
+            "CREATE PROPERTY GRAPH sales.n VERTEX TABLES (sales.customers, hr.people) EDGE TABLES "
+            "(sales.orders AS a SOURCE KEY (total) REFERENCES customers (id) DESTINATION KEY (total) "
+            "REFERENCES customers (id) NO PROPERTIES, hr.people AS b SOURCE KEY (salary) REFERENCES "
+            "people (id) DESTINATION KEY (salary) REFERENCES people (id) NO PROPERTIES)",
+            capabilities=("create_view", "full_results"),
+            also=(("create_relationship",), ("sales",)),
+        )
+    assert await _joined(author.db) == before
+    asked = [kind for kind, _right, _payload in await author.asked()]
+    assert asked == ["relationship", "relationship", "property_graph"]
+
+
 async def test_a_graph_that_is_refused_leaves_no_relationship(author):
     await author(UNREGISTERED.replace("sales.n", "sales.g"))
     before = await _joined(author.db)
@@ -407,6 +513,26 @@ async def test_a_column_a_graph_names_is_held_by_it(author, column, named):
     async with author.db.acquire() as conn:
         held = await integrity.column_dependents(conn, table, column)
     assert (integrity.ObjectRef("property_graph", "sales.g") in {d.ref for d in held}) is named
+
+
+@pytest.mark.parametrize(("reached", "told"), [(("sales",), False), (("sales", "hr"), True)])
+async def test_a_dependent_graph_is_named_to_who_reaches_its_domain(author, reached, told):
+    await author(GRAPH.replace("sales.g", "hr.plan"))
+    st = author.acting(capabilities=("table_registration",), domain_access=reached)
+    for table in st.tables:
+        table.setdefault("computed_columns", [])
+    reader = read_rights.reader_for_request(await author.request_of(st, ROLE))
+    async with author.db.acquire() as conn:
+        beneath = await integrity.guard(conn, integrity.ObjectRef("table", CUSTOMERS))
+        named = await read_rights.readable_dependents(conn, reader, beneath)
+        on_column = await integrity.column_dependents(conn, model.ORDERS, "total")
+        report = await read_rights.readable_columns_report(conn, reader, {"total": on_column})
+    graph = integrity.ObjectRef("property_graph", "hr.plan")
+    assert graph in {d.ref for d in beneath}
+    assert graph in {d.ref for d in on_column}
+    assert (graph in {d.ref for d in named}) is told
+    assert ("hr.plan" in read_rights.referred_text("held by", named)) is told
+    assert ("hr.plan" in read_rights.column_drop_text("orders", report)) is told
 
 
 async def test_a_graph_whose_table_is_gone_is_refused_saying_so(author, engine):  # noqa: F811

@@ -108,33 +108,72 @@ def _served(state: Any, role_id: str) -> Any:
     return surface.context, GraphModel(state, role_id, surface.context).role["domain_access"]
 
 
-async def _domain_of(conn: Connection, name: GraphName) -> str:
-    """The domain a graph is made in, which its name says: no domain is chosen for it."""
+def _domain_said(name: GraphName) -> exp.Expr:
+    """The domain a graph's name says it is made in: no domain is chosen for it."""
     said = name.args.get("db")
     if said is None:
         raise PropertyGraphRefused(
             f"a graph is made in a domain: name it domain.{name.this.name} instead of "
             f"{name.this.name}"
         )
+    return said
+
+
+async def _domain_of(conn: Connection, said: exp.Expr) -> str | None:
+    """The domain in service that ``said`` names, or None."""
     live = select(domains_table.c.id).where(domains_table.c.retired.is_(False))
     for (domain_id,) in (await conn.execute_core(live)).fetchall():
         if registered_spelling(said, (domain_to_sql_name(domain_id),)) is not None:
             return domain_id
-    raise PropertyGraphRefused(f"there is no domain {said.name}")
+    return None
+
+
+def _no_such_domain(name: str) -> NoReturn:
+    raise PropertyGraphRefused(f"there is no domain {name}")
+
+
+async def _domain_for(info: Any, conn: Connection, said: exp.Expr) -> str:
+    """The domain ``said`` names, as the caller may be told of it: one it does not reach is the name
+    as it was written, whether or not there is such a domain."""
+    from provisa.api.admin.capabilities import require_domain
+
+    written = folded_identifier(said)
+    domain_id = await _domain_of(conn, said)
+    try:
+        require_domain(info, written if domain_id is None else domain_id)
+    except PermissionError:
+        return written
+    return _no_such_domain(said.name) if domain_id is None else domain_id
+
+
+def _may_relate(info: Any, missing: list[Join]) -> bool:
+    """Whether the caller may make every relationship of ``missing``: each is its source table's
+    domain's, as one made by itself is (REQ-1531, REQ-1944)."""
+    from provisa.api.admin.capabilities import require_domain, require_right_in_domains
+
+    try:
+        for join in missing:
+            assert join.left.domain_id is not None  # a registered table is of a domain
+            require_right_in_domains(info, "create_relationship", [join.left.domain_id])
+            require_domain(info, join.left.domain_id)
+    except PermissionError:
+        return False
+    return True
 
 
 async def _create(
     info: Any, said: CreatePropertyGraph, text: str, role_id: str, state: Any
 ) -> None:
-    from provisa.api.admin.capabilities import has_capability, require_capability, require_domain
+    from provisa.api.admin.capabilities import require_capability, require_domain
     from provisa.api.admin.domain_guard import require_domains
     from provisa.pgwire.call_rights import refuse_calls
 
     refuse_reserved(said.this.this)
+    domain_said = _domain_said(said.this)
     ctx, _reached = _served(state, role_id)
     await refuse_calls(said, text, role_id, state, ctx=ctx)
     async with _store(state).acquire() as conn:
-        domain_id = await _domain_of(conn, said.this)
+        domain_id = await _domain_for(info, conn, domain_said)
         made = await _whole(conn, said, domain_id, state, ctx)
         missing = await _unregistered(conn, made)
     asked = _input(made, domain_id)
@@ -147,7 +186,7 @@ async def _create(
     if missing:
         async with _store(state).acquire() as conn:
             await _require_registrable(conn, missing)
-        if not has_capability(info, "create_relationship"):
+        if not _may_relate(info, missing):
             await _queue(info, asked, missing)
     async with _store(state).acquire() as conn:
         await _keep(conn, asked, missing)
@@ -165,7 +204,13 @@ async def carry_out(info: Any, payload: dict) -> MutationResult:
     said = sqlglot.parse_one(asked.definition, read="postgres")
     assert isinstance(said, CreatePropertyGraph)
     async with _store(state).acquire() as conn:
-        made = await _whole(conn, said, asked.domain_id, state, state.view_context)
+        # A request for a domain its author does not reach holds the name as it was written.
+        domain_id = await _domain_of(
+            conn, exp.to_identifier(domain_to_sql_name(asked.domain_id), quoted=True)
+        )
+        if domain_id is None:
+            _no_such_domain(asked.domain_id)
+        made = await _whole(conn, said, domain_id, state, state.view_context)
         missing = await _unregistered(conn, made)
         if missing:
             joins = ", ".join(sorted(f"{j.left.type_name}->{j.right.type_name}" for j in missing))
@@ -178,7 +223,7 @@ async def carry_out(info: Any, payload: dict) -> MutationResult:
                 code="schema.view_relationships_unapproved",
                 params={"view": asked.name, "relationships": joins},
             )
-        await _keep(conn, _input(made, asked.domain_id), [])
+        await _keep(conn, _input(made, domain_id), [])
     await _rebuilt()
     return MutationResult(success=True, message=f"Created property graph {asked.name!r}")
 
