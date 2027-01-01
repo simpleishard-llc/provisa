@@ -620,6 +620,7 @@
       "table_state_from_function": "La tabella '{{table}}' è derivata dalla funzione '{{name}}' e ne ha lo stato di rilascio: non viene ritirata né ripristinata da sola",
       "table_region_from_function": "La tabella '{{table}}' deriva dalla funzione '{{name}}' e ha la sua regione: non viene spostata da sola in un'altra regione",
       "table_name_reserved": "Il nome di tabella '{{table}}' è riservato: i comandi di un dominio sono serviti sotto 'commands'. Registra la tabella con un altro nome o alias.",
+      "table_name_is_model_graph": "Il nome di tabella '{{table}}' è riservato: è il grafo proprio del modello registrato, letto da GRAPH_TABLE. Registra la tabella con un altro nome o alias.",
       "domain_stewards_saved": "Steward del dominio '{{domain}}' salvati",
       "table_has_dependents": "La tabella '{{name}}' è ancora letta o referenziata da altri oggetti: ritirali o modificali prima",
       "file_types_differ": "Il modello {{glob}} corrisponde a file di più tipi ({{types}}); i file di una tabella devono essere tutti dello stesso tipo.",
