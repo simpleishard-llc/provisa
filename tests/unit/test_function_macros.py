@@ -683,8 +683,8 @@ _PART_REFUSED = "22023: ' || 'field position must not be zero'"
 @pytest.mark.parametrize("dialect", ["trino", "presto", "athena"])
 def test_split_part_on_trino_takes_the_field_of_the_split(dialect):
     """Trino's split_part is NULL past the end and refuses a negative field; of a literal delimiter
-    and field, the empty texts past the end stand beside the split, and the text is named once: a
-    lambda holding it could not be a GROUP BY's key (REQ-2171)."""
+    and field, the empty texts past the end stand beside the split, and the text is named once, so
+    no lambda binds it (REQ-2171)."""
     for field, split in (
         ("1", "SPLIT(LOWER(s), ',')"),
         ("-1", "SPLIT(LOWER(s), ',')"),
