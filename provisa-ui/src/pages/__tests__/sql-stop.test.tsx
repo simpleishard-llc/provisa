@@ -100,6 +100,7 @@ function serve(honorAbort = true): Held[] {
           if (honorAbort) init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
         });
       if (u.endsWith("/data/sql/approved-joins")) return json({ joins: [] });
+      if (u.includes("/query/nl/mode")) return json({ choices: ["api", "sql_cypher"] });
       return json({});
     }),
   );

@@ -35,10 +35,8 @@ function serves(choices: Record<string, QueryChoice[]>) {
   });
 }
 
-const offered = async () => {
-  await userEvent.click(screen.getByTestId("choice"));
-  return (await screen.findAllByRole("option")).map((o) => o.textContent);
-};
+const offered = () =>
+  screen.getAllByRole("option", { hidden: true }).map((option) => option.textContent);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -50,10 +48,13 @@ describe("what an answer may use", () => {
     serves({ modeler: ["api", "sql_cypher", "any_join"], analyst: ["api", "sql_cypher"] });
     const { rerender } = render(<Box role="modeler" />);
     expect(screen.getByTestId("choice")).toHaveValue("API");
-    await waitFor(async () =>
-      expect(await offered()).toEqual(["API", "SQL / Cypher", "SQL / Cypher, any join"]),
+    await userEvent.click(screen.getByTestId("choice"));
+    await waitFor(() =>
+      expect(offered()).toEqual(["API", "SQL / Cypher", "SQL / Cypher, any join"]),
     );
-    await userEvent.click(screen.getByRole("option", { name: "SQL / Cypher, any join" }));
+    await userEvent.click(
+      screen.getByRole("option", { name: "SQL / Cypher, any join", hidden: true }),
+    );
     expect(screen.getByTestId("choice")).toHaveValue("SQL / Cypher, any join");
     // A role without it is asked with SQL / Cypher.
     rerender(<Box role="analyst" />);
@@ -65,6 +66,7 @@ describe("what an answer may use", () => {
     serves({});
     render(<Box role="stranger" />);
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.stringContaining("403")));
-    expect(await offered()).toEqual(["API", "SQL / Cypher"]);
+    await userEvent.click(screen.getByTestId("choice"));
+    await waitFor(() => expect(offered()).toEqual(["API", "SQL / Cypher"]));
   });
 });

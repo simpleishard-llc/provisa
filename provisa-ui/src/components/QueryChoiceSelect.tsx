@@ -55,7 +55,7 @@ export function QueryChoiceSelect({
         paragraphs={options.map((o) => t(`queryChoice.${o}_help`))}
         ariaLabel={t("queryChoice.help")}
         testId={`${testId}-help`}
-        docs="features/#natural-language-query-strict-mode"
+        docs="features/#natural-language-query"
       />
     </Group>
   );

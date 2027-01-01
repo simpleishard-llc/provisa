@@ -91,6 +91,7 @@ function serve() {
         ],
       });
     if (u.endsWith("/data/sql/approved-joins")) return json({ joins: [] });
+    if (u.includes("/query/nl/mode")) return json({ choices: ["api", "sql_cypher"] });
     return json({});
   });
   vi.stubGlobal("fetch", fetchMock);

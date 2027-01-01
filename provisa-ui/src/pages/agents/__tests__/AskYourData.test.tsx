@@ -374,7 +374,9 @@ describe("the question box", () => {
     const choice = await screen.findByTestId("agent-value-strict");
     expect(choice).toHaveValue("API");
     await userEvent.click(choice);
-    await userEvent.click(await screen.findByRole("option", { name: "SQL / Cypher, any join" }));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "SQL / Cypher, any join", hidden: true }),
+    );
     await waitFor(() => expect(saved).toEqual([{ strict: "any_join" }]));
     await waitFor(() =>
       expect(screen.getByTestId("agent-value-strict")).toHaveValue("SQL / Cypher, any join"),
@@ -393,7 +395,7 @@ describe("the question box", () => {
     choices = ["api", "sql_cypher"];
     open();
     await userEvent.click(await screen.findByTestId("agent-value-strict"));
-    const offered = await screen.findAllByRole("option");
+    const offered = await screen.findAllByRole("option", { hidden: true });
     expect(offered.map((o) => o.textContent)).toEqual(["API", "SQL / Cypher"]);
   });
 
@@ -403,7 +405,7 @@ describe("the question box", () => {
     const choice = await screen.findByTestId("agent-value-strict");
     expect(choice).toHaveValue("SQL / Cypher, any join");
     await userEvent.click(choice);
-    await userEvent.click(await screen.findByRole("option", { name: "API" }));
+    await userEvent.click(await screen.findByRole("option", { name: "API", hidden: true }));
     await waitFor(() => expect(saved).toEqual([{}]));
     await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toHaveValue("API"));
   });
@@ -417,7 +419,7 @@ describe("the question box", () => {
     rerender(tree());
     await waitFor(() => expect(pages).toBe(2));
     await userEvent.click(screen.getByTestId("agent-value-strict"));
-    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("option", { hidden: true })).toHaveLength(2));
   });
 
   it("asks as the selected set of roles, in the header alone", async () => {
