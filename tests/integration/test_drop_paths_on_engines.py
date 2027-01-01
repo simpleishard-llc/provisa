@@ -122,7 +122,7 @@ async def _cypher(server, query: str) -> dict:
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
         resp = await client.post(
             "/data/cypher",
-            json={"query": query, "params": {}},
+            json={"query": query, "variables": {}},
             headers={"X-Provisa-Role": "org_admin"},
         )
     assert resp.status_code == 200, resp.text
@@ -245,7 +245,7 @@ async def _refused(server, query: str, code: str) -> None:
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
         resp = await client.post(
             "/data/cypher",
-            json={"query": query, "params": {}},
+            json={"query": query, "variables": {}},
             headers={"X-Provisa-Role": "org_admin"},
         )
     assert resp.status_code == 400, resp.text
@@ -406,7 +406,7 @@ async def test_a_path_named_to_end_on_a_parameterized_table_is_refused_by_name(s
                     f"MATCH p = shortestPath((a:{labels['users']})"
                     f"-[*..4]-(b:{labels['assignmentsbybreed']})) RETURN p"
                 ),
-                "params": {},
+                "variables": {},
             },
             headers={"X-Provisa-Role": "org_admin"},
         )

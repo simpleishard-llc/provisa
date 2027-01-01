@@ -728,8 +728,8 @@ def _http_session(dbs, monkeypatch, *, drawn: bool = True) -> Session:
         if not internal:
             return await real_answer(body, request, stats)
         lm = seam.label_map(h.model, h.session)
-        _, _, graph_vars = cypher_to_sql(parse_cypher(body.query, lm), lm, body.params)
-        rows = await h.read(body.query, body.params)
+        _, _, graph_vars = cypher_to_sql(parse_cypher(body.query, lm), lm, body.variables)
+        rows = await h.read(body.query, body.variables)
         content = {"columns": list(rows[0]) if rows else [], "rows": rows, "type": "cypher"}
         if drawn:
             content["graph_columns"] = graph_columns(graph_vars)

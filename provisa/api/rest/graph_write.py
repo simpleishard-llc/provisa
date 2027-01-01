@@ -131,7 +131,7 @@ class CypherReads:
         from provisa.api.rest.cypher_router import CypherRequest, RowsAnswer, _answer
 
         response = await _answer(
-            CypherRequest(query=query, params=params),
+            CypherRequest(query=query, variables=params),
             self.request,
             self.x_provisa_stats,
             written_by=self.statement,

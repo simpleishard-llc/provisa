@@ -456,7 +456,7 @@ async def test_a_manual_naming_widget_pro_has_a_mentions_edge_to_its_hub_row(sca
         {
             "query": "MATCH (m:Manual)-[:MENTIONS]->(p:Product) "
             "RETURN m.displayName AS manual, p.displayName AS product",
-            "params": {},
+            "variables": {},
         },
     )
     assert [(r["manual"], r["product"]) for r in _rows(walked)] == [

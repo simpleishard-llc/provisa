@@ -222,7 +222,7 @@ async def test_http_cypher_intercept_lists_commands():
 
     from provisa.api.rest.registered_call import intercept_precompile
 
-    body = SimpleNamespace(query="CALL dbms.procedures()", params={})
+    body = SimpleNamespace(query="CALL dbms.procedures()", variables={})
     resp = await intercept_precompile(body, _state(), "admin", label_map=None)
     payload = json.loads(bytes(resp.body))
     assert payload["columns"] == ["name", "description", "signature"]

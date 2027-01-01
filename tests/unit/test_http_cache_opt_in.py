@@ -303,7 +303,7 @@ async def _data_cypher(query: str, headers: dict):
     from provisa.api.rest.cypher_router import CypherRequest, cypher_query
     from tests.unit.test_cypher_kept_plan import _CYPHER
 
-    body = CypherRequest(query=query or _CYPHER, params={"min": 1})
+    body = CypherRequest(query=query or _CYPHER, variables={"min": 1})
     return await cypher_query(body, _request(headers), query_id=None, x_provisa_stats=None)
 
 

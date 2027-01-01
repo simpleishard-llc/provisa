@@ -290,7 +290,6 @@ Les requêtes Cypher peuvent aussi être soumises au point de terminaison dédi�
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }

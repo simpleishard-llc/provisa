@@ -290,11 +290,12 @@ Cypher queries can also be submitted to the Cypher-only `POST /data/cypher` endp
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }
 ```
+
+`variables` holds a GraphQL query's variables, or a Cypher query's parameters keyed by name without the `$`. `POST /data/cypher` takes them the same way. On both endpoints, a Cypher request that sends `params` is refused with `400` and code `cypher.refused`.
 
 Returns `{"data": ...}` for GraphQL, `{"columns": [...], "rows": [...]}` for SQL and Cypher.
 

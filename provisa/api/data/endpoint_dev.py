@@ -1492,7 +1492,7 @@ async def engine_prewarm_endpoint(raw_request: Request):  # REQ-1516
 
 class QueryRequest(BaseModel):
     query: str
-    params: dict = {}
+    params: dict = {}  # REQ-352: refused with a Cypher query, whose values are its variables
     variables: dict | None = None
     role: str = "org_admin"  # REQ-1327: dev default is the DATA-plane admin; "admin"≡platform_admin is control-plane
 
@@ -1530,7 +1530,10 @@ async def unified_query_endpoint(  # REQ-001, REQ-267, REQ-345
     if target == "cypher":
         from provisa.api.rest.cypher_router import CypherRequest, cypher_query
 
-        body = CypherRequest(query=request.query, params=request.params)
+        # What was sent, and no more: the Cypher request refuses ``params`` by name (REQ-352).
+        body = CypherRequest.model_validate(
+            request.model_dump(include={"query", "params", "variables"}, exclude_unset=True)
+        )
         return await cypher_query(body, raw_request, query_id=None, x_provisa_stats=x_provisa_stats)
 
     if target == "graphql":

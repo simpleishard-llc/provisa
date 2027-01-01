@@ -147,7 +147,7 @@ async def _cypher(*, cached: bool) -> Any:  # noqa: ANN401 — a Response
     lead = "// @provisa cache=true\n" if cached else ""
     query = f"{lead}MATCH (o:Orders) RETURN o.d AS d, o.ts AS ts, o.tz AS tz, o.clock AS clock"
     return await cypher_query(
-        CypherRequest(query=query, params={}), _request(), query_id=None, x_provisa_stats=None
+        CypherRequest(query=query, variables={}), _request(), query_id=None, x_provisa_stats=None
     )
 
 
