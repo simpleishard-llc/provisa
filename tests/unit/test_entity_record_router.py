@@ -15,7 +15,7 @@ a steward wrote. Its hub, links and values are built by the entity build's own s
 and every read is governed by the rules and masks the schema build derives for the reader's role
 (``entities.governance``), applied by governance itself (``stage2.apply_governance``)."""
 
-# Requirements: REQ-2450, REQ-2281, REQ-2394
+# Requirements: REQ-2450, REQ-2281, REQ-2375, REQ-2394
 
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ from provisa.core.schema_org import (
     domains,
     glossary_term_refs,
     registered_tables,
+    relationships,
     sources,
     table_columns,
 )
@@ -53,6 +54,7 @@ from provisa.entities.governance import (
     link_inputs,
     with_held_masks,
     with_held_rules,
+    with_link_masks,
     with_link_rules,
 )
 from provisa.entities.build import Grounding
@@ -66,6 +68,7 @@ from provisa.entities.served import (
     served_ids,
     values_table,
 )
+from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.transpile import transpile
 from tests import helpers as build_helpers
 from tests.unit import test_entities_build as build
@@ -186,19 +189,36 @@ async def _model(conn) -> dict[str, int]:
     return ids
 
 
-def _build(entity, declared: list[dict], crosswalks: tuple[Crosswalk, ...] = ()) -> Any:
+def _build(
+    entity,
+    declared: list[dict],
+    crosswalks: tuple[Crosswalk, ...] = (),
+    contacts: tuple[tuple, ...] = (),
+) -> Any:
     """The entity built on DuckDB from its sources, each table under the name a reader reads it
-    by."""
+    by. ``contacts``: more rows of it (code, name, email, the user it says it is)."""
     con = duckdb.connect()
-    con.execute("CREATE TABLE users (id INTEGER, name VARCHAR, city VARCHAR)")
-    con.execute("INSERT INTO users VALUES (7, 'Bob Martinez', 'Austin'), (8, 'Ana Ruiz', 'Waco')")
-    con.execute("CREATE TABLE contacts (code VARCHAR, cname VARCHAR, phone VARCHAR)")
+    con.execute("CREATE TABLE users (id INTEGER, name VARCHAR, city VARCHAR, email VARCHAR)")
     con.execute(
-        "INSERT INTO contacts VALUES ('C-1', 'Bobby Martinez', '555-0101'), "
+        "INSERT INTO users VALUES (7, 'Bob Martinez', 'Austin', 'Bob@x.com'), "
+        "(8, 'Ana Ruiz', 'Waco', 'ana@x.com')"
+    )
+    con.execute(
+        "CREATE TABLE contacts "
+        "(code VARCHAR, cname VARCHAR, phone VARCHAR, mail VARCHAR, user_ref VARCHAR)"
+    )
+    con.execute(
+        "INSERT INTO contacts (code, cname, phone) VALUES ('C-1', 'Bobby Martinez', '555-0101'), "
         "('C-2', 'Bob Martines', '555-0102')"
     )
+    for row in contacts:
+        con.execute(
+            "INSERT INTO contacts (code, cname, mail, user_ref) VALUES (?, ?, ?, ?)", list(row)
+        )
     if crosswalks:
-        con.execute("INSERT INTO contacts VALUES ('C-3', 'R. M. Holdings', '555-0103')")
+        con.execute(
+            "INSERT INTO contacts (code, cname, phone) VALUES ('C-3', 'R. M. Holdings', '555-0103')"
+        )
         con.execute(f"CREATE TABLE xref ({', '.join(f'"{c}" VARCHAR' for c in COLUMNS)})")
         con.executemany(
             "INSERT INTO xref VALUES ('customer', 'G9', 'pg', ?, ?, ?)",
@@ -215,6 +235,7 @@ def _build(entity, declared: list[dict], crosswalks: tuple[Crosswalk, ...] = ())
                 role=s["role"],
                 key_space=s["key_space"],
                 key_columns=tuple(s["key_columns"]),
+                locators=tuple(s["locators"]),
                 survivorship=s["survivorship"],
             )
             for s in declared
@@ -290,16 +311,19 @@ def _served_tables(ids: dict[str, int]) -> list[dict]:
     return rows
 
 
-def _governance(tables: list[dict], entity: dict, declared: list[dict]) -> dict[str, Any]:
+def _governance(
+    tables: list[dict], entity: dict, declared: list[dict], own: dict | None = None
+) -> dict[str, Any]:
     """Each role's governance of ``tables``: its columns, and the rules and masks the schema build
-    derives on the entity's own tables."""
+    derives on the entity's own tables from ``own``, the masks of its sources."""
     ids = served_ids(tables)
     links = link_inputs(declared, {k: i for (kind, k), i in ids.items() if kind == LINKS}, {})
     held = held_inputs([entity], declared, ids, tables, {})
     roles = list(ROLES.values())
     rules = with_link_rules([], tables, links, roles)
-    rules = with_held_rules(rules, tables, held, roles, {})
-    masks = with_held_masks([], tables, held, roles, {})
+    linked = with_link_masks(own or {}, links)
+    rules = with_held_rules(rules, tables, held, roles, linked)
+    masks = with_held_masks([], tables, held, roles, linked)
     out = {}
     for role in ROLES:
         gov = GovernanceContext(role_id=role)
@@ -374,7 +398,51 @@ async def _refer(conn, ids: dict[str, int]) -> None:
     )
 
 
-async def _opened(monkeypatch, control_plane, more=None) -> Any:
+#: Contacts under names of their own: C-4 has the email of user 7, C-5 says it is user 7.
+_JOINED = (("C-4", "R. Martinez", "bob@X.com", None), ("C-5", "Roberto", None, "7"))
+
+
+@pytest.fixture
+async def joined(monkeypatch, control_plane):
+    """Customer whose users and contacts hold an email, an identifier, and whose contacts a
+    confirmed identity relationship joins to the users."""
+    monkeypatch.setitem(
+        _TABLES, "users", ("sales", {**_TABLES["users"][1], "email": ("varchar", _ALL)})
+    )
+    more = {"mail": ("varchar", _ALL), "user_ref": ("varchar", _ALL)}
+    monkeypatch.setitem(_TABLES, "contacts", ("crm", {**_TABLES["contacts"][1], **more}))
+    return await _opened(monkeypatch, control_plane, _join, _JOINED)
+
+
+async def _join(conn, ids: dict[str, int]) -> None:
+    [entity] = await store.list_entities(conn)
+    await store.update_entity(
+        conn, entity["name"], normalization={"identifier": {"email": ["lowercase", "trim"]}}
+    )
+    for table, column in (("users", "email"), ("contacts", "mail")):
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=entity["term_id"], table_id=ids[table], column_name=column
+            )
+        )
+        await groundings.confirm_role(
+            conn, ids[table], column, role="identifier", key_space="email", by="s"
+        )
+    await conn.execute_core(
+        insert(relationships).values(
+            id="contact-user",
+            source_table_id=ids["contacts"],
+            source_column="user_ref",
+            target_table_id=ids["users"],
+            target_column="id",
+            cardinality="many-to-one",
+            relation_kind="identity",
+            relation_kind_confirmed=True,
+        )
+    )
+
+
+async def _opened(monkeypatch, control_plane, more=None, contacts=()) -> Any:
     db = control_plane.org()
 
     async def node(table: dict) -> sqlglot.exp.Table:
@@ -395,7 +463,7 @@ async def _opened(monkeypatch, control_plane, more=None) -> Any:
             # The only entity in service lists the rows naming none (plans.load_plans).
             (entity["name"],),
         )
-        con = _build(built, declared, walks)
+        con = _build(built, declared, walks, contacts)
         await _hold_keys(conn, con)
     tables = _served_tables(ids)
     governance = _governance(tables, entity, declared)
@@ -429,12 +497,25 @@ async def _opened(monkeypatch, control_plane, more=None) -> Any:
     monkeypatch.setattr("provisa.api.mcp.entity_tools._governed", governed)
     monkeypatch.setattr("provisa.api.mcp.entity_tools._built", is_built)
     monkeypatch.setattr("provisa.discovery.gather._published_as", published_as)
+    monkeypatch.setattr("provisa.api.role_surface.role_surface", lambda _state, role: role)
+    monkeypatch.setattr(
+        "provisa.pgwire.governed_plan.role_governance", lambda _state, _surface, r: governance[r]
+    )
     monkeypatch.setattr("provisa.api._entity_tables.column_aliases", no_column_aliases)
     [(key,)] = con.execute(
         "SELECT hub_key FROM hub_customer WHERE display_name = 'Bob Martinez'"
     ).fetchall()
     return types.SimpleNamespace(
-        key=key, ids=ids, con=con, read=read, db=db, tables=tables, governance=governance
+        key=key,
+        ids=ids,
+        con=con,
+        read=read,
+        db=db,
+        tables=tables,
+        governance=governance,
+        declared=declared,
+        entity=entity,
+        masks={},
     )
 
 
@@ -716,6 +797,333 @@ async def test_a_record_needs_the_entities_domain_and_is_refused_by_name(custome
         assert (unknown.value.status_code, unknown.value.code) == (404, code)
 
 
+# --- REQ-2375: why each row belongs, and by what evidence ------------------------------------------
+
+
+def _held(v: dict) -> str:
+    return f"{v['domain_id']}.{v['table_name']}.{v['column_name']} {v['value']}"
+
+
+def _equals(spellings: list[dict], own: list[int], i: int) -> list[str]:
+    """Where a row belonging by the spellings ``own`` is told the equals of its ``i``-th are: every
+    spelling of the same number that another row holds, as the record view reads the answer."""
+    number = spellings[i]["equals"]
+    return [
+        _held(s)
+        for n, s in enumerate(spellings)
+        if number is not None and s["equals"] == number and s["rows"] > (n in own)
+    ]
+
+
+def _why(record: dict) -> dict[str, tuple]:
+    """Each row's rule, and the values it belongs by with where else each is held, by its key."""
+    spelled = record["spellings"]
+    return {
+        (r["key"] or [{"value": "?"}])[0]["value"]: (
+            r["evidence"]["rule"],
+            [
+                (_held(spelled[i]), _equals(spelled, r["evidence"]["values"], i))
+                for i in r["evidence"]["values"]
+            ],
+        )
+        for r in record["sources"]
+    }
+
+
+def _mask(customer, role: str, table: str, column: str) -> None:
+    """``role`` reads ``column`` masked, in its table and, as the schema build derives it, in every
+    table of the entity's that holds its values."""
+    rule = MaskingRule(mask_type=MaskType.constant, value="***")
+    customer.masks.setdefault((customer.ids[table], role), {})[column] = (rule, "varchar")
+    customer.governance.update(
+        _governance(customer.tables, customer.entity, customer.declared, customer.masks)
+    )
+
+
+async def test_each_row_says_the_rule_the_evidence_and_the_score_it_belongs_by(joined):
+    shown = await _record(joined, "steward")
+    assert _why(shown) == {
+        # The authoritative row the record was made for.
+        "7": ("key", [("sales.users.id 7", [])]),
+        "C-1": (
+            "alias",
+            [("crm.contacts.cname Bobby Martinez", ["sales.users.name Bob Martinez"])],
+        ),
+        # An email compared as the identifier's rules fold it, each told as its own row holds it.
+        "C-4": ("identifier", [("crm.contacts.mail bob@X.com", ["sales.users.email Bob@x.com"])]),
+        # An identity relationship's value is in no link: it is read of the row itself.
+        "C-5": ("identity_relationship", [("crm.contacts.user_ref 7", ["sales.users.id 7"])]),
+    }
+    assert all(0 < r["evidence"]["score"] <= 1 for r in shown["sources"])
+    spaces = {r["key"][0]["value"]: r["evidence"]["key_space"] for r in shown["sources"]}
+    assert (spaces["C-4"], spaces["C-5"]) == ("email", "contacts.user_ref")
+
+
+async def test_evidence_in_a_table_the_role_cannot_read_is_not_told(joined):
+    shown = await _record(joined, "no_crm")
+    assert _why(shown) == {"7": ("key", [("sales.users.id 7", [])])}
+    for withheld in ("contacts", "roberto", "bobby", "user_ref"):
+        assert withheld not in _told(shown), withheld
+    # A reader of crm who is not served the users' key is told the contact's own value alone.
+    shown = await _record(joined, "no_key")
+    hidden = {r["values"][0]["value"]: r["evidence"] for r in shown["sources"]}
+    # The space is its own column, which it is served; the users' key it joins is not told.
+    assert hidden["Roberto"]["key_space"] == "contacts.user_ref"
+    spelled, own = shown["spellings"], hidden["Roberto"]["values"]
+    assert [(_held(spelled[i]), _equals(spelled, own, i)) for i in own] == [
+        ("crm.contacts.user_ref 7", [])
+    ]
+
+
+async def test_a_masked_value_is_told_masked_and_never_said_to_equal_another(joined):
+    _mask(joined, "steward", "users", "email")
+    why = _why(await _record(joined, "steward"))
+    # The contact's own email is the reader's to read; that the user's is its equal is not told.
+    assert why["C-4"] == ("identifier", [("crm.contacts.mail bob@X.com", [])])
+    _mask(joined, "steward", "contacts", "mail")
+    shown = await _record(joined, "steward")
+    assert _why(shown)["C-4"] == ("identifier", [("crm.contacts.mail ***", [])])
+    assert "bob@x.com" not in _told(shown)
+
+
+async def test_a_row_alone_in_its_record_says_so(customer):
+    customer.con.execute("UPDATE links_sales SET rung = 'unresolved', rung_key_space = NULL")
+    shown = await _record(customer, "no_crm")
+    assert _why(shown) == {"7": ("surrogate", [])}
+
+
+def test_every_rung_that_makes_a_row_a_member_has_a_rule():
+    from provisa.entities.build import RUNG_UNRESOLVED, RUNGS
+
+    assert set(record_view.RULES) == {*RUNGS.values(), RUNG_UNRESOLVED}
+    assert record_view.rule_of("name", aliased=True) == "alias"
+    # A row an identifier resolved belongs by it, whatever alias its name also is.
+    assert record_view.rule_of("identifier", aliased=True) == "identifier"
+
+
+def _at(row: str, value: str, column: str = "mail", **given) -> record_view.Evidence:
+    held = {"compared_as": ("identifier", "email", "a@x"), "decides": True, **given}
+    return record_view.Evidence(row, 1, column, value, **held)
+
+
+def test_a_value_many_rows_hold_is_told_once_for_each_column():
+    rows = [_at(f"r{i}", "a@x") for i in range(1000)]
+    listed, by_row = record_view.spellings([*rows, _at("other", "A@x")])
+    assert [(s.column, s.value, s.rows, s.equals) for s in listed] == [
+        ("mail", "A@x", 1, 0),
+        ("mail", "a@x", 1000, 0),
+    ]
+    assert (by_row["r0"], by_row["other"]) == ([1], [0])
+
+
+def test_rows_all_spelled_differently_are_told_once_each():
+    """What a record's evidence holds grows with its rows, not with their square."""
+    listed, by_row = record_view.spellings([_at(f"r{i}", f"a{i}@x") for i in range(1000)])
+    assert len(listed) == 1000 and {s.equals for s in listed} == {0}
+    assert sum(len(held) for held in by_row.values()) == 1000
+
+
+def test_what_one_row_holds_twice_and_what_is_masked_are_told_as_held():
+    listed, by_row = record_view.spellings(
+        [
+            _at("r1", "a@x"),
+            _at("r1", "a@x", "other_mail"),
+            _at("r2", "***", compared_as=None),
+            # A value no row belongs by, and none that does equals, is not listed.
+            _at("r2", "555", "phone", compared_as=("attribute", "phone", "555"), decides=False),
+        ]
+    )
+    # Each is held by its one row, so the row is told no equal of either.
+    assert [(s.column, s.rows, s.equals) for s in listed] == [
+        ("mail", 1, 0),
+        ("other_mail", 1, 0),
+        ("mail", 1, None),
+    ]
+    assert by_row == {"r1": [0, 1], "r2": [2]}
+
+
+def test_rows_linked_by_one_column_are_asked_for_by_one_list():
+    table = record_view.SourceTable('"crm"."contacts"', {"mail": "mail"}, frozenset({"mail"}))
+    rows = [[_link(source_column="mail", raw_value=f"{i}@x")] for i in (1, 2, 2)]
+    sql = record_view.source_rows_sql(table, rows, ["mail"])
+    assert sql is not None and sql.endswith("WHERE \"mail\" IN ('1@x', '2@x')")
+
+
+async def _references(customer, monkeypatch, role: str) -> dict:
+    """What the MCP tool answers ``role`` of the record."""
+    from provisa.api.mcp import entity_tools
+
+    async def none_hidden(*_asked):
+        return 0
+
+    monkeypatch.setattr(entity_tools, "_hidden_links", none_hidden)
+    # The role's compiled schema is the fixture's governance here.
+    monkeypatch.setattr(entity_tools, "require_role", lambda role, _state: role)
+    return await entity_tools.entity_references(
+        appmod.state, role, _request(role), "customer", customer.key
+    )
+
+
+@pytest.mark.parametrize("unread", ["crm.contacts", "entities.customer__values"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PermissionError("[V005] Column 'cname' is masked and may not appear in a WHERE clause"),
+        RuntimeError('relation "public.contacts" does not exist'),
+        TimeoutError("statement deadline"),
+    ],
+)
+async def test_the_mcp_tool_answers_a_record_whose_reasons_cannot_be_read(
+    joined, monkeypatch, unread, failure
+):
+    from provisa.api.mcp import entity_tools
+
+    whole = await _references(joined, monkeypatch, "steward")
+    read = entity_tools._governed
+
+    async def failing(sql: str, role: str) -> list[tuple]:
+        if unread in sql.replace('"', ""):
+            raise failure
+        return await read(sql, role)
+
+    monkeypatch.setattr(entity_tools, "_governed", failing)
+    told = await _references(joined, monkeypatch, "steward")
+    answered = ("entity", "hub_key", "references", "mentions", "hidden_count")
+    assert {k: told[k] for k in answered} == {k: whole[k] for k in answered}
+    assert told["references"]["crm"]["contacts"]["cname"]
+    # The reasons are said to be unread, in words that name nothing.
+    assert (told["rows"], told["spellings"]) == (None, None)
+    assert told["rows_unread"] == "Why the source rows belong could not be read."
+    assert whole["rows_unread"] is None and str(failure) not in json.dumps(told)
+
+
+async def test_a_records_answer_grows_with_its_rows_however_they_are_spelled(
+    monkeypatch, control_plane
+):
+    """120 contacts hold the user's email, each spelled its own way: why they belong costs the
+    record view less than the rows themselves, and the MCP tool less than nine times as much."""
+    word = "bob@x.com"
+    at = [i for i, c in enumerate(word) if c.isalpha()]
+    spelled = [
+        "".join(c.upper() if i in at and n >> at.index(i) & 1 else c for i, c in enumerate(word))
+        for n in range(120)
+    ]
+    rows = tuple((f"M-{n}", f"Other {n}", mail, None) for n, mail in enumerate(spelled))
+    more = {"mail": ("varchar", _ALL), "user_ref": ("varchar", _ALL)}
+    users = {**_TABLES["users"][1], "email": ("varchar", _ALL)}
+    monkeypatch.setitem(_TABLES, "users", ("sales", users))
+    monkeypatch.setitem(_TABLES, "contacts", ("crm", {**_TABLES["contacts"][1], **more}))
+    opened = await _opened(monkeypatch, control_plane, _join, rows)
+    shown = await _record(opened, "steward")
+    assert sum(r["evidence"]["rule"] == "identifier" for r in shown["sources"]) == 120
+    whole = len(json.dumps(shown))
+    shown.pop("spellings", None)
+    for r in shown["sources"]:
+        del r["evidence"]["values"]
+    assert whole < 2 * len(json.dumps(shown))
+
+    told = await _references(opened, monkeypatch, "steward")
+    assert len(told["rows"]) == len(shown["sources"])
+    whole = len(json.dumps(told))
+    for why in ("rows", "spellings", "rows_unread"):
+        told.pop(why, None)
+    assert whole < 10 * len(json.dumps(told))
+
+
+async def test_the_mcp_tool_names_a_space_to_a_reader_served_it_alone(referenced, monkeypatch):
+    def spaces(told: dict) -> set[tuple]:
+        return {
+            (lk["raw_value"], lk["rung"], lk["rung_key_space"])
+            for tables in told["references"].values()
+            for columns in tables.values()
+            for links in columns.values()
+            for lk in links
+        }
+
+    steward = await _references(referenced, monkeypatch, "steward")
+    assert ("R. M. Holdings", "locator", "crosswalk:crm.xref") in spaces(steward)
+    [row] = [r for r in steward["rows"] if r["key"] == {"code": "C-3"}]
+    assert (row["key_space"], row["master_id"]) == ("crosswalk:crm.xref", "G9")
+    # The crosswalk table's columns are not served to this role: nothing tells it of the table.
+    hidden = await _references(referenced, monkeypatch, "no_key")
+    assert ("R. M. Holdings", "locator", None) in spaces(hidden)
+    assert "xref" not in json.dumps(hidden)
+
+
+async def test_the_mcp_tool_names_an_identity_relationships_column_to_its_reader(
+    joined, monkeypatch
+):
+    told = await _references(joined, monkeypatch, "steward")
+    [link] = [
+        lk for lk in told["references"]["crm"]["contacts"]["cname"] if lk["raw_value"] == "Roberto"
+    ]
+    assert (link["rung"], link["rung_key_space"]) == ("locator", "contacts.user_ref")
+
+
+async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
+    told = await _references(joined, monkeypatch, "steward")
+    by_key = {next(iter(r["key"].values())): r for r in told["rows"]}
+    assert set(by_key) == {"7", "C-1", "C-4", "C-5"}
+    place = {"domain_id": "crm", "table_name": "contacts", "column_name": "mail"}
+    assert by_key["C-4"] == {
+        "domain_id": "crm",
+        "table_name": "contacts",
+        "key": {"code": "C-4"},
+        "rule": "identifier",
+        "key_space": "email",
+        "score": 1.0,
+        "evidence": by_key["C-4"]["evidence"],
+        "alias_of": None,
+        "master_id": None,
+    }
+    [own] = by_key["C-4"]["evidence"]
+    spelled = told["spellings"]
+    number = spelled[own]["equals"]
+    assert spelled[own] == {**place, "value": "bob@X.com", "rows": 1, "equals": number}
+    assert _equals(spelled, [own], own) == ["sales.users.email Bob@x.com"]
+    assert (by_key["C-1"]["rule"], by_key["C-1"]["alias_of"]) == ("alias", "bob martinez")
+    # A role that cannot read crm is told of no row of it.
+    told = await _references(joined, monkeypatch, "no_crm")
+    assert [r["table_name"] for r in told["rows"]] == ["users"]
+    assert "roberto" not in json.dumps(told).lower()
+
+
+async def _rules(joined, role: str, columns: dict, domain: str, *, values: bool = True) -> dict:
+    """What a catalog published as ``role`` is told of ``domain``'s rows, by rule and column."""
+    from provisa.api.mcp.entity_tools import _domain_table, _governed, _hub, _values
+    from provisa.entities import record_rules
+    from provisa.entities.served import link_table
+
+    sql = record_rules.rules_sql(
+        _domain_table(link_table(domain)),
+        (_hub("customer"), _values("customer")) if values else None,
+        "customer",
+        columns,
+    )
+    rows = [dict(zip(record_rules.RULES_READ, r, strict=True)) for r in await _governed(sql, role)]
+    return {
+        (record_view.rule_of(r["rung"], aliased=r["aliased"]), r["decided_by"]): (
+            r["matched_rows"],
+            r["rung_key_space"],
+        )
+        for r in rows
+    }
+
+
+async def test_a_catalog_is_told_how_many_rows_each_rule_matched(joined):
+    crm = {"contacts": {"code", "cname", "mail", "user_ref"}}
+    told = await _rules(joined, "steward", crm, "crm")
+    # C-1 by its alias, C-4 by its email, C-5 by the identity relationship; C-2 as it was built.
+    assert told[("alias", "cname")] == (1, None)
+    assert told[("identifier", "mail")] == (1, "email")
+    assert told[("identity_relationship", None)][0] == 1
+    # A role not served the values table is told no alias.
+    assert ("alias", "cname") not in await _rules(joined, "steward", crm, "crm", values=False)
+    # Of columns the role is not served, nothing.
+    only = await _rules(joined, "steward", {"contacts": {"cname"}}, "crm")
+    assert ("identifier", "mail") not in only
+
+
 # --- a row matched by a column's alias, and by an MDM crosswalk row -------------------------------
 
 
@@ -845,10 +1253,9 @@ async def test_a_match_space_naming_an_unserved_column_is_not_told(customer):
     for reader in (steward, no_crm):
         for s in reader.sources:
             s["locators"] = (("code", "contacts.code"),) if s["table_name"] == "contacts" else ()
-    link = _link(rung="locator", rung_key_space="contacts.code")
-    assert steward.space(link) == "contacts.code"
-    assert no_crm.space(link) is None
-    assert no_crm.space(_link(rung="identifier", rung_key_space="lei")) == "lei"
+    assert steward.space("locator", "contacts.code") == "contacts.code"
+    assert no_crm.space("locator", "contacts.code") is None
+    assert no_crm.space("identifier", "lei") == "lei"
 
 
 def test_a_row_key_hashes_as_the_build_does():

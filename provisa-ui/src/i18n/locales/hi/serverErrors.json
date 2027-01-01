@@ -663,7 +663,8 @@
       "unknown_mode": "अज्ञात सुरक्षा मोड '{{mode}}'",
       "data_residency_refused": "{{object}} का क्षेत्र सेट नहीं हो सकता: data_residency अनुदान {{value}} को कवर नहीं करता; इसे सूचीबद्ध करने वाला data_residency अनुदान इसकी अनुमति देता है",
       "data_residency_missing": "{{object}} का क्षेत्र सेट नहीं हो सकता: कॉलर का कोई data_residency अनुदान {{value}} को कवर नहीं करता; इसे सूचीबद्ध करने वाला data_residency अनुदान इसकी अनुमति देता है",
-      "withdraw_residency_refused": "{{object}} वापस नहीं लिया जा सकता: कॉलर का कोई data_residency अनुदान {{value}} को कवर नहीं करता, जहाँ इसे रखा गया है; इसे सूचीबद्ध करने वाला data_residency अनुदान इसकी अनुमति देता है"
+      "withdraw_residency_refused": "{{object}} वापस नहीं लिया जा सकता: कॉलर का कोई data_residency अनुदान {{value}} को कवर नहीं करता, जहाँ इसे रखा गया है; इसे सूचीबद्ध करने वाला data_residency अनुदान इसकी अनुमति देता है",
+      "session_value_refused": "एक सत्र मान में ऐसा वर्ण है जो किसी भी स्टेटमेंट में नहीं हो सकता"
     },
     "settings": {
       "auth_required": "प्रमाणीकरण कॉन्फ़िगर होने तक {{field}} बदला नहीं जा सकता।",

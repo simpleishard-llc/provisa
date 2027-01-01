@@ -475,7 +475,7 @@ class TestRate:
         table = '"sales"."sales_notes__body_embedding"'
         for key, at in (("1", "11:00:00"), ("2", "12:00:05"), ("3", "12:00:09")):
             store.db.execute(
-                f"INSERT INTO {table} VALUES ('{key}', [1.0], 'h', 'm', '2026-12-12 {at}')"
+                f"INSERT INTO {table} VALUES ('{key}', 0, 0, 9, [1.0], 'h', 'm', '2026-12-12 {at}')"
             )
         started = "2026-12-12 12:00:00"
         await text_embedding.record_progress(

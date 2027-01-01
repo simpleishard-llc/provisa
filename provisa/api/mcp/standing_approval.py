@@ -945,7 +945,12 @@ async def _identity_of(state: Any, org_id: str, approval: Approval) -> tuple["Au
 
     from provisa.api.org_resolve import resolve_session_org
     from provisa.auth.derived_roles import principal_of
-    from provisa.auth.held_assignments import may_act_cross_org, sign_in_roles
+    from provisa.auth.held_assignments import (
+        may_act_cross_org,
+        roles_held,
+        settle_acting,
+        sign_in_roles,
+    )
     from provisa.auth.wiring import build_auth_provider
 
     provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
@@ -979,7 +984,9 @@ async def _identity_of(state: Any, org_id: str, approval: Approval) -> tuple["Au
     )
     _, held = await sign_in_roles(state, identity, org_id)
     role = resolve_requested_role(state, set(held), named, lambda: principal_of(state, identity)[1])
-    return replace(identity, acting_roles=[role]), role
+    acting = replace(identity, acting_roles=[role])
+    settle_acting(state, acting, role, named, roles_held(state, identity, held))  # REQ-1528
+    return acting, role
 
 
 def _request_of(identity: "AuthIdentity", org_id: str, role: str) -> Any:
