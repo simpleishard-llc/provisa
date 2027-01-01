@@ -143,6 +143,7 @@ from provisa.sparql_query.vocabulary import (
     edge_iri,
     under_base,
 )
+from provisa.transpiler import digests
 
 _ORDER_PREFIX = "__ord"
 _ORDER_LANES = ("k", "n", "t")  # the kind, number and text an ORDER BY over several kinds sorts by
@@ -239,6 +240,14 @@ _SHARED_SCALAR_ARGS = {
     "Builtin_STRBEFORE": ("arg1", "arg2"),
     "Builtin_STRAFTER": ("arg1", "arg2"),
     "Builtin_NOW": (),
+}
+# The hash functions (SPARQL 1.1 17.4.6), by the algorithm the back end's one call names.
+_HASHES = {
+    "Builtin_MD5": "md5",
+    "Builtin_SHA1": "sha1",
+    "Builtin_SHA256": "sha256",
+    "Builtin_SHA384": "sha384",
+    "Builtin_SHA512": "sha512",
 }
 _XSD_CAST_FNS = {
     f"{XSD}integer": "toInteger",
@@ -1090,6 +1099,8 @@ _WANTS = {
             "Builtin_REPLACE",
             "Builtin_REGEX",
             "Builtin_CONCAT",
+            "Builtin_ENCODE_FOR_URI",
+            *_HASHES,
         ),
         frozenset({_TEXT}),
     ),
@@ -2988,6 +2999,10 @@ class _Lowering:
             return FunctionCall(
                 _SHARED_SCALARS[name], args(*_SHARED_SCALAR_ARGS.get(name, ("arg",)))
             )
+        if name in _HASHES:
+            return FunctionCall(digests.HASH, [*args("arg"), Literal(_HASHES[name], "string")])
+        if name == "Builtin_ENCODE_FOR_URI":
+            return FunctionCall(digests.URI_ENCODE, args("arg"))
         if name == "Builtin_CONCAT":
             given = [] if e.arg == RDF_NIL else e.arg
             parts = [self.expr(a, bindings, labels) for a in given]
