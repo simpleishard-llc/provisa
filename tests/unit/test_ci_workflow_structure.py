@@ -2601,6 +2601,31 @@ def test_the_lane_starts_the_samples_uploader_from_an_action_before_the_lane_run
     assert "actions/upload-artifact@v4" in {s.get("uses") for s in job["steps"]}
 
 
+def test_the_leaf_check_reads_the_samples_where_the_lane_s_artifact_holds_them():
+    """upload-artifact roots an artifact at the closest directory above all its paths, so a second
+    path beside the samples' directory moves them one level down (runs 53125569416, 53143587417)."""
+    (lane,) = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())["jobs"].values()
+    steps = {s.get("name"): s for s in lane["steps"]}
+    written = re.search(r'sampler\.sh "\$RUNNER_TEMP/(\S+)"', steps["Sample the runner"]["run"])
+    assert written
+    uploaded = steps["Upload the runner's samples"]["with"]["path"].split("\n")
+    paths = [p.replace("${{ runner.temp }}", "/temp") for p in uploaded if p]
+    # What the action searches: a directory named whole, or the directory a pattern or file is in.
+    roots = [p.rstrip("/") if p.endswith("/") else os.path.dirname(p) for p in paths]
+    held = os.path.relpath(f"/temp/{written[1]}", os.path.commonpath(roots))
+
+    check = yaml.safe_load((REPO / ".github/workflows" / _LEAF_CHECK).read_text())["jobs"]
+    results = check["lane-results"]["steps"]
+    (into,) = [
+        s["with"]["path"]
+        for s in results
+        if s.get("with", {}).get("name") == "sampler-leaf-sampler-1of2"
+    ]
+    (script,) = [s["run"] for s in results if s.get("name") == "Each lane left what it should"]
+    read = re.findall(rf"{re.escape(into)}/\S+", script)
+    assert len(read) == 4 and set(read) == {f"{into}/{held}"}
+
+
 def test_a_sample_names_the_containers_the_swap_and_the_free_disk():
     script = (REPO / "scripts" / "ci" / "lanes" / "sampler.sh").read_text()
     loop = script[script.index("while true; do") :]
