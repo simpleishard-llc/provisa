@@ -290,7 +290,8 @@ async def deploy_tree(
 
     ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`), and
     ``view_right`` for the views it materializes (:func:`_ask_for_views`), and ``contract_right``
-    for every freshness contract it stores that the environment did not hold (REQ-858).
+    for every freshness contract, and every trigger that runs as a role, it stores that the
+    environment did not hold (REQ-858, REQ-1003).
     """
     async with db.acquire() as conn, conn.transaction():
         return await _load(
@@ -492,6 +493,7 @@ async def land(
     from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
     from provisa.core.repositories import function as function_repo
+    from provisa.core.repositories import scheduled_trigger as trigger_repo
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
@@ -511,6 +513,7 @@ async def land(
                 compiled = await MetricCheck.begin(conn)
                 views = await views_held(conn)
                 contracts = await function_repo.freshness_contracts(conn)
+                triggers = await trigger_repo.run_as_role(conn)
                 generated = await GeneratedViews.begin(conn)
                 await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
@@ -532,6 +535,7 @@ async def land(
                 if apply:
                     await _ask_for_views(conn, views, view_right)
                     await function_repo.ask_for_freshness_contracts(conn, contracts, contract_right)
+                    await trigger_repo.ask_for_roles(conn, triggers, contract_right)
             if not apply:
                 raise _TakenBack
     except _TakenBack:

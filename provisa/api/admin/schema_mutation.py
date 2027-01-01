@@ -8643,10 +8643,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     code="schema.task_not_found",
                     params={"task": task_id},
                 )
-            if enabled and held["kind"] == "sql":
+            if enabled and held["kind"] in trigger_repo.RUN_AS_ROLE:
                 from provisa.api.admin.capabilities import require_trigger_role
 
-                # Enabling a SQL trigger sets it running as its role, so it is the same act
+                # Enabling such a trigger sets it running as its role, so it is the same act
                 # as saving one. Disabling one runs nothing and needs no role.
                 require_trigger_role(info.context["request"], held["role"])
             if enabled and held["kind"] == "agent":
