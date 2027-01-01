@@ -1234,6 +1234,17 @@ glossary_term_sources = Table(
     UniqueConstraint("term_id", "catalog"),
 )
 
+# REQ-2178: the commands that carry a term out, by name; it grounds nothing. See schema.sql.
+glossary_term_commands = Table(
+    "glossary_term_commands",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False),
+    Column("command_name", Text, nullable=False),
+    Column("tenant_id", Uuid),
+    UniqueConstraint("term_id", "command_name"),
+)
+
 # People who can answer questions about the term or who authored its definition.
 glossary_term_experts = Table(
     "glossary_term_experts",
@@ -1279,6 +1290,8 @@ entities = Table(
     # block may hold and still be compared.
     Column("blocking_keys", JSON(none_as_null=True)),
     Column("block_size_limit", Integer, nullable=False, server_default="1000"),
+    # REQ-2375: the most rows a hub row may gather and still merge.
+    Column("hub_size_limit", Integer, nullable=False, server_default="1000"),
     # REQ-2281 (amended 2026-12-01): canonical sources in precedence, and a closed entity.
     Column("canonical", JSON, nullable=False, server_default="[]"),
     Column("closed", Boolean, nullable=False, server_default=false()),
@@ -1318,6 +1331,7 @@ entities = Table(
         name="entities_name_frequency_threshold_check",
     ),
     CheckConstraint("block_size_limit >= 2", name="entities_block_size_limit_check"),
+    CheckConstraint("hub_size_limit >= 2", name="entities_hub_size_limit_check"),
 )
 
 # REQ-2281 (amended 2026-12-01): the role of a column grounding of a term that feeds an entity
@@ -1439,6 +1453,21 @@ entity_hub_keys = Table(
     Column("identity", Uuid(as_uuid=False), primary_key=True),
     Column("hub_key", Uuid(as_uuid=False), nullable=False),
     Column("tenant_id", Uuid),
+)
+
+# REQ-2375: a steward's decision on a held hub row, by the key it has when it merges (schema.sql).
+entity_held_decisions = Table(
+    "entity_held_decisions",
+    metadata,
+    Column("entity", Text, primary_key=True),
+    Column("hub_key", Text, primary_key=True),
+    Column("decision", Text, nullable=False),
+    Column("decided_by", Text),
+    Column("decided_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("tenant_id", Uuid),
+    CheckConstraint(
+        "decision IN ('release', 'apart')", name="entity_held_decisions_decision_check"
+    ),
 )
 
 # REQ-2394: the random key of each linked source row, by its locator (schema.sql).
@@ -3365,6 +3394,22 @@ graph_session_statements = Table(
     Column("statement", LargeBinary, nullable=False),
     Column("params", LargeBinary, nullable=False),
     Index("idx_graph_session_statements_user", "user_id", "id"),
+)
+
+# REQ-2469: STATE, not model -- what an agent's answer had said and read when it paused for a
+# person's browser, as JSON, encrypted at rest as query_audit_log's text is (REQ-689). ``ref``
+# names it to that browser.
+# Read and written only by ``provisa.agents.paused``; never copied to another environment
+# (``env_classes``).
+paused_agent_answers = Table(
+    "paused_agent_answers",
+    metadata,
+    Column("ref", Text, primary_key=True),
+    Column("user_id", Text, nullable=False),
+    Column("role_id", Text, nullable=False),
+    Column("agent_name", Text, nullable=False),
+    Column("rounds", LargeBinary, nullable=False),
+    Column("used_at", DateTime(timezone=True), nullable=False),
 )
 
 # REQ-2448: STATE, not model -- the named graphs each principal projected in its graph session

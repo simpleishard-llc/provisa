@@ -18,6 +18,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.federation.execution_auth import GovernedPlanAuth
 from provisa.federation.runtime import EngineRuntime, _strip_driver_suffix
@@ -68,6 +69,7 @@ def test_the_engine_passthrough_reads_on_a_connection_from_the_engines_own_pool(
             "SELECT n FROM t",
             None,
             [1],
+            tree=sqlglot.parse_one("SELECT n FROM t", read="postgres"),
             described_oids=[20],
             authorization=GovernedPlanAuth(_mint_stamp()),
         )
@@ -92,6 +94,7 @@ def test_a_pool_that_cannot_lend_a_connection_fails_the_request():
             "SELECT 1",
             None,
             [0],
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
             described_oids=None,
             authorization=GovernedPlanAuth(_mint_stamp()),
         )

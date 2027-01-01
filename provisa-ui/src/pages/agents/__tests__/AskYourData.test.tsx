@@ -290,10 +290,15 @@ function open() {
   return render(tree(), { initialEntries: [`/agents/${NAME}`] });
 }
 
+/** The one place to type: the question box, and the conversation's own once there is one. */
+const prompt = () =>
+  screen.queryByTestId("agent-question") ??
+  within(screen.getByTestId("agent-conversation")).getByRole("textbox");
+
 async function askFor(text: string): Promise<Turn> {
   const before = turns.length;
-  await userEvent.type(await screen.findByTestId("agent-question"), text);
-  await userEvent.click(screen.getByTestId("agent-ask"));
+  await screen.findByTestId("agent-results");
+  await userEvent.type(prompt(), `${text}{Enter}`);
   await waitFor(() => expect(turns).toHaveLength(before + 1));
   return turns[before];
 }
@@ -430,7 +435,7 @@ describe("the question box", () => {
     await userEvent.type(input, "pets{Enter}");
     await waitFor(() => expect(turns).toHaveLength(1));
     expect(turns[0].body.messages.at(-1)!.content).toBe("pets");
-    expect(input).toHaveValue("");
+    expect(prompt()).toHaveValue("");
   });
 
   it("sends on Cmd or Ctrl+Enter, once", async () => {
@@ -462,7 +467,9 @@ describe("the question box", () => {
     await userEvent.click(await screen.findByRole("button", { name: EXAMPLES[1] }));
     await waitFor(() => expect(turns).toHaveLength(1));
     expect(turns[0].body.messages.at(-1)!.content).toBe(EXAMPLES[1]);
-    expect(screen.getByTestId("agent-question")).toHaveValue("something else");
+    // In the conversation's box, the one place to type now.
+    expect(screen.queryByTestId("agent-question")).not.toBeInTheDocument();
+    expect(prompt()).toHaveValue("something else");
   });
 });
 
@@ -550,7 +557,7 @@ describe("the answer", () => {
 
   it("keeps the asked question as its title while the next is typed", async () => {
     await askedAnd("pets", PETS);
-    await userEvent.type(screen.getByTestId("agent-question"), "and owners");
+    await userEvent.type(prompt(), "and owners");
     expect(screen.getByTestId("agent-answer-title")).toHaveTextContent(/^Pets$/);
   });
 
@@ -692,11 +699,11 @@ describe("the kept conversation", () => {
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.getByTestId("agent-queries")).toHaveTextContent("sql query");
     // A question typed and not sent is there again with the answer.
-    await userEvent.type(screen.getByTestId("agent-question"), "how many pets");
+    await userEvent.type(prompt(), "how many pets");
     second.unmount();
     const third = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
-    expect(screen.getByTestId("agent-question")).toHaveValue("how many pets");
+    expect(prompt()).toHaveValue("how many pets");
     await userEvent.click(screen.getByTestId("agent-new-conversation"));
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toBeNull());
     third.unmount();
@@ -743,19 +750,19 @@ describe("the page as it was left", () => {
   it("is set aside for the tour's answer and put back after it", async () => {
     const own = await askedAnd("how many owners", BY_USER);
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toHaveLength(2));
-    await userEvent.type(screen.getByTestId("agent-question"), "and pets");
+    await userEvent.type(prompt(), "and pets");
     own.unmount();
     showDemoAnswer();
     const tour = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent(
       "How many pets per species",
     );
-    expect(screen.getByTestId("agent-question")).toHaveValue("");
+    expect(prompt()).toHaveValue("");
     tour.unmount();
     await restoreOwnAnswer();
     open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
-    expect(screen.getByTestId("agent-question")).toHaveValue("and pets");
+    expect(prompt()).toHaveValue("and pets");
   });
 });
 
@@ -769,8 +776,8 @@ describe("a turn left unfinished", () => {
     open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.queryByLabelText("Working")).not.toBeInTheDocument();
-    await userEvent.type(screen.getByTestId("agent-question"), "pets");
-    expect(screen.getByTestId("agent-ask")).not.toBeDisabled();
+    await userEvent.type(prompt(), "pets");
+    expect(screen.getByTestId("chat-panel-send")).not.toBeDisabled();
   });
 });
 

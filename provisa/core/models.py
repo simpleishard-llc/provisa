@@ -1178,6 +1178,8 @@ class EntityBlockConfig(
     blocking_keys: list[str] | None = None
     # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
     block_size_limit: int | None = None
+    # REQ-2375: unset takes the entity's design default (entities.model.DEFAULT_HUB_SIZE_LIMIT).
+    hub_size_limit: int | None = None
     closed: bool = False
     # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule chosen per
     # attribute (attribute name: rule); an attribute left out is chosen most_complete.

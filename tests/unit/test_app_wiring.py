@@ -844,3 +844,38 @@ async def test_a_rewire_the_scheduler_starts_late_still_runs(monkeypatch):
         reset_current_org(token)
         sched.shutdown(wait=False)
     assert rewired == [False]
+
+
+@pytest.mark.parametrize(
+    ("tier", "org", "wired"),
+    [("true", "default", False), ("true", "sbxtplretail", True), ("false", "default", True)],
+)
+async def test_the_sandbox_tier_wires_no_event_loop_for_the_deployments_org(
+    monkeypatch, tier, org, wired
+):
+    """REQ-2006: a tier process builds the deployment's org too, on its own DuckDB. Its builds,
+    polls and the drop of its retired replicas are the deployment's own process's."""
+    from types import SimpleNamespace
+
+    from provisa.core.request_context import current_org
+    from provisa.events.app_wiring import wire_event_loop
+    from provisa.federation.engine import MaterializeStoreUnconfigured
+
+    asked: list[str] = []
+
+    def materialize_store_dsn() -> str:
+        asked.append("store")  # the first thing a wiring asks of its engine
+        raise MaterializeStoreUnconfigured("none")
+
+    state = SimpleNamespace(
+        tenant_db=object(),
+        federation_engine=SimpleNamespace(materialize_store_dsn=materialize_store_dsn),
+        config=object(),
+    )
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", tier)
+    token = current_org.set(org)
+    try:
+        assert await wire_event_loop(None, state=state, log=logging.getLogger(__name__)) == 0
+    finally:
+        current_org.reset(token)
+    assert asked == (["store"] if wired else [])

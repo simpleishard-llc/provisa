@@ -1176,7 +1176,10 @@
       "mdm_mapping_withdrawn": "{{table}} is marked as an MDM mapping and is withdrawn. Restore it or clear the mark.",
       "unknown_text_type": "{{type}} is not a type of name found in text.",
       "text_type_keyed": "Entity {{entity}} is keyed: only its authoritative source adds rows to it.",
-      "text_type_taken": "Names found in text of type {{type}} are already records of entity {{entity}}."
+      "text_type_taken": "Names found in text of type {{type}} are already records of entity {{entity}}.",
+      "bad_hub_size_limit": "A merge size limit is a whole number of rows of at least 2, not {{limit}}.",
+      "bad_held_decision": "A held merge is released or kept apart, not {{decision}}.",
+      "held_not_found": "{{entity}} has no held merge {{key}} that you may decide."
     },
     "channel": {
       "already_invited": "{{invitee}} already has an invitation to #{{channel}}",

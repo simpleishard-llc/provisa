@@ -21,7 +21,11 @@ vi.mock("../../../context/AuthContext", () => ({
 import { fireEvent, render, screen, within } from "../../../test-utils/render";
 vi.mock("../TableClassTerm", () => ({ TableClassTerm: () => <span>class term</span> }));
 const keepFavorite = vi.hoisted(() => vi.fn(async (label: string) => ({ label })));
-vi.mock("../../../hooks/useFavorites", () => ({ keepFavorite }));
+vi.mock("../../../hooks/useFavorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useFavorites")>()),
+  keepFavorite,
+  useFavorites: () => ({ favorites: [], error: "" }),
+}));
 
 import { TableReadView } from "../TableReadView";
 import type { RegisteredTable } from "../../../types/admin";

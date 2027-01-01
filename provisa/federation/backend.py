@@ -435,6 +435,12 @@ class EngineBackend:
 
         await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed)
 
+    def store_commit(self, state: Any) -> Callable[[Sequence[exp.Expr]], None] | None:
+        """What runs statements that read and write this engine's store alone in one transaction
+        (blocking), or None for an engine that commits each statement alone."""
+        del state
+        return None
+
     async def write_store(
         self,
         state: Any,
@@ -1164,12 +1170,15 @@ class EngineBackend:
             merged = self._merged_source(source, schema_name, table_name)
             import duckdb
 
+            from provisa.file_source.files_glob import FileOutsideSourceGlob
+
             try:
                 with listing_runtime() as runtime:
                     return runtime.introspect_columns(merged)
-            except duckdb.Error:
+            except (duckdb.Error, FileOutsideSourceGlob):
                 # Engine can't reach the source right now (e.g. offline extension install,
-                # source down): keep declared types. Introspection only augments — logged.
+                # source down), or the table's stored file pattern is refused (REQ-788: the save
+                # that puts it right is made through here): keep declared types. Introspection only augments — logged.
                 _log.warning(
                     "duckdb introspection of %s.%s failed; keeping declared types",
                     schema_name,
@@ -1303,6 +1312,11 @@ class EngineBackend:
         del state, statement, streamed
         return False
 
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` (one :meth:`lends`) may call what the engine's database
+        defines under a name of the engine's own, so is lent no connection. Waits for the engine."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) as a ``DirectResultStream``."""
         raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
@@ -1322,6 +1336,12 @@ class EngineBackend:
     def keeps(self, state: Any, tree: exp.Expr) -> bool:
         """REQ-2404: whether the engine's driver runs a kept read of the lowered ``tree``: it
         has a :meth:`kept_line`, and nothing is refreshed for the statement before each read."""
+        del state, tree
+        return False
+
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's. An
+        engine that keeps no read answers for none."""
         del state, tree
         return False
 

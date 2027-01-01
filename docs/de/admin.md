@@ -378,7 +378,7 @@ Nach der Registrierung erscheinen Tabellen im GraphQL-Schema und sind wie jede a
 
 ### Hasura-/DDN-Import
 
-Wandeln Sie ein bestehendes Hasura-v2- oder Hasura-DDN-Projekt über die Admin-UI oder die API in Provisa-Konfiguration um, ohne dass etwas landet, bevor Sie es freigeben.
+Wandeln Sie ein bestehendes Hasura-v2- oder Hasura-DDN-Projekt über die Admin-UI (Admin → Migrationen) oder die API in Provisa-Konfiguration um, ohne dass etwas landet, bevor Sie es freigeben.
 
 ```http
 POST /admin/import/hasura/preview

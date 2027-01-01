@@ -1176,7 +1176,10 @@
       "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque.",
       "unknown_text_type": "{{type}} n'est pas un type de nom trouvé dans le texte.",
       "text_type_keyed": "L'entité {{entity}} possède une clé : seule sa source de référence y ajoute des lignes.",
-      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}."
+      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}.",
+      "bad_hub_size_limit": "Une taille maximale de fusion est un nombre entier d'au moins 2 lignes, pas {{limit}}.",
+      "bad_held_decision": "Une fusion retenue est libérée ou gardée séparée, pas {{decision}}.",
+      "held_not_found": "{{entity}} n'a pas de fusion retenue {{key}} dont vous puissiez décider."
     },
     "channel": {
       "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",

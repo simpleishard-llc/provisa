@@ -223,7 +223,7 @@ class TestClaimsAndFailures:
 
     def test_a_provisa_error_is_said_quoted_and_worked_around(self):
         s = _flat(chat_mod._SYSTEM)
-        assert "'Binder Error', an internal column such as _nf_query) -- is a Provisa error" in s
+        assert "'Binder Error') -- is a Provisa error" in s
         assert "say so, quote it, and offer a working way to the same answer" in s
         assert "never a step for the user to fix it" in s
 

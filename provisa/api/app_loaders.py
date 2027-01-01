@@ -1722,15 +1722,13 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
         col_name = mrow["column_name"]
         col_metas = col_types_converted.get(table_id, [])
         data_type = "varchar"
-        is_nullable = True
         for cm in col_metas:
             if cm.column_name == col_name:
                 data_type = cm.data_type
-                is_nullable = cm.is_nullable
                 break
         for entry in masks:
             if entry["mask"] is not None:
-                validate_masking_rule(rule_of(entry["mask"]), col_name, data_type, is_nullable)
+                validate_masking_rule(rule_of(entry["mask"]), col_name, data_type)
         masked.append((table_id, col_name, masks, data_type))
     masked = await _with_synthetic_masks(conn, masked, col_types_converted, rules)
     masked = await _with_ruled_masks(conn, masked, state.ruled_columns, col_types_converted, rules)

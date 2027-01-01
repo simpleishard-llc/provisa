@@ -33,7 +33,9 @@ the filters' types.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import itertools
+import re
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -42,6 +44,8 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from provisa.agents.contract import (
+    AgentContract,
+    AgentResult,
     LayoutBlock,
     Source,
     draws_a_source,
@@ -71,18 +75,82 @@ def source_of(block: LayoutBlock) -> Source | None:
     return None if held is None else Source.model_validate(held)
 
 
-def _placeholders(sql: str) -> list[int]:
-    """The numbers of the ``$n`` placeholders of a query kept in a block, each once, in order.
-    ValueError when it is not one statement that reads."""
+def _read(sql: str) -> exp.Query:
+    """A query kept in a block. ValueError when it is not one statement that reads."""
     try:
-        # REQ-913: admin-rule the query whoever defines the agent kept in a block, read once to
-        # count the placeholders its page values are bound to; it is run as written.
+        # REQ-913: admin-rule the query whoever defines the agent kept in a block, read to count the
+        # placeholders its page values are bound to and to name its table; it is run as written.
         parsed = sqlglot.parse(sql, read=_DIALECT)
     except SqlglotError as exc:
         raise ValueError(f"its query could not be read: {exc}") from exc
     if len(parsed) != 1 or not isinstance(parsed[0], exp.Query):
         raise ValueError("its query is one statement that reads")
-    return sorted({int(p.name) for p in parsed[0].find_all(exp.Parameter) if p.name.isdigit()})
+    return parsed[0]
+
+
+def _placeholders(sql: str) -> list[int]:
+    """The numbers of the ``$n`` placeholders of a query kept in a block, each once, in order."""
+    return sorted({int(p.name) for p in _read(sql).find_all(exp.Parameter) if p.name.isdigit()})
+
+
+def result_name(sql: str, taken: Collection[str]) -> str:
+    """What a result of the rows of ``sql`` is called: the table it reads, or ``rows`` where it
+    reads none or one whose name holds no letter to start with, numbered where that is ``taken``."""
+    table = _read(sql).find(exp.Table)
+    words = re.sub(r"[^a-z0-9]+", "_", table.name.lower() if table else "").strip("_")
+    name = words if words[:1].isalpha() else "rows"
+    numbered = (f"{name}_{n}" for n in itertools.count(2))
+    return next(n for n in itertools.chain([name], numbered) if n not in taken)
+
+
+def opening_source(layout: Sequence[LayoutBlock], result: str) -> Source | None:
+    """What a block of ``layout`` that draws ``result`` opens on, or None."""
+    drawn = (source_of(b) for b in layout if b.parameters.get("result") == result)
+    return next((source for source in drawn if source is not None), None)
+
+
+def with_answer(
+    contract: AgentContract,
+    layout: Sequence[LayoutBlock],
+    widget: str,
+    sql: str,
+    question: str,
+    result: str | None,
+) -> tuple[AgentContract, list[LayoutBlock]]:
+    """``contract`` and ``layout`` with an answer added to the page as ``widget`` (REQ-2465): it is
+    one of the agent's results, which the conversation changes with the others, and opens on the
+    rows of ``sql``. ``result`` names the one it already is; a query added before is the result it
+    became then. ValueError when ``sql`` is not one statement that reads."""
+    source = Source(kind="query", sql=sql)
+    if result is None:
+        result = next(
+            (
+                r.name
+                for r in contract.results
+                if r.type == "rows" and opening_source(layout, r.name) == source
+            ),
+            None,
+        )
+    if result is None:
+        returned = contract.returned()
+        result = result_name(sql, {r.name for r in returned})
+        added = AgentResult(
+            name=result,
+            type="rows",
+            description=f"The rows that answered: {question.strip()} -- A message that asks for "
+            "them with other columns, other rows or in another order changes them.",
+        )
+        contract = AgentContract(ask=contract.ask, results=[*returned, added])
+        opening: Source | None = source
+    else:
+        opening = opening_source(layout, result)
+    parameters: dict[str, Any] = {"result": result}
+    if opening is not None:
+        parameters["source"] = opening.model_dump()
+    # With the other results: over the conversation, which holds the one place to type.
+    at = next((i for i, b in enumerate(layout) if b.widget == "conversation"), len(layout))
+    block = LayoutBlock(widget=widget, parameters=parameters)
+    return contract, [*layout[:at], block, *layout[at:]]
 
 
 def sources_refusal(layout: Sequence[LayoutBlock]) -> str | None:

@@ -2,23 +2,24 @@
 
 Provisa can convert existing Hasura metadata into a Provisa `config.yaml`, preserving tracked tables, relationships, permissions, and remote schemas.
 
-## Interactive import (Admin → Import Hasura Config)
+## Interactive migration (Admin → Migrations)
 
-The admin surface runs the same converters, so an import needs no shell access and no config file
-round-trip. It requires the `org_settings` capability, and the import lands in the organization the
+The admin surface runs the same converters, so a migration needs no shell access and no config file
+round-trip. It requires the `org_settings` capability, and the migration lands in the organization the
 session is acting in.
 
-1. **Upload.** Choose a zipped Hasura v2 metadata directory, a zipped DDN project, a consolidated
+1. **Choose the migration type.** *Hasura v2* or *Hasura DDN*. The file button opens once a type is
+   chosen.
+2. **Upload.** Choose a zipped Hasura v2 metadata directory, a zipped DDN project, a consolidated
    metadata export (`.yaml`/`.json`, including the `{resource_version, metadata}` envelope the
-   metadata API returns), or a single `.hml`. Leave the format on *Detect automatically* unless the
-   upload is ambiguous.
-2. **Map domains** (optional). Each pair maps a v2 schema or a DDN subgraph to a Provisa domain;
+   metadata API returns), or a single `.hml`.
+3. **Map domains** (optional). Each pair maps a v2 schema or a DDN subgraph to a Provisa domain;
    anything unmapped keeps its original name.
-3. **Convert and preview.** The server converts and returns counts, the conversion report (see
+4. **Convert and preview.** The server converts and returns counts, the conversion report (see
    [The report](#the-report)), and the generated configuration. Nothing is written at this step.
-4. **Review and edit.** The configuration is editable in place: connection details, domain names, role names. What you apply is what is shown.
-5. **Apply.** *Apply to this organization* loads the configuration and rebuilds the organization's schemas.
-   An import is always a merge into what the organization has.
+5. **Review and edit.** The configuration is editable in place: connection details, domain names, role names. What you apply is what is shown.
+6. **Apply.** *Apply to this organization* loads the configuration and rebuilds the organization's schemas.
+   A migration is always a merge into what the organization has.
 
 Endpoints: `POST /admin/import/hasura/preview` and `POST /admin/import/hasura/apply`.
 
@@ -59,7 +60,7 @@ curl -X POST http://localhost:8080/v1/metadata \
   > metadata.json
 ```
 
-The bare object and the `{resource_version, metadata}` envelope are both accepted. The admin import takes this form (see [Interactive import](#interactive-import-admin-import-hasura-config)); the command-line converter reads directories only.
+The bare object and the `{resource_version, metadata}` envelope are both accepted. The admin import takes this form (see [Interactive migration](#interactive-migration-admin-migrations)); the command-line converter reads directories only.
 
 ### Convert
 
@@ -95,7 +96,7 @@ The preview returns the three parts as lists. The command-line converter prints 
 
 | Hasura concept | Part | Provisa result |
 | --------------- | ---- | -------------- |
-| Source (`kind`, `connection_info`) | carried | `sources[]`. A connection written out in the export converts to host, port, database and credentials. One read from an environment variable is not guessed (see [Connections and domains](#connections-and-domains-on-the-import-tab)). |
+| Source (`kind`, `connection_info`) | carried | `sources[]`. A connection written out in the export converts to host, port, database and credentials. One read from an environment variable is not guessed (see [Connections and domains](#connections-and-domains-on-the-migrations-tab)). |
 | Tracked table | carried | A registered table. Its custom name (or its `select` root field) becomes the table alias. |
 | Custom column names (`column_config`, or the older `custom_column_names`) | carried | Column `alias`. |
 | Root field names beyond `select` (`select_by_pk`, `select_aggregate`, `insert`, ...) | mapped | Reported by name. Provisa serves a table as one field: a by-key read is a filter on it, an aggregate its `_aggregate` field, a write its mutation. Check that the app's queries take that shape. |
@@ -135,9 +136,9 @@ Command details:
 
 A consolidated document also holds sections the converter has no target for: `query_collections`, `allowlist`, `rest_endpoints`, `network` and `opentelemetry`. When one is present, the report lists it under redo. The directory reader never opens their files.
 
-### Connections and domains on the import tab
+### Connections and domains on the Migrations tab
 
-A connection the export spells out converts as written. When the export reads a database URL from an environment variable (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), the variable's value is not in the export, so the conversion does not guess one. The source is registered with empty connection fields, and the report says to redo it. Enter the source's host, port, database, user and password in the import's source settings and convert again. Only the fields you change travel, as source overrides. The domain rows cover every schema, subgraph and remote schema the upload carries; each is a picker over the organization's existing domains that also accepts a typed name, marked "new domain" when it matches none. Apply merges into what the organization already has.
+A connection the export spells out converts as written. When the export reads a database URL from an environment variable (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), the variable's value is not in the export, so the conversion does not guess one. The source is registered with empty connection fields, and the report says to redo it. Enter the source's host, port, database, user and password in the migration's source settings and convert again. Only the fields you change travel, as source overrides. The domain rows cover every schema, subgraph and remote schema the upload carries; each is a picker over the organization's existing domains that also accepts a typed name, marked "new domain" when it matches none. Apply merges into what the organization already has.
 
 ### Types come from the source at preview
 

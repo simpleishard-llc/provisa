@@ -581,6 +581,12 @@ def _build(
         }
         if withheld:
             masks[(tid, meta_id)] = {**masks.get((tid, meta_id), {}), **withheld}
+    # REQ-2281 (amended 2026-12-20): and no key map by values one of its members is masked.
+    from provisa.entities.governance import without_masked_pairs
+
+    without_masked_pairs(
+        inputs["tables"], {**state.masking_rules, **masks}, {meta_id: tuple(member_ids)}
+    )
     role = _role(member_roles, meta_id)
     role["acting_chain"] = chains[meta_id][1:]  # REQ-2188: its members and their ancestors
     state.masking_rules = {**state.masking_rules, **masks}

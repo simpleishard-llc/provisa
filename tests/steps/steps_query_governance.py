@@ -153,7 +153,7 @@ def when_graphql_query_submitted(shared_data):
         pattern="(.).*@.*",
         replace="\\1***@***",
     )
-    validate_masking_rule(rule, "email", "varchar(255)", True)
+    validate_masking_rule(rule, "email", "varchar(255)")
     shared_data["masking_rule"] = rule
 
     mask_expr = sqlglot.parse_one(

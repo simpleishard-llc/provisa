@@ -107,6 +107,17 @@ def _carries_commit_time(table: Any) -> bool:
     return any(c.name == SOURCE_COMMITTED_AT for c in table.columns)
 
 
+def as_engine_names(engine: Any, tree: exp.Expr) -> exp.Expr:
+    """``tree``, naming its tables as ``engine`` does. One whose SQL names no catalog (pg:
+    PostgreSQL has no cross-database reference) reads a table at its folded name, as every
+    statement it runs does (#269, REQ-1730). Changed in place."""
+    if engine.engine.catalog_qualified:
+        return tree
+    from provisa.compiler.sql_rewrite import catalog_folded_into_schema
+
+    return catalog_folded_into_schema(tree)
+
+
 async def engine_table_rows(engine: Any, source: Any, table: Any) -> list[dict]:
     """Every row of ``table`` read through the engine terminal at its catalog-physical name — the
     default row fetch for an engine-scannable source."""
@@ -117,12 +128,7 @@ async def engine_table_rows(engine: Any, source: Any, table: Any) -> list[dict]:
     tree: exp.Expr = exp.select(*_projection_nodes(table, lambda: engine.dialect)).from_(
         exp.table_(table.table_name, db=table.schema_name, catalog=catalog, quoted=True)
     )
-    if not engine.engine.catalog_qualified:
-        # An engine whose SQL names no catalog (pg: PostgreSQL has no cross-database reference)
-        # reads the table at its folded name, as every statement it runs does (#269, REQ-1730).
-        from provisa.compiler.sql_rewrite import catalog_folded_into_schema
-
-        tree = catalog_folded_into_schema(tree)
+    tree = as_engine_names(engine, tree)
     # REQ-913: built as a tree and written for the engine's driver at the one render.
     result = await run_as_system(engine, tree, "source row load")
     return [dict(zip(result.column_names, row)) for row in result.rows]
@@ -507,6 +513,7 @@ class SourceRowLoader:
             .from_(exp.table_(table.table_name, db=table.schema_name, catalog=catalog, quoted=True))
             .where(where)
         )
+        tree = as_engine_names(engine, tree)
         # REQ-913: built as a tree and written for the engine's driver at the one render.
         result = await run_as_system(engine, tree, "source row load")
         return [dict(zip(result.column_names, row)) for row in result.rows]

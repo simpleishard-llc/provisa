@@ -99,7 +99,9 @@ class EngineTableSource:
         from provisa.federation.execution_auth import SystemAuth, mint_system_token
 
         # REQ-913: built as a tree and written for the engine's driver at the one render.
-        statement = self._engine.bound(self.statement(), [])
+        from provisa.events.source_loader import as_engine_names
+
+        statement = self._engine.bound(as_engine_names(self._engine, self.statement()), [])
         name = ".".join(part.name for part in self._table.parts)
         # The system's own read of a source table for its replica: authorized as such, and
         # pinned to this one statement (REQ-1760).

@@ -1176,7 +1176,10 @@
       "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering.",
       "unknown_text_type": "{{type}} is geen type naam dat in tekst wordt gevonden.",
       "text_type_keyed": "Entiteit {{entity}} heeft een sleutel: alleen de gezaghebbende bron voegt er rijen aan toe.",
-      "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}."
+      "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}.",
+      "bad_hub_size_limit": "Een limiet voor samenvoegen is een geheel getal van minstens 2 rijen, niet {{limit}}.",
+      "bad_held_decision": "Een vastgehouden samenvoeging wordt vrijgegeven of gescheiden gehouden, niet {{decision}}.",
+      "held_not_found": "{{entity}} heeft geen vastgehouden samenvoeging {{key}} waarover u mag beslissen."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",

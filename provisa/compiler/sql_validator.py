@@ -50,7 +50,6 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -82,6 +81,7 @@ from provisa.compiler.relation_columns import (
 )
 from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
+from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, recursing_walk
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
@@ -104,7 +104,7 @@ from provisa.security.rights import (
     reaches_domain,
     unserved_join_message,
 )
-from provisa.transpiler.server_functions import refused_in_a_governed_statement
+from provisa.transpiler.server_functions import postgres_functions, refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
 
 if TYPE_CHECKING:
@@ -693,14 +693,6 @@ _JSON_ROWS = frozenset(
         "to_recordset",
     )
 ) | {"jsonb_path_query", "jsonb_path_query_tz"}
-
-
-@functools.cache
-def postgres_functions() -> frozenset[str]:
-    """The name of every function PostgreSQL ships."""
-    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
-
-    return frozenset(proc[1] for proc in PROCS)
 
 
 def _lateral_violation(  # REQ-001, REQ-266
@@ -1453,6 +1445,19 @@ def tables_outside_relationships(  # REQ-603
         violations.append(
             ValidationViolation("V002", said, tables=(pair.left_table, pair.right_table))
         )
+    if violations and recursing_walk(tree):
+        # What refuses it is that it recursed, which its author wrote nothing of: said first.
+        said = (
+            f"A path of a variable number of relationships over nodes of several types is checked "
+            f"relationship by relationship, from a start whose table has a registered primary key, "
+            f"where they lead on from one another in at most {MOST_WAYS} ways, over at most "
+            f"{MOST_TAKEN} relationships counted at each hop. This one takes more, starts at a "
+            f"table with no primary key and may take a path the model's own routes do not give, or "
+            f"has no greatest number in a statement that orders its rows. Give it a greatest number "
+            f"of hops, fewer hops, fewer relationships, or the types it may take, or register the "
+            f"start's primary key"
+        )
+        violations.insert(0, ValidationViolation("V002", said, tables=violations[0].tables))
     return violations
 
 
