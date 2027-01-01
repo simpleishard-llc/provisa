@@ -26,10 +26,12 @@ from provisa.core.models import Tag, TagAssignment
 from provisa.core.schema_org import registered_tables, tag_assignments
 from tests.unit.test_view_source_rules import (  # noqa: F401
     _column,
+    _breed,
     _ground_chip_two,
     _load,
     _named,
     _raw,
+    _synced,
     _table,
     _view,
     conn,
@@ -467,3 +469,45 @@ async def test_a_golden_record_is_given_a_gained_sources_tags_once(golden_animal
     await _untag(conn, "golden_animal", "email_address", PII)
     await _untag(conn, "golden_animal", "email_address", ID)
     assert "email_address" not in await _adopted(golden_animal)
+
+
+async def test_an_adopted_view_is_given_tags_as_it_follows_its_entity(golden_animal):
+    """REQ-1375, REQ-2281: nobody saves the view. The model build that brings it to its entity gives
+    it the tags of a source and of a column it gains, once."""
+    conn, adopt = golden_animal
+    await adopt()
+    await _synced(conn)
+    await _ground_chip_two(conn)
+    await _tag(conn, "strays", "chip", PII)
+    await _breed(conn, of_animal=True)
+    await _tag(conn, "herds", "tag_number", PII)
+    assert await _synced(conn)
+    given = await _tags(conn, "golden_animal")
+    assert PII in given["email_address"]
+    assert PII in given["tag_number"]
+    assert not await _synced(conn)
+    await _untag(conn, "golden_animal", "email_address", PII)
+    await _synced(conn)
+    assert PII not in (await _tags(conn, "golden_animal")).get("email_address", set())
+
+
+@pytest.mark.parametrize("taken_off", [True, False])
+async def test_a_column_that_returns_to_an_adopted_view_has_the_tags_it_left_with(
+    golden_animal, taken_off: bool
+):
+    conn, adopt = golden_animal
+    await adopt()
+    await _synced(conn)
+    await _breed(conn, of_animal=True)
+    await _tag(conn, "herds", "tag_number", PII)
+    await _synced(conn)
+    assert PII in (await _tags(conn, "golden_animal"))["tag_number"]
+    if taken_off:
+        await _untag(conn, "golden_animal", "tag_number", PII)
+    await _breed(conn, of_animal=False)
+    await _synced(conn)
+    await _breed(conn, of_animal=True)
+    assert await _synced(conn)
+    held = (await _tags(conn, "golden_animal")).get("tag_number", set())
+    assert (PII in held) is not taken_off
+    assert not await _synced(conn)
