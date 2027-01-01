@@ -36,6 +36,7 @@ class StateSubject:  # REQ-857, REQ-859
     token: str | None = None
     baseline: str | None = None
     upstream_subjects: tuple = field(default_factory=tuple)
+    error: str | None = None  # REQ-858: why its freshness command gave no token
 
     def last_refresh_at(self) -> float | None:
         return self.refreshed_at
@@ -48,6 +49,9 @@ class StateSubject:  # REQ-857, REQ-859
 
     def freshness_token(self) -> str | None:
         return self.token
+
+    def freshness_error(self) -> str | None:
+        return self.error
 
     def refresh_token(self) -> str | None:
         return self.baseline
