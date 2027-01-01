@@ -2,11 +2,11 @@
 
 Provisa answers Cypher over Arrow Flight as well as over HTTP and Bolt. Over Flight, the result reaches your program as Arrow record batches, ready for a data frame or a Parquet file. The queries on this page read the default demo's pets, so you can run each one as it stands.
 
-Export as a role that holds the `full_results` capability and has no `max_rows` of its own. Any other role gets a limited number of rows, as [Get every row](#get-every-row) explains.
+Export as a role that holds the `full_results` capability and has no `max_rows`, whether set on the role or inherited from a parent role. Any other role gets a limited number of rows, as [Get every row](#get-every-row) explains.
 
 ## In a notebook: `%%cypher`
 
-The shortest way in is a notebook cell. Install the client into the kernel, and give it your server and credential as [Using Provisa in Jupyter](python-client.md#credentials) describes. Then load the magics:
+The shortest way in is a notebook cell. Install the client into the kernel, and give it your server and credential through the environment or a profile file, as [One call: `query()`](python-client.md#one-call-query) describes. Then load the magics:
 
 ```python
 %pip install "provisa-client[notebook]"
@@ -197,9 +197,9 @@ Time is limited as well. A Flight request may take an hour by default, and your 
 
 ## When the read fails partway
 
-Rows are sent while the query is still running, so an error can come after some have arrived. The source may go away, or the time limit may pass.
+Rows are usually sent while the query is still running, so an error can come after some have arrived. The source may go away, or the time limit may pass.
 
-- In a batch loop, the batches you have read are good. The next read raises a `pyarrow.flight.FlightError` with the reason.
+- In a batch loop, the batches you have read are good. The next read raises an error with the reason, in most cases a `pyarrow.flight.FlightError`.
 - `read_all()`, `flight()`, `flight_df()` and `%%cypher` raise the error and return nothing.
 
 A stream can't be resumed. Run the query again from the start, and treat a file as complete only once the loop has ended without an error. A Parquet file closed after a failure opens like any other and is simply short, which is why the example renames it as its last step.

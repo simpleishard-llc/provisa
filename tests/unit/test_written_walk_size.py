@@ -22,7 +22,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
-from provisa.compiler import join_guard, sql_validator, stage2
+from provisa.compiler import join_guard, name_binding, sql_validator, stage2
 from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, NODE_VALUE
 from provisa.gql import written_walk
 from provisa.gql.label_map import JunctionMapping, RelationshipMapping
@@ -119,7 +119,7 @@ def test_the_validator_reads_what_a_scope_holds_once_however_many_columns_it_rea
         given = ", ".join(f"p.id AS c{i}" for i in range(columns))
         tree = sqlglot.parse_one(f"SELECT {given} FROM s.person AS p", read="postgres")
         with monkeypatch.context() as patch:
-            calls = _calls(patch, sql_validator, "_scope_relations")
+            calls = _calls(patch, name_binding, "ItemsShown")
             assert sql_validator._check_column_visibility(tree, gov) == []
             read.append(sum(calls.values()))
     assert read[0] == read[1] > 0

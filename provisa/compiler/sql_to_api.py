@@ -128,10 +128,12 @@ MCP_RUN_SQL = "run_sql"
 
 
 class NoEquivalent(ValueError):
-    """The statement has no equivalent on a surface: ``clause`` is the part with none."""
+    """The statement has no equivalent on a surface: ``clause`` is the part of it with none, always
+    text the statement has (REQ-2377). None where nothing in it is to blame, as when it lacks
+    something: ``reason`` is then a sentence saying so."""
 
-    def __init__(self, clause: str, reason: str) -> None:
-        super().__init__(f"{clause}: {reason}")
+    def __init__(self, clause: str | None, reason: str) -> None:
+        super().__init__(reason if clause is None else f"{clause}: {reason}")
         self.clause = clause
         self.reason = reason
 
@@ -321,10 +323,10 @@ def _ident(node: Any) -> str | None:  # object-ok: an identifier node or None
 
 def _refuse_shape(tree: exp.Expr) -> exp.Select:
     """``tree`` as the one SELECT the module reads, or refused naming the clause it has none for."""
-    if isinstance(tree, exp.Union):
+    if isinstance(tree, exp.SetOperation):
         raise NoEquivalent(type(tree).__name__.upper(), "a set operation has no single root field")
     if not isinstance(tree, exp.Select):
-        raise NoEquivalent(type(tree).__name__.upper(), "only a SELECT reads")
+        raise NoEquivalent(None, "Only a SELECT has an equivalent.")
     if tree.args.get("with_") is not None or tree.args.get("with") is not None:
         raise NoEquivalent("WITH", "a common table expression has no root field")
     if tree.args.get("laterals"):
@@ -333,7 +335,8 @@ def _refuse_shape(tree: exp.Expr) -> exp.Select:
         raise NoEquivalent("DISTINCT", "a root field reads every row")
     for clause in ("qualify", "windows", "prewhere", "connect", "match", "sample"):
         if tree.args.get(clause):
-            raise NoEquivalent(clause.upper(), "no root field has this clause")
+            word = "WINDOW" if clause == "windows" else clause.upper()
+            raise NoEquivalent(word, "no root field has this clause")
     pivot = tree.find(exp.Pivot)
     if pivot is not None:  # REQ-2474
         word = "UNPIVOT" if pivot.args.get("unpivot") else "PIVOT"
@@ -364,7 +367,7 @@ def _tables_by_sql_name(ctx: CompilationContext) -> dict[tuple[str, str], TableM
 def _from_table(select: exp.Select) -> exp.Expr:
     from_ = select.args.get("from_")
     if from_ is None:
-        raise NoEquivalent("FROM", "a statement with no table reads no root field")
+        raise NoEquivalent(None, "The statement reads no table, and a root field reads one.")
     return from_.this
 
 
@@ -563,10 +566,10 @@ def parse_statement(sql: str) -> exp.Expr:
         # REQ-913: client-statement the client's statement text, parsed once where it enters.
         trees = sqlglot.parse(text, read="postgres")
     except ParseError as exc:
-        raise NoEquivalent("the statement", f"does not parse: {exc}") from exc
+        raise NoEquivalent(None, f"The statement does not parse: {exc}") from exc
     statements = [t for t in trees if t is not None]
     if len(statements) != 1:
-        raise NoEquivalent("the statement", "one statement converts at a time")
+        raise NoEquivalent(None, "One statement converts at a time.")
     statement = statements[0]
     for placeholder in list(statement.find_all(exp.Parameter)):
         number = placeholder.this
@@ -638,6 +641,7 @@ def _read_rows(
     columns: list[tuple[str, str | None]] = []
     aggregates: list[Aggregate] = []
     plain: list[str] = []
+    said: dict[str, str] = {}  # a plain column -> its text in the statement
     for item in select.expressions:
         node, alias = (item.this, item.alias) if isinstance(item, exp.Alias) else (item, None)
         if isinstance(node, exp.Star):
@@ -657,6 +661,7 @@ def _read_rows(
         phys = reader.column(node)
         columns.append((phys, alias or None))
         plain.append(phys)
+        said[phys] = _text(node)
 
     group = select.args.get("group")
     group_by: list[str] = []
@@ -672,12 +677,14 @@ def _read_rows(
     if aggregates or group_by:
         stray = [p for p in plain if p not in group_by]
         if stray:
-            raise NoEquivalent(stray[0], "a column read beside aggregates must be grouped")
-        if any(p not in plain for p in group_by):
-            missing = next(p for p in group_by if p not in plain)
+            # A column a star reads is in the statement as the star.
             raise NoEquivalent(
-                f"GROUP BY {missing}", "a group-by reads each grouped column; select it"
+                said.get(stray[0], "*"), "a column read beside aggregates must be grouped"
             )
+        if any(p not in plain for p in group_by):
+            assert group is not None  # what group_by is read from
+            missing = next(g for g in group.expressions if reader.column(g) not in plain)
+            raise NoEquivalent(_text(missing), "a group-by reads each grouped column; select it")
         if not group_by and not aggregates:
             raise NoEquivalent("SELECT", "nothing is read")
     having_node = select.args.get("having")
@@ -725,9 +732,7 @@ def _read_rows(
         having=tuple(having),
         where_sql=_text(where) if where is not None else "",
         order_sql=_text(order_node) if order_node is not None else "",
-        group_by_sql=(
-            _text(exp.Group(expressions=[exp.column(p) for p in group_by])) if group_by else ""
-        ),
+        group_by_sql=_text(group) if group is not None else "",
         having_sql=_text(having_node) if having_node is not None else "",
     )
 
@@ -740,7 +745,7 @@ def _having(node: exp.Expr, reader: _Reader) -> list[HavingTest]:
         return _having(node.this, reader) + _having(node.expression, reader)
     op = _COMPARISONS.get(type(node))
     if op is None:
-        raise NoEquivalent(f"HAVING {_text(node)}", "only comparisons of aggregates, ANDed")
+        raise NoEquivalent(_text(node), "only comparisons of aggregates, ANDed")
     left, right = node.this, node.expression
     agg = reader.aggregate(left)
     if agg is not None:
@@ -748,7 +753,7 @@ def _having(node: exp.Expr, reader: _Reader) -> list[HavingTest]:
     agg = reader.aggregate(right)
     if agg is not None:
         return [HavingTest(agg, _FLIPPED[op], _literal(left), _text(node))]
-    raise NoEquivalent(f"HAVING {_text(node)}", "compares no aggregate")
+    raise NoEquivalent(_text(node), "compares no aggregate")
 
 
 def _table_columns(ctx: CompilationContext, meta: TableMeta) -> list[str]:
@@ -2553,7 +2558,7 @@ def _unwrap(t: Any) -> Any:  # object-ok: a GraphQL type wrapper
 
 def _query_fields(schema: GraphQLSchema) -> dict[str, Any]:
     if schema.query_type is None:
-        raise NoEquivalent("the statement", "the role's schema has no queries")
+        raise NoEquivalent(None, "The role's schema has no queries.")
     return dict(schema.query_type.fields)
 
 
@@ -2704,7 +2709,8 @@ def _aggregate_selection(
     """The ``aggregate { ... }`` selection the read's aggregates are, each checked against the
     table's aggregate fields."""
     if not isinstance(fields_type, GraphQLObjectType):
-        raise NoEquivalent("SELECT", "the table serves no aggregate fields")
+        clause = read.aggregates[0].sql if read.aggregates else read.group_by_sql
+        raise NoEquivalent(clause, "the table serves no aggregate fields")
     by_func: dict[str, list[str]] = {}
     for agg in read.aggregates:
         if agg.func not in fields_type.fields:
@@ -2737,7 +2743,7 @@ def graphql_query(read: SqlRead, schema: GraphQLSchema, ctx: CompilationContext)
     if not read.is_aggregate:
         root = fields.get(meta.field_name)
         if root is None:
-            raise NoEquivalent(meta.field_name, "the role is not served the table on GraphQL")
+            raise NoEquivalent(None, f"The role is not served {read.table_name} on GraphQL.")
         return (
             "{ "
             + f"{meta.field_name}{_args(_row_args(read, root, ctx))}"
@@ -3034,7 +3040,7 @@ def _served_names(
     where the statement names one otherwise."""
     for phys, alias in read.columns:
         if alias and alias != served(phys):
-            raise NoEquivalent(f"AS {alias}", f"{surface} names each field as served")
+            raise NoEquivalent(alias, f"{surface} names each field as served")
     return [served(phys) for phys, _ in read.columns]
 
 
@@ -3099,7 +3105,7 @@ def _exact_aggregates(
     served = _served_pairs(read, schema, ctx, funcs, cols)
     if served != asked:
         extra = sorted(f"{f}({c})" if c else f for f, c in served - asked)
-        clause = ", ".join(a.sql for a in read.aggregates) or "count(*)"
+        clause = ", ".join(a.sql for a in read.aggregates)
         raise NoEquivalent(
             clause,
             f"{surface} selects each function over every column it applies to ({', '.join(extra)})",
@@ -3236,7 +3242,11 @@ def _jsonapi_fields(read: SqlRead, surface: str) -> list[tuple[str, str]]:
     fields = {read.table_name: _served_names(read, lambda p: p, surface)}
     include: list[str] = []
     if not read.columns:
-        raise NoEquivalent("SELECT", f"{surface} reads a column of {read.table_name}")
+        raise NoEquivalent(
+            None,
+            f"{surface} reads at least one column of {read.table_name}, and the statement selects "
+            "none.",
+        )
     for path, join in _related_reads(read.joins, surface):
         if not join.columns:
             raise NoEquivalent(join.sql, f"{surface} reads a column of each related resource")
@@ -3257,21 +3267,41 @@ def _query_text(value: Any) -> str:  # object-ok: a literal's value
 
 
 def _jsonapi_page(read: SqlRead, surface: str) -> list[tuple[str, str]]:
-    if read.limit is None:
-        raise NoEquivalent(
-            "LIMIT", f"{surface} reads one page of at most {JSONAPI_MAX_PAGE_SIZE} rows"
-        )
-    if read.limit == 0 or read.limit > JSONAPI_MAX_PAGE_SIZE:
-        raise NoEquivalent(
-            f"LIMIT {read.limit}", f"{surface} reads a page of 1 to {JSONAPI_MAX_PAGE_SIZE} rows"
-        )
+    """The page of the statement's rows; the first of them where it reads more than one page holds
+    (:func:`jsonapi_first_page`)."""
+    if read.limit == 0:
+        raise NoEquivalent("LIMIT 0", f"{surface} reads a page of at least 1 row")
+    first = jsonapi_first_page(read)
+    size = first.rows if first else read.limit
+    assert size is not None  # no LIMIT is a first page
     offset = read.offset or 0
-    if offset % read.limit:
-        raise NoEquivalent(f"OFFSET {offset}", f"{surface} reads whole pages of {read.limit} rows")
-    page = [("page[size]", str(read.limit))]
-    if offset:
-        page.append(("page[number]", str(offset // read.limit + 1)))
+    if offset % size:
+        raise NoEquivalent(f"OFFSET {offset}", f"{surface} reads whole pages of {size} rows")
+    page = [("page[size]", str(size))]
+    if offset or (first and not first.linked):  # with no link, the next page is by its number
+        page.append(("page[number]", str(offset // size + 1)))
     return page
+
+
+@dataclass(frozen=True)
+class FirstPage:
+    """A request answers the first ``rows`` rows alone: the rest are read by following its
+    answer's ``links.next`` where it is ``linked``, else by its next ``page[number]`` (a grouped
+    answer has no links), up to the statement's own ``limit`` where it has one."""
+
+    rows: int
+    limit: int | None
+    linked: bool
+
+
+def jsonapi_first_page(read: SqlRead) -> FirstPage | None:
+    """The first page a JSON:API request is, where the statement reads more rows than a page may
+    hold: with no LIMIT, or one over the largest page. None where one page holds them all."""
+    if read.is_aggregate and not read.group_by:
+        return None  # one row
+    if read.limit is not None and read.limit <= JSONAPI_MAX_PAGE_SIZE:
+        return None
+    return FirstPage(JSONAPI_MAX_PAGE_SIZE, read.limit, linked=not read.group_by)
 
 
 @dataclass(frozen=True)
@@ -3345,7 +3375,8 @@ def grpc_request(read: SqlRead, schema: GraphQLSchema, ctx: CompilationContext) 
 
 @dataclass(frozen=True)
 class Equivalent:
-    """A surface's equivalent of the statement, or the clause it has none for and why."""
+    """A surface's equivalent of the statement, or why it has none, with the clause to blame where
+    there is one (:class:`NoEquivalent`)."""
 
     query: Any = None  # object-ok: text, or a gRPC/MCP call's JSON
     clause: str | None = None
@@ -3353,6 +3384,8 @@ class Equivalent:
     #: Of the GraphQL equivalent: the form of Provisa's own statement it was read from ("shaped"
     #: or "plain", :func:`_shaped_read`, :func:`_plain_read`); None for a statement read as written.
     form: str | None = None
+    #: Of the JSON:API equivalent: the first page it is, where the statement reads more.
+    first_page: FirstPage | None = None
 
     @staticmethod
     def refused(exc: NoEquivalent) -> "Equivalent":
@@ -3404,7 +3437,8 @@ def graphql_equivalents(
     out: dict[str, Equivalent] = {"graphql": Equivalent(graphql, form=form)}
     for surface, build in (("rest", rest_request), ("jsonapi", jsonapi_request)):
         try:
-            out[surface] = Equivalent(build(read, schema, ctx))
+            page = jsonapi_first_page(read) if surface == "jsonapi" else None
+            out[surface] = Equivalent(build(read, schema, ctx), first_page=page)
         except NoEquivalent as exc:
             out[surface] = Equivalent.refused(exc)
     try:

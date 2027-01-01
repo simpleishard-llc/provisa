@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import collections
 import logging
+import sys
+import threading
+import traceback
 from typing import Any
 
 from sqlalchemy import select
@@ -138,7 +141,19 @@ async def _index_unbuilt(request: Request) -> JSONResponse:
     return JSONResponse(len(built))
 
 
+async def _where(_request: Request) -> JSONResponse:
+    """Where each Bolt connection's thread is, the innermost frames last, and how many are there."""
+    frames = sys._current_frames()
+    at = collections.Counter(
+        "".join(traceback.format_stack(frames[thread.ident])[-14:])
+        for thread in threading.enumerate()
+        if thread.name == "bolt-conn" and thread.ident in frames
+    )
+    return JSONResponse(at.most_common(6))
+
+
 # Beside the routes of the app it adds to: that app answers every path of a test's own.
 kept_reads_main._OWN.routes.append(Route("/test/bolt", _bolt, methods=["PUT"]))
 kept_reads_main._OWN.routes.append(Route("/test/index", _index_unbuilt, methods=["PUT"]))
+kept_reads_main._OWN.routes.append(Route("/test/where", _where))
 app = kept_reads_main.app

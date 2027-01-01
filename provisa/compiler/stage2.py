@@ -4052,7 +4052,7 @@ def _filters(col: exp.Column) -> bool:
     return False
 
 
-def _in_a_condition(col: exp.Column) -> bool:
+def in_a_condition(col: exp.Column) -> bool:
     """Whether ``col`` stands in what chooses or orders the rows of a statement of its view's body:
     a WHERE, a HAVING, an ORDER BY, the condition of a join. No value read there reaches the body's
     select list. The statement that reads the view shows what it gives wherever it reads it."""
@@ -4085,7 +4085,7 @@ def _hidden_argument(col: exp.Column, found: _Found) -> bool:
     relation = found.relation
     if col.args.get("table") or relation.physical[found.out] not in relation.hidden:
         return False
-    if not any(_may_have(i, col.name) for i in found.nearer) or _in_a_condition(col):
+    if not any(_may_have(i, col.name) for i in found.nearer) or in_a_condition(col):
         return False
     below, parent = col, col.parent
     while parent is not None and not isinstance(parent, exp.Select):

@@ -65,6 +65,8 @@ export interface HowAnswered {
   tables: string[];
   /** The two columns each join equates; null columns where it relates them by another condition. */
   joins: Record<"left" | "right", { table: string; column: string | null }>[];
+  /** The columns the role is served that the answer leaves out, by table. */
+  left_out: { table: string; columns: string[] }[];
   /** REQ-2473: the ontology terms the answer used, and what each was taken to mean. */
   terms: {
     name: string;
