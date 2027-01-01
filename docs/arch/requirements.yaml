@@ -74874,7 +74874,13 @@
     a configuration is loaded, with an error naming the tables and their regions. This supersedes, for a
     view that reads a homed table, the rules above that a view naming no region is built in every region
     and that a view may name any of its org''s regions. A reader elsewhere reads the view where it is stored,
-    under the ordinary rules. A view that is not materialized stores nothing and is unaffected.'
+    under the ordinary rules. A view that is not materialized stores nothing and is unaffected. (Amended
+    2027-01-01, maintainer, REDIS IS STORAGE:) "we can''t know if redis is backed by a disk since redis
+    setups can use a lot of complex facades": so what is kept in Redis counts as stored, and no cached response
+    and no hot table of a homed table is kept in another region''s Redis. On materialized views, "we should
+    just not allow use of a homed table in an MV outside its region. If a view is needed the regions can
+    work it out with discussion (so the homed region creates the MV)": the rule above stands, with no copy
+    per calling region.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
