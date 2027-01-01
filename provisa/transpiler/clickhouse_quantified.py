@@ -29,9 +29,10 @@ from __future__ import annotations
 
 import hashlib
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import date, datetime
 from itertools import combinations
+from types import MappingProxyType
 
 import sqlglot.expressions as exp
 
@@ -348,9 +349,9 @@ def _is_listed(element: exp.Expr) -> bool:
     return _is_said(element) or _bound_number(element) is not None
 
 
-def _with_binds(form: exp.Expr, listed: Sequence[exp.Expr]) -> exp.Expr:
-    """``form``, marked where it is an IN of bound values among ``listed``: one that is null
-    changes it (:func:`_null_bound`)."""
+def _with_binds(form: exp.In, listed: Sequence[exp.Expr]) -> exp.In:
+    """``form``, marked where it is an IN of bound values among ``listed``: what they are may
+    change it (:func:`_bound_told`)."""
     bound = [uncast(e) for e in listed if _bound_number(e) is not None]
     for parameter in bound:
         mark(parameter, parameter, False)
@@ -374,25 +375,54 @@ def _among(value: exp.Expr, elements: Sequence[exp.Expr]) -> exp.Expr:
     return exp.Paren(this=exp.or_(*parts, copy=False))
 
 
-def _row_among(value: exp.Tuple, rows: Sequence[exp.Expr]) -> exp.Expr:
-    """Whether the row ``value`` is one of ``rows``: each that is not of values written or bound
-    alone is compared by itself, and so are all where that is the shorter."""
+def _kind(cell: exp.Expr, bound: Mapping[str, str]) -> str:
+    """What one array holds ``cell`` beside: ClickHouse has no array of whole numbers of 64 bits
+    and floats. ``bound`` names the kind of each bound value, by its number, once they are told."""
+    if isinstance(cell, exp.Cast):
+        return cell.to.sql(_DIALECT)
+    held = uncast(cell)
+    if isinstance(held, exp.Parameter):
+        return f"bound {bound.get(held.name, '')}"
+    held = held.this if isinstance(held, exp.Neg) else held
+    if not isinstance(held, exp.Literal) or held.is_string:
+        return type(held).__name__
+    if not held.name.isdigit():
+        return "fraction"
+    # One of more than 32 bits is unsigned, or signed below zero.
+    return f"whole {isinstance(cell, exp.Neg)}" if len(held.name) > 9 else "whole"
+
+
+def _row_among(
+    value: exp.Tuple, rows: Sequence[exp.Expr], bound: Mapping[str, str] = MappingProxyType({})
+) -> exp.Expr:
+    """Whether the row ``value`` is one of ``rows``: by ClickHouse's own IN of those of values
+    written or ``bound`` (:func:`_kind`). Each other is compared by itself, and so are those of one
+    kind where that is the shorter."""
     if len(value.expressions) == 1:
         return _among(value.expressions[0], [row.expressions[0] for row in rows])
-    listed = [row for row in rows if all(map(_is_listed, row.expressions))]
-    if len(listed) <= 2 ** len(value.expressions):
-        listed = []
-    kept = set(map(id, listed))
-    parts = [_row_in_list(value, listed)] if listed else []
+    listed: dict[tuple[str, ...], list[exp.Expr]] = {}
+    for row in rows:
+        if all(map(_is_listed, row.expressions)):
+            cells = row.expressions
+            written = all(map(_is_plain, cells))
+            kinds = () if written else tuple(_kind(cell, bound) for cell in cells)
+            listed.setdefault(kinds, []).append(row)
+    long = [of for of in listed.values() if len(of) > 2 ** len(value.expressions)]
+    kept = {id(row) for of in long for row in of}
+    parts = [_row_in_list(value, of) for of in long]
     parts += [_equal_rows(value, row) for row in rows if id(row) not in kept]
     return exp.Paren(this=exp.or_(*parts, copy=False))
+
+
+def _is_plain(cell: exp.Expr) -> bool:
+    """Whether ``cell`` is a number or a text: ClickHouse reads a list of rows of them as one."""
+    return isinstance(cell.this if isinstance(cell, exp.Neg) else cell, exp.Literal)
 
 
 def _row_in_list(value: exp.Tuple, rows: Sequence[exp.Expr]) -> exp.Expr:
     """Whether the row ``value`` is one of ``rows``, which hold no null. ClickHouse's IN answers
     false of a row that holds a null; it is unknown where the rest of it is the rest of a row's."""
-    cells = [cell for row in rows for cell in row.expressions]
-    written = all(isinstance(c.this if isinstance(c, exp.Neg) else c, exp.Literal) for c in cells)
+    written = all(_is_plain(cell) for row in rows for cell in row.expressions)
     places = range(len(value.expressions))
     if written:  # one literal to ClickHouse, however long
         name = ""
@@ -468,40 +498,35 @@ def _holds_a_null(value: object) -> bool:  # object-ok: any bound value
     )
 
 
-def _null_bound(form: exp.In, null: set[str]) -> None:
-    """``form``, an IN of bound values (:func:`_with_binds`), where those numbered ``null`` are
-    null: it is of the others, and each null is compared apart, in place."""
+def _bound_told(form: exp.In, bound: Mapping[str, str], null: Collection[str]) -> None:
+    """``form``, an IN of bound values (:func:`_with_binds`), written in place as it is of them:
+    those numbered ``null`` are compared apart, and rows of other kinds (``bound``) are in lists of
+    their own."""
     (held, *_) = form.expressions
     if not isinstance(held, exp.Alias):
         kept = [e for e in form.expressions if _bound_number(e) not in null]
-        if len(kept) == len(form.expressions):
-            return
-        alone = exp.In(this=form.this.copy(), expressions=kept)
-        form.replace(exp.Paren(this=exp.or_(alone, unknown())) if kept else unknown())
+        if len(kept) < len(form.expressions):
+            alone = exp.In(this=form.this.copy(), expressions=kept)
+            form.replace(exp.Paren(this=exp.or_(alone, unknown())) if kept else unknown())
         return
     rows = held.this.expressions
-    apart = [row for row in rows if any(_bound_number(c) in null for c in row.expressions)]
-    if not apart:
+    nulls = [c for row in rows for c in row.expressions if _bound_number(c) in null]
+    kinds = {tuple(_kind(cell, bound) for cell in row.expressions) for row in rows}
+    if not nulls and len(kinds) == 1:
         return
-    for row in apart:
-        for cell in row.expressions:
-            if _bound_number(cell) in null:
-                cell.replace(exp.null())
+    for cell in nulls:
+        cell.replace(exp.null())
     # Its CASE, where the row compared may hold a null (_row_in_list).
     asked = form.parent
-    answered = asked.parent if isinstance(asked, exp.If) and form.arg_key == "this" else None
-    answered = answered or form
-    each = [_equal_rows(form.this, row) for row in apart]
-    gone = set(map(id, apart))
-    held.this.set("expressions", [row for row in rows if id(row) not in gone])
-    if held.this.expressions:
-        each.insert(0, answered.copy())
-    answered.replace(exp.Paren(this=exp.or_(*each, copy=False)))
+    of_a_case = isinstance(asked, exp.If) and form.arg_key == "this"
+    answered = asked.parent if asked is not None and of_a_case else form
+    assert answered is not None
+    answered.replace(_row_among(form.this, rows, bound))
 
 
 def _told(form: exp.Expr, value: object, every: bool) -> exp.Expr | None:  # object-ok: bound
     if isinstance(form, exp.Parameter):
-        return None  # of an IN: one null among its values, not a list (_null_bound)
+        return None  # of an IN: one null among its values, not a list (_bound_told)
     if holds_none(value):
         return holding_none(form, value, every)
     # Every other form asks for a null itself.
@@ -527,19 +552,22 @@ def without_values(
     The comparison with one that holds no value is what PostgreSQL answers of it, and a has() over
     one that holds a null is of a value that is not. A null cast to a list, which ClickHouse has
     none of, is the null it is. A list of dates is cast to one: a driver that writes its values
-    into the statement writes each as text, which has() compares with no date."""
+    into the statement writes each as text, which has() compares with no date. An IN of bound
+    values is told of those that are null and, of rows, of numbers of several kinds."""
     told = with_lists_told(values, _holds_a_null, _told)
     null = {str(n) for n, value in enumerate(values, start=1) if value is None}
     typed = {str(n): kind for n, value in enumerate(values, start=1) if (kind := _moments(value))}
-    if told is None and not typed:
+    bound = {str(n): type(value).__name__ for n, value in enumerate(values, start=1)}
+    mixed = len({"int", "float", "Decimal"} & set(bound.values())) > 1
+    if told is None and not typed and not mixed:
         return None
 
     def wrap(tree: exp.Expr) -> exp.Expr:
         tree = tree if told is None else told(tree)
         # The innermost first: an answer copies the value it compares, as that is written.
-        for node in reversed(list(tree.find_all(exp.In))) if null else ():
+        for node in reversed(list(tree.find_all(exp.In))) if null or mixed else ():
             if node.meta_get(_OF_BOUND):
-                _null_bound(node, null)
+                _bound_told(node, bound, null)
         for parameter in list(tree.find_all(exp.Parameter)):
             number = parameter.name
             cast = parameter.parent

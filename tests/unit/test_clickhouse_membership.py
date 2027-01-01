@@ -123,6 +123,10 @@ _BOUND = [
         "(id, fare, fare) NOT IN (" + ", ".join(f"(${i}, 8, 1)" for i in range(1, 10)) + ")",
         (1, 2, 3, 4, None, 6, 7, 8, 9),
     ),
+    (  # numbers of two kinds, which one array does not hold
+        "(id, fare) NOT IN (" + ", ".join(f"(${i}, ${i + 1})" for i in range(1, 21, 2)) + ")",
+        (1, 10, 2, 20.5, 3, 5.5, 10, 2, 11, 3, 12, 3, 13, 3, 5, 3.5, 8, 3.5, 9, 3.5),
+    ),
 ]
 
 _OUTER = "NOT EXISTS (SELECT 1 FROM s.zones z WHERE z.id = 1 AND {})"
