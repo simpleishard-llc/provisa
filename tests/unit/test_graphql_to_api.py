@@ -306,3 +306,19 @@ def test_the_request_answers_the_rows_of_the_query(joined, store, monkeypatch, n
         answered = answered[: int(size)]
     assert asked, "the query answers no row, so it tells no two requests apart"
     assert _of(asked, answered) == asked, lowered
+
+
+@pytest.mark.parametrize("surface", SEE_IT_IN)
+def test_each_root_field_has_its_own_request_in_the_order_compiled(joined, surface):  # noqa: F811
+    text = (
+        "query Q($n: Int!) { first: pets(limit: $n) { id } ...{ pets { id } } "
+        "breeds(limit: 1) { name } second: pets(limit: 3) { name } }"
+    )
+    document = parse_query(joined.schema, text, None, ctx=joined.ctx)
+    compiled = compile_query(document, joined.ctx, {"n": 2})
+    requests = _requests(joined, text, {"n": 2})
+    assert len(requests) == len(compiled) == 3
+    assert [c.root_field for c in compiled] == ["first", "breeds", "second"]
+    said = [json.dumps(r[surface].query) for r in requests]
+    assert ["breeds" in s for s in said] == [False, True, False]
+    assert "2" in said[0] and "3" in said[2]

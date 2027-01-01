@@ -150,6 +150,12 @@ _QUERIES: dict[str, tuple[str, dict[str, Any]]] = {
 @pytest.mark.parametrize("surface", ["grpc", "jsonapi", "rest"])
 @pytest.mark.parametrize("name", _QUERIES)
 def test_a_query_opens_as_a_request_that_answers_its_rows(instance, name, surface):
+    # Asked again, a read is answered by what the first one kept (REQ-2404).
+    for _ in range(3):
+        _opens_as_a_request_that_answers_its_rows(instance, name, surface)
+
+
+def _opens_as_a_request_that_answers_its_rows(instance: Instance, name: str, surface: str) -> None:
     converted = _post(instance, "/data/sql/convert", {"sql": "SELECT id FROM shelter.assignments"})
     (operation,) = parse(converted["graphql"]["query"]).definitions
     assert isinstance(operation, OperationDefinitionNode)

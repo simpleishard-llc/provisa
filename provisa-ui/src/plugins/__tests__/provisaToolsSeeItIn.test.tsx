@@ -21,11 +21,12 @@ vi.mock("react-router-dom", async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
+const editor = vi.hoisted(() => ({ variables: "" }));
 const QUERY = "query Q($n: Int) { orders(limit: $n) { id } customers { id } }";
 vi.mock("@graphiql/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@graphiql/react")>()),
   useOperationsEditorState: vi.fn(() => [QUERY, vi.fn()]),
-  useVariablesEditorState: vi.fn(() => ['{ "n": 5 }', vi.fn()]),
+  useVariablesEditorState: vi.fn(() => [editor.variables, vi.fn()]),
 }));
 
 const REST = "GET /data/rest/sales/orders?fields=id&limit=5";
@@ -57,6 +58,7 @@ import { provisaToolsPlugin } from "../provisa-tools";
 
 describe("Provisa panel, See it in", () => {
   beforeEach(() => {
+    editor.variables = '{ "n": 5 }';
     navigate.mockClear();
     compileQuery.mockReset();
     compileQuery.mockResolvedValue({
@@ -112,5 +114,14 @@ describe("Provisa panel, See it in", () => {
     await waitFor(() => expect(compileQuery).toHaveBeenCalled());
     const [role, query, variables] = compileQuery.mock.calls[0];
     expect([role, query, variables]).toEqual(["analyst", QUERY, { n: 5 }]);
+  });
+
+  it("offers no request while the variables are not JSON yet", async () => {
+    editor.variables = '{ "n": ';
+    const Content = provisaToolsPlugin("analyst").content as () => React.ReactElement;
+    render(<Content />);
+    await new Promise((settled) => setTimeout(settled, 900)); // past the panel's 600 ms wait
+    expect(compileQuery).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("provisa-tools-see-it-in")).toBeNull();
   });
 });
