@@ -1883,6 +1883,17 @@ def sized_decimal(data_type: str, precision: int | None, scale: int | None) -> s
     return f"{data_type}({precision},{scale})"
 
 
+def mysql_spelling(
+    data_type: str, precision: int | None, scale: int | None, length: int | None
+) -> str:
+    """A MySQL-family column's type as one spelling: a decimal with its size, and a CHAR with its
+    length (REQ-1961), which information_schema reports beside the name. A char with no length
+    is one character to PostgreSQL, so a length left out would cut the value."""
+    if data_type.lower() == "char":
+        return f"{data_type}({length})"
+    return sized_decimal(data_type, precision, scale)
+
+
 def _bigquery_spelling(data_type: str) -> str:
     """A BigQuery column's type with the size it declares: a NUMERIC with no parameters IS
     NUMERIC(38, 9), and a sized BIGNUMERIC is a decimal of that size. A BIGNUMERIC with no
@@ -2054,13 +2065,13 @@ async def native_columns(  # REQ-1732
             catalog_read(
                 pool,
                 source_id,
-                "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE "
-                "FROM information_schema.COLUMNS WHERE "
+                "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE, "
+                "CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE "
                 "TABLE_SCHEMA = $1 AND TABLE_NAME = $2 ORDER BY ORDINAL_POSITION",
                 [schema_name, table_name],
             ),
         )
-        return [(row[0], sized_decimal(*row[1:4])) for row in result.rows]
+        return [(row[0], mysql_spelling(*row[1:5])) for row in result.rows]
     if t == "snowflake":
         result = await pool.execute(
             source_id,
