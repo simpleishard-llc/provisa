@@ -10,7 +10,8 @@
 
 """Integration: a hop that names no type, from a node the statement already holds, answers over
 HTTP and Bolt what the hop answers where it names its type, for a role that reads the keys masked
-as for one that reads them plain, and shows the first no key."""
+as for one that reads them plain, and shows the first no key. Compared as the role reads them, keys
+masked to one text pair every node with every other."""
 
 # Requirements: REQ-039, REQ-263, REQ-345, REQ-603
 
@@ -180,7 +181,7 @@ _ASKED = "RETURN a.name AS a, c.name AS c"
     [
         "MATCH (a:Bears) MATCH (a)-[{}]->(c{})",
         "MATCH (a:Bears)-[:IS_HOME]->(h:Dens) MATCH (a)-[{}]->(c{})",
-        "MATCH (a:Bears)-[:IS_BOSS*0..1]->(h:Bears) WHERE h.name = a.name MATCH (a)-[{}]->(c{})",
+        "MATCH (a:Bears)-[:IS_HOME*1..2]->(h:Dens) MATCH (a)-[{}]->(c{})",
     ],
     ids=["a match", "a hop", "a walk"],
 )
