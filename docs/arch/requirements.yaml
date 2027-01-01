@@ -50462,7 +50462,7 @@
   - REQ-1306
   - REQ-1477
 - id: REQ-1483
-  status: in-progress
+  status: complete
   since: 2026-08
   group: 12. Migration & Compatibility (Hasura)
   category: Hasura Migration
@@ -50471,7 +50471,7 @@
   type: behavioral
   description: 'The Hasura v2 and DDN converters (REQ-417, REQ-183) exist only as CLIs that read a project
     DIRECTORY and write a config file someone then loads, which puts a migration behind shell access to
-    the deployment. Admin -> Import Hasura Config runs the SAME parsers and mappers over an upload, gated
+    the deployment. Admin -> Migrations runs the SAME parsers and mappers over an upload, gated
     on org_settings because an org owns its own semantic layer. One staging module turns the single artifact
     an administrator actually has -- a zip of the project directory, the consolidated document export_metadata
     returns (bare or in its {resource_version, metadata} envelope), or a lone .hml -- into the directory-or-document
