@@ -199,6 +199,23 @@ def home_keeps_by_key(source: Any, table: Any, region: Any) -> bool:
     )
 
 
+#: How a table kept in another region of the org is read (:func:`read_from_home`).
+HOME_KEYED = "keyed"
+HOME_REPLICA = "replica"
+HOME_IN_PLACE = "in_place"
+
+
+def read_from_home(source: Any, table: Any, region: Any) -> str:
+    """How another region reads ``table``, which names ``region`` (REQ-1921, REQ-1922): not at all
+    where that region keeps its rows by key (:data:`HOME_KEYED`), from the replica it keeps
+    (:data:`HOME_REPLICA`), or, where it keeps none, from the source in place
+    (:data:`HOME_IN_PLACE`). The one decision a read is judged by
+    (``query_residency.ensure_resident``) and explained by (``security.effective_access``)."""
+    if home_keeps_by_key(source, table, region):
+        return HOME_KEYED
+    return HOME_REPLICA if home_keeps_replica(source, table, region) else HOME_IN_PLACE
+
+
 def keyed_here(source: Any, table: Any, engine: Any) -> bool:
     """Whether this region keeps ``table``'s rows by key (REQ-1865): it is row-level, and
     ``engine`` cannot read its source in place (``query_residency.active_row_materialize_tables``

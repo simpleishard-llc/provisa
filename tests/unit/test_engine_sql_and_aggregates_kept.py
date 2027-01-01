@@ -1164,7 +1164,10 @@ def test_an_engine_read_is_kept_by_one_rule_on_every_front(monkeypatch, front):
         source_types={},
         hot_manager=None,
         federation_engine=SimpleNamespace(
-            kept_line=lambda: None, keeps_reads=True, defines=postgres_defines
+            kept_line=lambda: None,
+            keeps_reads=True,
+            defines=postgres_defines,
+            reads_files=lambda tree, authorization: "files_of" in tree.sql(),
         ),
     )
 
@@ -1176,6 +1179,7 @@ def test_an_engine_read_is_kept_by_one_rule_on_every_front(monkeypatch, front):
             sources=["s"],
             source_id=None,
             physical_tree=sqlglot.parse_one(sql, read="postgres"),
+            stamp=_pipeline._mint_stamp(),  # a plan the one pipeline minted (REQ-1760)
         )
         read = SimpleNamespace(
             plan=plan,
@@ -1191,6 +1195,8 @@ def test_an_engine_read_is_kept_by_one_rule_on_every_front(monkeypatch, front):
     for sql in ("SELECT count(own(a)) FROM t", "SELECT count(pg_advisory_lock(1))"):
         with pytest.raises(kept_reads.Pythons, match="acts on the engine's server, or may"):
             asked(sql)
+    with pytest.raises(kept_reads.Pythons, match="files it reads are asked of before each read"):
+        asked("SELECT count(*) FROM files_of")  # REQ-788
 
 
 @pytest.mark.parametrize("name", sorted(READS_THE_SERVER))

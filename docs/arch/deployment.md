@@ -2,7 +2,8 @@
 
 ## Overview
 
-Provisa ships as three distinct packages per platform. (REQ-630) The split is driven by
+Provisa has three packages: Core, Observability and Demo. (REQ-630) On Windows each is an installer.
+On macOS `Provisa.dmg` is the one installer, and first launch downloads the rest. (REQ-227) The split is driven by
 GitHub Actions' 2 GB artifact limit, which container image tarballs alone exceed. (REQ-630)
 The three packages map directly to the three docker-compose layers: (REQ-630)
 
@@ -21,8 +22,8 @@ The three packages map directly to the three docker-compose layers: (REQ-630)
 | Package | macOS | Windows | Linux |
 | --------- | ------- | --------- | ------- |
 | Core | DMG (native venv, or user's own Docker) | NSIS .exe (native, or WSL2 + containerd) | AppImage (native venv, or bundled rootless Docker) |
-| Obs | DMG (image load into user's Docker) | NSIS .exe (image load into WSL2 VM) | **bundled into Core AppImage** |
-| Demo | DMG (image load into user's Docker) | NSIS .exe (image load into WSL2 VM) | **not included** |
+| Obs | chosen at first launch (image load into user's Docker) | NSIS .exe (image load into WSL2 VM) | **bundled into Core AppImage** |
+| Demo | chosen at first launch (image load into user's Docker) | NSIS .exe (image load into WSL2 VM) | **not included** |
 
 Linux rationale: Linux users are usually server or technical installs. (REQ-227) OTel
 observability is useful in production; petstore/graphql demo services are not.
@@ -32,9 +33,9 @@ One self-contained AppImage is simpler to distribute. (REQ-632)
 
 ## Extension Model (macOS + Windows)
 
-On macOS the Core DMG's Docker tier runs on the user's own Docker (Docker
+On macOS the Docker tier runs on the user's own Docker (Docker
 Desktop or colima); on Windows the Core installer's container tier provisions
-WSL2 + containerd. (REQ-633) Obs and Demo are **extension packages**: they load images into that runtime with `docker load` (or `nerdctl load` on Windows) and
+WSL2 + containerd. (REQ-633) Obs and Demo are **extensions**: first launch on macOS, or their installers on Windows, load images into that runtime with `docker load` (or `nerdctl load` on Windows) and
 drop a compose file into a well-known extensions directory. (REQ-633) Core's launcher
 detects installed extensions at startup and composes the service set dynamically. (REQ-633)
 
@@ -75,94 +76,44 @@ the expanded file list. (REQ-633) Trino picks up the OTel `JAVA_TOOL_OPTIONS` ov
 
 ## macOS Packages
 
-### Core DMG (`Provisa-<version>.dmg`)
+### `Provisa.dmg` (`Provisa-<version>-macOS.dmg`)
 
-`packaging/macos/build-dmg.sh` builds the Core DMG (Core package only). There is
-no separate Runtime DMG; the interpreter and images ship inside this DMG.
+`packaging/macos/build-dmg.sh` builds the one macOS installer. (REQ-227)
 
-**Contents of DMG**:
+**Contents of the DMG**:
 
-- `Provisa.app`: signed + notarized SwiftUI launcher (ProvisaLauncher) (REQ-227)
-- `python-base/`: a bare python-build-standalone CPython (macOS arm64), NOT
-  pip-installed; first-launch builds `~/.provisa/venv` from it (native tier)
-- `wheels/`: macOS arm64 wheelhouse (`provisa[embedded]` + uvicorn + mcp-proxy +
-  deps) for the airgapped `pip install --no-index` path
-- `images/`: service image tarballs for the Docker tier (hidden from Finder),
-  `docker load`ed at first-launch:
-  - `postgres-16.tar.gz`
-  - `pgbouncer-latest.tar.gz`
-  - `redis-7-alpine.tar.gz`
-  - `minio-latest.tar.gz`
-  - `trino-480.tar.gz`
-  - `zaychik-local.tar.gz`
-  - `provisa-local.tar.gz`, `provisa-ui-local.tar.gz` (built from source at
-    DMG-build time)
+- `Provisa.app`: signed and notarized SwiftUI launcher (ProvisaLauncher), `first-launch.sh`, the
+  `provisa` CLI and a `VERSION` file (REQ-227)
+- `runtime/` (hidden): a python-build-standalone interpreter (macOS arm64) with
+  `provisa[embedded]` and the built UI already installed
 
-**`Provisa.app/Contents/Resources/` embeds**: (REQ-294)
-
-- `docker-compose.core.yml`, `docker-compose.app.yml`, `docker-compose.airgap.yml`
-- `config/`, `db/`, `trino/`, `observability/` (trino-otel dir + OTel Java agent jar)
-- `provisa-source/` (Dockerfile, main.py, pyproject.toml, provisa/, static UI, wheels)
+It holds no compose file and no container image.
 
 **`first-launch.sh`** picks the tier from the deployment choices (REQ-976):
 
-- **Native tier** (default, no Trino/Docker triggers): builds `~/.provisa/venv`
-  from `python-base`, then `pip install provisa[embedded]`, from PyPI when online or `--no-index --find-links` against the bundled `wheels/` when
-  airgapped. Writes `runtime: native` to `~/.provisa/config.yaml`. No Docker.
-- **Docker tier** (Trino engine, or obs/demo on Docker): `docker load`s the
-  bundled image tarballs into the user's own Docker, writes `runtime: docker`
-  and `image_source: tarball`, and runs `docker compose` (with the airgap
-  overlay) on that Docker.
-- Copies `observability/` configs but does not start obs services (no obs images yet)
-- Copies `demo/` source but does not start demo services
+- **Native tier** (default): copies `runtime/` to `~/.provisa/venv` and writes `runtime: native` to
+  `~/.provisa/config.yaml`. No Docker.
+- **Docker tier** (the Trino engine, or Obs or Demo on Docker): gets the release assets below, loads the
+  images into the user's own Docker, and writes `runtime: docker` and `image_source: tarball`. The CLI then
+  runs `docker compose` with the airgap overlay.
 
-### Obs DMG (`Provisa-Obs-<version>.dmg`)
+| Release asset | Where it goes |
+| ------------- | ------------- |
+| `provisa-compose-<version>.tar.gz` | `~/.provisa/compose/` |
+| `provisa-trino-plugins-<version>.tar.gz` | `~/.provisa/compose/trino/plugins/` |
+| `provisa-trino-image-<version>.tar.gz` | `docker load` |
+| `provisa-core-images-arm64-<version>.sha256` and the assets it lists | `docker load` |
+| `provisa-obs-images-<version>.tar.gz` (Obs on Docker) | `docker load`, and `extensions/observability/docker-compose.observability.yml` (REQ-633) |
+| `provisa-demo-images-<version>.tar.gz` (Demo on Docker) | `docker load`, and `extensions/demo/docker-compose.demo.yml` (REQ-633) |
 
-**Contents**:
+Each asset is looked for beside `Provisa.app`, in `~/Downloads` and on mounted volumes, then downloaded from the
+release. (REQ-977) A missing compose or plugins asset stops the setup with the file's name.
 
-- `install-obs.sh`: installer script (no `.app`, just a shell script run via
-  a minimal DMG or a signed pkg)
-- `images/` (hidden):
-  - `otlp2parquet-latest.tar.gz`
-  - `otel-collector-contrib-0.99.0.tar.gz`
-  - `prometheus-v2.51.2.tar.gz`
-  - `tempo-2.4.1.tar.gz`
-  - `grafana-10.4.2.tar.gz`
+An upgrade replaces the compose files and the plugins with the new release's. It keeps `config/`, `db/`, `trino/`
+and `observability/`, which the user may have edited.
 
-**`install-obs.sh` steps**:
-
-1. Check core is installed (`~/.provisa/config.yaml` with `runtime: docker`). (REQ-633)
-2. Check the user's Docker is running. (REQ-228)
-3. `docker load` each obs image tarball. (REQ-294)
-4. Write `~/.provisa/extensions/observability/docker-compose.observability.yml`. (REQ-633)
-5. Print: "Observability installed. Restart Provisa to activate."
-
-**Build script**: `packaging/macos/build-dmg-obs.sh`
-
-- Pulls + saves obs images (`--platform linux/arm64`, gzip compressed) (REQ-294)
-- Embeds `install-obs.sh` + images into a minimal DMG
-- Signs + notarizes `install-obs.sh` (REQ-227)
-
-### Demo DMG (`Provisa-Demo-<version>.dmg`)
-
-Requires Obs to be installed. (REQ-631)
-
-**Contents**:
-
-- `install-demo.sh`
-- `images/` (hidden):
-  - `petstore3-unstable.tar.gz`
-  - `graphql-demo-local.tar.gz`
-
-**`install-demo.sh` steps**:
-
-1. Check `~/.provisa/extensions/observability/` exists (obs must be installed). (REQ-631)
-2. Check the user's Docker is running. (REQ-228)
-3. `docker load` the demo image tarballs. (REQ-294)
-4. Write `~/.provisa/extensions/demo/docker-compose.demo.yml`. (REQ-633)
-5. Print: "Demo installed. Restart Provisa to activate."
-
-**Build script**: `packaging/macos/build-dmg-demo.sh`
+`packaging/macos/build-compose-asset.sh` packages the compose asset: the compose files, `config/`, `db/`, `trino/`
+without its plugins, `observability/` with the OTel Java agent, and `demo/files/`.
 
 ### ProvisaLauncher changes (`ServiceStatus.swift` / `ScriptRunner.swift`)
 
@@ -310,19 +261,16 @@ docker compose \
 
 ## CI / GitHub Actions
 
-Three parallel build jobs per platform. (REQ-630) Each uploads its artifact separately,
-staying under the 2 GB GitHub artifact limit. (REQ-630)
+macOS and Linux have one installer each, and Windows has one per package. (REQ-630) Each job uploads its artifact
+separately, staying under the 2 GB GitHub artifact limit. (REQ-630)
 
 ```yaml
 jobs:
   build-macos-core:
     outputs: Provisa-<version>.dmg
 
-  build-macos-obs:
-    outputs: Provisa-Obs-<version>.dmg
-
-  build-macos-demo:
-    outputs: Provisa-Demo-<version>.dmg
+  package-compose-tree:
+    outputs: provisa-compose-<version>.tar.gz   # the macOS Docker tier's compose files
 
   build-windows-core:
     outputs: Provisa-Setup-<version>.exe
@@ -427,11 +375,10 @@ and the parallel CI jobs are shipped. (REQ-630, REQ-631, REQ-632, REQ-633)
 - **`start-ui-install.sh`** does dynamic compose assembly with demo-conditional env vars,
   and sets `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4319` + `OTEL_SERVICE_NAME`
   on the backend env when demo is active.
-- **`build-dmg.sh`** builds the Core DMG; obs/demo configs stay in Resources.
-- **`build-dmg-obs.sh`** pulls obs images and builds the obs DMG.
-- **`build-dmg-demo.sh`** pulls demo images and builds the demo DMG.
+- **`build-dmg.sh`** builds `Provisa.dmg`, the one macOS installer.
+- **`build-compose-asset.sh`** packages the compose files the macOS Docker tier downloads.
 - **ProvisaLauncher** does extension detection in `ServiceStatus.swift` / compose assembly.
-- **`first-launch.sh` (macOS)** copies obs/demo configs without starting their services.
+- **`first-launch.sh` (macOS)** gets the Docker tier's files and adds the obs and demo extensions when chosen.
 - **`build-sfx.ps1`** builds the native Core installer (embedded Python, no images).
 - **`build-installer-obs.ps1`** builds the Windows obs installer (container tier).
 - **`build-installer-demo.ps1`** builds the Windows demo installer (container tier).

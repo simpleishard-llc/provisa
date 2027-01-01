@@ -7428,8 +7428,12 @@ def govern(
     from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
+    from provisa.transpiler.graph_table import GraphTableRefused
+    from provisa.transpiler.sqlglot_nodes import GraphTable
 
     pivot.refuse_left(tree)  # REQ-2474: rewritten before here, or refused; never dropped
+    if tree.find(GraphTable) is not None:  # REQ-2515: likewise; no engine is sent one
+        raise GraphTableRefused("it is not served in a statement read here")
     flatten_leftmost_join_groups(tree)
     hidden = parenthesised_join_tables(tree, gov_ctx)
     if hidden:

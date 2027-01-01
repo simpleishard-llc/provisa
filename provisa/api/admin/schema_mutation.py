@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
@@ -131,6 +132,7 @@ from provisa.api.admin._table_settings import (
     label_clash_result,
     carried,
     keep_uncarried,
+    freshness_command_refusal,
     load_protection_refusal,
     save_carried_paging,
     save_carried_region,
@@ -5937,7 +5939,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _read_at is None:
             return version_missing(input)  # REQ-2307
         from provisa.api.admin._left_out import keep_left_out, null_setting, register_left_out
-        from provisa.api.admin._table_ops import land_transform_view, write_out_pivots
+        from provisa.api.admin._table_ops import (
+            land_transform_view,
+            write_out_graph_tables,
+            write_out_pivots,
+        )
         from provisa.api.admin._table_settings import null_refused
         from provisa.core.repositories import table as table_repo
 
@@ -5957,6 +5963,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             register_left_out(input)
         else:
             _kept_metrics = keep_left_out(input, _stored)
+        _graph_refused = await asyncio.to_thread(write_out_graph_tables, info, input)  # REQ-2515
+        if _graph_refused is not None:
+            return _graph_refused
         _pivot_refused = await write_out_pivots(pool, input)  # REQ-2474
         if _pivot_refused is not None:
             return _pivot_refused
@@ -6149,6 +6158,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     _lp_refusal = await load_protection_refusal(_conn, model)  # REQ-1141
                     if _lp_refusal is not None:
                         raise TableSaveRefused(_lp_refusal)
+                    _fc_refusal = await freshness_command_refusal(  # REQ-858
+                        _conn,
+                        model,
+                        is_view=model.view_sql is not None or model.view_metrics is not None,
+                    )
+                    if _fc_refusal is not None:
+                        raise TableSaveRefused(_fc_refusal)
                     if model.view_metrics is not None and model.view_sql is None:
                         # REQ-1318: metrics given to the view are compiled, as a registration's are.
                         from provisa.api.admin import _metric_views
