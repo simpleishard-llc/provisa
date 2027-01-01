@@ -20,7 +20,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import sqlglot
 
+from provisa.compiler import walk_checks
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 from tests.sql_text import validate_sql
@@ -172,6 +174,21 @@ def test_a_trail_check_a_client_writes_is_held_to_the_rule():
         "WHERE POSITION('|' || CAST(v.id AS TEXT) || '|' IN w.trail) = 0) SELECT * FROM w"
     )
     assert said
+
+
+def test_a_recorded_trail_check_relates_no_subquery_to_the_rows_around_it():
+    """A subquery another condition ties to the rows around it may hold a walk's check too; one
+    the check alone ties to them is combined with them by nothing."""
+    text = "STRPOS(o.region, '|' || v.id || '|') = 0"
+    walk_checks.record(sqlglot.parse_one(text, read="postgres"))
+    outer = "SELECT c.name FROM customers c JOIN visits o ON c.id = o.customer_id"
+    read = text.replace("o.region", "o.id")
+    walk_checks.record(sqlglot.parse_one(read, read="postgres"))
+    tied = f"{outer} WHERE EXISTS (SELECT 1 FROM visits v WHERE v.customer_id = c.id AND {read})"
+    assert _v002(tied) == []
+    alone = f"SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM visits v WHERE {text})"
+    (said,) = _v002(alone)
+    assert "combined with no condition relating them" in said
 
 
 @pytest.mark.parametrize("shape", list(_OUTSIDE))

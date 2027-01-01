@@ -1012,10 +1012,12 @@ class _RelJoinMixin:  # mixin for _Translator
                 and rel_mapping is not None
                 and not held_target
                 and not new_source
+                and not self._walk_beside  # type: ignore[attr-defined]
             ):
                 j = self._build_domain_target_join(tgt_var, rel_mapping, src_var, src_nm, clause)
                 joins.append(j)
-            elif joined_hop or new_source:
+            elif joined_hop or new_source or (self._walk_beside and rel_mapping is not None):  # type: ignore[attr-defined]
+                # Beside a walk of its MATCH, a hop is told from what the walk took by its name.
                 from_expr = every_rel_hop(explicit_src, explicit_tgt)
             elif rel_mapping is None:
                 # An endpoint's own label holds: (n:Inquiries)-[r]->(m) reads only the

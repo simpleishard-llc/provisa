@@ -27,11 +27,13 @@ from typing import Any, NamedTuple
 import pytest
 from sqlglot import exp
 
-from provisa.compiler import join_guard
+from provisa.api.rest.cypher_plan import CypherTranslation
+from provisa.compiler import join_guard, walk_checks
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext, as_rule
 from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_selection import MOST_TAKEN
 from provisa.compiler.sql_validator import GovernanceRefused
 from tests.governed_pg import governed_database
@@ -426,6 +428,37 @@ async def test_a_walk_and_a_pattern_beside_it_take_no_relationship_twice(
     await _holds(governed, pg, f"MATCH {walk}, {other} {asked}", _APART, role, expected)
 
 
+@pytest.mark.parametrize("reused", [True, False], ids=["reused", "only kept"])
+async def test_a_kept_translation_is_admitted_after_others_checks_took_its_places(
+    governed, monkeypatch, reused
+):
+    """A kept translation is governed again and not translated again, however many checks other
+    statements recorded since."""
+
+    translate = _translated_in
+
+    def translated(context, tables, query):
+        kept = CypherTranslation(
+            semantic=make_semantic_sql(translate(context, tables, query), context),
+            ordered_params=(),
+            param_names=(),
+            graph_vars={},
+            left_out=(),
+        )
+        walk_checks.recall(tuple(f"another statement's {n}" for n in range(walk_checks._KEPT)))
+        if reused:
+            kept.statement([])
+        return kept.semantic
+
+    monkeypatch.setitem(globals(), "_translated_in", translated)
+    query = "MATCH (z:People)-[*1..2]-(g:Pets), (z)-[*1..2]-(c:Pets) RETURN g.name, c.name"
+    if reused:
+        await governed(query, _APART, "full")
+        return
+    with pytest.raises(GovernanceRefused):
+        await governed(query, _APART, "full")
+
+
 @pytest.mark.parametrize("role", _ROLES)
 @pytest.mark.parametrize("arrow", ["-", "->"])
 async def test_a_walk_with_no_bound_over_one_type_joins_on_the_masked_key(
@@ -503,6 +536,40 @@ async def test_no_statement_reads_the_key_a_walk_is_joined_by(governed, pg, colu
         return
     for rows in (pg.answer(_in_one_database(ran), _HELD), _on_duckdb(_in_one_database(ran), _HELD)):
         assert [row[0] for row in rows] == [None] * paths
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize(
+    ("other", "read_as"),
+    [
+        ("(z)-[:BOSS]->(c:People)", (PEOPLE, PEOPLE, 1, 1, False)),
+        ("(z)-[:OWNS]-(c:Pets)", (PEOPLE, PETS, 1, 1, True)),
+        ("(z)-[:BOSS|OWNS*1..2]-(c:People)", (PEOPLE, PEOPLE, 1, 2, True)),
+    ],
+    ids=["a hop", "a hop either way", "a walk"],
+)
+@pytest.mark.parametrize("optional", [False, True], ids=["match", "optional match"])
+@pytest.mark.parametrize("walk_first", [True, False], ids=["walk first", "walk last"])
+async def test_a_walk_is_apart_from_a_pattern_taken_either_way_or_not_at_all(
+    governed, pg, role, other, read_as, optional, walk_first
+):
+    names = _names(role)
+    expected = []
+    for start in (node for node in names if node[0] == PEOPLE):
+        found = [
+            [names[start], names[nodes[-1]], names[more[-1]]]
+            for nodes, taken in _paths(_APART, role, PEOPLE, PETS, 1, 2, True)
+            for more, also in _paths(_APART, role, *read_as)
+            if start == nodes[0] == more[0]
+            and all(edge[0] in other for edge in also)
+            and not any(edge in taken for edge in also)
+        ]
+        expected += found or ([[names[start], None, None]] if optional else [])
+    walk = "(z)-[*1..2]-(g:Pets)"
+    first, last = (walk, other) if walk_first else (other, walk)
+    match = f"MATCH (z:People) {'OPTIONAL ' if optional else ''}MATCH {first}, {last}"
+    asked = "RETURN z.name AS z, g.name AS g, c.name AS c"
+    await _holds(governed, pg, f"{match} {asked}", _APART, role, expected)
 
 
 @pytest.mark.parametrize("role", _ROLES)

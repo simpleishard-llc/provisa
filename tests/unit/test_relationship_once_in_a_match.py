@@ -302,6 +302,38 @@ def test_no_engine_is_given_a_function_of_another(match, target):
     assert ("SPLIT_PART" in sql) == (match == "two walks")
 
 
+_IN_DOMAIN = ("x", "Social")
+
+
+@pytest.mark.parametrize(
+    "patterns",
+    [
+        [P(A, "KNOWS", "right", (1, 2), B), P(A, "KNOWS", "right", None, _IN_DOMAIN)],
+        [P(A, "KNOWS", "right", None, _IN_DOMAIN), P(A, "KNOWS", "right", (1, 2), B)],
+        [P(A, "", "none", (1, 2), D), P(A, "WORKS_AT", "right", None, _IN_DOMAIN)],
+        [P(A, "KNOWS", "right", (1, 2), B), P(B, "", "none", None, _IN_DOMAIN)],
+    ],
+    ids=["hop", "hop first", "foreign key", "no type"],
+)
+def test_it_holds_of_a_node_a_domain_names(monkeypatch, patterns):
+    tables = shortest_path_graphs.label_map()
+    in_domain = CypherLabelMap(
+        nodes=tables.nodes,
+        relationships=tables.relationships,
+        aliases=tables.aliases,
+        domains={"Social": ["Person", "Company"]},
+    )
+    monkeypatch.setattr(shortest_path_graphs, "label_map", lambda: in_domain)
+    # Both labels are of the domain: every node is.
+    anywhere = [
+        p._replace(right=(p.right[0], "")) if p.right == _IN_DOMAIN else p for p in patterns
+    ]
+    _on_every_graph(
+        f"MATCH {_text(patterns)} RETURN {_names(patterns)}",
+        lambda graph: _matches(graph, anywhere),
+    )
+
+
 def test_a_key_that_holds_the_trails_own_bar_names_one_relationship(monkeypatch):
     """Two walks are told apart name by name: a key's ``|`` parts no name from the next."""
     people = shortest_path_graphs.label_map()

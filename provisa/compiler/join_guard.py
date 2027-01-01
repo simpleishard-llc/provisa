@@ -1241,6 +1241,7 @@ def _unrelated_in(
             ]
         # A walk's own check that it takes no relationship twice, as the graph compiler wrote it
         # (provisa.compiler.walk_checks): the maintainer's one exemption from this rule.
+        checks = [c for c in conditions if walk_checks.compiled(c)]
         conditions = [c for c in conditions if not walk_checks.compiled(c)]
 
         def one_instance(side: exp.Expr, scope: Scope = scope, mine: set[int] = mine) -> int | None:
@@ -1354,7 +1355,19 @@ def _unrelated_in(
                 other_matching(set(part) | beyond)
         # A column of the statement around it: a correlated subquery is combined with the
         # instance it reaches out to.
-        for column in _own_columns(scope):
+        # What a walk's check reads of the walk is every row the walk met, each related where the
+        # walk is read; the subquery is combined with the rows around it by its other columns. One
+        # that has none is combined by the check alone, and is held to the rule.
+        reading = _own_columns(scope)
+        of_checks = {id(c) for check in checks for c in check.find_all(exp.Column)}
+        tied = any(
+            resolver.touched(scope, c) - reach
+            for c in reading
+            if of_checks and id(c) not in of_checks
+        )
+        for column in reading:
+            if tied and id(column) in of_checks:
+                continue
             # A column a marked view passes through is that view's column too: the subquery is
             # combined with the view's own instance as well, which is what its condition relates
             # it to along the view's relationships (pair's ``through``).
