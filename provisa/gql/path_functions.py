@@ -720,11 +720,27 @@ def _edge_key(
     from_key: Any,
     to_key: Any,
     backward: bool,
+    row: str = "_nxt__via",
 ) -> Any:
     """The edge a hop of ``rel`` walks, named the same whichever way it is walked: the labels it
     joins, its type and its two ends, in the relationship's own direction. One type may join
     several pairs of labels, and two labels' keys be equal. A hop walked backward (``backward``)
-    names its ends the other way round, so walking an edge back is walking the same edge."""
+    names its ends the other way round, so walking an edge back is walking the same edge. A graph
+    session's relationship has an id of its own, which names it, read of its row (``row``): two of
+    one type between the same two nodes are two."""
+    if rel.via is not None and rel.via.identity_column is not None:
+        return _text(via_column(row, rel.via.identity_column))
+    return _ends_key(rel, rel_type, from_key, to_key, backward)
+
+
+def _ends_key(
+    rel: RelationshipMapping,
+    rel_type: str | exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    from_key: Any,
+    to_key: Any,
+    backward: bool,
+) -> Any:
+    """What :func:`_edge_key` names a relationship of no id of its own by."""
     ends = [(rel.source_label, from_key), (rel.target_label, to_key)]
     (from_label, first), (to_label, last) = ends[::-1] if backward else ends
     labels = f"{from_label}>{to_label}:"
@@ -770,7 +786,7 @@ def _once_at_itself(
     two rows, which it is where a node is related to itself. None for any other hop."""
     if not backward or rel.source_label != rel.target_label:
         return []
-    ways = [_edge_key(rel, rel_type, from_key, to_key, back) for back in (False, True)]
+    ways = [_ends_key(rel, rel_type, from_key, to_key, back) for back in (False, True)]
     return [_untaken(_bar(ways[0]), ways[1])]
 
 

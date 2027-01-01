@@ -83,14 +83,16 @@ def edge_name(
     rel_type: Any,
     source: "tuple[str, NodeMapping]",
     target: "tuple[str, NodeMapping]",
+    row: str | None,
 ) -> Any:
     """The relationship ``rel`` of ``rel_type`` between the rows ``source`` and ``target``, each an
-    alias and what it is read by, as the trail of a walk beside it names it."""
+    alias and what it is read by, as the trail of a walk beside it names it. ``row``: the alias of
+    its junction's row; None for a foreign key."""
     from provisa.gql.path_functions import _as_keys, _edge_key
     from provisa.gql.select_builder import node_key_text
 
     first, last = (key_in_name(_as_keys(node_key_text(a, nm)), nm) for a, nm in (source, target))
-    return _edge_key(rel, rel_type, first, last, False)
+    return _edge_key(rel, rel_type, first, last, False, *([] if row is None else [row]))
 
 
 def _may_take(hops: "_WalkHops") -> "frozenset[Joined]":
@@ -114,13 +116,6 @@ def holds_walk_beside_another(patterns: "list[Any]") -> bool:
     relationship. A shortest path is chosen of all there are, whatever the MATCH takes beside it."""
     taking = [p for p in patterns if _walks(p) or (isinstance(p, PathPattern) and p.rels)]
     return len(taking) > 1 and any(_walks(p) for p in taking)
-
-
-def _edge_id(rel_col: str) -> Any:
-    """The id of the edge a union's ``rel_col`` holds."""
-    return exp.Anonymous(
-        this="JSON_EXTRACT_SCALAR", expressions=[exp.column(rel_col), exp.Literal.string("$.id")]
-    )
 
 
 def _untaken_by(walk: WalkTaken, name: Any) -> Any:
@@ -191,11 +186,11 @@ class WalksApartMixin:
             return
         names: list[Any] = []
         may_take: set[Joined] = set()
-        for rel, (_, near, near_nm, far, far_nm, against, _) in zip(route, edges, strict=True):
+        for rel, (_, near, near_nm, far, far_nm, against, via) in zip(route, edges, strict=True):
             source, target = (near, near_nm), (far, far_nm)
             if against:
                 rel, source, target = _reversed(rel), target, source
-            names.append(edge_name(rel, rel.rel_type, source, target))
+            names.append(edge_name(rel, rel.rel_type, source, target, via and via[0]))
             may_take.add((rel.source_label, rel.target_label, rel.rel_type))
         bar = exp.Literal.string("|")
         trail = concat(bar, *(part for name in names for part in (name.copy(), bar.copy())))
@@ -218,7 +213,10 @@ class WalksApartMixin:
             via = edge.rm.via
             if via is not None and via.identity_column is not None:
                 taken.append(("edge", via_column(edge.via_alias, via.identity_column)))
-        return [*taken, *(("edge", _edge_id(column)) for column in self._edges_beside)]
+        return [
+            *taken,
+            *(("edge", exp.column(edge_name_column(column))) for column in self._edges_beside),
+        ]
 
     def _hold_walk_apart(self, optional: bool, joins: "list[dict]") -> None:
         """The walk just read, its joins the last of ``joins``, takes no relationship the patterns
@@ -249,22 +247,15 @@ class WalksApartMixin:
         return [self._untaken_edge(walk, rel_col) for walk in self._walks_taken]
 
     def _walks_differ(self, walk: WalkTaken, earlier: WalkTaken) -> list[Any]:
-        from provisa.gql.path_walk import _distinct
-
-        if walk.may_take is None or earlier.may_take is None:
-            if walk.may_take is not earlier.may_take:
-                return []  # a graph session's relationships, and the model's
-            return [_distinct(("trail", walk.trail), ("trail", earlier.trail))]
-        return _no_name_shared(walk, earlier) if walk.may_take & earlier.may_take else []
+        may, might = walk.may_take, earlier.may_take
+        if may is not None and might is not None and not may & might:
+            return []
+        return _no_name_shared(walk, earlier)
 
     def _untaken_hop(self, walk: WalkTaken, edge: "JoinedEdge") -> list[Any]:
         rm = edge.rm
-        if rm.via is not None and rm.via.identity_column is not None:
-            if walk.may_take is not None:
-                return []
-            assert edge.via_alias is not None
-            return [_untaken_by(walk, via_column(edge.via_alias, rm.via.identity_column))]
-        if walk.may_take is None:
+        of_session = rm.via is not None and rm.via.identity_column is not None
+        if walk.may_take is None and not of_session:
             return []
         rel_type: Any = rm.rel_type
         types = {rm.rel_type}
@@ -282,17 +273,16 @@ class WalksApartMixin:
                 ],
                 default=exp.Literal.string(""),
             )
-        if not {(rm.source_label, rm.target_label, of) for of in types} & walk.may_take:
+        joined = {(rm.source_label, rm.target_label, of) for of in types}
+        if walk.may_take is not None and not joined & walk.may_take:
             return []
         apart = []
         for when, (source, target) in edge.ways():
-            untaken = _untaken_by(walk, edge_name(rm, rel_type, source, target))
+            untaken = _untaken_by(walk, edge_name(rm, rel_type, source, target, edge.via_alias))
             if when is not None:
                 untaken = _either(exp.not_(when.copy()), untaken)
             apart.append(untaken)
         return apart
 
     def _untaken_edge(self, walk: WalkTaken, rel_col: str) -> Any:
-        if walk.may_take is not None:
-            return _untaken_by(walk, exp.column(edge_name_column(rel_col)))
-        return _untaken_by(walk, _edge_id(rel_col))
+        return _untaken_by(walk, exp.column(edge_name_column(rel_col)))

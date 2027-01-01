@@ -887,7 +887,7 @@ class _UnionMixin:  # mixin for _Translator
                 *(
                     [
                         exp.alias_(
-                            edge_name(rm, rm.rel_type, (sa, src_nm), (ta, tgt_nm)),
+                            edge_name(rm, rm.rel_type, (sa, src_nm), (ta, tgt_nm), via_alias),
                             edge_name_column(rel_col),
                         )
                     ]

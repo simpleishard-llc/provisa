@@ -636,6 +636,7 @@ class SessionWalkMixin:  # REQ-348
         a node to itself. ``src_keys`` / ``tgt_keys``: an end's key beside it, its graph identity
         (translator_union.key_names)."""
         from provisa.gql.translator_helpers import edge_properties_column, edge_type_column
+        from provisa.gql.walks_apart import edge_name_column
 
         walk = self._lm.session_walk
         assert walk is not None
@@ -720,6 +721,11 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(tgt_json.copy(), tgt_col),
                 exp.alias_(_col(_PROPS, p), edge_properties_column(rel_col)),
                 exp.alias_(_col("type", h), edge_type_column(rel_col)),
+                *(
+                    [exp.alias_(_col("rel_id", h), edge_name_column(rel_col))]
+                    if self._walk_beside  # type: ignore[attr-defined]
+                    else []
+                ),
             )
             .from_(exp.alias_(exp.Subquery(this=steps), h, table=True))
             .join(
@@ -1014,7 +1020,12 @@ class SessionWalkMixin:  # REQ-348
             else self._walk_end(tgt_node, tgt_alias, walk, CypherTranslateError)
         )
 
-        cte_name = f"_walk_{src_alias.lower()}" if alias == "_t" else f"_walk{alias}"
+        cte_name = f"_walk_{src_alias.lower()}"
+        before = sum(1 for name, _ in self._recursive_ctes if name.startswith("_walk"))
+        if alias == "_t" and before:
+            alias = f"_t{before + 1}"  # each walk of the statement is read under its own name
+        if alias != "_t":
+            cte_name = f"_walk{alias}"
         bound = max_hops + 1 if by_limit else max_hops
         # REQ-751: a walk whose relationships or path the statement reads carries them, in the
         # order it took them, with every node it passed.
