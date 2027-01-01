@@ -74,17 +74,18 @@ def _asked(value: Any, selection: SelectionSetNode | None) -> Any:
 
 
 def _resolved(resource: dict[str, Any], included: dict[tuple[str, str], Any]) -> Any:
-    """A JSON:API resource as its attributes, with the included resources its relationships link."""
+    """A JSON:API resource as its attributes, with the included resources its relationships link;
+    a relationship the request does not include names its resources and holds none of them."""
+
+    def linked(identifier: dict[str, Any] | None) -> Any:
+        found = identifier and included.get((identifier["type"], identifier["id"]))
+        return _resolved(found, included) if found else identifier
+
     out = {"id": resource["id"], **resource["attributes"]}
     for name, held in resource.get("relationships", {}).items():
-        if "data" not in held:
-            continue
-        linked = held["data"]
-        out[name] = (
-            [_resolved(included[(r["type"], r["id"])], included) for r in linked]
-            if isinstance(linked, list)
-            else linked and _resolved(included[(linked["type"], linked["id"])], included)
-        )
+        if "data" in held:
+            data = held["data"]
+            out[name] = [linked(i) for i in data] if isinstance(data, list) else linked(data)
     return out
 
 
