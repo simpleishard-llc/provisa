@@ -74857,7 +74857,14 @@
     outside its home region, as before. A homed table its home region reads live is read live from another
     region too, under the reader''s rules, and refused where that region''s engine cannot read its source
     in place. Where the home region keeps a replica of it, another region reads the replica made for it
-    there, as the 2026-12-07 and 2026-12-08 amendments say.'
+    there, as the 2026-12-07 and 2026-12-08 amendments say. (Amended 2027-01-01, maintainer, NOTHING OF
+    A HOMED TABLE IS STORED OUTSIDE ITS REGION:) "homing is all about storage. Nothing can be stored outside
+    region (meaning within the regions materialized store) for a homed tabled." This widens HOMING IS ABOUT
+    STORAGE from the response cache to every store Provisa writes: the rows of an answer that reads a homed
+    table are kept, where they are kept at all, only in the home region''s stores. That covers a landed
+    or redirected result, a saved result and an agent run''s kept rows, as well as replicas, hot copies
+    and cached responses. Who sees what, from any region, is the ordinary rules'' work: row and column rules,
+    roles and grants, with the region of the request as an attribute they can read.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
