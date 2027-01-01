@@ -1461,7 +1461,8 @@ def _null_alone(value: Any) -> Any:  # REQ-2171
 
 
 #: What an engine calls a column of a bare NULL, which has no type of its own to compare: Trino's
-#: ``unknown``, and the binary a ClickHouse Nothing reaches Arrow as.
+#: ``unknown``, which an Arrow null is named too (a ClickHouse Nothing from 26.11), and the binary
+#: an older ClickHouse writes a Nothing to Arrow as.
 _UNTYPED_RESULTS = frozenset({"UNKNOWN", "BLOB"})
 
 

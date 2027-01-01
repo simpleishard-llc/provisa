@@ -154,7 +154,9 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
             relation=None,
         )
         prepared = SimpleNamespace(
-            source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
+            source_id="api-src",
+            content_hash=_BUILTIN_MAPPING["content_hash"],
+            manifest=SimpleNamespace(exports=[list_pets]),
         )
         connector.remember_dev(
             "acme", {"api-src": codehost_connectors.DevSource(prepared, source_type)}
