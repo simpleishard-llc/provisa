@@ -234,10 +234,10 @@ function NewTermActions({
         </Tip>
       )}
       {detail.matches.length > 0 && (
-        <Group gap={4} wrap="nowrap">
+        <>
           <Select
             size="xs"
-            w={180}
+            w={210}
             data={detail.matches.map((m) => ({
               value: String(m.term_id),
               label: t(`syncingTab.match_${m.rel_type}`, { name: m.name }),
@@ -258,7 +258,7 @@ function NewTermActions({
           >
             {t("syncingTab.merge")}
           </Button>
-        </Group>
+        </>
       )}
     </Stack>
   );

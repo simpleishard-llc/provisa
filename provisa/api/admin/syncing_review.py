@@ -263,7 +263,8 @@ def _merged(diff: Difference, into: Any) -> Difference:
 
 def chosen(diffs: list[Difference], decisions: list[dict[str, Any]]) -> dict[str, list[Difference]]:
     """The differences each side takes, by the decisions sent: a row names its kind and object, a
-    group its kind and group; ``into`` merges a new term into that existing term. A decision naming no current difference is refused by name, as is a
+    group its kind and group; ``into`` merges a new term into that existing term. A decision
+    naming no current difference is refused by name, as is a
     difference decided twice."""
     taken: dict[str, list[Difference]] = {side: [] for side in SIDES}
     seen: set[sv.Key] = set()

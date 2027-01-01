@@ -117,7 +117,8 @@ def plan(diffs: list[sr.Difference], choices: dict[str, str]) -> ImportPlan:
 
 
 def _named(diff: sr.Difference, reason_code: str | None = None) -> dict[str, Any]:
-    """``diff`` as a run names it: its kind and object (a new term by its name), and for one held or left, the reason code
+    """``diff`` as a run names it: its kind and object (a new term by its name), and for one
+    held or left, the reason code
     with its parameters (``{kind, object, reason_code, params}``) the UI renders through i18n."""
     new = diff if isinstance(diff, sr.NewTerm) else None
     named: dict[str, Any] = {

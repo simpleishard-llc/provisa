@@ -154,7 +154,7 @@
     "holdReason_edited_in_provisa": "Editado no Provisa desde a última troca",
     "holdReason_never_exchanged": "Nunca trocado, então não se sabe qual lado mudou",
     "holdReason_not_importable": "O Provisa ainda não pode usar este tipo de um catálogo",
-    "holdReason_matches_term": "Pode ser o mesmo que o termo {{term}}, portanto um steward decide se devem ser mesclados",
+    "holdReason_matches_term": "Pode ser o mesmo que o termo {{term}}, portanto um responsável decide se devem ser mesclados",
     "holdReason_left_to_export": "A escolha fixa é o valor do Provisa, que Exportar envia",
     "productFilterLabel": "Produtos de dados",
     "productFilterPlaceholder": "Filtrar por produto de dados",

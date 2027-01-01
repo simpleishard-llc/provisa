@@ -741,7 +741,8 @@ async def apply_review(request: Request, entry_id: str) -> dict:  # REQ-2247, RE
     """Take a side on differences, per row (``kind`` + ``object``) or per group (``kind`` +
     ``group``): ``provisa`` publishes the entry, ``catalog`` writes the catalog's value into
     Provisa. A new term's ``catalog`` side makes a draft term, or merges it into the proposed term
-    ``into`` names. Each value taken is recorded as last exchanged, decided by the caller. The decisions
+    ``into`` names. Each value taken is recorded as last exchanged, decided by the caller. The
+    decisions
     are checked against a fresh read; nothing is applied when any is refused."""
     from provisa.api.admin import syncing_review
 
