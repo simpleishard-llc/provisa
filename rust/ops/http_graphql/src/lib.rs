@@ -29,6 +29,8 @@ mod http;
 #[cfg(unix)]
 mod json;
 #[cfg(unix)]
+pub mod lent;
+#[cfg(unix)]
 mod rest;
 #[cfg(unix)]
 mod whole;
@@ -57,7 +59,7 @@ pub use crate::core::{
 };
 #[cfg(unix)]
 pub use front::{
-    Adapter, Answers, Cached, CachedTimes, Encoded, Field, Front, LogLine, Org, Piece, Rate, Reads, Secured, Seen, Served,
+    Adapter, Answers, Cached, CachedTimes, Encoded, Field, Front, Live, LogLine, Org, Piece, Rate, Reads, RunSeen, Secured, Seen, Served,
     Statement, Tracer, Written, RATE_WINDOW_S,
 };
 #[cfg(unix)]

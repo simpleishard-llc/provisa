@@ -20,7 +20,7 @@ fn rows(numbers: &[i64]) -> Rows {
 }
 
 /// What a source of the test's own does next.
-enum Next {
+pub(crate) enum Next {
     Rows(Vec<i64>),
     Last(Vec<i64>),
     Fails,
@@ -181,13 +181,13 @@ impl Servable for Nothing {
 }
 
 /// A request of the test's own, and the audit queue it is recorded in.
-struct Request {
+pub(crate) struct Request {
     statements: Arc<dyn Statements>,
     text: &'static str,
     value: i64,
-    limit: Option<u64>,
+    pub(crate) limit: Option<u64>,
     lasts: Duration,
-    stop: Stop,
+    pub(crate) stop: Stop,
     queue: Arc<Queue>,
 }
 
@@ -195,6 +195,12 @@ impl Request {
     fn of(statements: Arc<dyn Statements>) -> Self {
         let (stop, queue) = (Stop::default(), Arc::default());
         Self { statements, text: "SELECT $1", value: 1, limit: None, lasts: WAIT, stop, queue }
+    }
+
+    /// It asked again, recorded in the same queue.
+    pub(crate) fn again(&self) -> Self {
+        let (statements, stop, queue) = (self.statements.clone(), self.stop.clone(), self.queue.clone());
+        Self { statements, text: self.text, value: self.value, limit: self.limit, lasts: self.lasts, stop, queue }
     }
 
     fn answer(&self) -> Result<Answering, Short> {
@@ -219,13 +225,13 @@ impl Request {
     }
 
     /// Which constant part each record completes, its status and its rows.
-    fn records(&self) -> Vec<(&'static str, u16, Option<u64>)> {
+    pub(crate) fn records(&self) -> Vec<(&'static str, u16, Option<u64>)> {
         let records = self.queue.records.lock().unwrap();
         records.iter().map(|(name, record)| (*name, record.status, record.rows)).collect()
     }
 }
 
-fn source(script: impl IntoIterator<Item = Next>) -> (Request, Heard<&'static str>) {
+pub(crate) fn source(script: impl IntoIterator<Item = Next>) -> (Request, Heard<&'static str>) {
     let (says, heard) = channel();
     let script = Mutex::new(Some(script.into_iter().collect()));
     (Request::of(Arc::new(Source { script, says })), heard)
@@ -240,7 +246,7 @@ fn said(heard: &Heard<&'static str>) -> Vec<&'static str> {
     said
 }
 
-fn began(request: &Request) -> Answering {
+pub(crate) fn began(request: &Request) -> Answering {
     request.answer().ok().expect("answered")
 }
 

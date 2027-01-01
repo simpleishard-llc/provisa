@@ -216,7 +216,9 @@ class _Serving:
         self.lines = kept_reads.Lines(self.adapter)
         # The access log lines and the spans of requests answered, not written yet (_write_held).
         self._unlogged: collections.deque[tuple[str, int, str, str, int]] = collections.deque()
-        self._untraced: collections.deque[tuple[Any, ...]] = collections.deque()
+        self._untraced: collections.deque[tuple[Callable[..., None], tuple[Any, ...]]] = (
+            collections.deque()
+        )
         self._cancelling: threading.Thread | None = None
         self._holding: threading.Thread | None = None
 
@@ -230,6 +232,8 @@ class _Serving:
         self._glossaries = {}
         self._open = True
         model_epochs.watch(self._moved, self._sources_moved, self._tables_moved)
+        with self._lock:
+            self.adapter.under(model_epochs.current())
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
             target=self._cancel, name="http-graphql-cancels", daemon=True
@@ -245,6 +249,7 @@ class _Serving:
         with self._lock:
             self._open = False
             model_epochs.watch(None)
+            self.adapter.under(0)
             self.adapter.publish(None)
             self._front = None
             self._orgs.clear()
@@ -263,6 +268,9 @@ class _Serving:
     def _moved(self) -> None:
         """Something a read may have been decided under has changed."""
         with self._lock:
+            if self._open:
+                # Read here: of two changes at once, the last to come says the last number.
+                self.adapter.under(model_epochs.current())
             held = [org for org in self._orgs.values() if len(org)]
             if held:
                 epochs = kept_reads.epochs(model_epochs.current())
@@ -540,6 +548,7 @@ class _Serving:
     def _leave_to_python(self) -> None:
         with self._lock:
             self._open = False
+            self.adapter.under(0)
             self.adapter.publish(None)
             self._front = None
 
@@ -595,6 +604,7 @@ class _Serving:
         and the sources they read, each in use as one Python reads is (REQ-2404); and why the others
         were left to Python. The log lines and the spans are written by :meth:`_write_held`;
         ``last``: the adapter has stopped, and everything held is written now."""
+        from provisa.api.otel_setup import record_run, record_served
         from provisa.core import egress, source_indexes
         from provisa.observability import kept_plan_reasons
 
@@ -607,7 +617,8 @@ class _Serving:
         self._unlogged.extend(self.adapter.take_log())
         for name, why in self.adapter.take_cut():
             log.warning("GraphQL root %r failed part way: %s", name, why)
-        self._untraced.extend(self.adapter.take_traces())
+        self._untraced.extend((record_served, seen) for seen in self.adapter.take_traces())
+        self._untraced.extend((record_run, seen) for seen in self.adapter.take_runs())
         self._write_held(everything=last)
 
     def _write_held(self, *, everything: bool) -> None:
@@ -620,7 +631,6 @@ class _Serving:
         it ends: a span with its request's own times, a log line stamped as it is written, up to a
         save late. ``everything``: the adapter has stopped, and nothing is held back."""
         from provisa.api.model_reload import model_changing
-        from provisa.api.otel_setup import record_served
 
         while self._unlogged or self._untraced:
             if not everything and model_changing():
@@ -631,7 +641,8 @@ class _Serving:
                     '%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", method, target, "1.1", status
                 )
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._untraced))):
-                record_served(*self._untraced.popleft())
+                record, seen = self._untraced.popleft()
+                record(*seen)
 
     async def _glossaries_moved(self, state: Any) -> bool:
         """Whether the glossary of an org whose SPARQL reads are kept is not what they were

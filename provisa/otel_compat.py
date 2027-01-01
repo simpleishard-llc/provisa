@@ -489,6 +489,11 @@ def use_span_recorder(sample_rate: float | None) -> None:
     _recorded_sample = round(min(max(sample_rate, 0.0), 1.0) * (_TRACE_ID_LIMIT + 1))
 
 
+def recorder_in_use() -> bool:
+    """Whether a request span with nothing around it is recorded by the span recorder."""
+    return bool(_recorded_sample)
+
+
 def _in_a_trace() -> bool:
     """Whether a span is current in this context: a request inside one is a child of it."""
     from opentelemetry import trace as _trace
@@ -606,11 +611,11 @@ def record_server_span(
     start_ns: int,
     end_ns: int,
     *,
-    shown_to: str,
+    shown_to: str | None,
 ) -> None:  # REQ-2442
     """Record the server span of a request already answered, with no parent, sampled as every
     request span is. It was started for no org; ``shown_to`` is the org whose recent spans show
-    it."""
+    it, None: no org's do."""
     import random
 
     # Requests have server spans only once setup_otel has put the recorder in use.

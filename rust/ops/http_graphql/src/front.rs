@@ -1,5 +1,6 @@
 // What Python publishes for the adapter to serve with, and what the adapter holds for Python.
 
+use std::any::Any;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::mem;
@@ -9,13 +10,14 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime};
 
 use ops_bind::Template;
+use ops_pgexec::Cancelled;
 use ops_plans::{Digest, Digester, Stage};
 use ops_redis::Store;
 use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable, Teller};
+use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable, Stop, Teller};
 use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
@@ -25,6 +27,8 @@ use crate::stats::FieldStats;
 /// The most names of hosts, and failures held for Python, at a time. Past it they are learned
 /// again.
 const MAX_NAMES: usize = 4096;
+/// The most Bolt RUNs whose span and metrics are still to be written.
+const MOST_RUNS: usize = 65_536;
 
 /// One root field of a kept read.
 pub struct Field {
@@ -333,6 +337,29 @@ pub struct LogLine {
     pub status: u16,
 }
 
+/// A Bolt RUN answered while its connection's socket was lent, as its span and its metrics have it.
+pub struct RunSeen {
+    /// What Python says of each answer of its read.
+    pub facts: Arc<dyn Any + Send + Sync>,
+    pub org: Arc<str>,
+    pub at: SystemTime,
+    pub took: Duration,
+    /// None when its first rows were not all of them.
+    pub rows: Option<u64>,
+}
+
+/// An answer that ends when the server stops, for as long as this is held.
+pub struct Live {
+    adapter: Arc<Adapter>,
+    number: u64,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        locked(&self.adapter.live).remove(&self.number);
+    }
+}
+
 /// One worker's adapter: what Python last published, and what is owed to it.
 pub struct Adapter {
     front: RwLock<Option<Arc<Front>>>,
@@ -355,6 +382,15 @@ pub struct Adapter {
     /// counts as answered (REQ-2404, amended 2026-12-23), as a read Python compiles does.
     answered: Mutex<HashSet<(Arc<str>, Arc<str>)>>,
     pub(crate) stopping: Notify,
+    /// The number of the model in force (`provisa/core/model_epochs.py`); 0 while no connection's
+    /// socket is lent.
+    number: AtomicU64,
+    /// The RUNs answered while their connections' sockets were lent.
+    lent: AtomicU64,
+    /// Those whose answers are open, and the number the last was given.
+    live: Mutex<HashMap<u64, Stop>>,
+    lived: AtomicU64,
+    runs: Mutex<Vec<RunSeen>>,
 }
 
 impl Adapter {
@@ -373,12 +409,66 @@ impl Adapter {
             egress: Meter::default(),
             answered: Mutex::default(),
             stopping: Notify::new(),
+            number: AtomicU64::new(0),
+            lent: AtomicU64::new(0),
+            live: Mutex::default(),
+            lived: AtomicU64::new(0),
+            runs: Mutex::default(),
         }
+    }
+
+    /// The model in force is the one numbered `number`; 0: a lent socket is given back at its next
+    /// message. Once this returns, no message that comes is answered under another.
+    pub fn under(&self, number: u64) {
+        self.number.store(number, Ordering::SeqCst);
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.number.load(Ordering::SeqCst)
+    }
+
+    /// `stop` is told when the server stops, for as long as what is returned is held.
+    pub(crate) fn live(adapter: &Arc<Self>, stop: &Stop) -> Live {
+        let number = adapter.lived.fetch_add(1, Ordering::Relaxed);
+        locked(&adapter.live).insert(number, stop.clone());
+        Live { adapter: adapter.clone(), number }
+    }
+
+    /// So many bytes are sent to a client of `org`.
+    pub(crate) fn meter(&self, org: &Arc<str>, bytes: usize) {
+        self.egress.add(org, bytes as u64);
+    }
+
+    pub(crate) fn count_lent(&self) {
+        self.lent.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The RUNs answered while their connections' sockets were lent, since the start.
+    pub fn lent(&self) -> u64 {
+        self.lent.load(Ordering::Relaxed)
+    }
+
+    /// Whether there is room for one more (`saw_run`). Without it a RUN is Python's, so each is
+    /// counted.
+    pub(crate) fn sees_runs(&self) -> bool {
+        locked(&self.runs).len() < MOST_RUNS
+    }
+
+    pub(crate) fn saw_run(&self, seen: RunSeen) {
+        locked(&self.runs).push(seen);
+    }
+
+    /// The RUNs answered since the last call whose span or metrics are to be written.
+    pub fn take_runs(&self) -> Vec<RunSeen> {
+        mem::take(&mut *locked(&self.runs))
     }
 
     /// Ends the statements in flight, as at their deadline: the server is stopping.
     pub fn expire(&self) {
         self.stopping.notify_waiters();
+        for stop in locked(&self.live).values() {
+            stop.cancel(Cancelled::Deadline);
+        }
     }
 
     /// What the next request is served with; None: every request is Python's.

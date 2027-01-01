@@ -927,6 +927,49 @@ def record_served(
         reset_current_org(token)
 
 
+def records_runs() -> bool:
+    """Whether a Bolt RUN answered without Python is given a span, when it is sampled, or
+    metrics (:func:`record_run`)."""
+    from provisa.otel_compat import recorder_in_use
+
+    return recorder_in_use() or counts_requests()
+
+
+def record_run(
+    facts: Any, org_id: str, began_ns: int, took_ns: int, rows: int | None
+) -> None:  # REQ-2404, REQ-1910
+    """The request span and the metrics of a Bolt RUN a compiled adapter answered while its
+    connection's socket was lent, as the session's own RUN has them
+    (``provisa.bolt.session.BoltSession.handle_packed_run``). ``facts``: ``provisa.bolt.kept.Facts``."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.otel_compat import record_query, record_server_span, recorder_in_use
+
+    if recorder_in_use():
+        said = facts.annotations(org_id, rows)
+        record_server_span(
+            "bolt.run",
+            "provisa.bolt.session",
+            {
+                "provisa.transport": "bolt",
+                **{k.replace("__", "."): v for k, v in said.items() if v is not None},
+            },
+            began_ns,
+            began_ns + took_ns,
+            shown_to=None,
+        )
+    token = set_current_org(org_id)
+    try:
+        record_query(
+            transport="bolt",
+            route=facts.route,
+            engine=facts.engine,
+            status_code=200,
+            duration_ms=took_ns / 1e6,
+        )
+    finally:
+        reset_current_org(token)
+
+
 def _served_facts(
     facts: dict[str, Any],
     client: tuple[str, int],

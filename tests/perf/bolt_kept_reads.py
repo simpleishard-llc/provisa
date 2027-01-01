@@ -16,6 +16,8 @@ A measurement, not a test: it holds nothing to a figure. One worker answers clie
 their own:
 
 * ``bolt``: a raw client of prepared messages, RUN and PULL in one write as a driver sends them;
+* ``bolt, not lent``: the same with no connection's socket lent to the adapter: Python reads each
+  message and hands it the RUN (job 7);
 * ``bolt, by Python``: the same with no read kept, the path before the adapter;
 * ``driver``: the official Python driver's ``session.run``, a thread a connection;
 * ``pgwire``: a raw client of a prepared statement, Bind, Execute and Sync in one write, another key
@@ -67,7 +69,7 @@ TABLE = (
 )
 CYPHER = "MATCH (b:Big {id: $id}) RETURN b.id AS id, b.score AS score, b.label AS label"
 SQL = "SELECT b.id, b.score, b.label FROM sales.big b WHERE b.id = $1"
-WAYS = ("bolt", "bolt, by Python", "driver", "pgwire", "pgwire, one key")
+WAYS = ("bolt", "bolt, not lent", "bolt, by Python", "driver", "pgwire", "pgwire, one key")
 CONNECTIONS = (1, 8, 64, 256)
 #: The keys a client asks for, in turn: whole numbers of one PackStream form.
 KEYS = [1000 + n * 37 % 30_000 for n in range(2000)]
@@ -344,11 +346,13 @@ def launched(postgres: Any, on: str) -> Iterator[Any]:
         yield boot
 
 
-def told(boot: Any, *, keep: bool = True, stages: bool = False) -> dict[str, Any]:
+def told(
+    boot: Any, *, keep: bool = True, lend: bool = True, stages: bool = False
+) -> dict[str, Any]:
     from tests.unit.test_http_graphql_adapter import _connect, _send
 
     with _connect(boot) as sock:
-        body = json.dumps({"keep": keep, "stages": stages}).encode()
+        body = json.dumps({"keep": keep, "lend": lend, "stages": stages}).encode()
         answer = _send(sock, "PUT", "/test/reads", body, {})
     assert answer.status == 200, answer
     return json.loads(answer.body)
@@ -376,8 +380,8 @@ def measured(
     from tests.unit.test_http_graphql_adapter import _PASSWORD
 
     protocol = "pgwire" if way.startswith("pgwire") else "driver" if way == "driver" else "bolt"
-    keep = way != "bolt, by Python"
-    pid = told(boot, keep=keep)["pid"]
+    keep, lend = way != "bolt, by Python", way != "bolt, not lent"
+    pid = told(boot, keep=keep, lend=lend)["pid"]
     asked = {
         "protocol": protocol,
         "port": boot.ports["pgwire" if protocol == "pgwire" else "bolt"],
@@ -400,7 +404,7 @@ def measured(
         for each in clients:
             assert each.stdout is not None
             assert each.stdout.readline() == "ready\n", "a client did not get to ask"
-        told(boot, keep=keep, stages=stages)
+        told(boot, keep=keep, lend=lend, stages=stages)
         postmaster = int((postgres.data / "postmaster.pid").read_text().split()[0])
         spent = {"server": process_cpu(pid), "pg": family_cpu(postmaster), "host": host_cpu}
         before = {name: of() for name, of in spent.items()}
@@ -430,6 +434,7 @@ def measured(
         "half_ms": round(statistics.median(took) * 1000, 3),
         "p99_ms": round(took[int(reads * 0.99)] * 1000, 3),
         "kept": round(counts["pgwire" if protocol == "pgwire" else "bolt"] / reads, 3),
+        "lent": round(counts["lent"] / reads, 3),
         "busy_cpus": round(used["host"] / ran_s, 1),
         "load": round(psutil.getloadavg()[0], 1),
     }
@@ -451,7 +456,16 @@ def summed(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
     said = []
     for (on, way, connections), of in groups.items():
         row: dict[str, Any] = {"on": on, "way": way, "connections": connections, "rounds": len(of)}
-        for name in ("per_s", "server_ms", "pg_ms", "half_ms", "p99_ms", "kept", "busy_cpus"):
+        for name in (
+            "per_s",
+            "server_ms",
+            "pg_ms",
+            "half_ms",
+            "p99_ms",
+            "kept",
+            "lent",
+            "busy_cpus",
+        ):
             row[name] = statistics.median(cell[name] for cell in of)
         each = [cell["server_ms"] for cell in of]
         row["server_ms_range"] = [min(each), max(each)]

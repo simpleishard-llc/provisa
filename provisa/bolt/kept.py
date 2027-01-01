@@ -44,6 +44,9 @@ import sqlglot.expressions as exp
 
 from provisa._encoders import http_graphql as compiled
 from provisa.api import http_graphql, kept_reads
+from provisa.bolt.messages import notification
+from provisa.bolt.packstream import pack
+from provisa.compiler.row_limit import cut_warning
 from provisa.core import model_epochs
 from provisa.core.catalog_types import is_json_type
 from provisa.core.ir_types import is_ir_type
@@ -103,6 +106,28 @@ class Facts:
     def small(self) -> bool:
         """Whether an answer is read whole, whoever else holds a connection."""
         return self.row_limit is not None and self.row_limit.limit <= _WHOLE_ROWS
+
+    def annotations(self, org_id: str | None, rows: int | None) -> dict[str, Any]:
+        """The facts of a RUN answered from the read on its span (``otel_compat.annotate_request``),
+        as ``request_facts.observe_plan`` gives those of a plan."""
+        return {
+            "provisa__route": self.route,
+            "provisa__engine": self.engine,
+            "provisa__statements": 1,
+            "provisa__sources": self.sources,
+            "db__source_id": self.source_id,
+            "provisa__status": 200,
+            "org_id": org_id,
+            "db__row_count": rows,
+        }
+
+    def words(self) -> tuple[bytes, bytes | None, bool]:
+        """What a session says of each answer where its socket is lent (``bolt_keep``)."""
+        cut = None
+        if self.row_limit is not None:
+            warned = cut_warning(self.row_limit)
+            cut = pack([notification(warned.code, warned.message)])
+        return pack(self.fields), cut, self.small
 
 
 def adapter() -> compiled.Adapter | None:
@@ -295,6 +320,15 @@ async def _kept(
     else:
         source_id, driver = plan.source_id, plan.handles(state).get(plan.source_id)
     record = owed.whole
+    facts = Facts(
+        fields=columns,
+        row_limit=plan.row_limit,
+        route=plan.route.name.lower(),
+        engine=plan.dialect,
+        sources=sorted(plan.sources) if plan.sources else None,
+        source_id=plan.source_id,
+        half_read=driver.half_read,
+    )
     return {
         "bound": sorted({name for name, _kind in names.values()}),
         "template": template_of(statement, slots),
@@ -303,15 +337,8 @@ async def _kept(
         "read": rows.libpq_columns,
         "offsets": read.offsets,
         "numbers": numbers_of(state),
-        "facts": Facts(
-            fields=columns,
-            row_limit=plan.row_limit,
-            route=plan.route.name.lower(),
-            engine=plan.dialect,
-            sources=sorted(plan.sources) if plan.sources else None,
-            source_id=plan.source_id,
-            half_read=driver.half_read,
-        ),
+        "facts": facts,
+        "words": facts.words(),
         "limit": limit,
         "constants": constants,
         "replicas": kept_reads.judged_replicas(plan),

@@ -26,7 +26,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from provisa.api import http_graphql
 from provisa.bolt import answer, kept, session
+from provisa.core import model_epochs
 from provisa.gql import assembler
 from provisa.pgwire import _pipeline
 from tests import kept_reads_main
@@ -62,6 +64,9 @@ def _counted_assemble(*args: Any, **kwargs: Any) -> Any:
 _adapter = kept.adapter
 _observe = kept.observe
 _run_kept = session.BoltSession._run_kept
+_may_lend = session.BoltSession.may_lend
+_lends = [True]
+_lent_before = [0]
 
 
 def _adapter_when_told() -> Any:
@@ -72,8 +77,8 @@ def _observed_when_told(message: bytes) -> Any:
     return _observe(message) if _keeps[0] else kept.Ran()
 
 
-def _counted_kept(self: Any, message: bytes) -> Any:
-    answered, failure = _run_kept(self, message)
+def _counted_kept(self: Any, message: bytes, *asked: Any) -> Any:
+    answered, failure = _run_kept(self, message, *asked)
     if answered:
         _counted["kept"] += 1
     elif _keeps[0]:
@@ -81,9 +86,14 @@ def _counted_kept(self: Any, message: bytes) -> Any:
     return answered, failure
 
 
+def _lends_when_told(self: Any) -> bool:
+    return _lends[0] and _may_lend(self)
+
+
 kept.adapter = _adapter_when_told
 kept.observe = _observed_when_told
 session.BoltSession._run_kept = _counted_kept  # type: ignore[method-assign]
+session.BoltSession.may_lend = _lends_when_told  # type: ignore[method-assign]
 
 # Why a read was not kept, or not answered from a kept one: in the server's log and its state.
 for _name in ("provisa.bolt.kept", "provisa.bolt.session"):
@@ -109,9 +119,18 @@ assembler.assemble_rows = _counted_assemble
 
 async def _bolt(request: Request) -> JSONResponse:
     """``{"rows": true}``: answer from rows; false: from batches. ``{"keep": true}``: keep reads,
-    and answer from them; without it, neither. The counts since the last call."""
+    and answer from them; without it, neither. ``{"lend": false}``: lend no connection's socket.
+    The counts since the last call; ``kept``: of ``lent`` RUNs, answered on a lent socket, too."""
     told = await request.json()
     _from_rows[0], _keeps[0] = told["rows"], told.get("keep", False)
+    _lends[0] = told.get("lend", True)
+    serving = http_graphql.serving_now()
+    if serving is not None:
+        _counted["lent"] = serving.adapter.lent - _lent_before[0]
+        _counted["kept"] += _counted["lent"]
+        _lent_before[0] += _counted["lent"]
+        # A socket lent before is given back at its next RUN.
+        serving.adapter.under(model_epochs.current() if _keeps[0] and _lends[0] else 0)
     counts = dict(_counted)
     _counted.clear()
     return JSONResponse(counts)
