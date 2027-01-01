@@ -198,6 +198,7 @@ def _row(term_id: int, name: str, columns: list[dict], bindings: list[dict]) -> 
         "change_signal": None,
         "watermark_column": None,
         "probe_type": None,
+        "freshness_command": None,
         "pagination": None,
         "landing_filter": None,
         "read_wait": None,

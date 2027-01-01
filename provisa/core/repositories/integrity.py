@@ -387,6 +387,9 @@ REFERENCES: tuple[Reference, ...] = (
     _part("glossary_term_refs", "command_name", "webhook"),
     _part("profiler_classifications", "command_name", "command"),
     _part("profiler_classifications", "command_name", "webhook"),
+    # REQ-858: a table whose freshness a command answers for names it.
+    _dep("registered_tables", "freshness_command", "command", "table", "id"),
+    _dep("registered_tables", "freshness_command", "webhook", "table", "id"),
     # REQ-2465: an agent features it: whoever removes it is told which agents do, and takes it off
     # them first. A name is one command, whichever registry holds it (REQ-1385).
     _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),

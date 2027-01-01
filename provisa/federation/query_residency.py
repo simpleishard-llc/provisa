@@ -1041,7 +1041,8 @@ async def ensure_resident(
     from provisa.core import request_deadline
     from provisa.core.models import READ_WAIT_NO_ROWS
     from provisa.core.request_context import current_org
-    from provisa.federation import replica_builds, replica_probe, replica_state
+    from provisa.federation import freshness_command, replica_builds, replica_probe, replica_state
+    from provisa.federation.freshness_command import asks_command
     from provisa.federation.replica_probe import gated_by_probe
     from provisa.federation.replica_routing import live_while_building
     from provisa.federation.replica_state_view import view_for
@@ -1124,7 +1125,9 @@ async def ensure_resident(
         return (
             gated_by_probe(source, table)
             and record is not None
-            and record.source_token is not None
+            # REQ-858: a command is asked of a copy kept with no token too. If it cannot answer
+            # the read is refused; building again would take "unknown" for "stale".
+            and (record.source_token is not None or asks_command(table))
             and record.build_state == replica_state.IDLE
             and record.exists_in(_store())
             and view.serves(org_id, key_, record)
@@ -1142,9 +1145,15 @@ async def ensure_resident(
     async def _unchanged_at(source: Any, table: Any, record: Any) -> datetime | None:
         """REQ-855: when the source was asked, if it still holds what the copy was built from
         (the gate's own predicate, REQ-860, given the probe's token and the copy's); the copy is
-        current as of then. None when it changed, or its probe gave no token."""
+        current as of then. None when it changed, or its probe gave no token. Raises
+        FreshnessUnknown where a command answers for the table and could not (REQ-858)."""
         asked = datetime.now(UTC)
-        token = await replica_probe.source_token(state, source, table, sources)
+        token: str | None
+        if asks_command(table):
+            answer = await freshness_command.ask(state, source, table)
+            token, asked = answer.token, answer.asked_at
+        else:
+            token = await replica_probe.source_token(state, source, table, sources)
         if token is None:
             return None
         subject = source_subject(
@@ -1319,6 +1328,7 @@ async def ensure_resident(
                         if _judged(source, t, key, rule):
                             # What the process did not know: the copy answers as it stands.
                             continue
+                        unchanged_at: datetime | None = None
                         probed = _stale(source, t, record) and _asks_probe(source, t, key, record)
                         if not probed:
                             record = await _request_if_stale(conn, source, t, key, record)
@@ -1332,7 +1342,11 @@ async def ensure_resident(
                             else:
                                 record = await _request_if_stale(conn, source, t, key, record)
                     view.read(org_id, key, record)
-                    if _verified_since(source, t, key, record):
+                    # A command's answer may have been given before this read began, within its
+                    # minimum interval (REQ-858); it is this read's all the same.
+                    if _verified_since(source, t, key, record) or (
+                        unchanged_at is not None and _asks_probe(source, t, key, record)
+                    ):
                         _read_from(key, record)
                         continue
             if not _stale(source, t, record):

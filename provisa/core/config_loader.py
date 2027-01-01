@@ -2547,6 +2547,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
 
     _validate_profilers(config)  # REQ-1934
     _validate_probe_type(config)
+    _validate_freshness_commands(config)
     _validate_watermark_columns(config)
     _validate_seeded_sources(config)
     _validate_control_plane_sources(config)
@@ -2805,6 +2806,36 @@ def _validate_probe_type(config) -> None:  # REQ-982
             )
         except ValueError as exc:
             raise ValueError(f"Table {table.table_name!r}: {exc}") from exc
+
+
+def _validate_freshness_commands(config) -> None:  # REQ-858
+    """A table judged by a command names a registered one that declares the freshness contract, and
+    a contract names a role that exists: refused at load by name, never asked to fail."""
+    from provisa.core.change_signal import resolve  # noqa: PLC0415
+    from provisa.core.freshness_contract import refusal  # noqa: PLC0415
+
+    roles = {r.id for r in config.roles} | set(SYSTEM_ROLE_IDS)
+    declared = [*config.functions, *config.webhooks]
+    for command in declared:
+        contract = command.freshness_contract
+        if contract is not None and contract.role not in roles:
+            raise ValueError(
+                f"command {command.name!r}: its freshness contract names unknown role "
+                f"{contract.role!r}"
+            )
+    commands = {c.name: {"freshness_contract": c.freshness_contract} for c in declared}
+    signals = {s.id: s.change_signal for s in config.sources}
+    for table in config.tables:
+        refused = refusal(
+            named=f"table {table.table_name!r}",
+            probe_type=table.probe_type,
+            freshness_command=table.freshness_command,
+            is_view=table.view_sql is not None or table.view_metrics is not None,
+            change_signal=resolve(table.change_signal, signals.get(table.source_id)),
+            commands=commands,
+        )
+        if refused is not None:
+            raise ValueError(refused)
 
 
 def _validate_role_ttl(config) -> None:  # REQ-1907

@@ -54,6 +54,7 @@ from provisa.api.admin._table_settings import (
     carried,
     keep_uncarried,
     label_clash_result,
+    freshness_command_refusal,
     load_protection_refusal,
     save_row_rules,
     save_carried_after_store,
@@ -770,6 +771,9 @@ async def register_table(
                 _lp_refusal = await load_protection_refusal(_conn, model)  # REQ-1141
                 if _lp_refusal is not None:
                     raise TableSaveRefused(_lp_refusal)
+                _fc_refusal = await freshness_command_refusal(_conn, model)  # REQ-858
+                if _fc_refusal is not None:
+                    raise TableSaveRefused(_fc_refusal)
                 from provisa.api.admin.capabilities import require_residency_change
                 from provisa.security.residency import CREATED, ResidencyRefused
 

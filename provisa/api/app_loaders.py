@@ -2012,6 +2012,10 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "visible_to": _json_list(r["visible_to"]),
             "language_bindings": _json_dict(r["language_bindings"]),  # REQ-2168
             "hints": _json_dict(r["hints"]),  # REQ-2478
+            # REQ-858: None for a command that declares no freshness contract.
+            "freshness_contract": (
+                None if r["freshness_contract"] is None else _json_dict(r["freshness_contract"])
+            ),
         }
         for r in fn_rows
     ]
@@ -2072,6 +2076,10 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "inline_return_type": _json_list(r["inline_return_type"]),
             "visible_to": _json_list(r["visible_to"]),
             "hints": _json_dict(r["hints"]),  # REQ-2478
+            # REQ-858: None for a command that declares no freshness contract.
+            "freshness_contract": (
+                None if r["freshness_contract"] is None else _json_dict(r["freshness_contract"])
+            ),
         }
         for r in wh_rows
     ]
