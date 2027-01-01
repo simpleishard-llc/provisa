@@ -35,6 +35,7 @@ from provisa.bolt.session import BoltSession, _KeptAnswer
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.row_limit import RowLimit
 from tests import bolt_graph as graph
+from tests.embedded_pg import start_local_postgres
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.unit.test_bolt_answer import _PACKED, _SETUP, Client, _table
 from tests.unit.test_bolt_answer import postgres as postgres  # noqa: PLC0414 -- its fixture
@@ -338,6 +339,15 @@ _ENDS: dict[str, tuple[bool, tuple[Any, ...] | None]] = {
 }
 
 
+def _running(conn: psycopg.Connection) -> list[tuple[str, str, str]]:
+    """The statements that read ``many`` and are not over: whose each is, its state and its text."""
+    return conn.execute(
+        "SELECT backend_type, state, query FROM pg_stat_activity "
+        "WHERE datname = current_database() "
+        "AND state <> 'idle' AND query LIKE '%many%' AND pid <> pg_backend_pid()"
+    ).fetchall()
+
+
 @pytest.mark.parametrize("how", _ENDS)
 def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_given(
     server, postgres, on, how
@@ -368,11 +378,39 @@ def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_give
     assert recorded[0] == recorded[1]
     assert recorded[1]["row_count"] == 10
     with psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn:
-        (running,) = conn.execute(
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-            "AND state <> 'idle' AND query LIKE '%many%' AND pid <> pg_backend_pid()"
-        ).fetchone()
-    assert running == 0
+        assert _running(conn) == []
+
+
+def test_only_a_clients_statement_is_taken_for_a_read_that_runs_on():
+    """The server vacuums a table that was just filled, and lists the worker that does as active on
+    a statement that names the table. Here one is kept at it while a client's read is not over."""
+    with contextlib.ExitStack() as stack:
+        pg = start_local_postgres(settings={"autovacuum_naptime": "1s"})
+        stack.callback(pg.stop)
+        watch = stack.enter_context(psycopg.connect(pg.dsn(), autocommit=True))
+        # It sleeps after each page it reads, and starts for any row inserted.
+        watch.execute(
+            "CREATE TABLE many (id integer, label text) WITH (autovacuum_vacuum_cost_limit = 1, "
+            "autovacuum_vacuum_cost_delay = 100, autovacuum_vacuum_insert_threshold = 0, "
+            "autovacuum_vacuum_insert_scale_factor = 0)"
+        )
+        watch.execute("INSERT INTO many SELECT n, repeat('x', 500) FROM generate_series(1, 5000) n")
+
+        def vacuumed() -> bool:
+            return bool(
+                watch.execute(
+                    "SELECT FROM pg_stat_activity WHERE backend_type = 'autovacuum worker' "
+                    "AND state = 'active' AND query LIKE '%many%'"
+                ).fetchall()
+            )
+
+        _until(vacuumed)
+        assert _running(watch) == []
+        reader = stack.enter_context(psycopg.connect(pg.dsn()))
+        read = "SELECT id FROM many LIMIT 1"
+        reader.execute(read)  # its transaction is open still
+        assert _running(watch) == [("client backend", "idle in transaction", read)]
+        assert vacuumed(), "the vacuum ended before the client's read was looked for"
 
 
 @pytest.mark.parametrize("on", ["engine"], indirect=True)
