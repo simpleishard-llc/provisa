@@ -21,6 +21,7 @@ freshness."""
 from __future__ import annotations
 
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -44,6 +45,7 @@ __all__ = ["source_pg", "store_pg"]
 pytestmark = [pytest.mark.integration]
 
 _READER = "freshness_reader"
+_TTL_S = 2
 _SUBJECT = "shop_pg.public.orders"
 
 
@@ -57,7 +59,7 @@ def _commanded(pg, *, gated: bool) -> dict:
             "domain_access": ["shop"],
         }
     ]
-    config["sources"][0]["cache_ttl"] = 2
+    config["sources"][0]["cache_ttl"] = _TTL_S
     [table] = config["tables"]
     table |= {
         "probe_type": "command",
@@ -159,8 +161,14 @@ def test_the_schedule_rebuilds_on_a_new_version_and_never_on_a_failure(serve, so
     _wait(lambda: _unknown(srv) is not None, "the failure was never shown", srv)
     assert "the version log is unreadable" in str(_unknown(srv))
     _at_source(source_pg, "UPDATE orders SET status = 'shipped' WHERE id = 2")
+    # Asked several times more, and read past its TTL: unknown is not stale, so nothing asks for a
+    # build, and a table with no guarantee is answered from the copy it holds.
+    for _ in range(4):
+        time.sleep(_TTL_S)
+        assert _read(srv) == _FIRST
+    assert _unknown(srv) is not None
     assert _record(srv)[0] == built
-    assert _read(srv) == _FIRST  # no guarantee: answered from the copy it holds
+    assert _copy(store_pg, srv) == _FIRST
 
     _version(source_pg, "v2")
     _wait(lambda: _copy(store_pg, srv) == _EDITED, "the new version rebuilt nothing", srv)
