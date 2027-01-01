@@ -109,6 +109,8 @@ An image comes from one of two places. Provisa can draw a bar chart from a resul
 
 On the **Instructions** tab, **When to update the results** says which requests should change them. The agent goes by meaning, so other words that ask for the same thing count too. A question about the results leaves them as they are.
 
+You can also make a result from a conversation. Under an answer that ran a query, choose to add it to the page as a table or a chart. The answer becomes a result of the agent, named after the table it reads. It opens with the rows of that query, and later messages change it along with the other results. Anything that calls the agent gets it too. This needs the right to change the agent.
+
 ## Values asked with the question
 
 An agent can ask for typed values beside the question, such as a region or a date. People fill them in on the page. Programs pass them as arguments when they call the agent.
@@ -132,13 +134,15 @@ The **Page** tab lays out the agent's page beside a live view with sample result
 
 In Results, open an earlier update to make its results current again. A side question leaves the results alone.
 
+Once a conversation has started, Results has one place to type: the box under the conversation. The question box stays only to hold the values and choices set beside a question, if there are any.
+
 An agent with no layout gets a plain page. Choose **Lay the page out** to start from that page and change it.
 
 ## Blocks
 
 A page is made of blocks. Each has a type and a width, and appears in the order you put it in.
 
-A block that shows data, such as a table or a chart, can draw a result of the agent's answer, which changes with the conversation. It can also draw a metric or a view, or run a query you write. That data is read when the page opens, with the rights of the person reading it.
+A block that shows data, such as a table or a chart, can draw a result of the agent's answer, which changes with the conversation. It can also draw a metric or a view, or run a query you write. That data is read when the page opens, with the rights of the person reading it, and the conversation doesn't change it.
 
 A **Filter** block sets a named page value. Other blocks use that value:
 
