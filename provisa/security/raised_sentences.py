@@ -132,6 +132,7 @@ _RAISED_WITH = {
         cannot replace existing key
         character number must be positive
         field name must not be null
+        field position must not be zero
         flag array element is not a string
         invalid WAL file name
         invalid destination encoding name
