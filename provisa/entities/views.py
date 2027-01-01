@@ -1300,6 +1300,7 @@ async def _first_builds(state: Any) -> list[str]:
     # into it (``_entity_text``), which a read refuses until the view's build is recorded.
     completed = await builds_completed(state, [mv for _view, mv in builds])
     ran: list[str] = []
+    inputs_built = False
     for view, listed in builds:
         mv = state.mv_registry.get(listed.id)  # as registered now: a build may reload the model
         if mv is None:
@@ -1317,10 +1318,26 @@ async def _first_builds(state: Any) -> list[str]:
         again = not failed and (mv.built_for_another or mv.status == MVStatus.STALE)
         if mv.id in completed and await store.exists(view) and not again:
             continue
+        if not inputs_built:
+            # One whose build failed is left to its own retries: this runs after every schema build.
+            await _build_inputs(state, retry=False)
+            inputs_built = True
         _, built = await _refresh_on_stored_model(state, mv)
         if built:
             ran.append(mv.id)
     return ran + await _moved_on_builds(state)
+
+
+async def _build_inputs(state: Any, *, retry: bool) -> None:
+    """The materialized views the entity views read, each never built, built before any entity
+    view's build starts (``mv.view_rebuild.build_inputs``): an entity's sources are read by its
+    views' builds as any reader reads them, a materialized view from its stored rows alone
+    (REQ-1922). Of every registered entity view, not only those to be built: a domain's link view
+    checks the data of each entity it feeds in all of that entity's tables (:func:`_checked`),
+    which its own definition does not name."""
+    from provisa.mv.view_rebuild import build_inputs
+
+    await build_inputs(state, [mv for _view, mv in _registered_builds(state)], retry=retry)
 
 
 async def _moved_on_builds(state: Any) -> list[str]:
@@ -1432,6 +1449,7 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
         raise EntityRefreshFailed(", ".join(unregistered), "its hub view is not registered")
     if not wanted:
         return set()
+    await _build_inputs(state, retry=True)
     store = entity_store(state, "entity refresh")
     newly: set[str] = set()
     for view, mv in wanted:
