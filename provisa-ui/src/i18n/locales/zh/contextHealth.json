@@ -116,6 +116,7 @@
       "unknown_key": "没有行具有这些键（主 ID {{master}}）",
       "several_rows": "有多行具有这些键（主 ID {{master}}）",
       "mdms_disagree": "各 MDM 对此记录意见不一致（主 ID {{master}}）"
-    }
+    },
+    "relationshipsCheck_one_side_repeats": "关系的“一”侧重复出现的值：{{count}}"
   }
 }

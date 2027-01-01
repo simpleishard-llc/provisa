@@ -136,6 +136,7 @@ EXEMPT: dict[tuple[str, str], str] = {
     ): "whether the caller may change the term: its authors hold a write right, no visitor is one",
     # --- reading what the organization published --------------------------------------------------
     ("GET", "/admin/entity-text/edges/{edge_id}/rows"): _RESULT,
+    ("GET", "/admin/relationships/{relationship_id}/repeats"): _RESULT,
     ("GET", "/data/graphql"): _RESULT,
     ("POST", "/data/graphql"): _RESULT,
     ("GET", "/data/grpc-commands/{role_id}"): _RESULT,
