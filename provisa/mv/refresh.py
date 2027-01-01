@@ -1712,7 +1712,10 @@ async def reclamation_loop(  # REQ-234
             without waking one. False leaves the sweep for a later one. ``None`` sweeps every
             time.
     """
-    orphan_tracker: dict[str, float] = {}
+    from provisa.federation.replica_address import is_replicas_schema
+
+    # Each schema's orphans apart: a sweep of one forgets every table that is not its own.
+    trackers: dict[tuple[str, str], dict[str, float]] = {}
 
     while True:
         try:
@@ -1730,7 +1733,10 @@ async def reclamation_loop(  # REQ-234
                 # Orphan detection across all enabled MVs
                 schemas_seen: set[tuple[str, str]] = set()
                 for mv in registry.all():
-                    schemas_seen.add((mv.target_catalog, mv.target_schema))
+                    # REQ-1915: the replicas schema, where entity views are stored, holds the
+                    # copies of source tables too. Those are convergence's to drop.
+                    if not is_replicas_schema(mv.target_schema):
+                        schemas_seen.add((mv.target_catalog, mv.target_schema))
                 for catalog, schema in schemas_seen:
                     orphans = await detect_orphans(engine, registry, schema, catalog)
                     # Use shortest grace period from any registered MV
@@ -1741,7 +1747,7 @@ async def reclamation_loop(  # REQ-234
                     )
                     await drop_expired_orphans(
                         engine,
-                        orphan_tracker,
+                        trackers.setdefault((catalog, schema), {}),
                         orphans,
                         grace,
                         schema,

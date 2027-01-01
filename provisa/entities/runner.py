@@ -271,6 +271,16 @@ class EdgesRefreshFailed(OwnWords, RuntimeError):
         self.error = error
 
 
+class SourcesNotLanded(OwnWords, RuntimeError):
+    """REQ-2281: a refresh that reads ``copies``, source tables nothing of which has landed yet. A
+    reader may be answered with no rows for one (REQ-2224); a refresh resolved from none would
+    retire the entity's rows."""
+
+    def __init__(self, copies: Iterable[str]) -> None:
+        self.copies = sorted(copies)
+        super().__init__(f"nothing has landed yet of {', '.join(self.copies)}")
+
+
 class EntityLinksNotBuilt(RuntimeError):
     """REQ-2281: a link table of entity ``entity_name`` standing in the store without the columns
     a build writes now (``missing``): it was written by an earlier build and no build has replaced
