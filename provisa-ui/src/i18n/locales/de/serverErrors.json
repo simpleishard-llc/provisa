@@ -659,7 +659,8 @@
       "unknown_mode": "unbekannter Sicherheitsmodus '{{mode}}'",
       "data_residency_refused": "Die Region von {{object}} kann nicht gesetzt werden: die data_residency-Berechtigung deckt {{value}} nicht ab; eine data_residency-Berechtigung, die es aufführt, erlaubt es",
       "data_residency_missing": "Die Region von {{object}} kann nicht gesetzt werden: keine data_residency-Berechtigung des Aufrufers deckt {{value}} ab; eine data_residency-Berechtigung, die es aufführt, erlaubt es",
-      "withdraw_residency_refused": "{{object}} kann nicht zurückgezogen werden: keine data_residency-Berechtigung des Aufrufers deckt {{value}} ab, wo es gehalten wird; eine data_residency-Berechtigung, die es aufführt, erlaubt es"
+      "withdraw_residency_refused": "{{object}} kann nicht zurückgezogen werden: keine data_residency-Berechtigung des Aufrufers deckt {{value}} ab, wo es gehalten wird; eine data_residency-Berechtigung, die es aufführt, erlaubt es",
+      "session_value_refused": "ein Sitzungswert enthält ein Zeichen, das keine Anweisung enthalten kann"
     },
     "settings": {
       "auth_required": "{{field}} kann erst geändert werden, wenn die Authentifizierung konfiguriert ist.",

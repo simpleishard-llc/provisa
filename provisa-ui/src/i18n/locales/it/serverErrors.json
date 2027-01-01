@@ -659,7 +659,8 @@
       "unknown_mode": "modalità di sicurezza '{{mode}}' sconosciuta",
       "data_residency_refused": "Impossibile impostare la regione di {{object}}: la concessione data_residency non copre {{value}}; lo consente una concessione data_residency che lo elenca",
       "data_residency_missing": "Impossibile impostare la regione di {{object}}: nessuna concessione data_residency del chiamante copre {{value}}; lo consente una concessione data_residency che lo elenca",
-      "withdraw_residency_refused": "Impossibile ritirare {{object}}: nessuna concessione data_residency del chiamante copre {{value}}, dove è conservato; lo consente una concessione data_residency che lo elenca"
+      "withdraw_residency_refused": "Impossibile ritirare {{object}}: nessuna concessione data_residency del chiamante copre {{value}}, dove è conservato; lo consente una concessione data_residency che lo elenca",
+      "session_value_refused": "un valore di sessione contiene un carattere che nessuna istruzione può contenere"
     },
     "settings": {
       "auth_required": "{{field}} non può essere modificato finché l'autenticazione non è configurata.",

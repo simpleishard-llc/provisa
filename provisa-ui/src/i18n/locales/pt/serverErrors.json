@@ -659,7 +659,8 @@
       "unknown_mode": "modo de segurança desconhecido '{{mode}}'",
       "data_residency_refused": "Não é possível definir a região de {{object}}: a concessão data_residency não cobre {{value}}; uma concessão data_residency que o liste permite isso",
       "data_residency_missing": "Não é possível definir a região de {{object}}: nenhuma concessão data_residency do chamador cobre {{value}}; uma concessão data_residency que o liste permite isso",
-      "withdraw_residency_refused": "Não é possível retirar {{object}}: nenhuma concessão data_residency de quem chama cobre {{value}}, onde é mantido; uma concessão data_residency que o liste permite isso"
+      "withdraw_residency_refused": "Não é possível retirar {{object}}: nenhuma concessão data_residency de quem chama cobre {{value}}, onde é mantido; uma concessão data_residency que o liste permite isso",
+      "session_value_refused": "um valor de sessão contém um caractere que nenhuma instrução pode conter"
     },
     "settings": {
       "auth_required": "{{field}} não pode ser alterado até que a autenticação seja configurada.",

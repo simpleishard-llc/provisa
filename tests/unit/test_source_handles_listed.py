@@ -133,6 +133,7 @@ _REGISTRY_READ = {
     ("api/admin/introspect.py", "unattached_source"): _ADMIN,
     ("api/admin/schema_mutation_ops.py", "reprovision_source_after_registration"): _ADMIN,
     ("api/admin/schema_query.py", "_logs_columns"): _ADMIN,
+    ("api/admin/security_router.py", "explain_effective_access"): _SAYS,
     ("api/admin/table_read.py", "previewing"): _ADMIN,
     ("api/app_startup.py", "_fields_read_in_place"): _SAYS,
     ("api/data/signal.py", "receive_signal"): _SAYS,

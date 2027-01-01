@@ -659,7 +659,8 @@
       "unknown_mode": "未知的安全模式「{{mode}}」",
       "data_residency_refused": "無法設定 {{object}} 的區域：data_residency 授權不涵蓋 {{value}}；列出它的 data_residency 授權可允許此操作",
       "data_residency_missing": "無法設定 {{object}} 的區域：呼叫者沒有涵蓋 {{value}} 的 data_residency 授權；列出它的 data_residency 授權可允許此操作",
-      "withdraw_residency_refused": "無法撤下 {{object}}：呼叫者沒有涵蓋其所在 {{value}} 的 data_residency 授權；列出它的 data_residency 授權可允許此操作"
+      "withdraw_residency_refused": "無法撤下 {{object}}：呼叫者沒有涵蓋其所在 {{value}} 的 data_residency 授權；列出它的 data_residency 授權可允許此操作",
+      "session_value_refused": "工作階段值包含任何陳述式都不能包含的字元"
     },
     "settings": {
       "auth_required": "在設定身份驗證之前，無法變更 {{field}}。",

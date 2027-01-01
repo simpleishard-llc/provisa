@@ -659,7 +659,8 @@
       "unknown_mode": "onbekende beveiligingsmodus '{{mode}}'",
       "data_residency_refused": "De regio van {{object}} kan niet worden ingesteld: de data_residency-toekenning dekt {{value}} niet; een data_residency-toekenning die het noemt, staat het toe",
       "data_residency_missing": "De regio van {{object}} kan niet worden ingesteld: geen data_residency-toekenning van de aanroeper dekt {{value}}; een data_residency-toekenning die het noemt, staat het toe",
-      "withdraw_residency_refused": "{{object}} kan niet worden teruggetrokken: geen data_residency-toekenning van de aanroeper dekt {{value}}, waar het wordt bewaard; een data_residency-toekenning die het noemt, staat het toe"
+      "withdraw_residency_refused": "{{object}} kan niet worden teruggetrokken: geen data_residency-toekenning van de aanroeper dekt {{value}}, waar het wordt bewaard; een data_residency-toekenning die het noemt, staat het toe",
+      "session_value_refused": "een sessiewaarde bevat een teken dat geen enkele instructie kan bevatten"
     },
     "settings": {
       "auth_required": "{{field}} kan pas worden gewijzigd als verificatie is geconfigureerd.",
