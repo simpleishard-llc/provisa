@@ -387,6 +387,17 @@ async def test_a_link_shows_no_draft_no_withdrawn_term_and_none_of_another_domai
     assert await search_commands.search_terms(_agents_state(org), "runner", "refresh") == []
 
 
+async def test_the_limit_counts_only_the_terms_the_caller_may_read(org):
+    """A term of another domain, first by name, takes no place of the one the caller reads."""
+    async with org.acquire() as conn:
+        hidden = await _term(conn, "refresh a ledger", domain="finance")
+        read = await _term(conn, "refresh customer 360")
+        for term_id in (hidden, read):
+            await glossary_repo.link_command(conn, term_id, REFRESH)
+    found = await search_commands.search_terms(_agents_state(org), "runner", "refresh", limit=1)
+    assert [h["id"] for h in found] == [read]
+
+
 # --- an environment's tree -----------------------------------------------------------------------
 
 
