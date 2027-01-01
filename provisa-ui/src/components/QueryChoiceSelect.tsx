@@ -37,11 +37,13 @@ export function QueryChoiceSelect({
   const { t } = useTranslation();
   const label = t("queryChoice.label");
   return (
-    <Group gap={4} wrap="nowrap" style={{ flexShrink: 0 }}>
+    <Group gap={4} wrap="nowrap" style={{ minWidth: 0 }}>
       <Select
         aria-label={label}
         size={size}
         w={190}
+        // Beside Polly the bar that holds it may be narrower than it is.
+        style={{ flexShrink: 1, minWidth: 0 }}
         data={options.map((o) => ({ value: o, label: t(`queryChoice.${o}`) }))}
         value={value}
         allowDeselect={false}

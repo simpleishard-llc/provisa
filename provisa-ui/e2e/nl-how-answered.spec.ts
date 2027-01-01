@@ -209,7 +209,7 @@ for (const width of [1280, 1900]) {
     });
     await page.setViewportSize({ width, height: 1000 });
     await page.goto("/agents/ask_your_data");
-    const box = page.getByTestId("agent-question-box").getByRole("textbox");
+    const box = page.getByTestId("agent-question");
     await box.fill("show me the shelter employees");
     await box.press("Enter");
     const card = page.getByTestId("agent-result-answer");
