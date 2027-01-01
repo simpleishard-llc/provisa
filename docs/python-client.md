@@ -249,6 +249,9 @@ df = client.query_df("SELECT id, amount, region FROM orders WHERE region = 'west
 
 # Cypher
 df = client.query_df("MATCH (o:Order) RETURN o.id, o.amount, o.region")
+
+# Cypher with parameters, keyed by name without the $
+df = client.query_df("MATCH (o:Order) WHERE o.region = $region RETURN o.id", {"region": "west"})
 ```
 
 GraphQL responses carry the data under a root field name; `query_df()` extracts it. SQL and Cypher responses carry explicit column names from the server and are mapped directly.

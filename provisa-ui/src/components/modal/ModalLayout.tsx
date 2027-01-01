@@ -90,14 +90,15 @@ export function ModalLayout({
 
   // Escape is handled here, not by Mantine, so a key pressed in Polly (her panel or a dialog she
   // opened) does not close a dialog beneath her. Mantine's check is kept: not while composing, and
-  // not from an element that stops it (`data-mantine-stop-propagation`).
+  // not from an element that stops it, or one within it (`data-mantine-stop-propagation`): a card
+  // drawn over the dialog closes first (REQ-2141).
   useEffect(() => {
     if (!opened || !closeOnEscape) return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       const target = event.target;
       if (target instanceof Element) {
-        if (target.getAttribute("data-mantine-stop-propagation") === "true") return;
+        if (target.closest('[data-mantine-stop-propagation="true"]')) return;
         if (inPolly(target) && !(root.current?.contains(target) ?? false)) return;
       }
       onClose();

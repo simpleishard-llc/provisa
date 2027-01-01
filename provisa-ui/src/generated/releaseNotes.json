@@ -508,6 +508,12 @@
       ]
     },
     {
+      "scope": "image",
+      "entries": [
+        "The msodbcsql18 step retries what Microsoft refuses"
+      ]
+    },
+    {
       "scope": "integrity",
       "entries": [
         "A view that reads by alias holds its table and column",
@@ -620,6 +626,12 @@
         "A call a step of the product writes is told from its caller's",
         "A statement written from a text that could not be read keeps no names",
         "A column of NULLs an engine gives no type is described as its call returns, from an Arrow null too"
+      ]
+    },
+    {
+      "scope": "pgwire tests",
+      "entries": [
+        "The DuckDB attach state holds the registry its Describe is governed by"
       ]
     },
     {

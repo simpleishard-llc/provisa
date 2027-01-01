@@ -164,11 +164,17 @@ def server(postgres, on):
 def _keep(boot: WorkerBoot, keep: bool) -> int:
     """Have the reads that follow kept and answered from kept reads, or by Python alone; how many
     RUNs were answered from one since the last call."""
+    return _counts(boot, keep).get("kept", 0)
+
+
+def _counts(boot: WorkerBoot, keep: bool) -> dict[str, int]:
+    """As :func:`_keep`; what was counted since the last call: of RUNs, the ``kept`` and those left
+    to Python (``pythons``)."""
     with _connect(boot) as sock:
         body = json.dumps({"rows": False, "keep": keep}).encode()
         answer = _send(sock, "PUT", "/test/bolt", body, {})
     assert answer.status == 200
-    return json.loads(answer.body).get("kept", 0)
+    return json.loads(answer.body)
 
 
 def _whole(client: Client, query: str, given: dict[str, Any], *, ordered: bool = True) -> Any:

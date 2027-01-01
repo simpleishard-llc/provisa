@@ -42,7 +42,7 @@ Algunas cosas difieren de Neo4j. Una etiqueta que el modelo no tiene se rechaza,
 
 Cypher llega a sus datos por tres vías, todas con el mismo gobierno.
 
-**HTTP.** Envíe `POST /data/cypher` con un cuerpo JSON: `{"query": "...", "params": {...}}`. Una lectura devuelve filas tipadas, y una escritura devuelve `affected_rows` con los recuentos de lo que creó, estableció y eliminó. Los nodos, relaciones y rutas de un `RETURN` vuelven como JSON:
+**HTTP.** Envíe `POST /data/cypher` con un cuerpo JSON: `{"query": "...", "variables": {...}}`. Una lectura devuelve filas tipadas, y una escritura devuelve `affected_rows` con los recuentos de lo que creó, estableció y eliminó. Los nodos, relaciones y rutas de un `RETURN` vuelven como JSON:
 
 | Valor | Campos |
 |---|---|

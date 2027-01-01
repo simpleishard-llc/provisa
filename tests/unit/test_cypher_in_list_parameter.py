@@ -179,7 +179,7 @@ def _as_json(listed: list[Any]) -> list[Any]:
 
 def _http(boot: WorkerBoot, query: str, listed: list[Any]) -> list[int] | tuple[int, Any]:
     """The ids answered; a refusal is its status and document."""
-    given = {"query": query, "params": {"v": _as_json(listed)}}
+    given = {"query": query, "variables": {"v": _as_json(listed)}}
     status, document = _sent(boot, "/data/cypher", given)
     return [row["id"] for row in document["rows"]] if status == 200 else (status, document)
 

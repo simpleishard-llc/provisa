@@ -287,6 +287,7 @@ OWN_RELATIONS = frozenset(
         "listed",  # a table a row rule names the columns of, numbered (rule_column_lists)
         "position",  # which of a frame's keys a row is, beside the key columns (store_connection)
         "value",  # a value a join asked for, compared with the table's column (store_connection)
+        "merge_key",  # a matched row's key as it stood, numbered, beside its columns (kept_mutations)
     )
 )
 

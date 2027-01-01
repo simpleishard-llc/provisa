@@ -108,7 +108,7 @@ def _sent(boot: WorkerBoot, path: str, body: dict[str, Any]) -> tuple[int, Any]:
 
 def _http(boot: WorkerBoot, query: str, params: dict[str, Any]) -> Any:
     """The rows answered; a refusal is its status and document."""
-    status, document = _sent(boot, "/data/cypher", {"query": query, "params": params})
+    status, document = _sent(boot, "/data/cypher", {"query": query, "variables": params})
     return document["rows"] if status == 200 else (status, document)
 
 

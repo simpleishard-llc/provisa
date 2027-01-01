@@ -51,6 +51,7 @@ from typing import Callable
 
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
 from provisa.core.http_failure import describe_http_failure
+from provisa.core.url_redaction import shown_address
 from provisa.runtime_deps import github_release, python_runtime_wheels
 from provisa.runtime_deps.python_runtime_wheels import RuntimeWheel, WheelRefused
 from provisa.runtime_deps.pgwire_bundles import default_cache_root
@@ -586,9 +587,73 @@ def pip_download_wheel(wheel: RuntimeWheel) -> bytes:
         return (dest / wheel.filename).read_bytes()
 
 
+#: Seconds a server may send nothing before the connection is given up.
+SILENCE_SECONDS = 60.0
+#: Times a download that was cut off is taken up again. With SILENCE_SECONDS it bounds how long a
+#: server that stops sending holds an install: four minutes.
+RESUMES = 3
+
+
+def _fetch_resumed(url: str) -> bytes:
+    """The body at ``url``. A transfer that stands still for :data:`SILENCE_SECONDS`, or whose
+    connection breaks, is taken up again at the byte it reached, :data:`RESUMES` times at most;
+    a server that answers the whole file instead starts it over. Each archive's pinned digest is
+    checked by the caller, so a wrongly joined one is never used."""
+    import httpx
+
+    body = bytearray()
+    headers = {"Accept-Encoding": "identity"}  # offsets count the file's own bytes
+    size: str | None = None  # the file's, as its 200 states it; "" when that states none
+    resumed = 0
+    while True:
+        try:
+            with httpx.stream(
+                "GET", url, headers=headers, follow_redirects=True, timeout=SILENCE_SECONDS
+            ) as response:
+                if response.status_code == HTTPStatus.PARTIAL_CONTENT and body:
+                    sent = response.headers.get("Content-Range", "")
+                    if not sent.startswith(f"bytes {len(body)}-"):
+                        raise RuntimeUnavailable(
+                            f"failed to download {shown_address(url)}: asked for the bytes from "
+                            f"{len(body)}, it answered Content-Range {sent!r}"
+                        )
+                elif response.status_code == HTTPStatus.OK:
+                    body.clear()
+                    size = response.headers.get("Content-Length", "")
+                    etag = response.headers.get("ETag", "")
+                    headers.pop("If-Range", None)
+                    if etag.startswith('"'):  # RFC 9110 13.1.5: never a weak one
+                        headers["If-Range"] = etag
+                else:
+                    raise RuntimeUnavailable(
+                        f"failed to download {redact_url_password(url)}: "
+                        f"HTTP {response.status_code}"
+                    )
+                for chunk in response.iter_bytes():
+                    body += chunk
+                return bytes(body)
+        except httpx.HTTPError as exc:
+            failure = describe_http_failure(exc)
+            if size is None:  # the file never began to arrive
+                raise RuntimeUnavailable(f"failed to download: {failure}") from exc
+            if resumed == RESUMES:
+                if isinstance(exc, httpx.ReadTimeout):
+                    failure = f"GET {shown_address(url)} sent nothing for {SILENCE_SECONDS:g} s"
+                arrived = f"{len(body)} of {size} bytes" if size else f"{len(body)} bytes"
+                raise RuntimeUnavailable(
+                    f"failed to download: {failure}; {arrived} arrived, and "
+                    f"the download was taken up again {resumed} times"
+                ) from exc
+        resumed += 1
+        headers.pop("Range", None)
+        if body:
+            headers["Range"] = f"bytes={len(body)}-"
+
+
 def fetch_https(url: str) -> bytes:
     """The archive at ``url``, over https only. Fails loud on any error. A GitHub release asset is
-    downloaded through github_release, never from its github.com address."""
+    downloaded through github_release, never from its github.com address; any other is taken up
+    again when it is cut off (:func:`_fetch_resumed`)."""
     import httpx
 
     if not url.startswith("https://"):
@@ -603,15 +668,7 @@ def fetch_https(url: str) -> bytes:
             ) from exc
         except httpx.HTTPError as exc:
             raise RuntimeUnavailable(f"failed to download: {describe_http_failure(exc)}") from exc
-    try:
-        response = httpx.get(url, follow_redirects=True, timeout=300.0)
-    except httpx.HTTPError as exc:
-        raise RuntimeUnavailable(f"failed to download: {describe_http_failure(exc)}") from exc
-    if response.status_code != HTTPStatus.OK:
-        raise RuntimeUnavailable(
-            f"failed to download {redact_url_password(url)}: HTTP {response.status_code}"
-        )
-    return response.content
+    return _fetch_resumed(url)
 
 
 def _extract(filename: str, data: bytes, dest: Path) -> None:

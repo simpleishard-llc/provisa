@@ -64,6 +64,12 @@ def _state():
         rls_contexts={"analyst": RLSContext(rules={1: "customer_id = 7"})},
         roles={"analyst": role},
         masking_rules={},
+        table_path_maps={
+            "analyst": {
+                t["table_name"]: {"domain_id": t["domain_id"], "path_name": t["table_name"]}
+                for t in _TABLES
+            }
+        },
         tables=_TABLES,
         relationships=[],
         source_types={"sales-pg": "postgresql"},

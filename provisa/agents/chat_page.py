@@ -48,6 +48,8 @@ from pydantic import TypeAdapter
 
 from provisa.agents import approvals, mcp_address, widgets
 from provisa.agents.contract import (
+    API,
+    STRICT,
     AgentContract,
     AgentResult,
     ChartOf,
@@ -311,6 +313,10 @@ class AgentTurn:
     @property
     def layout(self) -> list[LayoutBlock]:
         return [LayoutBlock.model_validate(b) for b in self.served.agent["layout"]]
+
+    def of_api_alone(self) -> bool:
+        """Whether its answers are queries of the API languages, with nothing added (REQ-1400)."""
+        return self.served.settings.get(STRICT) == API
 
     def _plan(self) -> list[PlanStep]:
         return plan_of(self.served.agent)

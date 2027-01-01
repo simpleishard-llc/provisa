@@ -2385,8 +2385,14 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     # catalog statement is answered uncapped (REQ-2190), so the command's rows stay capped there.
     capped = current_catalog_request.get() is not None or not capped_by_its_statement(tree)
 
+    from provisa.api.data.argument_literals import UnknownLiteral
+    from provisa.pgwire.function_call import typed_arguments
+
     async def _run(name: str, args: dict) -> list[dict]:
-        return await invoke_tracked_function(name, args, state, role_id, capped=capped)
+        # Each argument is read as a call on its own reads it: a quoted one as its declared type.
+        values = [UnknownLiteral(v) if isinstance(v, str) else v for v in args.values()]
+        given = typed_arguments(name, values, state, role_id)
+        return await invoke_tracked_function(name, given, state, role_id, capped=capped)
 
     from provisa.api.mcp.polly_helpers import one_budget
 
@@ -2869,6 +2875,9 @@ async def _govern_and_route_planned(
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
     if params and "=>" in sql:  # REQ-913: walk-test, only a named argument takes a bound time
         sql, params, parsed = _bind_travel_params(sql, params, parsed)
+    # REQ-1159: a command called in the statement runs before it is governed, with its values.
+    if params:
+        sql, params, parsed = _bind_command_params(sql, params, parsed, role_id)
     # REQ-2396: governed and routed in work bound once to the model of the role's surface; each
     # stage still refuses a role the model in force no longer has.
     with _role_model_held(role_id, sql):
@@ -2941,6 +2950,45 @@ def _bind_travel_params(
     # written, or a quoted lower-case name would be written upper-case. The text is the governed
     # statement's identity (its kept plan's key); the tree is what governance reads.
     return tree.sql(dialect="postgres", normalize_functions=False), rest, tree.copy
+
+
+def _bind_command_params(
+    sql: str, params: list, parsed: Callable[[], Any] | None, role_id: str
+) -> tuple[str, list | None, Callable[[], Any] | None]:  # REQ-1159, REQ-913
+    """``sql`` with the bound values its command calls take given to them
+    (:func:`provisa.executor.command_localize.bind_call_arguments`), the values left and the
+    reading of the tree governance takes, as :func:`_bind_travel_params` answers them. All are
+    unchanged when no command the role may call takes a bound value. A source operation's function
+    runs nothing here: it is its table, its values bound as any read's (REQ-1986)."""
+    import sqlglot
+    from sqlglot.errors import SqlglotError
+
+    from provisa.api.app import state
+    from provisa.api.data.action_exec import usable_commands
+    from provisa.compiler.operation_function import is_operation_function
+    from provisa.compiler.params import line_comments
+    from provisa.compiler.sql_validator import READ
+    from provisa.executor.command_localize import bind_call_arguments
+
+    usable = usable_commands(state, role_id, webhooks=False)
+    commands = frozenset(name for name, c in usable.items() if not is_operation_function(c))
+    text = sql.lower()
+    # REQ-913: walk-test, decides only whether the statement's tree is read
+    if not any(name.lower() in text for name in commands):
+        return sql, params, parsed
+    tree = None if parsed is None else parsed()
+    if tree is None:
+        try:
+            # REQ-913: client-statement -- the client's statement, read where it enters the pipeline.
+            tree = sqlglot.parse_one(sql, read=READ)
+        except SqlglotError:
+            return sql, params, parsed  # refused in PostgreSQL's words where it is governed
+    rest = bind_call_arguments(tree, commands, params)
+    if rest is params:
+        return sql, params, tree.copy
+    # The statement's directives are its line comments, which a rendered tree holds as block ones.
+    written = [*line_comments(sql), tree.sql(dialect="postgres", normalize_functions=False)]
+    return "\n".join(written), rest, tree.copy
 
 
 class _KeptResultShape:
@@ -5481,14 +5529,14 @@ async def route_governed(
     _raw_cacheable = not _is_mutation and explain is None and deliver is None
     # REQ-544 (amended 2026-09-30): the response cache is per-request opt-in — a `-- @provisa
     # cache=true` / `cache_ttl=N` comment on the statement; without one no read and no write.
-    from provisa.compiler.directives import cache_hint_for, extract_directives_from_sql_comments
+    from provisa.compiler.directives import cache_hint_for, sql_statement_directives
 
     _cache_hint = cache_hint_for("sql", sql)
     # REQ-030: the statement's own `-- @provisa route=...` comment, read from the text its cache
     # comment is read from; a caller's route_hint (a view's build asks for the engine) applies
     # in its place.
     if route_hint is None:
-        route_hint = extract_directives_from_sql_comments(sql).steward_hint
+        route_hint = sql_statement_directives(sql).steward_hint
     # REQ-1910: resolved per EXECUTION, not only when the statement was governed — a prepared
     # statement is governed once and executed many times, across windows opening and closing.
     await resolve_trace_scope(state, role_id, hint=_cache_hint.debug_trace)
@@ -5813,6 +5861,7 @@ async def route_governed(
             | set(region_table_catalogs().values())
         )
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql
+        from provisa.api.data.materialization import read_apis_by_stored_names
         import sqlglot.expressions as _exp
 
         _name_kept_copies_by_schema(_tree, _known_cats_pgwire, state.federation_engine)
@@ -5879,6 +5928,15 @@ async def route_governed(
 
                     wrap_lowcardinality_columns(_tree, _affected_lowcard_cols)
             await _read_document_paths(_tree, state)
+        if state.federation_engine.dialect == "clickhouse":
+            # REQ-2267: ClickHouse materialises governed inner subqueries without the outer WHERE's
+            # _nf_* conditions.  Push them in so the sidecar receives them on its PostgreSQL COPY
+            # and calls the function with the right arguments.
+            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
+
+            push_nf_into_subqueries(_tree)
+        # REQ-301: after the push above, whose conditions read a column as governance does.
+        read_apis_by_stored_names(state, _tree)
         # REQ-1730: this ENGINE route's own catalog-qualification (unlike Route.DIRECT's own
         # `strip_catalog`, applied unconditionally a few lines below in the other branch) was never
         # engine-aware — every engine got a catalog.schema.table physical reference regardless of
@@ -5893,13 +5951,6 @@ async def route_governed(
             from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
             catalog_folded_into_schema(_tree)
-        if state.federation_engine.dialect == "clickhouse":
-            # REQ-2267: ClickHouse materialises governed inner subqueries without the outer WHERE's
-            # _nf_* conditions.  Push them in so the sidecar receives them on its PostgreSQL COPY
-            # and calls the function with the right arguments.
-            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
-
-            push_nf_into_subqueries(_tree)
         # REQ-910: a write on this route (a source the engine writes through its connector) loses
         # the target alias the engine's write grammar does not take.
         from provisa.compiler.sql_rewrite import write_target_unaliased
@@ -8927,7 +8978,7 @@ async def _run_statements(
 
     async def one(stmt: str, answered: bool) -> QueryResult:
         # REQ-913: each statement of the batch, read where the batch is split into them
-        cmd = await maybe_invoke_registered_function(ClientStatement(stmt), role_id, state)
+        cmd = await maybe_invoke_registered_function(ClientStatement(stmt), role_id, state, params)
         if cmd is not None:
             return cmd
         # Bound values are handed on only when the caller sent some: a statement sent without
@@ -9314,6 +9365,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     _key = (
         sdl_joins,
         statement.implied,  # as validated: the text does not say it (EntryStatement)
+        statement.opts_out,  # likewise
         as_of or "",
         temp_tables.plan_key(),
     )
@@ -10053,7 +10105,9 @@ async def _govern_compiled(
     from provisa.compiler.sql_validator import validate_sql
 
     _role = view.role
-    _reader_bypass = relationship_guard_bypassed(_role, state, statement_opts_out=False)
+    _reader_bypass = relationship_guard_bypassed(
+        _role, state, statement_opts_out=statement.opts_out
+    )
     violations = validate_sql(
         _validated if _views_expanded else _compiled_tree,
         ctx,
@@ -10575,6 +10629,7 @@ async def _route_compiled(
         )
         import sqlglot.expressions as _exp2
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql2
+        from provisa.api.data.materialization import read_apis_by_stored_names
 
         _name_kept_copies_by_schema(_tree2, _known_cats, state.federation_engine)
         try:
@@ -10596,6 +10651,16 @@ async def _route_compiled(
             # REQ-039, REQ-151: the raw-SQL path's same read of a MongoDB path column at its path
             # in the document Trino's live catalog holds (one helper, both paths).
             await _read_document_paths(_tree2, state)
+        if state.federation_engine.dialect == "clickhouse":
+            # REQ-2267: same push the raw-SQL/pgwire path applies in route_governed — the
+            # compiled path (GraphQL, Cypher, REST, gRPC, Flight SQL) also runs through
+            # _engine_form, so without this call every non-pgwire front door returned zero rows
+            # from a ClickHouse code source.  One helper (_push_nf_into_select), both paths.
+            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
+
+            push_nf_into_subqueries(_tree2)
+        # REQ-301: after the push above, whose conditions read a column as governance does.
+        read_apis_by_stored_names(state, _tree2)
         # REQ-1730: mirrors _govern_and_route_planned's identical fold — PostgreSQL cannot express
         # a catalog.schema.table reference (no cross-database queries), so an engine that declares
         # catalog_qualified=False needs the catalog folded into the schema name here too, or a
@@ -10607,14 +10672,6 @@ async def _route_compiled(
             from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
             catalog_folded_into_schema(_tree2)
-        if state.federation_engine.dialect == "clickhouse":
-            # REQ-2267: same push the raw-SQL/pgwire path applies in route_governed — the
-            # compiled path (GraphQL, Cypher, REST, gRPC, Flight SQL) also runs through
-            # _engine_form, so without this call every non-pgwire front door returned zero rows
-            # from a ClickHouse code source.  One helper (_push_nf_into_select), both paths.
-            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
-
-            push_nf_into_subqueries(_tree2)
         # REQ-913: written once, for the plan's exec_sql; the tree goes on to the engine.
         _exec_sql = _tree2.sql(dialect="postgres")
         # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR. REQ-913: the

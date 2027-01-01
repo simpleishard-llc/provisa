@@ -84,7 +84,7 @@ def _engine_catalogs() -> str:
 async def _cypher(client: AsyncClient, query: str, params: dict | None = None, headers=None):
     return await client.post(
         "/data/cypher",
-        json={"query": query, "params": params or {}},
+        json={"query": query, "variables": params or {}},
         headers=headers,
     )
 

@@ -215,6 +215,76 @@ class TestLiveSQLAlchemyDialect:
         rows = result.fetchall()
         assert isinstance(rows, list)
 
+    def test_a_deployment_with_no_sign_in_is_asked_for_the_username_as_the_role(self, connection):
+        """REQ-486: this server authenticates nobody and says so, which is no refused sign-in."""
+        raw = connection.connection.dbapi_connection
+        assert raw._token is None
+        assert raw._role == "org_admin"
+
+    def test_a_value_is_bound_and_cannot_change_the_statement(self, connection):
+        """REQ-1937: the values are sent beside the statement, so a quote in one ends nothing."""
+        from sqlalchemy import text
+
+        orders = text("SELECT id FROM sa__orders WHERE region = :region AND id > :after")
+        found = connection.execute(orders, {"region": "us-east", "after": 0}).fetchall()
+        assert found
+        for value in ("us-east' OR '1'='1", "O'Brien", None):
+            assert connection.execute(orders, {"region": value, "after": 0}).fetchall() == []
+
+    def test_a_decimal_and_a_date_are_read_as_their_types(self, connection):
+        import datetime as dt
+        from decimal import Decimal
+
+        cursor = connection.connection.dbapi_connection.cursor()
+        cursor.execute(
+            "SELECT id FROM sa__orders WHERE amount = :amount", {"amount": Decimal("19.99")}
+        )
+        assert cursor.fetchall()
+        for value, other in (
+            (dt.date(2026, 1, 2), "DATE '2026-01-02'"),
+            (dt.datetime(2026, 1, 2, 3, 4, 5), "TIMESTAMP '2026-01-02 03:04:05'"),
+        ):
+            query = f"SELECT id FROM sa__orders WHERE :v = {other}"
+            cursor.execute(query, {"v": value})
+            assert cursor.fetchall(), query
+
+    def test_a_registered_command_is_given_the_bound_value(self, connection):
+        """REQ-872: the call is the whole statement; its argument names the relation it reads."""
+        from sqlalchemy import text
+
+        call = text("SELECT * FROM enrich_orders(:rel)")
+        written = text("SELECT * FROM enrich_orders('sales_analytics.orders')")
+        found = connection.execute(call, {"rel": "sales_analytics.orders"}).fetchall()
+        assert found
+        assert sorted(found) == sorted(connection.execute(written).fetchall())
+
+    def test_a_command_in_a_larger_select_is_given_its_value_each_time(self, connection):
+        """REQ-1159: joined with a table, beside a value of the statement's own. The same text
+        sent again with other values is answered with theirs."""
+        from sqlalchemy import text
+
+        joined = text(
+            "SELECT o.id, e.region_label FROM sa__orders o "
+            "JOIN enrich_orders(:rows) e ON o.id = e.id WHERE o.id > :after ORDER BY o.id"
+        )
+        for region in ("O'Brien", "x') OR ('1'='1"):
+            rows = [{"id": 1, "region": "no"}, {"id": 2, "region": region}]
+            for _ in range(2):
+                found = connection.execute(joined, {"rows": rows, "after": 1}).fetchall()
+                assert [tuple(r) for r in found] == [(2, f"R-{region}")]
+        by_name = connection.execute(joined, {"rows": "sales_analytics.orders", "after": 1})
+        assert by_name.fetchall()
+
+    def test_a_value_that_closes_the_call_is_an_argument_the_command_refuses(self, connection):
+        """A value is an argument, never a part of the statement (REQ-1937): this one names no
+        table."""
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError
+
+        call = text("SELECT * FROM enrich_orders(:rel)")
+        with pytest.raises(DBAPIError):
+            connection.execute(call, {"rel": "sales_analytics.orders') UNION SELECT 1 --"})
+
     def test_rls_applied_for_role(self, engine):
         """Connections with a role header use the role in the request pipeline."""
         from sqlalchemy import create_engine, text
