@@ -32,6 +32,7 @@ from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import (
     glossary_term_edges,
+    glossary_term_commands,
     glossary_term_experts,
     glossary_term_refs,
     glossary_terms,
@@ -127,11 +128,22 @@ async def _glossary_dependents(
             )
         ).fetchall()
     }
+    with_commands = {  # REQ-2178
+        r.term_id
+        for r in (
+            await conn.execute_core(
+                select(glossary_term_commands.c.term_id).where(
+                    glossary_term_commands.c.term_id.in_(term_ids)
+                )
+            )
+        ).fetchall()
+    }
+    curated = with_edges | with_experts | with_commands
     out = []
     for r in rows:
         if r.id in other_refs:
             detail = "bound term, keeps its other columns"
-        elif (r.definition or "").strip() or r.id in with_edges or r.id in with_experts:
+        elif (r.definition or "").strip() or r.id in curated:
             detail = "bound term, curated — kept but taken out of service"
         else:
             detail = "bound term, derived and blank — deleted with the column"
