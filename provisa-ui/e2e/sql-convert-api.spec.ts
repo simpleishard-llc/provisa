@@ -100,7 +100,7 @@ test("Convert to API creates the relationship a join lacks, then converts it", a
   await page.waitForSelector(".cm-content", { timeout: 30000 });
   await typeSql(
     page,
-    "select p.name, e.name as employee from pet_store.pets p join shelter.employees e on e.name = p.name",
+    "select p.name, e.first_name as employee from pet_store.pets p join shelter.employees e on e.first_name = p.name",
   );
   await page.getByTestId("sql-convert-api").click();
   await page.getByTestId("sql-convert-create-graphql").click();
@@ -113,9 +113,12 @@ test("Convert to API creates the relationship a join lacks, then converts it", a
   await page.getByRole("option", { name: /one-to-many/i }).click();
   try {
     await page.getByTestId("rel-form-save").click();
-    await expect(page.getByTestId("sql-convert-query-graphql")).toContainText("employee: name", {
-      timeout: 60000,
-    });
+    await expect(page.getByTestId("sql-convert-query-graphql")).toContainText(
+      /employee: first_?name/i,
+      {
+        timeout: 60000,
+      },
+    );
   } finally {
     await request.post(ADMIN_GQL, {
       data: { query: `mutation { deleteRelationship(id: "${id}") { success } }` },

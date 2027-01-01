@@ -2919,12 +2919,15 @@ def _order_arg(
     order_type = _argument_type(field_def, "order_by", clause)
     entries: list[dict[str, Any]] = []
     for key in order:
-        input_type = _unwrap(order_type)
+        input_type, above = _unwrap(order_type), meta
         for name in key.path:
             nested = input_type.fields.get(name)
+            link = ctx.joins[(above.type_name, name)]
+            if isinstance(link, AssumedJoin) and link.served is not None:
+                nested = link.served.args.get("order_by")
             if nested is None:
                 raise NoEquivalent(key.sql, f"the table is not ordered by its {name}")
-            input_type = _unwrap(nested.type)
+            input_type, above = _unwrap(nested.type), link.target
         entry: Any = {_gql(ctx, key.meta or meta, key.column or ""): key.direction}
         for name in reversed(key.path):
             entry = {name: entry}
