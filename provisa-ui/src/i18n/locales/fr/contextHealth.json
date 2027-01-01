@@ -37,7 +37,7 @@
     "heldCount": "Fusions en attente d'une décision",
     "heldHint": "Ces lignes ont été tenues séparées car leur fusion semble incorrecte. Libérer les fusionne à la prochaine actualisation de l'entité ; Garder séparées les laisse à part. Votre choix vaut à chaque actualisation et vous pouvez le modifier ici.",
     "heldRow": "{{entity}} dans {{domains}}",
-    "heldSize": "Fusionnées, {{size}} lignes, limite {{limit}}",
+    "heldSize": "{{size}} lignes si elles sont fusionnées, limite {{limit}}",
     "heldIdentifiers": "{{kind}} différents dans {{domain}} : {{values}}",
     "heldRelease": "Libérer",
     "heldApart": "Garder séparées",

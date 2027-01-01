@@ -37,7 +37,7 @@
     "heldCount": "Merges waiting for a decision",
     "heldHint": "These rows were kept separate because merging them looks wrong. Release merges them at the entity's next refresh; Keep apart leaves them separate. Your choice holds at every refresh, and you can change it here.",
     "heldRow": "{{entity}} in {{domains}}",
-    "heldSize": "Merged, {{size}} rows, limit {{limit}}",
+    "heldSize": "{{size}} rows if merged, limit {{limit}}",
     "heldIdentifiers": "Different {{kind}} in {{domain}}: {{values}}",
     "heldRelease": "Release",
     "heldApart": "Keep apart",

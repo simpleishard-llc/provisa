@@ -37,7 +37,7 @@
     "heldCount": "Fusiones pendientes de decisión",
     "heldHint": "Estas filas se mantuvieron separadas porque fusionarlas parece incorrecto. Liberar las fusiona en la próxima actualización de la entidad; Mantener separadas las deja aparte. Su elección se conserva en cada actualización y puede cambiarla aquí.",
     "heldRow": "{{entity}} en {{domains}}",
-    "heldSize": "Fusionadas, {{size}} filas, límite {{limit}}",
+    "heldSize": "{{size}} filas si se fusionan, límite {{limit}}",
     "heldIdentifiers": "{{kind}} distintos en {{domain}}: {{values}}",
     "heldRelease": "Liberar",
     "heldApart": "Mantener separadas",

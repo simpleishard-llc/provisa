@@ -2031,7 +2031,7 @@
   "fr/contextHealth.json::contextHealth.heldIdentifiers": "Different {{kind}} in {{domain}}: {{values}}",
   "fr/contextHealth.json::contextHealth.heldRelease": "Release",
   "fr/contextHealth.json::contextHealth.heldRow": "{{entity}} in {{domains}}",
-  "fr/contextHealth.json::contextHealth.heldSize": "Merged, {{size}} rows, limit {{limit}}",
+  "fr/contextHealth.json::contextHealth.heldSize": "{{size}} rows if merged, limit {{limit}}",
   "fr/contextHealth.json::contextHealth.heldTitle": "Merges held for review",
   "fr/contextHealth.json::contextHealth.relationshipsCheck_hierarchy_cycle": "Cycles in the hierarchy: {{count}}",
   "fr/contextHealth.json::contextHealth.relationshipsCheck_identity_across_terms": "Identity relationship between tables of two different terms",

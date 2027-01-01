@@ -73,7 +73,7 @@ describe("HeldHubRowsCard", () => {
     const grown = screen.getByTestId("health-held-row-0");
     expect(grown).toHaveTextContent("party in billing, crm");
     expect(grown).toHaveTextContent("Bob Smith");
-    expect(grown).toHaveTextContent("1200 rows, limit 1000");
+    expect(grown).toHaveTextContent("1200 rows if merged, limit 1000");
     expect(screen.queryByTestId("health-held-identifiers-0")).not.toBeInTheDocument();
     expect(screen.getByTestId("health-held-decision-0")).toHaveTextContent(
       "Waiting for a decision",

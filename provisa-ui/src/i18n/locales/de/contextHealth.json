@@ -37,7 +37,7 @@
     "heldCount": "Zusammenführungen, die auf eine Entscheidung warten",
     "heldHint": "Diese Zeilen wurden getrennt gehalten, weil ihre Zusammenführung falsch aussieht. Freigeben führt sie bei der nächsten Aktualisierung der Entität zusammen; Getrennt halten lässt sie getrennt. Ihre Wahl gilt bei jeder Aktualisierung, und Sie können sie hier ändern.",
     "heldRow": "{{entity}} in {{domains}}",
-    "heldSize": "Zusammengeführt {{size}} Zeilen, Grenze {{limit}}",
+    "heldSize": "Bei Zusammenführung {{size}} Zeilen, Grenze {{limit}}",
     "heldIdentifiers": "Unterschiedliche {{kind}} in {{domain}}: {{values}}",
     "heldRelease": "Freigeben",
     "heldApart": "Getrennt halten",

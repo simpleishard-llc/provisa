@@ -1499,6 +1499,7 @@ def test_a_release_holds_in_a_store_built_from_nothing(con, chained):
 def test_rows_held_apart_keep_their_hub_keys_at_the_next_refresh(con, chained):
     _refresh(con, chained, entity=LIMITED)
     first = {h[0] for h in _in_service(con)}
+    assert len(first) == 3
     _refresh(con, chained, entity=LIMITED, at="2026-11-30 11:00:00")
     assert {h[0] for h in _in_service(con)} == first
 

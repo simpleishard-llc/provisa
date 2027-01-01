@@ -37,7 +37,7 @@
     "heldCount": "Mesclagens aguardando uma decisão",
     "heldHint": "Estas linhas foram mantidas separadas porque mesclá-las parece errado. Liberar as mescla na próxima atualização da entidade; Manter separadas as deixa à parte. Sua escolha vale em cada atualização e você pode alterá-la aqui.",
     "heldRow": "{{entity}} em {{domains}}",
-    "heldSize": "Mescladas, {{size}} linhas, limite {{limit}}",
+    "heldSize": "{{size}} linhas se mescladas, limite {{limit}}",
     "heldIdentifiers": "{{kind}} diferentes em {{domain}}: {{values}}",
     "heldRelease": "Liberar",
     "heldApart": "Manter separadas",

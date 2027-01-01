@@ -37,7 +37,7 @@
     "heldCount": "Unioni in attesa di una decisione",
     "heldHint": "Queste righe sono state tenute separate perché unirle sembra sbagliato. Rilascia le unisce al prossimo aggiornamento dell'entità; Tieni separate le lascia distinte. La scelta vale a ogni aggiornamento e si può cambiare qui.",
     "heldRow": "{{entity}} in {{domains}}",
-    "heldSize": "Unite, {{size}} righe, limite {{limit}}",
+    "heldSize": "{{size}} righe se unite, limite {{limit}}",
     "heldIdentifiers": "{{kind}} diversi in {{domain}}: {{values}}",
     "heldRelease": "Rilascia",
     "heldApart": "Tieni separate",

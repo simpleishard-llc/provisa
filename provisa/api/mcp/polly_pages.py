@@ -427,6 +427,7 @@ PAGES: dict[str, PollyPage] = {
         "exact matching only), entity-name-frequency-threshold (a share of the name rows above "
         "which an equal name is a scored candidate, never a merge; blank: every equal name "
         "merges), entity-block-size-limit (a block of more rows is never compared and is listed "
+        "on /context/health), entity-hub-size-limit (a merge into more rows is held for a steward "
         "on /context/health), the blocking keys (phonetic key, first or last word, a name's or "
         "an identifier kind's first characters; none picked: a name's phonetic key and first "
         "word), the canonical sources in order of precedence as picked, "

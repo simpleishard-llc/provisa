@@ -37,7 +37,7 @@
     "heldCount": "決定待ちのマージ",
     "heldHint": "これらの行は、マージが誤りと思われるため分離されています。「解放」を選ぶとエンティティの次回の更新でマージされ、「分離を維持」を選ぶと分離されたままになります。選択は毎回の更新で保持され、ここで変更できます。",
     "heldRow": "{{domains}} の {{entity}}",
-    "heldSize": "マージ後 {{size}} 行、上限 {{limit}}",
+    "heldSize": "マージした場合 {{size}} 行、上限 {{limit}}",
     "heldIdentifiers": "{{domain}} で {{kind}} が異なる: {{values}}",
     "heldRelease": "解放",
     "heldApart": "分離を維持",
