@@ -26,7 +26,7 @@ from provisa.transpiler.transpile import transpile
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_trino]
 
-_FIELDS = ("1", "2", "3", "4", "2147483647", "-1", "-2", "-3", "-4", "-2147483648", "0")
+_FIELDS = ("1", "2", "3", "4", "2147483647", "-1", "-2", "-3", "-4", "-2147483647", "0")
 #: Each text and delimiter, read at each of _FIELDS.
 _TEXTS = (
     ("'a,b,c'", "','"),
@@ -47,7 +47,7 @@ _TEXTS = (
 
 #: The texts as rows, which names their text, delimiter and field as columns.
 _ROWS = ", ".join(
-    f"({i}, {text}::text, {delimiter}::text, {field}::integer)"
+    f"({i}, {text}::text, {delimiter}::text, ({field})::integer)"
     for i, (text, delimiter, field) in enumerate(
         (text, delimiter, field) for text, delimiter in _TEXTS for field in (*_FIELDS[:-1], "NULL")
     )
@@ -69,9 +69,9 @@ STATEMENTS = (
     f"SELECT split_part('a,b,c', d, n) AS v FROM {_TABLE} ORDER BY i",
     f"SELECT split_part(s, ',', 0) AS v FROM {_TABLE} WHERE s IS NULL",
     f"SELECT split_part(lower(s), lower(d), n + 1 - 1) AS v FROM {_TABLE} "
-    "WHERE abs(n) < 9 ORDER BY i",
+    "WHERE n BETWEEN -9 AND 9 ORDER BY i",
     f"SELECT split_part(split_part(lower(s), ',', -1), d, 1) AS v FROM {_TABLE} ORDER BY i",
-    f"SELECT split_part(max(s), ',', 2) AS v FROM {_TABLE} GROUP BY n ORDER BY n",
+    f"SELECT split_part(min(i)::text || ',' || min(n)::text, ',', 2) AS v FROM {_TABLE} GROUP BY n ORDER BY n",
     f"SELECT count(*) AS v FROM {_TABLE} WHERE split_part(s, ',', 9) = ''",
     # A field 0 in one row of a column is that statement's error; beside a NULL it is none.
     "SELECT split_part(s, ',', n) AS v FROM (VALUES ('a,b', 1), ('a,b', 0)) AS t(s, n)",

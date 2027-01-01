@@ -12,7 +12,7 @@ Rules on this page: 425, of which 151 are only the name of a rewrite function. A
 
 The rows below are made on the Conformance (functions) legs of SAP HANA: `saphana` on saplabs/hanaexpress:latest. They were last verified by run 51771602986 at 3bc361a102, on saphana. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-238 of the grid's 655 features are native on SAP HANA and left out.
+239 of the grid's 656 features are native on SAP HANA and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>array_ndims</strong><br>The number of an array&#x27;s dimensions.<br><em>Made on: saphana. Verified on: saphana, last by run 51771602986 at 3bc361a102.</em></td><td><pre><code>array_ndims($a::anyarray)

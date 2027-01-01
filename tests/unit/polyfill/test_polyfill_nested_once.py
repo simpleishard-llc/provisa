@@ -49,6 +49,8 @@ CALLS = {
     "regexp_replace": "regexp_replace({}, 'a|', 'X', 'g')",
     # The empty text to replace, read on Trino by a CASE of its operand.
     "replace": "replace({}, c, 'd')",
+    # The text read for its NULL, its empty delimiter and its split on Trino.
+    "split_part": "split_part({}, c, n)",
 }
 
 

@@ -675,3 +675,51 @@ def test_a_provisa_only_function_is_written_for_postgres_and_a_pg_function_is_le
         if hasattr(transpile, "__wrapped__")
         else True
     )
+
+
+_PART_REFUSED = "22023: ' || 'field position must not be zero'"
+
+
+@pytest.mark.parametrize("dialect", ["trino", "presto", "athena"])
+def test_split_part_on_trino_takes_the_field_of_the_split(dialect):
+    """Trino's split_part is NULL past the end and refuses a negative field; a literal delimiter
+    and field leave the text's NULL to read (REQ-2171)."""
+    for field in ("2", "-1"):
+        sql = f"SELECT split_part(s, ',', {field}) AS v FROM t"
+        assert transpile(sql, dialect, generated=False) == (
+            "SELECT CASE WHEN s IS NULL THEN CAST(NULL AS VARCHAR) "
+            f"ELSE COALESCE(ELEMENT_AT(SPLIT(s, ','), {field}), '') END AS v FROM t"
+        )
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "split_part(s, d, n)",
+        "split_part(s, ',', n)",
+        "split_part(s, d, 1)",
+        "split_part(s, '', 1)",
+        "split_part(s, ',', 0)",
+        "split_part(s, NULL, 1)",
+        "split_part(s, ',', NULL)",
+        'pg_catalog."split_part"(s, d, n)',
+    ],
+)
+def test_split_part_on_trino_reads_what_no_literal_says(call):
+    """A NULL, field 0 and an empty delimiter are read, in that order, before the split, which
+    Trino refuses of an empty delimiter."""
+    written = transpile(f"SELECT {call} AS v FROM t", "trino", generated=False)
+    case = sqlglot.parse_one(written, read="trino").selects[0].this
+    null, zero, empty = case.args["ifs"]
+    assert null.this.sql("trino").count("IS NULL") == 3
+    assert null.args["true"].sql("trino") == "CAST(NULL AS VARCHAR)"
+    assert zero.this.sql("trino").endswith(" = 0") and _PART_REFUSED in zero.sql("trino")
+    assert empty.this.sql("trino").endswith(" = ''")
+    assert empty.args["true"].sql("trino").endswith("IN (1, -1) THEN s ELSE '' END")
+    assert "ELEMENT_AT(SPLIT(s, " in case.args["default"].sql("trino")
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "duckdb"])
+def test_split_part_is_left_to_the_engine_elsewhere(dialect):
+    sql = "SELECT SPLIT_PART(s, d, n) AS v FROM t"
+    assert transpile(sql, dialect, generated=False) == sql
