@@ -30,7 +30,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import SqlglotError
@@ -116,6 +115,18 @@ _TYPE = re.compile(
     r"(?P<size>\((?:max|\d+(?:, ?-?\d+)?)\)(?P<after>(?: [A-Za-z]+)*))?(?P<array>(?:\[\])*)",
     re.IGNORECASE,
 )
+#: The types whose names are words.
+_WORDED = frozenset(
+    {
+        "bit varying",
+        "character varying",
+        "double precision",
+        "time with time zone",
+        "time without time zone",
+        "timestamp with time zone",
+        "timestamp without time zone",
+    }
+)
 #: PostgreSQL's types that hold one character or bit when named bare, by the name that bounds
 #: nothing: its catalog keeps no length of a procedure's parameter, which takes any.
 _UNBOUNDED = {
@@ -131,19 +142,16 @@ def _typed(parameter: ProcedureParameter, dialect: str) -> exp.DataType:
     """The parameter's type, read as a type: text that is not one, whole, is refused, not written."""
     text = parameter.type
     shape = _TYPE.fullmatch(text)
-    if shape is None:
+    words = "" if shape is None else shape["words"] + (shape["after"] or "")
+    if shape is None or (words and (shape["name"] + words).lower() not in _WORDED):
         raise ProcedureCallRefused(f"parameter {parameter.name!r}: {text!r} is not a type")
     if dialect == "postgres" and shape["size"] is None and shape["base"].lower() in _UNBOUNDED:
         return _as_written(_UNBOUNDED[shape["base"].lower()] + shape["array"])
     try:
-        return sqlglot.parse_one(text, into=exp.DataType, dialect=dialect)
+        return exp.DataType.build(text, dialect=dialect)
     except SqlglotError:
-        if shape["words"] or shape["after"]:
-            raise ProcedureCallRefused(
-                f"parameter {parameter.name!r}: {text!r} is not a type"
-            ) from None
-    # One name: a type of the source's own (an enum, a domain), or one SQLGlot does not know.
-    return _as_written(text)
+        # A type of the source's own (an enum, a domain), or one SQLGlot does not know.
+        return _as_written(text)
 
 
 def _as_written(name: str) -> exp.DataType:

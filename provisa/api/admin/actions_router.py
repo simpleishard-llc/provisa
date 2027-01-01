@@ -997,6 +997,7 @@ async def update_function(
     from provisa.core.repositories.command_template import TemplateColumnNotReturned
 
     async with state.model_db.acquire() as conn:
+        await _refuse_unreachable_mask(conn, body.outputColumns)
         stored = await function_repo.get_function(conn, name)
     if stored is None:
         raise ApiError(404, "actions.function_not_found", f"Function '{name}' not found", name=name)
