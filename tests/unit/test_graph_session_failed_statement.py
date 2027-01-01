@@ -384,8 +384,11 @@ async def test_over_http_each_statement_is_undone_alone(dbs, monkeypatch):
     assert script == "CREATE (:Note {t: 'a'});\nCREATE (:Note {t: 'c'});\n"
 
 
-async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monkeypatch):
+@pytest.mark.parametrize("wrote", [True, False])
+async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monkeypatch, wrote):
+    """Where it wrote one: a governed write that changed no row leaves nothing to keep."""
     from provisa.api.rest import cypher_router
+    from provisa.cypher import counters
 
     _http(dbs, monkeypatch)
     real, written = cypher_router._answer, []
@@ -393,6 +396,7 @@ async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monk
     async def answer(body, request, stats, *, internal=False, written_by=None):
         if internal and writes_in(body.query):
             written.append(body.query)
+            counters.count(nodes_created=int(wrote))  # as the governed write counts its rows
             return JSONResponse(content={"columns": [], "rows": []})
         return await real(body, request, stats, internal=internal, written_by=written_by)
 
@@ -400,8 +404,12 @@ async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monk
     query = "CREATE (p:Person {id: 9, name: 'New'}), (m:Note {n: 2}) RETURN 1 AS boom"
     (failed,) = _body(await _sent(query, "each"))["results"]
     assert len(written) == 1 and failed["status"] == 400
-    assert failed["body"]["model_part_kept"] is True
-    assert failed["body"]["detail"] == f"Binder Error {graph_session.MODEL_PART_KEPT}"
+    if wrote:
+        assert failed["body"]["model_part_kept"] is True
+        assert failed["body"]["detail"] == f"Binder Error {graph_session.MODEL_PART_KEPT}"
+    else:
+        assert "model_part_kept" not in failed["body"]
+        assert failed["body"]["detail"] == "Binder Error"
 
 
 async def test_over_bolt_and_mcp_a_failed_return_leaves_nothing(ada, dbs, monkeypatch):

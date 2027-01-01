@@ -85,6 +85,7 @@ def _build_label_map(
             ctx,
             domain_access=domain_access,
             all_tables=registry.get("tables"),
+            masked=model.masked(),
         ),
     )
 

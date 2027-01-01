@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' é um comando do sistema: a definição não pode ser editada",
       "system_command_not_found": "'{{name}}' não é um comando do sistema",
       "agent_exists": "Um agente, que também é um comando, se chama '{{name}}'",
-      "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna"
+      "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna",
+      "definition_refused": "Não é possível salvar o comando '{{name}}': {{reason}}",
+      "procedure_ambiguous": "Comando '{{name}}': a origem tem mais de uma rotina chamada '{{function}}'. Informe os nomes dos argumentos da que ele chama.",
+      "procedure_not_listed": "Comando '{{name}}': a fonte '{{source}}' não lista nenhum procedimento armazenado '{{function}}' que um comando possa chamar."
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",
@@ -270,7 +273,8 @@
       "no_plain_list": "Nenhuma operação da fonte '{{source_id}}' sem um parâmetro obrigatório devolve as linhas de '{{operation}}', por isso a tabela continua ativada",
       "plain_list_unregistered": "'{{operation}}' da fonte '{{source_id}}' devolve as linhas da sua lista {{lists}}; registre primeiro essa lista como tabela",
       "table_has_dependents": "A tabela '{{table}}' da função '{{name}}' ainda é referenciada por outros objetos; remova primeiro essas referências",
-      "statement_failed": "O comando '{{name}}' falhou: {{error}}"
+      "statement_failed": "O comando '{{name}}' falhou: {{error}}",
+      "procedure_not_committed": "O comando '{{name}}' não foi confirmado: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Falha na introspecção: {{error}}",
@@ -775,7 +779,8 @@
       "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}",
       "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito.",
       "nested_too_deep": "A consulta está aninhada a uma profundidade grande demais para este motor planejar. Cada salto de um caminho acrescenta um nível: dê ao caminho um limite de saltos, ou um menor.",
-      "too_many_stages": "A consulta tem mais etapas do que este motor executa em uma consulta. Cada salto de um caminho acrescenta etapas: dê ao caminho um limite de saltos menor ou indique menos tipos de relacionamento."
+      "too_many_stages": "A consulta tem mais etapas do que este motor executa em uma consulta. Cada salto de um caminho acrescenta etapas: dê ao caminho um limite de saltos menor ou indique menos tipos de relacionamento.",
+      "relationship_kept_in_session": "O relacionamento {{type}} foi mantido apenas na sessão: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Seu direito de aprovar relacionamentos não alcança nenhum domínio tocado por esta solicitação ({{domains}})",
