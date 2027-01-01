@@ -8,6 +8,11 @@
     "firstPage": "Этот запрос читает первые строки: {{rows}}. Чтобы прочитать остальные, переходите по links.next в каждом ответе.",
     "firstPageOfLimit": "Этот запрос читает первые строки: {{rows}}. Чтобы прочитать остальные, переходите по links.next в каждом ответе и остановитесь на LIMIT оператора: {{limit}}.",
     "firstGroups": "Этот запрос читает первые строки: {{rows}}. Для каждой следующей страницы увеличивайте page[number] на единицу.",
-    "firstGroupsOfLimit": "Этот запрос читает первые строки: {{rows}}. Для каждой следующей страницы увеличивайте page[number] на единицу и остановитесь на LIMIT оператора: {{limit}}."
+    "firstGroupsOfLimit": "Этот запрос читает первые строки: {{rows}}. Для каждой следующей страницы увеличивайте page[number] на единицу и остановитесь на LIMIT оператора: {{limit}}.",
+    "createRelationship_one": "Создать связь",
+    "createRelationship_few": "Создать связи: {{count}}",
+    "createRelationship_many": "Создать связи: {{count}}",
+    "createRelationship_other": "Создать связи: {{count}}",
+    "createStep": "Связь {{step}} из {{total}}"
   }
 }

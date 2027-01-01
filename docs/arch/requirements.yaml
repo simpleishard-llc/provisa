@@ -5578,7 +5578,10 @@
     group. (Amended 2026-11-16, AN ENDPOINT READ WITHOUT ITS REQUIRED PARAMETER IS REFUSED, NEVER SKIPPED
     OR DROPPED:) Lead 2026-11-16, following REQ-1986''s parameter binding and the requirements audit of
     this day: an endpoint whose required path parameter is not given is refused with the catalogued binding
-    refusal; it is never skipped on a miss nor dropped as unmaterializable.'
+    refusal; it is never skipped on a miss nor dropped as unmaterializable. (Amended 2027-01-01, WHAT RENAMES
+    A KEPT ANSWER: recommended option, applied 2027-01-01.) A kept answer outlives a change of the model
+    that no build reads: its copy is named by the build stamp, not the model stamp. A change to an endpoint
+    or a connection still starts a new copy.'
   use_case: '[SUPERSEDED by REQ-845, 2026-10-03 -- the API cache is held in the engine''s own store on
     every engine, not in S3/Iceberg read through Trino. Kept here for history; do not implement against
     it.] S3/Iceberg materialization of GET operation results prevents repeated upstream REST calls and

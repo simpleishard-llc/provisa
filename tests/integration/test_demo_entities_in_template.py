@@ -14,13 +14,15 @@ Everything here is the ``test`` instance. On a sandbox tier of this file's own, 
 declares an entity on a SQLite table it reads live, and no table it reads from a replica. Its
 template builds the entity before it is ready, and a sandbox opened from it answers the entity's
 hub and its domain's links on its first read. The demo ``broken`` declares one on a table its
-source does not hold: its template fails, named with the entity, and no sandbox of it opens.
+source does not hold: its template fails, named with the entity, and no sandbox of it opens. The
+demo ``dairy`` declares one on a materialized view over another: both are built before the entity,
+which reads their stored rows alone (REQ-1922).
 
 A demo started on its own machine, the default one (config/provisa-install.yaml), has its entities
 built as it starts. Before, both waited for the entities' first interval, 300 s after the start.
 """
 
-# Requirements: REQ-2006, REQ-2281, REQ-2475
+# Requirements: REQ-2006, REQ-2281, REQ-2475, REQ-1922
 
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ _AT_START_S = 120.0
 _READERS = ["sandbox", "org_admin"]
 
 
-def _demo(root: Path, name: str, *, holds_its_table: bool) -> None:
+def _demo(root: Path, name: str, *, holds_its_table: bool, through_views: bool = False) -> None:
     folder = root / name
     folder.mkdir(parents=True)
     db = sqlite3.connect(folder / "farm.sqlite")
@@ -62,7 +64,7 @@ def _demo(root: Path, name: str, *, holds_its_table: bool) -> None:
     (folder / "demo.yaml").write_text(
         yaml.safe_dump({"title": f"The {name} demo", "description": name, "published": True})
     )
-    named = {"table": "cows", "column": "name"}
+    named = {"table": "view_milkers" if through_views else "cows", "column": "name"}
     config = {
         "federation_engine": "duckdb",
         "auth": {"provider": "none", "assignments_source": "provisa"},
@@ -105,6 +107,20 @@ def _demo(root: Path, name: str, *, holds_its_table: bool) -> None:
         ],
         "relationships": [],
     }
+    if through_views:
+        del config["tables"][0]["class_term"]
+        columns = config["tables"][0]["columns"]
+        config["views"] = [
+            {
+                "id": view,
+                "domain_id": "farm",
+                "materialize": True,
+                "description": "The cows that are milked",
+                "sql": f'SELECT id, name FROM "farm"."{read}"',
+                "columns": columns,
+            }
+            for view, read in (("milkers", "view_stalls"), ("stalls", "cows"))
+        ]
     (folder / "config.yaml").write_text(yaml.safe_dump(config))
 
 
@@ -116,6 +132,7 @@ def tier(tmp_path_factory):
     demos = work / "named"
     _demo(demos, "herd", holds_its_table=True)
     _demo(demos, "broken", holds_its_table=False)
+    _demo(demos, "dairy", holds_its_table=True, through_views=True)
     config = work / "config.yaml"
     _deployment_config(config)
     srv = IsolatedServer(
@@ -156,6 +173,20 @@ def test_a_new_sandbox_reads_its_demos_entities_at_once(tier):
         "JOIN entities.cow AS h ON h.hub_key = l.hub_key ORDER BY c.id",
     )
     assert [(r["id"], r["display_name"]) for r in joined] == list(enumerate(_NAMES, start=1))
+
+
+def test_an_entity_on_a_materialized_view_is_built_with_its_demo(tier):
+    """The view was never built when the template's entities are, nor the one it reads."""
+    sandbox = _opened(tier, "dairy")
+    hub = _rows(tier, sandbox, "SELECT display_name FROM entities.cow ORDER BY display_name")
+    assert [r["display_name"] for r in hub] == _NAMES
+    linked = _rows(
+        tier,
+        sandbox,
+        "SELECT raw_value FROM farm.farm_entity_links "
+        "WHERE source_ref = 'view_milkers.name' ORDER BY raw_value",
+    )
+    assert [r["raw_value"] for r in linked] == _NAMES
 
 
 def test_a_demo_whose_entity_cannot_be_built_is_failed_by_name(tier):
