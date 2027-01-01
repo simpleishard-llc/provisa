@@ -696,6 +696,7 @@ def test_loading_postgres_where_the_provisa_repository_is_unknown_names_the_stag
     tmp_path,
 ):
     import duckdb
+
     from provisa.core.engine_memory import ExtensionNotStaged
     from provisa.federation.duckdb_extensions import PATCHED_STAGE_FIX, load_extension
 

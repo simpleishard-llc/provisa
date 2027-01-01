@@ -279,6 +279,12 @@ _start_backend() {
   # the backend starts, and again only when its pin moves. One that cannot be staged ends the start.
   "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --patched \
     || { echo "ERROR: staging the patched DuckDB extensions failed (above)."; exit 1; }
+  # REQ-294: the runtime never fetches the others either: what this DuckDB lacks is staged here, and
+  # nothing once it is there. One that cannot be staged is named with the command, and ends the start
+  # only when it is a core one or a source of this start's config loads it.
+  : "${PROVISA_CONFIG:?names the config file the backend loads; set it in .env or the environment}"
+  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --missing --config "$PROVISA_CONFIG" \
+    || { echo "ERROR: staging the missing DuckDB extensions failed (above)."; exit 1; }
   if [ "$OBSERVABILITY" = true ]; then
     export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4317}"
     export OTEL_SERVICE_NAME="${OTEL_SERVICE_NAME:-provisa}"

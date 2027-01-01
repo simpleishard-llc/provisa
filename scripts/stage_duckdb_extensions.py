@@ -27,7 +27,9 @@ from pathlib import Path
 
 import duckdb
 
+from provisa.core.config_loader import read_config_spliced
 from provisa.core.engine_memory import motherduck_extension_limit
+from provisa.federation.connector import Connector
 from provisa.federation.connector_duckdb import DuckDBMotherDuckConnector
 from provisa.federation.duckdb_extensions import (
     BundledExtensionsMissing,
@@ -43,6 +45,7 @@ from provisa.federation.duckdb_extensions import (
     probe_extensions,
     running_version_platform,
     unbuilt_extensions,
+    unstaged_needs,
     write_manifest,
 )
 from provisa.federation.engine import duckdb_engine_connectors
@@ -53,8 +56,8 @@ from provisa.federation.stage_duckdb_extensions import Fetcher, pip_download
 _DUCKDB_HOME = Path.home() / ".duckdb"
 
 
-#: What fills in the extensions the running DuckDB lacks: what start-ui-install.sh runs before the
-#: backend, and the fix an extension that could not be staged names.
+#: What fills in the extensions the running DuckDB lacks: what start-ui-install.sh and start-ui.sh
+#: run before the backend, and the fix an extension that could not be staged names.
 MISSING_STAGE_FIX = ".venv/bin/python scripts/stage_duckdb_extensions.py --missing"
 
 
@@ -78,6 +81,14 @@ def install_statements(extension: str, *, from_community: bool) -> list[str]:
     return [f"INSTALL {extension} FROM community" if from_community else f"INSTALL {extension}"]
 
 
+def every_connector() -> list[Connector]:
+    """Every connector the DuckDB engine can have, whatever is staged here."""
+    connectors = duckdb_engine_connectors()
+    if motherduck_extension_limit(duckdb.__version__) is None:
+        connectors.append(DuckDBMotherDuckConnector())
+    return connectors
+
+
 def wanted() -> dict[str, bool]:
     """name -> from the community registry: the core extensions, what the connectors declare, less
     those with no build for the running DuckDB. Read from every connector the engine can have, not
@@ -86,15 +97,24 @@ def wanted() -> dict[str, bool]:
     extensions = dict.fromkeys(CORE_EXTENSIONS, False)
     extensions.update(dict.fromkeys(EXTENSION_REPOSITORIES, False))
     extensions.update(dict.fromkeys(CUSTOM_CONNECTOR_EXTENSIONS, False))
-    connectors = duckdb_engine_connectors()
-    if motherduck_extension_limit(duckdb.__version__) is None:
-        connectors.append(DuckDBMotherDuckConnector())
-    for connector in connectors:
+    for connector in every_connector():
         if connector.extension is not None:
             name = connector.extension
             extensions[name] = extensions.get(name, False) or bool(connector.install_from_community)
     left_out = {*PATCHED_EXTENSIONS, *unbuilt_extensions()}
     return {name: c for name, c in extensions.items() if name not in left_out}
+
+
+def needed(config: Path) -> set[str]:
+    """The extensions a start on ``config`` loads: the core ones and those of its sources."""
+    extensions = set(CORE_EXTENSIONS)
+    # A first start with no config file yet declares no source (api/app.py, REQ-1916).
+    declared = read_config_spliced(config) if config.exists() else {}
+    types = {source["type"] for source in declared.get("sources") or ()}
+    for connector in every_connector():
+        if connector.source_type in types:
+            extensions.update(unstaged_needs(connector, frozenset()))
+    return extensions
 
 
 def missing() -> list[str]:
@@ -210,10 +230,13 @@ def install(names: Iterable[str] | None = None) -> dict[str, str]:
     return unavailable
 
 
-def install_missing() -> int:
+def install_missing(config: Path | None = None) -> int:
     """INSTALL what the running DuckDB lacks (:func:`missing`), nothing once it is there, so the
-    start after DuckDB moves has what its sources load: a backend that lacks one ends at its boot.
-    Exit code 1, naming each that could not be staged and the command that stages it."""
+    start after DuckDB moves has what its sources load. Each that could not be staged is named with
+    why and the command that stages it. Exit code 1 if a start on ``config`` loads one of them
+    (:func:`needed`); the backend refuses by name a source added later whose extension is not
+    staged, so any other leaves the start to go on. Run by hand, with no ``config``, any is a
+    failure."""
     lacking = missing()
     if lacking:
         print(f"Staging the DuckDB extensions this DuckDB lacks: {', '.join(lacking)}", flush=True)
@@ -223,11 +246,20 @@ def install_missing() -> int:
         # A named directory is read by its manifest (REQ-1142, ATTACHABLE MEANS STAGED).
         raw_version, platform = running_version_platform()
         write_manifest(Path(directory) / raw_version / platform, raw_version, platform)
+    if not failed:
+        return 0
+    fatal = set(failed) if config is None else needed(config) & set(failed)
     for name, why in failed.items():
-        print(f"FAIL: DuckDB extension {name}: {why}", file=sys.stderr)
-    if failed:
-        print(f"To fix it, run `{MISSING_STAGE_FIX}`.", file=sys.stderr)
-    return 1 if failed else 0
+        if name in fatal:
+            print(f"FAIL: DuckDB extension {name}: {why}", file=sys.stderr)
+        else:
+            print(
+                f"WARNING: DuckDB extension {name}: {why} (no source in {config} uses it; "
+                "the start goes on without it)",
+                file=sys.stderr,
+            )
+    print(f"To stage what is missing, run `{MISSING_STAGE_FIX}`.", file=sys.stderr)
+    return 1 if fatal else 0
 
 
 async def _main() -> int:
@@ -257,7 +289,8 @@ def main(argv: list[str]) -> int:
     """``--patched`` stages only the extensions Provisa builds patched: what every start script runs
     before the backend (start-ui-install.sh, start-ui.sh), since a connection to the control plane
     loads postgres from the ``provisa`` repository. ``--missing`` stages the others the running
-    DuckDB lacks (start-ui-install.sh, after ``--patched``). With no argument, every extension."""
+    DuckDB lacks; the start scripts run it after ``--patched`` with ``--config <the config file the
+    start uses>``, and only one that start loads ends it. With no argument, every extension."""
     if argv == ["--patched"]:
         print(
             "Staging the patched DuckDB extensions into: "
@@ -267,8 +300,13 @@ def main(argv: list[str]) -> int:
         return 0
     if argv == ["--missing"]:
         return install_missing()
+    if len(argv) == 3 and argv[:2] == ["--missing", "--config"]:
+        return install_missing(Path(argv[2]))
     if argv:
-        print("usage: stage_duckdb_extensions.py [--patched | --missing]", file=sys.stderr)
+        print(
+            "usage: stage_duckdb_extensions.py [--patched | --missing [--config <file>]]",
+            file=sys.stderr,
+        )
         return 2
     return asyncio.run(_main())
 
