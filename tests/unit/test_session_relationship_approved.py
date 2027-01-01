@@ -188,11 +188,14 @@ def _governed(h: Session, *, hidden: str | None = None) -> GovernanceContext:
 
 def _codes(h: Session, tree, **served) -> list[str]:
     context = _governed(h, **served)
+    key = [{"column_name": "id", "is_primary_key": True}]
+    tables = [{"id": nm.table_id, "columns": key} for nm in h.model.nodes.values()]
     token = temp_tables.bind(h.session)
     try:
-        return [v.code for v in validate_sql(tree, CompilationContext(), context, _ROLE, [])]
+        found = validate_sql(tree, CompilationContext(), context, _ROLE, tables)
     finally:
         temp_tables.unbind(token)
+    return [v.code for v in found]
 
 
 @pytest.mark.parametrize(
@@ -203,7 +206,8 @@ async def test_the_same_words_as_plain_sql_are_refused(held, statement):
     """What approves it is the graph compiler's mark, which the pipeline keeps and no text has."""
     tree = _tree(held, statement)
     assert _codes(held, built_as_read(tree.copy())) == []
-    assert _codes(held, sqlglot.parse_one(tree.sql("postgres"), read="postgres")) == ["V002"]
+    plain = sqlglot.parse_one(tree.sql("postgres"), read="postgres")
+    assert set(_codes(held, plain)) == {"V002"}
 
 
 async def test_a_column_the_role_is_not_served_stays_refused(held):

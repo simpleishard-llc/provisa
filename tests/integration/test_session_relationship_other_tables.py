@@ -35,6 +35,7 @@ _PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 _WRITER = "has_writer"
 _NO_TOWNS = "has_no_towns"
 _GUARDED = "has_guarded"
+_RULED = "has_ruled"
 
 
 def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str], roles=()) -> dict:
@@ -49,6 +50,26 @@ def _table(name: str, keys: tuple[str, ...], *columns: tuple[str, str], roles=()
         ],
         "write_grants": config_write_grants([_WRITER, _GUARDED], [c for c, _t in columns]),
     }
+
+
+def _stalls() -> dict:
+    """A table the writer reads whole, and ``_RULED`` with its first row alone (rls_rules), its
+    name masked and its secret hidden."""
+    table = _table(
+        "stalls",
+        ("id",),
+        ("id", "integer"),
+        ("name", "varchar"),
+        ("secret", "varchar"),
+        roles=(_WRITER, _RULED),
+    )
+    _, name, secret = table["columns"]
+    name["masks"] = [
+        {"to": [_WRITER], "mask": None},
+        {"mask": {"type": "constant", "value": "MASKED"}},
+    ]
+    secret["visible_to"] = [_WRITER]
+    return table
 
 
 def _role(role_id: str, what: str, *, any_join: bool = True) -> dict:
@@ -66,7 +87,7 @@ def _role(role_id: str, what: str, *, any_join: bool = True) -> dict:
 
 @pytest.fixture(scope="module")
 def server():
-    both = (_WRITER, _NO_TOWNS, _GUARDED)
+    both = (_WRITER, _NO_TOWNS, _GUARDED, _RULED)
     named = (("id", "integer"), ("name", "varchar"))
     boot = WorkerBoot(
         1,
@@ -77,6 +98,7 @@ def server():
                 _table("makers", ("id",), *named, roles=both),
                 _table("parts", ("id",), *named, roles=both),
                 _table("towns", ("id",), *named, roles=(_WRITER, _GUARDED)),
+                _stalls(),
                 _table(
                     "maker_parts",
                     ("maker_id", "part_id"),
@@ -104,6 +126,15 @@ def server():
                 _role(_WRITER, "Reads and writes every table."),
                 _role(_NO_TOWNS, "Reads no town."),
                 _role(_GUARDED, "Relates tables by registered relationships.", any_join=False),
+                _role(_RULED, "Relates them so, under rules of its own.", any_join=False),
+            ],
+            "rls_rules": [
+                {
+                    "description": "Test rule.",
+                    "table_id": "stalls",
+                    "role_id": _RULED,
+                    "filter": "id <> 2",
+                }
             ],
         },
         env={"PROVISA_REDIRECT_ENABLED": "false"},
@@ -119,6 +150,16 @@ def server():
                 conn.execute(
                     sa.text(f"INSERT INTO public.{name} VALUES (1, '{name}-1'), (2, '{name}-2')")
                 )
+            conn.execute(
+                sa.text(
+                    "CREATE TABLE public.stalls (id integer PRIMARY KEY, name text, secret text)"
+                )
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO public.stalls VALUES (1, 'stall-1', 'shut'), (2, 'stall-2', 'shut')"
+                )
+            )
             conn.execute(
                 sa.text(
                     "CREATE TABLE public.maker_parts (maker_id integer, part_id integer, "
@@ -311,11 +352,16 @@ def test_a_sessions_own_relationship_is_approved_for_it(server, held, run, drawn
     session holds between two tables the model does not relate, and no other rows of them."""
     matched = f"MATCH (m:Makers)-[:{rel_type}]->(t:Towns) RETURN m.name AS m, t.name AS t"
     refused = "Invalid JOIN"
-    # Before the session holds it, and once it is cleared: no relationship of the type is between
-    # the two tables, or none is of the type at all.
-    unknown = "Invalid JOIN|no relationship type"
-    with pytest.raises(Exception, match=unknown):
-        run(server, matched, _GUARDED)
+
+    def none_held():
+        # The model's HAS is between other tables, so it gives no row; no model has a LIKES.
+        if rel_type == "HAS":
+            assert run(server, matched, _GUARDED) == []
+            return
+        with pytest.raises(Exception, match="no relationship type"):
+            run(server, matched, _GUARDED)
+
+    none_held()
     run(
         server,
         f"MATCH (m:Makers {{id: 1}}), (t:Towns {{id: 1}}) CREATE (m)-[:{rel_type}]->(t)",
@@ -337,5 +383,21 @@ def test_a_sessions_own_relationship_is_approved_for_it(server, held, run, drawn
         plain = "SELECT m.name, t.name FROM sales.makers m JOIN sales.towns t ON m.id = t.id"
         _request(server, "POST", "/data/sql", {"sql": plain}, _GUARDED)
     _request(server, "DELETE", "/data/cypher/session", None, _WRITER)
-    with pytest.raises(Exception, match=unknown):
-        run(server, matched, _GUARDED)
+    none_held()
+
+
+@pytest.mark.parametrize("run", [_http, _bolt], ids=["http", "bolt"])
+def test_each_table_keeps_its_rules_along_a_sessions_relationship(server, held, run):
+    """REQ-665: approved, it widens nothing the role reads of either table."""
+    for stall in (1, 2):
+        run(
+            server,
+            f"MATCH (m:Makers {{id: 1}}), (s:Stalls {{id: {stall}}}) CREATE (m)-[:LIKES]->(s)",
+            _WRITER,
+        )
+    read = "MATCH (m:Makers)-[:LIKES]->(s:Stalls) RETURN m.name AS m, s.name AS s"
+    assert run(server, read, _WRITER) == [("makers-1", "stall-1"), ("makers-1", "stall-2")]
+    assert run(server, read, _RULED) == [("makers-1", "MASKED")]
+    whole = "MATCH (:Makers)-[:LIKES]->(s:Stalls {id: 1}) RETURN s"
+    assert "shut" in str(run(server, whole, _WRITER))
+    assert "shut" not in str(run(server, whole, _RULED))
