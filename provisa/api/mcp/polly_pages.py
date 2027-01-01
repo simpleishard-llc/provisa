@@ -527,7 +527,7 @@ PAGES: dict[str, PollyPage] = {
         "expanded=<entity names or all> (the boxes expanded to their tables)",
         "inputs: tab, view, entity, entities, erdView, collapsed, expanded, layout, layoutUnsaved",
     ),
-    "/admin/import": PollyPage("import"),
+    "/admin/migrations": PollyPage("migrations"),
     "/admin/tags": PollyPage(
         "the tag editor"
         + about("createTag")

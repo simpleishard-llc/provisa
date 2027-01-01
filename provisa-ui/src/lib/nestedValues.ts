@@ -12,6 +12,8 @@
 // (pet.name), and a list stays one value, drawn as a subtable of its own (components/nested) or
 // written to a file as one row per item. JSON that arrives as text is read as what it holds.
 
+import { columnLabel, keyAt } from "./columnKeys";
+
 export type NestedRow = Record<string, unknown>;
 
 export interface NestedTable {
@@ -69,15 +71,23 @@ function tableOf(columns: string[], rows: NestedRow[]): NestedTable {
   return { columns, rows, lists };
 }
 
-/** `rows` with their nested records as columns, each in its column's place. */
+/** `rows` with their nested records as columns, each in its column's place. A nested column whose
+ *  paths a column of the result is named as (contact beside "contact.email") is keyed by its
+ *  position too, so that each keeps its own values. */
 export function nestedTable(columns: readonly string[], rows: readonly NestedRow[]): NestedTable {
   const held = rows.map((r) => columns.map((c) => read(r[c])));
+  const keys = columns.map((c, i) =>
+    columns.some((other) => other.startsWith(`${c}.`)) &&
+    held.some((values) => isRecord(values[i]) || Array.isArray(values[i]))
+      ? keyAt(c, i)
+      : c,
+  );
   return tableOf(
     [
       ...new Set(
-        columns.flatMap((c, i) =>
+        keys.flatMap((key, i) =>
           columnsAt(
-            c,
+            key,
             held.map((values) => values[i]),
           ),
         ),
@@ -85,7 +95,7 @@ export function nestedTable(columns: readonly string[], rows: readonly NestedRow
     ],
     held.map((values) => {
       const row: NestedRow = {};
-      columns.forEach((c, i) => put(row, c, values[i]));
+      keys.forEach((key, i) => put(row, key, values[i]));
       return row;
     }),
   );
@@ -102,7 +112,9 @@ export function listTable(path: string, items: readonly unknown[]): NestedTable 
 
 /** A column of the list at `path` as its subtable names it. */
 export const labelIn = (path: string, column: string): string =>
-  column === path ? path.slice(path.lastIndexOf(".") + 1) : column.slice(path.length + 1);
+  columnLabel(
+    column === path ? path.slice(path.lastIndexOf(".") + 1) : column.slice(path.length + 1),
+  );
 
 /** What a row sorts and groups by in a column: a list by its number of items. */
 export function orderValue(row: NestedRow, column: string): unknown {

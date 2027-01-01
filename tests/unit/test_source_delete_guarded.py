@@ -21,6 +21,7 @@ may go, its remote-registration rows and its tag assignments go with it.
 
 from __future__ import annotations
 
+import os
 import types
 from typing import Any
 
@@ -199,6 +200,44 @@ async def test_the_mutation_deletes_drops_the_catalog_and_rebuilds(plane, served
     assert (result.success, result.code) == (True, "schema.source_deleted")
     # The source's row goes with its credentials in it; nothing is removed from a vault.
     assert served == {"rebuilds": [1], "dropped": ["api"]}
+
+
+@pytest.mark.parametrize("unread", [False, True])
+async def test_the_mutation_removes_the_built_in_code_and_what_runs_it(
+    plane, served, monkeypatch, tmp_path, control_plane, unread
+):
+    """REQ-2267: a deleted built-in source's code directories go with its sidecar and workers.
+    ``unread``: another environment is being made, its schema not there yet: the source is deleted,
+    and its code is left to a later build."""
+    from provisa.codesource import source as code_source
+    from provisa.core import org_files
+    from provisa.core.schema_admin import environments
+    from provisa.core.env_store import ensure_prod
+    from provisa.core.request_context import serving
+    from provisa.core.schema_admin import orgs
+
+    async with control_plane.platform.acquire() as conn:
+        await conn.upsert(
+            orgs, {"id": "default", "name": "default"}, index_elements=["id"], update_columns=[]
+        )
+    await ensure_prod(control_plane.platform, "default")
+    if unread:
+        async with control_plane.platform.acquire() as conn:
+            await conn.execute_core(
+                insert(environments).values(
+                    org_id="default", name="staging", parent="prod", data_mode="unbound"
+                )
+            )
+    monkeypatch.setattr(appmod.state, "admin_db", control_plane.platform, raising=False)
+    monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path)
+    code = tmp_path / "orgs" / "default" / "code" / "builtin" / "api"
+    (code / ("a" * 64)).mkdir(parents=True)
+    os.utime(code / ("a" * 64), (0, 0))  # written long ago: no save is about to record it
+    forgotten: list[str] = []
+    monkeypatch.setattr(code_source, "forget", forgotten.append)
+    with serving("default", "prod"):
+        assert (await _delete_source("api")).success
+    assert (forgotten, code.exists()) == (["api"], unread)
 
 
 async def test_the_mutation_answers_not_found(plane, served):

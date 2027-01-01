@@ -63,7 +63,7 @@
       "security": "Set the deployment's encryption and the providers people sign in with.",
       "orgSecrets": "Store the organization's secrets by name. A value goes in and never comes back out.",
       "mySecrets": "Store your own secrets by name, for the sources and keys you connect.",
-      "import": "Import a Hasura v2 or Hasura DDN configuration into the model.",
+      "migrations": "Convert a project from another product into the model, once. Hasura v2 and Hasura DDN can be migrated today.",
       "tags": "Define the tags that mark what an object is, what governs it and where it stands in its workflow and lifecycle.",
       "contextEntities": "See the entities built from tagged columns, and create one from a glossary term.",
       "contextSearch": "Ask one question of every text you may read, in tables and documents at once."

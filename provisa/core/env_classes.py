@@ -200,6 +200,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "graph_sessions",  # REQ-2176: each principal's ephemeral graph session
         "graph_session_statements",  # REQ-2446: the write statements that built those sessions
         "graph_projections",  # REQ-2448: the graphs projected in those sessions
+        "paused_agent_answers",  # REQ-2469: agents' answers waiting for a person's browser
         "replica_build_log",  # the builds that ended, of those replicas
         # REQ-1923: where this environment's replicas of a mail source were read to.
         "mail_sync_state",
