@@ -182,20 +182,24 @@ async def test_each_table_answers_the_fields_it_grants(both, served, table):
 
 
 @pytest.mark.parametrize("table", ["employees", "pets"])
-async def test_each_table_refuses_the_field_it_hides(both, served, table):
+async def test_each_table_refuses_the_field_it_hides(both, surface, served, table):
     hidden = {
         "home hidden": ("home", "contact.home"),
         "pin hidden": ("addr { pin }", "contact.addr.pin"),
     }
     if served[table] == "shown":
         found = parse_query(
-            both.schemas[_ROLE], f"{{ {table} {{ contact {{ home addr {{ pin }} }} }} }}"
+            surface.schema,
+            f"{{ {table} {{ contact {{ home addr {{ pin }} }} }} }}",
+            ctx=surface.context,
         )
         assert found is not None
         return
     selected, path = hidden[served[table]]
     with pytest.raises(GraphQLValidationError):
-        parse_query(both.schemas[_ROLE], f"{{ {table} {{ contact {{ {selected} }} }} }}")
+        parse_query(
+            surface.schema, f"{{ {table} {{ contact {{ {selected} }} }} }}", ctx=surface.context
+        )
     for language, query in (
         ("grpc", f"Query{table.capitalize()}(read_mask=[id, {path}])"),
         ("openapi", f"GET /data/rest/shelter/{table}?fields=id,{path}"),
