@@ -852,17 +852,20 @@ async def _checked(state: Any, plan: "EntityPlan", book: Any) -> "EntityPlan":
 
 async def _have_copies(state: Any, signalled: Iterable[Any]) -> None:
     """REQ-1915: have the store's copy of each source table a build reads (``signalled``) built and
-    fresh before it reads any, as a statement's read does. A check reads none besides them."""
+    fresh before it reads any, as a statement's read does, waiting no longer than a request may:
+    the entity's lock is held. A check reads none besides them."""
+    from provisa.core import request_deadline, settings_registry
     from provisa.entities.runner import SourcesNotLanded
     from provisa.federation import query_residency
 
     tables = list(signalled)
-    found = await query_residency.ensure_resident(
-        state,
-        {t.source_id for t in tables},
-        reader_role=None,
-        table_ids={t.table_id for t in tables},
-    )
+    with request_deadline.within(float(settings_registry.value("limits.request_timeout"))):
+        found = await query_residency.ensure_resident(
+            state,
+            {t.source_id for t in tables},
+            reader_role=None,
+            table_ids={t.table_id for t in tables},
+        )
     if found.no_rows is not None:
         raise SourcesNotLanded(found.no_rows.columns)
 

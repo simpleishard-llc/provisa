@@ -275,12 +275,15 @@ def _with_every_view(tables) -> None:
 async def test_every_build_asks_for_the_copies_it_reads_before_it_reads_any(tables, monkeypatch):
     """A build that read a source's copy never asked for it, so one the store did not hold failed
     each refresh and nothing built it again (cloud, 2026-12-31). It asks as a read does."""
+    from provisa.core import request_deadline
     from provisa.federation import query_residency
 
     _with_every_view(tables)
     did: list[object] = []
 
     async def ensure_resident(_state, source_ids, *, reader_role, table_ids):
+        # Bounded, outside a request too: the entity's lock is held while it waits.
+        assert request_deadline.remaining() is not None
         did.append((set(source_ids), reader_role, set(table_ids)))
         return query_residency.Residency()
 

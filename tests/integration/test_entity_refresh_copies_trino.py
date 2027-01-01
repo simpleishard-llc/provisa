@@ -44,8 +44,7 @@ pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
 ]
 
-SOURCE, DOMAIN, TABLE = "refreshcopies_files", "refreshcopies", "refreshcopies_animals"
-KEY = (SOURCE, "main", TABLE)
+DOMAIN = "refreshcopies"
 NAMES = ["Biscuit", "Clover"]
 
 
@@ -56,21 +55,24 @@ async def _sent(client, method: str, path: str, body: dict | None = None):
 
 
 @pytest_asyncio.fixture(loop_scope="session")
-async def copied(connector_client, tmp_path) -> AsyncIterator[SimpleNamespace]:  # noqa: F811
+async def copied(connector_client, tmp_path, request) -> AsyncIterator[SimpleNamespace]:  # noqa: F811
     """An entity over a registered SQLite table, refreshed once, with the PostgreSQL store read
     and written directly."""
     import provisa.api.app as app_mod
     from provisa.core.database import create_engine_from_url
 
+    # Each test's own: an entity's term, retired with its table, keeps its name.
+    source, table = (f"refreshcopies_{kind}_{request.param}" for kind in ("files", "animals"))
+    key = (source, "main", table)
     path = tmp_path / "animals.sqlite"
     with sqlite3.connect(path) as file:
-        file.execute(f"CREATE TABLE {TABLE} (id INTEGER PRIMARY KEY, name TEXT)")
-        file.executemany(f"INSERT INTO {TABLE} VALUES (?, ?)", list(enumerate(NAMES, 1)))
+        file.execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, name TEXT)")
+        file.executemany(f"INSERT INTO {table} VALUES (?, ?)", list(enumerate(NAMES, 1)))
     client = connector_client
     with as_deployment_org():
         runtime = app_mod.state.federation_engine
         assert runtime.engine.name == "trino"
-        address = runtime.replica_address(source_id=KEY[0], schema_name=KEY[1], table_name=KEY[2])
+        address = runtime.replica_address(source_id=key[0], schema_name=key[1], table_name=key[2])
         catalog, views = runtime.engine.backend.materialize_store_target(
             app_mod.state, app_mod.state.org_id
         )
@@ -88,7 +90,7 @@ async def copied(connector_client, tmp_path) -> AsyncIterator[SimpleNamespace]: 
 
     await create_source(
         client,
-        source_id=SOURCE,
+        source_id=source,
         source_type="sqlite",
         host="",
         port=0,
@@ -102,8 +104,8 @@ async def copied(connector_client, tmp_path) -> AsyncIterator[SimpleNamespace]: 
         f"""
         mutation {{
             registerTable(input: {{
-                sourceId: "{SOURCE}", domainId: "{DOMAIN}", schemaName: "{KEY[1]}",
-                tableName: "{TABLE}", alias: "{TABLE}", columns: [
+                sourceId: "{source}", domainId: "{DOMAIN}", schemaName: "{key[1]}",
+                tableName: "{table}", alias: "{table}", columns: [
                     {{name: "id", visibleTo: ["org_admin"], dataType: "integer",
                       isPrimaryKey: true}},
                     {{name: "name", visibleTo: ["org_admin"], dataType: "varchar"}}
@@ -118,7 +120,7 @@ async def copied(connector_client, tmp_path) -> AsyncIterator[SimpleNamespace]: 
 
     async def read() -> list[str]:
         """What a reader's own query of the table answers."""
-        rows = await query_semantic(client, f'SELECT "name" FROM "{DOMAIN}"."{TABLE}"')
+        rows = await query_semantic(client, f'SELECT "name" FROM "{DOMAIN}"."{table}"')
         return sorted(r["name"] for r in rows)
 
     assert await read() == NAMES  # landed by the first read, where nothing had landed it yet
@@ -129,7 +131,7 @@ async def copied(connector_client, tmp_path) -> AsyncIterator[SimpleNamespace]: 
         if term["id"] in before:
             continue
         listed = await _sent(client, "GET", f"/admin/entities/terms/{term['id']}/groundings")
-        if {(g["table_name"], g["column_name"]) for g in listed["groundings"]} >= {(TABLE, "name")}:
+        if {(g["table_name"], g["column_name"]) for g in listed["groundings"]} >= {(table, "name")}:
             grounded.append(term["id"])
     assert grounded, [t["name"] for t in terms if t["id"] not in before]
     made = await _sent(
@@ -157,6 +159,7 @@ async def copied(connector_client, tmp_path) -> AsyncIterator[SimpleNamespace]: 
             read=read,
             refresh=refresh,
             address=address,
+            key=key,
             catalog=catalog,
             views=views,
         )
@@ -169,7 +172,7 @@ async def copied(connector_client, tmp_path) -> AsyncIterator[SimpleNamespace]: 
         )
         await _gql(
             client,
-            f'mutation {{ deleteSource(id: "{SOURCE}") {{ success message }} }}',
+            f'mutation {{ deleteSource(id: "{source}") {{ success message }} }}',
             "deleteSource",
         )
 
@@ -209,6 +212,7 @@ async def _sweep(catalog: str, views: str) -> None:
             await reclamation_loop(lambda: [(runtime, swept)], check_interval=0, should_run=once)
 
 
+@pytest.mark.parametrize("copied", ["swept"], indirect=True)
 async def test_a_refresh_after_the_sweep_finds_the_copies_it_reads(copied):
     copied.sql(f'CREATE SCHEMA IF NOT EXISTS "{copied.views}"')
     copied.sql(f'CREATE TABLE IF NOT EXISTS "{copied.views}".refreshcopies_orphan (id INTEGER)')
@@ -224,6 +228,7 @@ async def test_a_refresh_after_the_sweep_finds_the_copies_it_reads(copied):
     assert await copied.refresh() == ("built", None)
 
 
+@pytest.mark.parametrize("copied", ["gone"], indirect=True)
 async def test_a_refresh_asks_for_a_copy_the_store_no_longer_holds(copied, monkeypatch):
     import provisa.api.app as app_mod
     from provisa.core.config_loader import load_control_plane
@@ -237,11 +242,15 @@ async def test_a_refresh_asks_for_a_copy_the_store_no_longer_holds(copied, monke
     platform = load_control_plane(config_path_str()).resolved_platform_url()
     with as_deployment_org():
         async with app_mod.state.tenant_db.acquire() as conn:
-            assert await replica_state.retire(conn, KEY, now=datetime.now(UTC))
-        dropped = await replica_converge.drop_retired(
-            app_mod.state, BuildLocks(platform), app_mod.state.org_id
-        )
-    assert KEY in dropped
+            assert await replica_state.retire(conn, copied.key, now=datetime.now(UTC))
+        # By this drop, or by the one of the app's own build pass.
+        for _ in range(60):
+            await replica_converge.drop_retired(
+                app_mod.state, BuildLocks(platform), app_mod.state.org_id
+            )
+            if copied.address.table not in copied.standing(copied.address.schema):
+                break
+            await asyncio.sleep(0.5)
     assert copied.address.table not in copied.standing(copied.address.schema)
 
     assert await copied.refresh() == ("built", None)
