@@ -80,6 +80,24 @@ STATEMENTS = (
     "SELECT split_part(s, ',', n) AS v FROM (VALUES ('', 0)) AS t(s, n)",
 )
 
+#: A call as the key of a group, a DISTINCT and an ORDER BY, its text a column or a call.
+KEYED = tuple(
+    sql.format(call=call, table=_TABLE)
+    for call in (
+        "split_part(s, ',', 2)",
+        "split_part(lower(s), ',', 2)",
+        "split_part(lower(s), ',', -2)",
+        "split_part(lower(s), ',', 99)",
+        "split_part(s, d, n)",
+        "split_part(lower(s), d, n)",
+    )
+    for sql in (
+        "SELECT {call} AS v, count(*) FROM {table} GROUP BY {call} ORDER BY 1",
+        "SELECT {call} AS v, count(*) FROM {table} GROUP BY 1 ORDER BY 1",
+        "SELECT DISTINCT {call} AS v FROM {table} ORDER BY {call}",
+    )
+)
+
 
 @pytest.fixture(scope="module")
 def postgres(docker_postgres):
@@ -99,7 +117,7 @@ def _postgresqls(connection: Any, sql: str) -> tuple[str, Any]:
     cursor = connection.cursor()
     try:
         cursor.execute(sql)
-        return "rows", [row[0] for row in cursor.fetchall()]
+        return "rows", [list(row) for row in cursor.fetchall()]
     except psycopg2.Error as error:
         return "error", (error.pgcode, error.diag.message_primary)
 
@@ -108,7 +126,7 @@ def _trinos(connection: Any, sql: str) -> tuple[str, Any]:
     cursor = connection.cursor()
     try:
         cursor.execute(transpile(sql, "trino", generated=False))
-        return "rows", [row[0] for row in cursor.fetchall()]
+        return "rows", [list(row) for row in cursor.fetchall()]
     except Exception as error:  # noqa: BLE001 -- the engine's error, read as PostgreSQL's
         raised = from_engine(error)
         if raised is None:
@@ -116,18 +134,27 @@ def _trinos(connection: Any, sql: str) -> tuple[str, Any]:
         return "error", (raised.sqlstate, str(raised))
 
 
-def test_split_part_answers_as_postgresqls(postgres, trino_conn):
+def _in_any_order(answer: tuple[str, Any]) -> tuple[str, Any]:
+    """The answer's rows sorted here: PostgreSQL orders texts by its collation, Trino by bytes."""
+    kind, rows = answer
+    return (kind, sorted(rows, key=repr)) if kind == "rows" else answer
+
+
+@pytest.mark.parametrize("statements", [STATEMENTS, KEYED], ids=["values", "keys"])
+def test_split_part_answers_as_postgresqls(postgres, trino_conn, statements):
     differs = []
-    for sql in STATEMENTS:
+    for sql in statements:
         want, got = _postgresqls(postgres, sql), _trinos(trino_conn, sql)
+        if statements is KEYED:
+            want, got = _in_any_order(want), _in_any_order(got)
         if got != want:
             differs.append(f"{sql[:110]}\n    PostgreSQL {want}\n    Trino      {got}"[:900])
-    assert not differs, f"{len(differs)} of {len(STATEMENTS)}:\n" + "\n".join(differs)
+    assert not differs, f"{len(differs)} of {len(statements)}:\n" + "\n".join(differs)
 
 
 def test_postgresql_refuses_field_0_and_answers_past_the_end_empty(postgres):
     """What the comparison above holds Trino to."""
     zero = ("error", ("22023", "field position must not be zero"))
     assert _postgresqls(postgres, "SELECT split_part('a,b', ',', 0)") == zero
-    assert _postgresqls(postgres, "SELECT split_part('a,b', ',', 3)") == ("rows", [""])
-    assert _postgresqls(postgres, "SELECT split_part('a,b', ',', -1)") == ("rows", ["b"])
+    assert _postgresqls(postgres, "SELECT split_part('a,b', ',', 3)") == ("rows", [[""]])
+    assert _postgresqls(postgres, "SELECT split_part('a,b', ',', -1)") == ("rows", [["b"]])

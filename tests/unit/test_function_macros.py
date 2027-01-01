@@ -682,14 +682,23 @@ _PART_REFUSED = "22023: ' || 'field position must not be zero'"
 
 @pytest.mark.parametrize("dialect", ["trino", "presto", "athena"])
 def test_split_part_on_trino_takes_the_field_of_the_split(dialect):
-    """Trino's split_part is NULL past the end and refuses a negative field; a literal delimiter
-    and field leave the text's NULL to read (REQ-2171)."""
-    for field in ("2", "-1"):
-        sql = f"SELECT split_part(s, ',', {field}) AS v FROM t"
+    """Trino's split_part is NULL past the end and refuses a negative field; of a literal delimiter
+    and field, the empty texts past the end stand beside the split, and the text is named once: a
+    lambda holding it could not be a GROUP BY's key (REQ-2171)."""
+    for field, split in (
+        ("1", "SPLIT(LOWER(s), ',')"),
+        ("-1", "SPLIT(LOWER(s), ',')"),
+        ("3", "CONCAT(SPLIT(LOWER(s), ','), ARRAY['', ''])"),
+        ("-3", "CONCAT(ARRAY['', ''], SPLIT(LOWER(s), ','))"),
+    ):
+        sql = f"SELECT split_part(lower(s), ',', {field}) AS v FROM t"
         assert transpile(sql, dialect, generated=False) == (
-            "SELECT CASE WHEN s IS NULL THEN CAST(NULL AS VARCHAR) "
-            f"ELSE COALESCE(ELEMENT_AT(SPLIT(s, ','), {field}), '') END AS v FROM t"
+            f"SELECT ELEMENT_AT({split}, {field}) AS v FROM t"
         )
+    assert transpile("SELECT split_part(s, ',', 99) AS v FROM t", dialect, generated=False) == (
+        "SELECT CASE WHEN s IS NULL THEN CAST(NULL AS VARCHAR) "
+        "ELSE COALESCE(ELEMENT_AT(SPLIT(s, ','), 99), '') END AS v FROM t"
+    )
 
 
 @pytest.mark.parametrize(

@@ -534,7 +534,7 @@ async def test_an_mdm_whose_first_rows_are_all_of_a_system_registered_nowhere_is
 
 @pytest.mark.parametrize(
     ("engine", "part"),
-    [("trino", r"COALESCE\(ELEMENT_AT\(SPLIT\("), ("duckdb", r"COALESCE\(SPLIT_PART\(")],
+    [("trino", r"COALESCE\(ELEMENT_AT\(CONCAT\(SPLIT\("), ("duckdb", r"COALESCE\(SPLIT_PART\(")],
 )
 def test_a_key_of_several_columns_is_told_from_a_longer_text_on_every_engine(engine, part):
     """Past a text's last part Trino's split answers no value where DuckDB answers an empty text: a

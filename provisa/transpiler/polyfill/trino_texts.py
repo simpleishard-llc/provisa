@@ -69,7 +69,7 @@ def replaced(node: exp.Expr, dialect: str) -> exp.Expr | None:
 
 #: split_part's field of the text's split, which has one of a delimiter that is not empty.
 _PART = "COALESCE(ELEMENT_AT(SPLIT($a, $b), $n), '')"
-#: The field where no literal says the delimiter and the field (varlena.c's split_part): strict
+#: The field where no literal says both the delimiter and the field (varlena.c's split_part): strict
 #: before it reads the field, and field 0 refused before the texts are read.
 # REQ-913: template text forms of constant pieces, authored once
 _ANY_PART = (
@@ -80,6 +80,8 @@ _ANY_PART = (
 )
 # REQ-913: template text forms of constant pieces, authored once
 _SAID_PART = f"CASE WHEN $a IS NULL THEN CAST(NULL AS VARCHAR) ELSE {_PART} END"
+#: The furthest field, from either end, that :func:`_padded_part` writes the empty texts of.
+_PADDED_TO = 10
 
 
 def parted(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -89,16 +91,38 @@ def parted(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if call is None or "split_part" not in call[0] or len(call[1]) != 3:  # noqa: PLR2004
         return None
     string, delimiter, field = call[1]
-    # A delimiter and a field that literals say leave only the string's NULL to read.
-    form = _SAID_PART if _text(delimiter) and _says_a_field(field) else _ANY_PART
+    said = _integer(field)
+    if not _text(delimiter) or not said:
+        form = _ANY_PART
+    elif abs(said) <= _PADDED_TO:
+        form = _padded_part(said)
+    else:
+        form = _SAID_PART
     return trino.written(form, "split_part($a, $b, $n)", {"a": string, "b": delimiter, "n": field})
 
 
-def _says_a_field(node: exp.Expr) -> bool:
-    """Whether an integer literal, signed or not, says a field other than 0."""
+def _padded_part(field: int) -> str:
+    """The field a literal says of a delimiter a literal says: the split holds one field at least,
+    and the empty texts beside it are the fields past its end. The string is named once, so no
+    lambda binds it, and a NULL string has no split."""
+    split = "SPLIT($a, $b)"
+    if abs(field) > 1:
+        # REQ-913: template text forms of constant pieces, authored once
+        empty = f"ARRAY[{', '.join(["''"] * (abs(field) - 1))}]"
+        # REQ-913: template text forms of constant pieces, authored once
+        split = f"CONCAT({split}, {empty})" if field > 0 else f"CONCAT({empty}, {split})"
+    # REQ-913: template text forms of constant pieces, authored once
+    return f"ELEMENT_AT({split}, $n)"
+
+
+def _integer(node: exp.Expr) -> int | None:
+    """The integer a literal says, signed or not (through a cast or parentheses); None for
+    anything else."""
+    sign = 1
     while isinstance(node, (exp.Paren, exp.Cast, exp.Neg)):
+        sign = -sign if isinstance(node, exp.Neg) else sign
         node = node.this
-    return isinstance(node, exp.Literal) and node.is_int and int(node.this) != 0
+    return sign * int(node.this) if isinstance(node, exp.Literal) and node.is_int else None
 
 
 def _text(node: exp.Expr) -> str | None:
