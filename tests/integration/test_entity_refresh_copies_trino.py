@@ -61,7 +61,8 @@ async def copied(connector_client, tmp_path, request) -> AsyncIterator[SimpleNam
     import provisa.api.app as app_mod
     from provisa.core.database import create_engine_from_url
 
-    # Each test's own: an entity's term, retired with its table, keeps its name.
+    # Each test's own, and left standing as every connector test's source is: both are of one
+    # control plane, where an entity keeps its name.
     source, table = (f"refreshcopies_{kind}_{request.param}" for kind in ("files", "animals"))
     key = (source, "main", table)
     path = tmp_path / "animals.sqlite"
@@ -165,16 +166,6 @@ async def copied(connector_client, tmp_path, request) -> AsyncIterator[SimpleNam
         )
     finally:
         direct.dispose()
-        await _gql(
-            client,
-            f"mutation {{ deleteTable(id: {table_id}) {{ success message }} }}",
-            "deleteTable",
-        )
-        await _gql(
-            client,
-            f'mutation {{ deleteSource(id: "{source}") {{ success message }} }}',
-            "deleteSource",
-        )
 
 
 async def _sweep(catalog: str, views: str) -> None:
