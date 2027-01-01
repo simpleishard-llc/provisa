@@ -6,7 +6,7 @@ Von der ersten Abfrage an gesteuert.
 
 ---
 
-Provisa ist eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Komponenten, die Sie bereits haben, in eine herstellerneutrale Data Fabric verwandeln, on-premises, in der Cloud oder über beide hinweg unter einem Modell. Deklarieren Sie eine kleine Menge semantischer Primitive, und die ganze gesteuerte API ergibt sich daraus.
+Provisa ist eine herstellerneutrale, KI-native Data Fabric für gemischte Workloads (operativ und analytisch, Lesen und Schreiben). Darunter liegt eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Komponenten, die Sie bereits haben, in diese Fabric verwandeln, on-premises, in der Cloud oder über beide hinweg unter einem Modell. Deklarieren Sie eine kleine Menge semantischer Primitive, und die ganze gesteuerte API ergibt sich daraus.
 
 Es ist so gebaut, wie ein Betriebssystem gebaut wird. Quelltreiber, Engine-Treiber und Secrets-Treiber werden eingesteckt und ausgetauscht, ohne neu zu installieren, Befehlsbindungen beantworten die Aufrufe anderer Werkzeuge, und Clients verbinden sich über Standardprotokolle.
 
@@ -18,7 +18,7 @@ Provisa kompiliert jede Anfrage und übergibt sie Ihrer Engine. Ergebnisse strea
 
 Aus dem einen Modell folgen vier Dinge:
 
-- **Quellenübergreifende Abfragen.** 76 Quelltreiber erreichen mehr als 200 Arten von Quellen, darunter Salesforce, ServiceNow und Stripe. Die SaaS-Systeme, auf denen Ihr Geschäft läuft, lesen sich als Tabellen neben Ihren Datenbanken, an Ort und Stelle, ohne vorherige Pipeline in ein Warehouse. Die Föderation wird im Modell deklariert; die Engine, die Sie wählen, führt sie aus.
+- **Quellenübergreifende Abfragen.** Jede SQL-Datenbank, jede API und jeder Dateispeicher kann eine Quelle sein, auch Salesforce, ServiceNow und Stripe. Die SaaS-Systeme, auf denen Ihr Geschäft läuft, lesen sich als Tabellen neben Ihren Datenbanken, an Ort und Stelle, ohne vorherige Pipeline in ein Warehouse. Die Föderation wird im Modell deklariert; die Engine, die Sie wählen, führt sie aus.
 - **Metriken.** Eine Metrik ist ein benanntes, reguliertes Aggregat. Definieren Sie sie einmal, und jedes Werkzeug und jede Sprache, die danach fragt, bekommt dieselbe Definition.
 - **Ontologie.** Das Business-Glossar ist ein Graph aus Begriffen, ihren Definitionen und ihren Beziehungen. Provisa bildet ihn auf die Tabellen und Spalten ab, die die Werte halten. Ein Begriff bleibt ein Entwurf, bis er Daten erreicht. Das Glossar sagt, was ein Begriff ist; eine Metrik sagt, wie eine Zahl berechnet wird.
 - **Governance.** Sechs Prüfebenen werden in jeden Abfrageplan kompiliert, in jeder Sprache und über jedes Protokoll. Jede Anfrage wird gleich festgehalten: wer was abgefragt hat, als welche Rolle, unter welcher Richtlinie. Traces, Metriken und Logs sind als abfragbare Tabellen neben Ihren Geschäftsdaten registriert.
@@ -124,7 +124,7 @@ Das sind die Verbindungsprotokolle. SQL, GraphQL und Cypher laufen über sie, un
 
 ### Datenquellen {: #data-sources }
 
-- **87 Konnektoren, über 200 Datenquellen.** Die generischen Konnektoren (Code-Resolver, GraphQL, OpenAPI und JDBC) reichen weit über die benannten hinaus, ebenso die gehosteten PostgreSQL-Dienste und die Dateiformate des File Crawlers. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, SPARQL-Triplestores, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe und die übrigen liegen hinter einer einzigen API. Graph- und RDF-Quellen stehen gleichberechtigt neben relationalen.
+- **Jede SQL-Datenbank, jede API, jeder Dateispeicher.** Die generischen Konnektoren (Code-Resolver, GraphQL, OpenAPI und JDBC) reichen weit über die benannten hinaus, ebenso die gehosteten PostgreSQL-Dienste und die Dateiformate des File Crawlers. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, SPARQL-Triplestores, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe und die übrigen liegen hinter einer einzigen API. Graph- und RDF-Quellen stehen gleichberechtigt neben relationalen.
 - **Smartes Routing.** Eine Abfrage auf nur einer Quelle geht direkt an den Treiber (unter 100 ms). Eine Abfrage über mehrere Quellen läuft über die Engine, auf Ihrem eigenen Cluster oder auf den eingebetteten Workern.
 - **API-Quellen.** Registrieren Sie REST-, GraphQL-, gRPC-, WebSocket- oder RSS-Endpunkte als abfragbare Tabellen, SPARQL-Helfer inklusive. Quellenübergreifende Joins zwischen API-Quellen und relationalen Quellen brauchen keine zusätzliche Einrichtung.
 - **Remote-Schema-Introspektion.** Zeigen Sie auf einen beliebigen GraphQL-, OpenAPI- oder gRPC-Endpunkt, und seine dokumentierten Operationen werden als abfragbare Tabellen, Graph-Knoten und -Kanten bereitgestellt, mit voller Governance obendrauf.
