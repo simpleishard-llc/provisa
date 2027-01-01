@@ -1197,7 +1197,8 @@
       "text_type_taken": "文本中发现的 {{type}} 类型名称已是实体 {{entity}} 的记录。",
       "bad_hub_size_limit": "合并大小上限是至少为 2 的整数行数，而不是 {{limit}}。",
       "bad_held_decision": "已暂停的合并只能放行或保持分开，而不是 {{decision}}。",
-      "held_not_found": "{{entity}} 没有您可以决定的已暂停合并 {{key}}。"
+      "held_not_found": "{{entity}} 没有您可以决定的已暂停合并 {{key}}。",
+      "bad_golden_tags": "要省略的标签列表无效。每一项都需要一个列和一个标签。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀请",

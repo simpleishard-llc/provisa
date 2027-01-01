@@ -1197,7 +1197,8 @@
       "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}.",
       "bad_hub_size_limit": "Een limiet voor samenvoegen is een geheel getal van minstens 2 rijen, niet {{limit}}.",
       "bad_held_decision": "Een vastgehouden samenvoeging wordt vrijgegeven of gescheiden gehouden, niet {{decision}}.",
-      "held_not_found": "{{entity}} heeft geen vastgehouden samenvoeging {{key}} waarover u mag beslissen."
+      "held_not_found": "{{entity}} heeft geen vastgehouden samenvoeging {{key}} waarover u mag beslissen.",
+      "bad_golden_tags": "De lijst met weg te laten tags is niet geldig. Elk item heeft een kolom en een tag nodig."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",

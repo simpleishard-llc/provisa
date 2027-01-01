@@ -1197,7 +1197,8 @@
       "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。",
       "bad_hub_size_limit": "マージサイズの上限は 2 行以上の整数です。{{limit}} は指定できません。",
       "bad_held_decision": "保留中のマージは解放するか分離を維持します。{{decision}} は指定できません。",
-      "held_not_found": "{{entity}} には、あなたが決定できる保留中のマージ {{key}} がありません。"
+      "held_not_found": "{{entity}} には、あなたが決定できる保留中のマージ {{key}} がありません。",
+      "bad_golden_tags": "付けないタグのリストが正しくありません。それぞれに列とタグが必要です。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",

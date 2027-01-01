@@ -1197,7 +1197,8 @@
       "text_type_taken": "Los nombres de tipo {{type}} encontrados en el texto ya son registros de la entidad {{entity}}.",
       "bad_hub_size_limit": "Un límite de tamaño de fusión es un número entero de al menos 2 filas, no {{limit}}.",
       "bad_held_decision": "Una fusión retenida se libera o se mantiene separada, no {{decision}}.",
-      "held_not_found": "{{entity}} no tiene ninguna fusión retenida {{key}} sobre la que usted pueda decidir."
+      "held_not_found": "{{entity}} no tiene ninguna fusión retenida {{key}} sobre la que usted pueda decidir.",
+      "bad_golden_tags": "La lista de etiquetas que se omiten no es válida. Cada una necesita una columna y una etiqueta."
     },
     "channel": {
       "already_invited": "{{invitee}} ya tiene una invitación a #{{channel}}",

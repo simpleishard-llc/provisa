@@ -1197,7 +1197,8 @@
       "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}.",
       "bad_hub_size_limit": "Un limite di dimensione dell'unione è un numero intero di almeno 2 righe, non {{limit}}.",
       "bad_held_decision": "Un'unione trattenuta viene rilasciata o tenuta separata, non {{decision}}.",
-      "held_not_found": "{{entity}} non ha alcuna unione trattenuta {{key}} su cui possiate decidere."
+      "held_not_found": "{{entity}} non ha alcuna unione trattenuta {{key}} su cui possiate decidere.",
+      "bad_golden_tags": "L’elenco dei tag da omettere non è valido. Ognuno richiede una colonna e un tag."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",

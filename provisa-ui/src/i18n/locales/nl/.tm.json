@@ -9361,6 +9361,7 @@
   "nl/serverErrors.json::serverErrors.entitlements.role_not_found": "Role {{role_id}} was not found.",
   "nl/serverErrors.json::serverErrors.entitlements.role_out_of_reach": "Role {{role_id}} is outside the roles you administer.",
   "nl/serverErrors.json::serverErrors.entitlements.unknown_kind": "{{kind}} is not a kind of entitlement list.",
+  "nl/serverErrors.json::serverErrors.entity.bad_golden_tags": "The list of tags to leave off is not valid. Each one needs a column and a tag.",
   "nl/serverErrors.json::serverErrors.entity.bad_held_decision": "A held merge is released or kept apart, not {{decision}}.",
   "nl/serverErrors.json::serverErrors.entity.bad_hub_size_limit": "A merge size limit is a whole number of rows of at least 2, not {{limit}}.",
   "nl/serverErrors.json::serverErrors.entity.held_not_found": "{{entity}} has no held merge {{key}} that you may decide.",

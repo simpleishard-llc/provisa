@@ -1197,7 +1197,8 @@
       "text_type_taken": "文字中發現的 {{type}} 類型名稱已是實體 {{entity}} 的記錄。",
       "bad_hub_size_limit": "合併大小上限是至少為 2 的整數行數，而不是 {{limit}}。",
       "bad_held_decision": "已暫停的合併只能放行或保持分開，而不是 {{decision}}。",
-      "held_not_found": "{{entity}} 沒有您可以決定的已暫停合併 {{key}}。"
+      "held_not_found": "{{entity}} 沒有您可以決定的已暫停合併 {{key}}。",
+      "bad_golden_tags": "要略去的標籤清單無效。每一項都需要一個欄位和一個標籤。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀請",
