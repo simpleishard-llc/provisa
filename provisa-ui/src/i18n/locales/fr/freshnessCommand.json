@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "Indique si une table est à jour",
+    "declaresHelp": "Elle ne fait que lire, prend le nom de la table comme unique argument texte et renvoie une valeur : une version qui change quand la table change.",
+    "minInterval": "Délai minimal entre les appels (secondes)",
+    "minIntervalHelp": "Elle n’est pas appelée plus souvent que cela pour une même table. D’ici là, sa dernière réponse reste valable.",
+    "timeLimit": "Durée maximale d’un appel (secondes)",
+    "timeLimitHelp": "Une réponse plus tardive ne compte pas, et la fraîcheur de la table est inconnue.",
+    "role": "Appelée en tant que rôle",
+    "roleHelp": "Le rôle sous lequel elle est appelée, quel que soit l’auteur de la requête qui a besoin de la réponse.",
+    "probeTypeOption": "commande → replace",
+    "command": "Commande de fraîcheur",
+    "commandHelp": "On lui demande la version actuelle de la table, comparée à celle à partir de laquelle sa copie a été construite. Seules les commandes qui indiquent si une table est à jour sont proposées.",
+    "commandPlaceholder": "Choisissez une commande",
+    "freshness": "Fraîcheur",
+    "unknown": "Fraîcheur inconnue",
+    "roleNeeded": "Choisissez le rôle sous lequel la commande est appelée quand elle indique si une table est à jour."
+  }
+}

@@ -617,6 +617,8 @@ export interface RegisteredTable {
   changeSignal: string | null;
   probeQuery: string | null;
   probeType: string | null;
+  freshnessCommand: string | null; // REQ-858: the command its freshness is asked of
+  freshnessUnknown: string | null; // REQ-858: why that command last gave no answer; null when it did
   columns: TableColumn[];
   // REQ-2074: null for a caller without view_governance, as a column's grant lists are.
   writeGrants: WriteGrant[] | null;

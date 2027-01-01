@@ -72,6 +72,7 @@ def _tbl(name, sid="s", cache_ttl=60, role_ttl=None, **kw):
         region=None,  # REQ-1921
         read_wait=None,  # REQ-2224
         freshness_gate=None,
+        probe_type=None,
         landing_filter=None,  # REQ-2062
     )
     base.update(kw)
