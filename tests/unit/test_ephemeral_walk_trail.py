@@ -210,3 +210,36 @@ def test_an_empty_session_still_refuses_a_walk_the_models_relationships_could_ta
     s = Session(monkeypatch, people, relationships=[knows])
     with pytest.raises(CypherTranslateError, match=UNLABELLED_ENDS):
         s.run("MATCH (a)-[:KNOWS*1..2]->(b) RETURN b")
+
+
+# --- A relationship is taken once in a whole MATCH, by a walk and by what is beside it -----------
+
+
+@pytest.mark.parametrize(
+    ("match", "expected"),
+    [
+        # a-[1]->b, a-[2]->b, b-[3]->c: one walk of one or two, and what is left beside it.
+        ("(x:A)-[r:T*1..2]->(y), (x)-[s:T]->(z)", [([1], 2), ([1, 3], 2), ([2], 1), ([2, 3], 1)]),
+        ("(x:A)-[s:T]->(z), (x)-[r:T*1..2]->(y)", [([1], 2), ([1, 3], 2), ([2], 1), ([2, 3], 1)]),
+        ("(x:A)-[r:T*1..2]->(y), (x)-[s]->(z)", [([1], 2), ([1, 3], 2), ([2], 1), ([2, 3], 1)]),
+        ("(x:A)-[r:T*1..2]->(y:B), (x)-[s:T]->(z:B)", [([1], 2), ([2], 1)]),
+        ("(x:A)-[r:T*2..2]->(y), (q:B)-[s:T]->(z)", []),
+        ("(x:A)-[r:T*1..1]->(y), (y)-[:T*1..2]-(v), (x)-[s:T]->(z)", [([1], 2), ([2], 1)]),
+        ("(x:A)-[r:T*1..1]->(y), (w:A)-[:T*1..1]->(v)-[s:T]->(u)", [([1], 3), ([2], 3)]),
+    ],
+)
+def test_a_walk_and_the_pattern_beside_it_take_no_relationship_twice(monkeypatch, match, expected):
+    s = Session(monkeypatch, {})
+    s.run("CREATE (a:A), (b:B), (c:C) CREATE (a)-[:T {n: 1}]->(b), (a)-[:T {n: 2}]->(b)")
+    s.run("MATCH (b:B), (c:C) CREATE (b)-[:T {n: 3}]->(c)")
+    rows = s.run(f"MATCH {match} RETURN r, s")
+    got = [([r["properties"]["n"] for r in row["r"]], row["s"]["properties"]["n"]) for row in rows]
+    assert sorted(got) == expected
+
+
+def test_a_walk_between_labels_takes_each_of_two_relationships_of_one_type(monkeypatch):
+    """Out by one and back by the other: each has an id of its own."""
+    s = Session(monkeypatch, {})
+    s.run("CREATE (a:A), (b:B) CREATE (a)-[:T {n: 1}]->(b), (a)-[:T {n: 2}]->(b)")
+    rows = s.run("MATCH (x:A)-[r:T*2..2]-(y:A) RETURN r")
+    assert sorted([r["properties"]["n"] for r in row["r"]] for row in rows) == [[1, 2], [2, 1]]

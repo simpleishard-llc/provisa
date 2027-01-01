@@ -28,7 +28,11 @@ export function FreshnessContractFields({
   const { t } = useTranslation();
   const seconds = (key: "minInterval" | "timeLimit") =>
     contract && (
-      <FormField size="short" help={t(`freshnessCommand.${key}Help`)}>
+      <FormField
+        size="short"
+        docs="replicas/#a-freshness-command"
+        help={t(`freshnessCommand.${key}Help`)}
+      >
         <NumberInput
           label={t(`freshnessCommand.${key}`)}
           value={contract[key]}
@@ -43,7 +47,11 @@ export function FreshnessContractFields({
   return (
     <>
       <FormChecks>
-        <FormField size="long" help={t("freshnessCommand.declaresHelp")}>
+        <FormField
+          size="long"
+          docs="replicas/#a-freshness-command"
+          help={t("freshnessCommand.declaresHelp")}
+        >
           <Checkbox
             label={t("freshnessCommand.declares")}
             checked={contract !== null}
@@ -56,7 +64,11 @@ export function FreshnessContractFields({
         <>
           {seconds("minInterval")}
           {seconds("timeLimit")}
-          <FormField size="medium" help={t("freshnessCommand.roleHelp")}>
+          <FormField
+            size="medium"
+            docs="replicas/#a-freshness-command"
+            help={t("freshnessCommand.roleHelp")}
+          >
             <Select
               label={t("freshnessCommand.role")}
               data={[...roles]}

@@ -306,7 +306,12 @@ class Session:
         )
         if found:
             pair = found[0]
-            names = f"{of[pair.left_table].table_name} and {of[pair.right_table].table_name}"
+            # In the order the test gives its tables: the guard's own is by table id, and an id
+            # here is by which test of the process named the table first (table_ids).
+            names = " and ".join(
+                of[i].table_name
+                for i in sorted((pair.left_table, pair.right_table), key=[*of].index)
+            )
             raise PermissionError(f"Invalid JOIN: {names} ({pair.reason}): {ast.sql('postgres')}")
 
     def sql(self, query: str, params: dict[str, Any] | None = None) -> str:
