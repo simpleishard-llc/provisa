@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 7cab1753-907f-4c48-901d-5f7dbb196550
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -134,10 +135,18 @@ class _Server(_Deployment):
             "provisa.api.app_loaders._install_cloned_surfaces", lambda _rt, _surfaces: None
         )
 
-        async def _read(_state) -> None:
+        async def _none(*_args) -> None:
             return
 
-        self.patch.setattr(app, "read_registry", _read)
+        # What the install writes and counts for the environment is not read here.
+        for name in (
+            "provisa.api.app.read_registry",
+            "provisa.grpc.field_numbering.load_field_number_allocator",
+            "provisa.grpc.field_numbering.persist_field_numbers",
+            "provisa.api.admin.lineage_router.write_lineage_edges",
+        ):
+            self.patch.setattr(name, _none)
+        self.patch.setattr(app, "next_schema_version", lambda: None)
         with serving(_ORG, env):
             await app._install_cloned_env_schema(copied)
 

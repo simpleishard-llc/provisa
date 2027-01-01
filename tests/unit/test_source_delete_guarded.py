@@ -21,6 +21,7 @@ may go, its remote-registration rows and its tag assignments go with it.
 
 from __future__ import annotations
 
+import os
 import types
 from typing import Any
 
@@ -231,6 +232,7 @@ async def test_the_mutation_removes_the_built_in_code_and_what_runs_it(
     monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path)
     code = tmp_path / "orgs" / "default" / "code" / "builtin" / "api"
     (code / ("a" * 64)).mkdir(parents=True)
+    os.utime(code / ("a" * 64), (0, 0))  # written long ago: no save is about to record it
     forgotten: list[str] = []
     monkeypatch.setattr(code_source, "forget", forgotten.append)
     with serving("default", "prod"):
