@@ -28,6 +28,7 @@ import {
 } from "./relationshipSections";
 import { RelationshipSectionTabs } from "./RelationshipSectionTabs";
 import { RelationshipRead } from "./RelationshipRead";
+import { RelationshipRepeats } from "./RelationshipRepeats";
 import { RelationshipEdit } from "./RelationshipEdit";
 import { PanelActions } from "../list/SplitPane";
 import { PanelBody, PanelSection, PanelStrip } from "../list/PanelBody";
@@ -160,6 +161,9 @@ export function RelationshipDetail({
           {t("relationshipRow.resolverNote", { resolver: set })}
         </Text>
       )}
+      {/* REQ-1652: read on every tab and while the form corrects it. A withdrawn relationship is
+          read by no role, and a function's result is no table to check. */}
+      {canManage && !r.withdrawn && !r.targetFunctionName && <RelationshipRepeats rel={r} />}
       {canManage && editingRel === null && set !== null && (
         <PanelActions>
           <fieldset className="panel-action-set">

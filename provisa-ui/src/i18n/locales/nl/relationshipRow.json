@@ -92,6 +92,10 @@
         "jsonapi": "{{name}} tellen in JSON:API",
         "mcp": "{{name}} tellen in MCP"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} is de 'één'-kant van deze relatie, maar {{count}} van de waarden komt in meer dan één rij voor.",
+    "oneSideRepeats_other": "{{column}} is de 'één'-kant van deze relatie, maar {{count}} van de waarden komen in meer dan één rij voor.",
+    "oneSideRepeatsFix": "Corrigeer de kardinaliteit of maak de relatie veel-op-veel via een koppeltabel.",
+    "oneSideUnread": "Niet gecontroleerd op herhaalde waarden: u kunt de kolom aan de 'één'-kant niet lezen of leest deze gemaskeerd."
   }
 }

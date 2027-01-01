@@ -92,6 +92,11 @@
         "jsonapi": "Compter {{name}} en JSON:API",
         "mcp": "Compter {{name}} en MCP"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} est le côté « un » de cette relation, mais {{count}} de ses valeurs figure sur plus d'une ligne.",
+    "oneSideRepeats_many": "{{column}} est le côté « un » de cette relation, mais {{count}} de ses valeurs figurent sur plus d'une ligne.",
+    "oneSideRepeats_other": "{{column}} est le côté « un » de cette relation, mais {{count}} de ses valeurs figurent sur plus d'une ligne.",
+    "oneSideRepeatsFix": "Corrigez la cardinalité ou rendez la relation plusieurs-à-plusieurs au moyen d'une table de jonction.",
+    "oneSideUnread": "Répétition des valeurs non vérifiée : vous ne pouvez pas lire la colonne du côté « un », ou vous la lisez masquée."
   }
 }

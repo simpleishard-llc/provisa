@@ -237,6 +237,7 @@ beforeEach(() => {
         hierarchy_cycle: 0,
         two_parents: 0,
         one_to_one_repeats: 0,
+        one_side_repeats: 0,
       },
       unread: 0,
     },
@@ -1047,6 +1048,7 @@ describe("Context Health under the navbar Domains filter", () => {
           count: 2,
           sample: [["Blue paint", "Globex"]],
         },
+        { ...finding, check: "one_side_repeats", relationships: ["o-c"], count: 3, sample: [] },
       ],
       unread: 0,
       scheduled: null,
@@ -1058,19 +1060,14 @@ describe("Context Health under the navbar Domains filter", () => {
     const names = screen.getByTestId("health-relationships-finding-1");
     expect(names).toHaveTextContent("Identity relationship whose two ends' names disagree: 2");
     expect(names).toHaveTextContent("Blue paint → Globex");
+    const repeats = screen.getByTestId("health-relationships-finding-2"); // REQ-1652
+    expect(repeats).toHaveTextContent('more than once on the "one" side of a relationship: 3');
   });
 
   it("counts the scheduled run's findings in the selected domains, and all once cleared", async () => {
     const scheduledCounts = (total: number) => ({
       ran_at: "2026-12-03T04:00:00Z",
-      counts: {
-        name_kinds_disagree: 0,
-        lookup_key_repeats: total,
-        lookup_key_missing: 0,
-        hierarchy_cycle: 0,
-        two_parents: 0,
-        one_to_one_repeats: 0,
-      },
+      counts: { lookup_key_repeats: total, one_side_repeats: 0 },
       unread: 0,
     });
     api.fetchSuspiciousRelationships.mockImplementation(async (within) => ({

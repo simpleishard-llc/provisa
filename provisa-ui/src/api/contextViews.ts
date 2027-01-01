@@ -100,7 +100,8 @@ export const fetchTagsLost = (domains: ReadonlySet<string> | null) =>
 
 /** REQ-2371 (amended 2026-12-03): what lists a relationship as suspicious -- a Cypher name whose
  * relationships disagree on kind, a lookup key with no single referenced row (repeated, or
- * missing), a cycle in a hierarchy, a child with two parents in a many-to-one hierarchy. */
+ * missing), a cycle in a hierarchy, a child with two parents in a many-to-one hierarchy; and REQ-1652
+ * (amended 2026-11-06) the one side of any other relationship repeating values. */
 export type RelationshipCheck =
   | "name_kinds_disagree"
   | "lookup_key_repeats"
@@ -108,6 +109,7 @@ export type RelationshipCheck =
   | "hierarchy_cycle"
   | "two_parents"
   | "one_to_one_repeats"
+  | "one_side_repeats"
   | "identity_across_terms"
   | "identity_names_disagree";
 
@@ -141,6 +143,20 @@ export const fetchSuspiciousRelationships = (domains: ReadonlySet<string> | null
   }>(
     "fetchSuspiciousRelationships",
     `/admin/relationships/suspicious${selectedDomainsQuery(domains)}`,
+  );
+
+/** REQ-1652 (amended 2026-11-06): each side a relationship declares as its one side that holds
+ * values more than once, with how many, as the caller reads them; ``unread`` counts the sides not
+ * checked, whose column the caller does not read or reads masked. */
+export interface RelationshipRepeats {
+  repeats: { end: "source" | "target"; count: number }[];
+  unread: number;
+}
+
+export const fetchRelationshipRepeats = (relationshipId: string) =>
+  get<RelationshipRepeats>(
+    "fetchRelationshipRepeats",
+    `/admin/relationships/${encodeURIComponent(relationshipId)}/repeats`,
   );
 
 /** A term edge as the consistency counts list it: its two terms by id and name, and its type. */

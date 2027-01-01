@@ -92,6 +92,10 @@
         "jsonapi": "Count {{name}} in JSON:API",
         "mcp": "Count {{name}} in MCP"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} is the \"one\" side of this relationship, but {{count}} of its values appears on more than one row.",
+    "oneSideRepeats_other": "{{column}} is the \"one\" side of this relationship, but {{count}} of its values appear on more than one row.",
+    "oneSideRepeatsFix": "Correct the cardinality, or make the relationship many-to-many through a junction table.",
+    "oneSideUnread": "Not checked for repeated values: you cannot read the column on the \"one\" side, or you read it masked."
   }
 }

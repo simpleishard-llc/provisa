@@ -92,6 +92,11 @@
         "jsonapi": "Contar {{name}} em JSON:API",
         "mcp": "Contar {{name}} em MCP"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} é o lado \"um\" deste relacionamento, mas {{count}} de seus valores aparece em mais de uma linha.",
+    "oneSideRepeats_many": "{{column}} é o lado \"um\" deste relacionamento, mas {{count}} de seus valores aparecem em mais de uma linha.",
+    "oneSideRepeats_other": "{{column}} é o lado \"um\" deste relacionamento, mas {{count}} de seus valores aparecem em mais de uma linha.",
+    "oneSideRepeatsFix": "Corrija a cardinalidade ou torne o relacionamento muitos-para-muitos por meio de uma tabela de junção.",
+    "oneSideUnread": "Valores repetidos não verificados: você não pode ler a coluna do lado \"um\" ou a lê mascarada."
   }
 }
