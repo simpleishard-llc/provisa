@@ -720,6 +720,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._cursors_lock = threading.RLock()
         self._closed = False
         self._driver_lock = threading.Lock()  # one drive_kept_reads at a time
+        # REQ-2404: the names defines() found; what defined one is never taken off the instance.
+        self._defined: set[str] = set()
 
     # -- source exposure -------------------------------------------------------
 
@@ -1185,6 +1187,25 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         with self._ch_lock:
             self._ch_relations[key] = relation
 
+    def defines(self, name: str) -> bool:
+        """REQ-2404: whether the function ``name`` is DuckDB's own, an extension's it has loaded, or
+        one Provisa registered with it: all DuckDB calls internal. A macro, which an attached
+        database may hold, is not."""
+        folded = name.lower()
+        if folded in self._defined:
+            return True
+        cur = open_cursor(self._con)
+        try:
+            found = cur.execute(
+                "SELECT 1 FROM duckdb_functions() WHERE internal AND lower(function_name) = ? LIMIT 1",
+                [folded],
+            ).fetchone()
+        finally:
+            close_cursor(cur)
+        if found is not None:
+            self._defined.add(folded)
+        return found is not None
+
     def _open_cursor(self, *, live_http: bool, sql: str = "") -> Any:
         """A private cursor; for a statement reading ClickHouse over HTTP it downloads each result
         whole (``force_download``): ClickHouse answers per request with no range support, and
@@ -1342,12 +1363,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _hold_file(self, source: Any, raw_alias: str) -> None:
         """REQ-1997: a local DuckDB file this connection attaches (read-only) is let go while a
         write opens it read-write (``federation.file_locks``): detached under the catalogue gate,
-        so a query in flight finishes first and none starts until it is attached again."""
+        so a query in flight finishes first and none starts until it is attached again. A local
+        SQLite file is let go too: DuckDB reads it through a SQLite of its own, which sees none of
+        the locks a write takes in this process, takes the write's journal for one a crash left,
+        and rolls the write back."""
         from provisa.federation import file_locks
         from provisa.federation.connector_duckdb import location_kind
 
         path = getattr(source, "path", None)
-        if source.type.value != "duckdb" or not path or location_kind(path) is not None:
+        attached = source.type.value in ("duckdb", "sqlite")
+        if not attached or not path or location_kind(path) is not None:
             return
         from provisa.core.org_files import resolve_path
 

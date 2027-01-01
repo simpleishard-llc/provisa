@@ -88,7 +88,7 @@ jdbc:provisa:https://<host>
 jdbc:provisa://<host>:8001
 ```
 
-The second form is plain HTTP. With no port in the URL the driver takes Flight to be on 8815.
+The second form is plain HTTP. The port in the URL is the HTTP port, where the driver signs in. With no port in the URL the driver takes Flight to be on 8815.
 
 | Property | Default | Description |
 | ----------- | --------- | ------------- |
@@ -145,14 +145,14 @@ Then name the store in your tool's Java options. One store covers both sign-in a
 
 ## Arrow Flight Clients
 
-Arrow Flight (port 8815) is the recommended path for data tools that support it. Results stream as Arrow RecordBatches without materializing in Provisa memory.
+Arrow Flight (port 8815) is the recommended path for data tools that support it. Most results stream as Arrow record batches while they are read, so a large one doesn't have to fit in Provisa's memory. [Arrow Flight Endpoint](api-reference.md#arrow-flight-endpoint) lists the ones that are read whole first.
 
 ### Python (`provisa-client`)
 
 The recommended Python path wraps both GraphQL and Arrow Flight:
 
 ```bash
-pip install provisa-client
+pip install "provisa-client[pandas]"
 ```
 
 ```python
@@ -182,19 +182,23 @@ The same calls take Cypher. [Export large Cypher results with Arrow Flight](cyph
 import pyarrow.flight as flight
 
 client = flight.connect("grpc://localhost:8815")
-ticket = flight.Ticket(b'{"query": "SELECT id, amount FROM sales.orders"}')
+ticket = flight.Ticket(b'{"query": "SELECT id, amount FROM sales.orders", "role": "analyst"}')
 df = client.do_get(ticket).read_all().to_pandas()
 ```
 
-Flight carries its credential in the JSON payload, as a `token` field, which holds a provider bearer token or a personal access token. Both the handshake and every ticket accept it, and both validate it the same way, so a client that authenticated at handshake still presents the token on each `do_get`. A `role` field alongside it *requests* a role; the server derives the identity's permitted roles and substitutes the authorized value, so a role string in a ticket is never the identity. See [Security Model](security.md#surfaces-and-credentials).
+That ticket works where sign-in is off, and there it must name a role. With sign-in on, every ticket carries the credential in the JSON payload, as a `token` field, which holds a provider bearer token or a personal access token. The `role` field then *requests* a role, and you can leave it out; the server derives the identity's permitted roles and substitutes the authorized value, so a role string in a ticket is never the identity. See [Security Model](security.md#surfaces-and-credentials).
 
 ```python
+import json
+
 ticket = flight.Ticket(json.dumps({
     "query": "SELECT id, amount FROM sales.orders",
     "token": "provisa_pat_...",
     "role": "analyst",
 }).encode())
 ```
+
+Dial `grpc+tls://` when the server's Flight port serves TLS, so the token is encrypted on the way.
 
 Browsing needs the credential too. `list_flights`, `get_flight_info` and `get_schema` carry no ticket, so they read the credential from the call's `authorization: Bearer <token>` header and the requested role from `x-provisa-role` (one role, or a comma-separated set of held roles). With authentication on, a browsing call without a credential is refused, and the catalog it returns is the authorized role's: the tables, columns and commands that role is granted, and nothing else. A catalog ticket (a ticket with no `query`) is answered the same way from its own `token` and `role`. A client must therefore send its credential before it browses; `provisa-client` does this in `list_tables()`. On a deployment with no auth provider these calls list the whole catalog and take no credential.
 
@@ -212,11 +216,16 @@ for info in client.list_flights(b"", options):
 ```python
 import adbc_driver_flightsql.dbapi as adbc
 
-conn = adbc.connect("grpc://localhost:8815", db_kwargs={"username": "alice", "password": "secret"})
+conn = adbc.connect("grpc://localhost:8815", db_kwargs={
+    "adbc.flight.sql.authorization_header": "Bearer provisa_pat_...",
+    "adbc.flight.sql.rpc.call_header.x-provisa-role": "analyst",
+})
 cursor = conn.cursor()
 cursor.execute("SELECT id, amount FROM sales.orders")
 table = cursor.fetch_arrow_table()
 ```
+
+This driver can't sign in with a username and password. To use those, connect with [`adbc_connect`](python-client.md#adbc) from `provisa-client`, which exchanges them for a token first.
 
 ### DuckDB
 
@@ -224,7 +233,7 @@ table = cursor.fetch_arrow_table()
 import duckdb, pyarrow.flight as flight
 
 client = flight.connect("grpc://localhost:8815")
-ticket = flight.Ticket(b'{"query": "SELECT * FROM sales.orders"}')
+ticket = flight.Ticket(b'{"query": "SELECT * FROM sales.orders", "role": "analyst"}')
 arrow_table = client.do_get(ticket).read_all()
 
 conn = duckdb.connect()
@@ -234,13 +243,18 @@ result = conn.execute("SELECT region, sum(amount) FROM arrow_table GROUP BY 1").
 ### Spark (PySpark)
 
 ```python
-from pyspark.sql import SparkSession
-spark = SparkSession.builder \
-    .config("spark.jars.packages", "org.apache.arrow:flight-core:14.0.0") \
-    .getOrCreate()
+from provisa_pyspark import ProvisaDataSource
 
-# Use ADBC Flight connector or load via pandas → Spark
+spark.dataSource.register(ProvisaDataSource)
+orders = (
+    spark.read.format("provisa")
+    .option("uri", "grpc://localhost:8815")
+    .option("token", "provisa_pat_...")
+    .load("sales.orders")
+)
 ```
+
+Install it with `pip install provisa-pyspark`; it needs Spark 4.0 or later. [Spark data source](spark-data-source.md) lists the options and how a read is split across executors.
 
 ---
 

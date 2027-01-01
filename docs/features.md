@@ -373,13 +373,13 @@ Provisa ships client libraries for the places where a standard driver is not eno
 
 ### Arrow Flight
 
-Provisa runs an Arrow Flight server for high-throughput consumers. Results stream batch by batch, so the full result never sits in memory, and every governance rule applies. Engines that cannot produce Arrow natively are adapted by a generic row-to-Arrow converter.
+Provisa runs an Arrow Flight server for high-throughput consumers. Every governance rule applies. Most results stream batch by batch, so a large one does not have to fit in the server's memory. A few, such as a GraphQL query answered straight from one source, are read whole first. Engines that cannot produce Arrow natively are adapted by a generic row-to-Arrow converter.
 { #arrow-flight-server }
 
 The same server speaks Arrow Flight SQL, so a standard Flight SQL client such as the ADBC Flight SQL driver connects without a Provisa-specific client. It serves statements, prepared statements with bound parameters, updates, bulk ingest into the model's tables, catalog metadata (catalogs, schemas, tables, table types and keys), transactions (acknowledged, holding nothing) and sessions, whose current schema a client sets and whose temporary tables an ingest may create. Each statement runs as the caller's role through the same governed SQL pipeline as every other transport, and the catalog lists what pgwire lists to that role. Results against the ADBC driver validation suite are on the Arrow Flight SQL conformance page.
 { #arrow-flight-sql }
 
-When Trino is the engine, the Flight route goes through a Flight SQL proxy. If the proxy is unavailable the request fails, and Provisa does not quietly fall back to another route.
+When Trino is the engine, its query results reach Provisa through a Flight SQL proxy. If the proxy can't be reached, Provisa retries for a limited time and then the request fails. It does not fall back to another route.
 { #arrow-flight-trino-route }
 
 ADBC clients connect to the Flight server, on a default port that can be changed. This gives Python and other ADBC users columnar results without converting from rows.
@@ -659,7 +659,7 @@ Point the converter at a Hasura v2 metadata export or a DDN supergraph project a
 Permissions come across in Provisa's own vocabulary. Select permissions become per-role column visibility and row-level security rules, and insert, update and delete permissions become write grants with their columns, row filter, check and column presets. JWT settings become an OAuth provider with role mapping, and the admin secret becomes the superuser. Roles are collected only from permission entries, so a role nobody granted anything is not invented.
 { #hasura-migration-permissions }
 
-The same conversion runs from the admin console as Import Hasura Config, so a migration no longer needs shell access to the deployment. The preview lists each converted SQL source with the connection the conversion guessed, ready to edit, and then types every column from the live source. Remote schemas land as GraphQL remote sources with a table per query root field, and a relationship declared only by a foreign-key column is resolved from the export itself.
+The same conversion runs from the admin console, under Admin → Migrations, so a migration no longer needs shell access to the deployment. The preview lists each converted SQL source with the connection the conversion guessed, ready to edit, and then types every column from the live source. Remote schemas land as GraphQL remote sources with a table per query root field, and a relationship declared only by a foreign-key column is resolved from the export itself.
 { #hasura-migration-import }
 
 What cannot be mapped is reported, not hidden. Event triggers, cron triggers, boolean expression types and webhook-backed actions produce warnings rather than failed conversions, and stored-procedure actions become tracked functions. Connection credentials are placeholders that read from environment variables, to be filled in before the config is used. A model that points at an unknown object type is skipped with a warning.

@@ -57,7 +57,9 @@ from sqlglot.dialects.clickhouse import ClickHouse
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
     connection_mark,
+    connection_marked,
     is_prods,
+    mark_at,
     one_at_a_time,
     refuse_moved_on,
 )
@@ -601,6 +603,19 @@ def _engine_text() -> Iterator[None]:
         raise ChdbRefused(str(refused)) from refused
 
 
+def _require_unicode(*texts: str) -> None:
+    """Refuse text with a lone surrogate, which has no UTF-8. chdb takes it for an argument of
+    another type and repeats every argument in its error: the statement, and the rows an INSERT
+    writes in it (REQ-2087)."""
+    try:
+        for text in texts:
+            text.encode()
+        return
+    except UnicodeEncodeError:
+        pass  # refused below: the encoder's own error holds the whole text
+    raise ValueError("the statement holds text that is not Unicode (a lone surrogate)")
+
+
 class _EmbeddedBackend:
     """chdb — the ClickHouse engine in-process. ``path`` persists the store; None is in-memory."""
 
@@ -629,8 +644,14 @@ class _EmbeddedBackend:
     # its escaped form, so each value is formatted the way clickhouse-connect formats one for the
     # server (a backslash or a tab in a string survives as itself).
     def command(self, sql: str, params: dict | None = None) -> None:
+        self._ask(sql, params=params)
+
+    def _ask(self, sql: str, *form: str, params: dict | None) -> Any:
+        """chdb's answer of ``sql``, in the format ``form`` names."""
+        given = _server_text(params)
+        _require_unicode(sql, *(given or {}).values())
         with _engine_text():
-            self._session.query(sql, params=_server_text(params))
+            return self._session.query(sql, *form, params=given)
 
     #: The request's zone is in the statement (:attr:`zone_in_statement`); chdb takes no cancel.
     write = command
@@ -638,8 +659,7 @@ class _EmbeddedBackend:
     # chdb runs the query in-process inside one blocking C call and exposes no cancel/interrupt API
     # (chdb/session/state.py: query/send_query only), so the request deadline cannot pre-empt it.
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             return [], []
         table = _answer_of(raw)
@@ -650,8 +670,7 @@ class _EmbeddedBackend:
     def query_arrow(self, sql: str, params: dict | None = None) -> pa.Table:
         import pyarrow as pa
 
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             return pa.table({})
         return _answer_of(raw)
@@ -664,8 +683,7 @@ class _EmbeddedBackend:
         # Flight ARROW_STREAM transport is uniform across backends (REQ-986).
         import pyarrow as pa
 
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             empty = pa.table({})
             return empty.schema, iter(())
@@ -885,10 +903,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                 # directly — the DATABASE name IS the live-view schema, no VIEW needed.
                 from provisa.federation.clickhouse_connectors import database_ddl
 
-                self._own(source, "database", (schema,))
+                endpoint = details["endpoint"]
+                self._own(source, "database", (schema,), endpoint)
                 self._backend.command(
                     _marked(
-                        database_ddl(schema, details["database_engine"]), connection_mark(source)
+                        database_ddl(schema, details["database_engine"]),
+                        mark_at(connection_mark(source), endpoint),
                     )
                 )
                 return
@@ -930,17 +950,24 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         self._backend.command(_create_view(schema, source.table_name, staged_node))
         self._made_for(source, "view", (schema, source.table_name))
 
-    def _own(self, source: Any, kind: str, parts: tuple[str, ...]) -> None:
+    def _own(
+        self, source: Any, kind: str, parts: tuple[str, ...], endpoint: str | None = None
+    ) -> None:
         """REQ-1914: leave ``parts`` (a database or a staged table) only if it was made of
         ``source``'s connection. It outlives the process that made it, and its DDL makes only what
         is not there: one made of another connection is dropped first. Each carries its
-        connection's mark as its comment; one with none was made of an unknown connection."""
+        connection's mark as its comment; one with none was made of an unknown connection.
+
+        ``endpoint``: where the server of this process's own listens that the source is read
+        through (a code source's sidecar). One left by a process that has gone dials where nothing
+        listens now, or another source's server does: it is made again, once in each process."""
         with self._made_lock:
             if (kind, parts) in self._made.get((source.id, source.catalog), ()):
                 return
         held = self._mark_held(kind, parts)
-        if held is not None and held != connection_mark(source):
-            if is_prods(source.catalog):
+        mark = connection_mark(source)
+        if held is not None and held != mark_at(mark, endpoint):
+            if connection_marked(held) != mark and is_prods(source.catalog):
                 raise AttachedElsewhere(source.id)
             self._drop(kind, parts)
         self._made_for(source, kind, parts)
@@ -984,7 +1011,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             with self._made_lock:
                 made, mark = set(self._made.get(key, ())), self._marks.get(key)
             mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
-            if any(held is not None and held != mark for held in mounted):
+            if any(held is not None and connection_marked(held) != mark for held in mounted):
                 self._forget_made(key)
                 return
             self._drop_made(key)

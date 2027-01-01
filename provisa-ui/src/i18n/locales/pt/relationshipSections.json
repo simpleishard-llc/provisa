@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "Secções do relacionamento",
+    "overview": "Visão geral",
+    "join": "Junção",
+    "names": "Nomes",
+    "meaning": "Significado",
+    "direct": "Junção direta, sem tabela de junção",
+    "refresh": "Materialização",
+    "chooseTable": "Escolha uma tabela.",
+    "chooseColumn": "Escolha uma coluna.",
+    "chooseFunction": "Escolha uma função.",
+    "junctionSourceUnpaired": "Escolha tantas colunas quantas tem a chave de origem: {{columns}}.",
+    "junctionTargetUnpaired": "Escolha tantas colunas quantas tem a chave de destino: {{columns}}."
+  }
+}

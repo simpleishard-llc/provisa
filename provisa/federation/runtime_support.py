@@ -517,6 +517,8 @@ def arrow_type_name(t: Any) -> str:
         if len(values) == 1:
             return arrow_type_name(values[0])
         return "VARCHAR"
+    if pa.types.is_null(t):
+        return "UNKNOWN"  # a column of NULLs alone, which the engine gave no type (REQ-2167)
     if pa.types.is_boolean(t):
         return "BOOLEAN"
     if pa.types.is_integer(t):

@@ -57,7 +57,7 @@ from provisa.mv.store_sql import (
     select_all,
 )
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
-from provisa.mv.models import Definition, MVDefinition, MVStatus
+from provisa.mv.models import Definition, MVDefinition, MVStatus, stored_table
 from provisa.mv.registry import MVRegistry
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
@@ -213,6 +213,62 @@ def _mv_store_broker(engine):
     """The store broker an MV refresh writes through, or None when the engine writes the store as
     SQL. An engine terminal without the seam (a test fake, a non-native engine) has no broker."""
     return engine.mv_store_broker() if hasattr(engine, "mv_store_broker") else None
+
+
+def _store_commit(engine):
+    """How the engine commits several statements over its store together, or None when it commits
+    each alone. An engine terminal without the seam (a test fake) commits each alone."""
+    return engine.store_commit() if hasattr(engine, "store_commit") else None
+
+
+@dataclass(frozen=True)
+class _Rows:
+    """What a build the engine writes itself takes its rows from: the statement that reads them, and
+    the columns the view's own SELECT lands as where they were read to stage it. ``staged``: it
+    reads a table of this build's own, which holds the rows already."""
+
+    select: exp.Expr
+    columns: list[tuple[str, str]] | None = None
+    staged: bool = False
+
+
+def _stage(mv: MVDefinition) -> tuple[str, exp.Table]:
+    """The name of a table of one build's own beside the view's, and the table. One a stopped
+    process left is swept as an orphan (:func:`detect_orphans`)."""
+    name = f"stage_{uuid.uuid4().hex}"
+    table = stored_table(
+        mv.target_catalog,
+        mv.target_schema,
+        name,
+        catalog_qualified=mv.target_catalog_qualified,
+    )
+    return name, table
+
+
+async def _replace_rows(engine, mv: MVDefinition, rows: _Rows, reason: str) -> None:
+    """Put ``rows`` in the place of those the view stores.
+
+    REQ-1922: a view is read from its stored rows while it is refreshed too. Where the engine
+    commits its store's statements together, a reader is given the rows before or the rows after:
+    they are read into a table of this build's own first, by the engine's own terminal, unless
+    :func:`_rows_read` staged them already, and then replaced in one transaction."""
+    target = mv.stored_table()
+    commit = _store_commit(engine)
+    if commit is None:
+        await run_as_system(engine, delete_all(target), reason)
+        await run_as_system(engine, insert_select(target, rows.select), reason)
+        return
+    if rows.staged:
+        replaced = [delete_all(target), insert_select(target, rows.select)]
+        await _in_executor(lambda: commit(replaced))
+        return
+    _name, staged = _stage(mv)
+    try:
+        await run_as_system(engine, create_as(staged, rows.select), reason)
+        replaced = [delete_all(target), insert_select(target, select_all(staged))]
+        await _in_executor(lambda: commit(replaced))
+    finally:
+        await run_as_system(engine, drop_table(staged, if_exists=True), reason)
 
 
 def _require_broker_target(mv: MVDefinition) -> None:
@@ -532,15 +588,6 @@ async def apply_bitemporal_append(
     return target
 
 
-@dataclass(frozen=True)
-class _Rows:
-    """What a build the engine writes itself takes its rows from: the statement that reads them, and
-    the columns the view's own SELECT lands as where they were read to stage it."""
-
-    select: exp.Expr
-    columns: list[tuple[str, str]] | None = None
-
-
 @asynccontextmanager
 async def _rows_read(
     engine, mv: MVDefinition, select: exp.Expr, reason: str
@@ -556,20 +603,11 @@ async def _rows_read(
     ``HUGEINT``, a ``SUM`` of integers, a double on PostgreSQL.
 
     The staged table is this build's alone: the event loop's append holds no claim on the view, so
-    another build of it can run beside this one. One a stopped process left is swept as an orphan
-    (:func:`detect_orphans`)."""
+    another build of it can run beside this one."""
     if not engine.reads_files(select, system_auth(reason, "")):
         yield _Rows(select)
         return
-    from provisa.mv.models import stored_table  # noqa: PLC0415
-
-    name = f"stage_{uuid.uuid4().hex}"
-    staged = stored_table(
-        mv.target_catalog,
-        mv.target_schema,
-        name,
-        catalog_qualified=mv.target_catalog_qualified,
-    )
+    name, staged = _stage(mv)
     columns = None
     if mv.bitemporal is None and hasattr(engine, "reconcile_mv_table"):
         columns = await output_columns(engine, select, reason=reason)
@@ -579,7 +617,7 @@ async def _rows_read(
             await run_as_system(engine, insert_select(staged, select), reason)
         else:
             await run_as_system(engine, create_as(staged, select), reason)
-        yield _Rows(select_all(staged), columns)
+        yield _Rows(select_all(staged), columns, staged=True)
     finally:
         await run_as_system(engine, drop_table(staged, if_exists=True), reason)
 
@@ -1499,16 +1537,7 @@ async def _refresh_mv(
                         # it dropped and re-created the table empty while the view read as fresh.
                         table_exists = await _create_keyed(engine, mv, rows, reason)
                     if table_exists:
-                        await run_as_system(
-                            engine,
-                            delete_all(mv.stored_table()),
-                            reason,
-                        )
-                        await run_as_system(
-                            engine,
-                            insert_select(mv.stored_table(), rows.select),
-                            reason,
-                        )
+                        await _replace_rows(engine, mv, rows, reason)
                     else:
                         await run_as_system(
                             engine,
@@ -1777,7 +1806,10 @@ async def reclamation_loop(  # REQ-234
             without waking one. False leaves the sweep for a later one. ``None`` sweeps every
             time.
     """
-    orphan_tracker: dict[str, float] = {}
+    from provisa.federation.replica_address import is_replicas_schema
+
+    # Each schema's orphans apart: a sweep of one forgets every table that is not its own.
+    trackers: dict[tuple[str, str], dict[str, float]] = {}
 
     while True:
         try:
@@ -1795,7 +1827,10 @@ async def reclamation_loop(  # REQ-234
                 # Orphan detection across all enabled MVs
                 schemas_seen: set[tuple[str, str]] = set()
                 for mv in registry.all():
-                    schemas_seen.add((mv.target_catalog, mv.target_schema))
+                    # REQ-1915: the replicas schema, where entity views are stored, holds the
+                    # copies of source tables too. Those are convergence's to drop.
+                    if not is_replicas_schema(mv.target_schema):
+                        schemas_seen.add((mv.target_catalog, mv.target_schema))
                 for catalog, schema in schemas_seen:
                     orphans = await detect_orphans(engine, registry, schema, catalog)
                     # Use shortest grace period from any registered MV
@@ -1806,7 +1841,7 @@ async def reclamation_loop(  # REQ-234
                     )
                     await drop_expired_orphans(
                         engine,
-                        orphan_tracker,
+                        trackers.setdefault((catalog, schema), {}),
                         orphans,
                         grace,
                         schema,

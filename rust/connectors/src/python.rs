@@ -25,6 +25,15 @@ impl Raised {
         Self::new("ValueError", text)
     }
 
+    /// A value `column` was given that is not of its type `kind`, in the words of the API caller's
+    /// flattener (provisa/api_source/flattener.py): the column and its type, never the value.
+    pub fn not_of_type(column: &str, kind: &str) -> Self {
+        Self::value(format!(
+            "column {} was given a value that is not of type {kind}",
+            repr_text(column.as_bytes())
+        ))
+    }
+
     /// `KeyError(key)`, whose message is its key's repr.
     pub fn key(key: &str) -> Self {
         Self::new("KeyError", repr_text(key.as_bytes()))

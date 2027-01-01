@@ -30,7 +30,9 @@ import sqlglot.expressions as exp
 from sqlalchemy import select
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
+from provisa.core.procedure import IN, INOUT, OUT, ProcedureParameter, is_the_databases_own
 from provisa.transpiler.catalog_read import catalog_read
+from provisa.transpiler.procedure_call import DIALECTS
 from provisa.core.org_settings import graphql_remote_max_rows
 from provisa.core.schema_org import kafka_topics, sources
 
@@ -366,6 +368,12 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
         from provisa.cosmosdb import introspect as _cosmos
 
         return await _cosmos.schemas(_state, source_id)
+
+    if t == "mongodb":  # REQ-1730: the source's database; a collection is the table
+        from provisa.api.app import state as _state
+        from provisa.mongodb import introspect as _mongo
+
+        return await _mongo.schemas(_state, source_id)
 
     if t == "qdrant":  # REQ-1983: one schema; a collection is the table
         from provisa.api.app import state as _state
@@ -2470,6 +2478,13 @@ async def native_tables(  # REQ-012, REQ-250, REQ-252, REQ-295, REQ-307, REQ-314
         names = await _cosmos.containers(state, source_id)
         return None if names is None else [AvailableTableType(name=n, comment=None) for n in names]
 
+    if t == "mongodb":  # REQ-1730
+        from provisa.api.admin.types import AvailableTableType
+        from provisa.mongodb import introspect as _mongo
+
+        names = await _mongo.collections(state, source_id, schema_name)
+        return None if names is None else [AvailableTableType(name=n, comment=None) for n in names]
+
     if t == "qdrant":  # REQ-1983
         from provisa.api.admin.types import AvailableTableType
         from provisa.qdrant import introspect as _qdrant
@@ -2698,6 +2713,8 @@ class DiscoveredRoutine:
     returns_setof: bool
     arguments: list[RoutineArg] = field(default_factory=list)
     description: str | None = None
+    # REQ-205: a stored procedure's parameters, OUT ones included; None for a function.
+    procedure: tuple[ProcedureParameter, ...] | None = None
 
 
 def classify_routine(prokind: str, provolatile: str) -> str:
@@ -2718,37 +2735,206 @@ def classify_routine(prokind: str, provolatile: str) -> str:
     return "mutation"
 
 
-# proargtypes covers only IN arguments; proargnames aligns positionally with the
-# leading IN args (OUT/INOUT names, if any, trail). obj_description carries the
+# proallargtypes and proargmodes are NULL where every argument is an IN one; proargnames and
+# proargmodes align with all of the arguments, OUT ones included. obj_description carries the
 # COMMENT ON FUNCTION text. Restricted to prokind IN ('f','p') — aggregates and
 # window functions are not callable as tracked functions.
 _PG_ROUTINE_SQL = (
     "SELECT n.nspname, p.proname, p.prokind::text, p.provolatile::text, p.proretset, "
     "COALESCE(p.proargnames, ARRAY[]::text[]) AS arg_names, "
-    "ARRAY(SELECT format_type(t, NULL) FROM unnest(p.proargtypes) AS t) AS arg_types, "
-    "obj_description(p.oid, 'pg_proc') AS description "
+    "ARRAY(SELECT format_type(t, NULL) FROM "
+    "unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) AS t) AS arg_types, "
+    "obj_description(p.oid, 'pg_proc') AS description, "
+    "COALESCE(p.proargmodes::text[], ARRAY[]::text[]) AS arg_modes "
     "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-    "WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') ORDER BY p.proname"
+    "WHERE n.nspname = $1 AND p.prokind IN ('f', 'p') ORDER BY p.proname, p.oid"
 )
+#: pg_proc.proargmodes: a VARIADIC argument takes a value, a TABLE one is a column of the result.
+_PG_ARG_MODES = {"i": IN, "v": IN, "o": OUT, "t": OUT, "b": INOUT}
 
 
 def _row_to_routine(row) -> DiscoveredRoutine:
     """Build a DiscoveredRoutine from a Postgres pg_proc catalog row."""
-    schema, name, prokind, provolatile, proretset, arg_names, arg_types, description = row
-    args: list[RoutineArg] = []
+    schema, name, prokind, provolatile, proretset, arg_names, arg_types, description, arg_modes = (
+        row
+    )
     names = list(arg_names or [])
-    types = list(arg_types or [])
-    for i, pg_type in enumerate(types):
-        arg_name = names[i] if i < len(names) and names[i] else f"arg{i + 1}"
-        args.append(RoutineArg(name=arg_name, type=_pg_type_to_gql(pg_type)))
+    modes = list(arg_modes or [])
+    parameters = [
+        ProcedureParameter(
+            name=names[i] if i < len(names) and names[i] else f"arg{i + 1}",
+            mode=_PG_ARG_MODES[modes[i]] if modes else IN,
+            type=pg_type,
+        )
+        for i, pg_type in enumerate(arg_types or [])
+    ]
     return DiscoveredRoutine(
         schema_name=schema,
         routine_name=name,
         kind=classify_routine(prokind, provolatile),
         returns_setof=bool(proretset),
-        arguments=args,
+        arguments=[
+            RoutineArg(
+                name=p.name,
+                type=_procedure_argument_type(p.type, "postgres")
+                if prokind == "p"
+                else _pg_type_to_gql(p.type),
+            )
+            for p in parameters
+            if p.takes_value
+        ],
         description=description,
+        procedure=tuple(parameters) if prokind == "p" else None,
     )
+
+
+#: The types of other databases' parameters PostgreSQL has no type named as.
+_VENDOR_TYPE_TO_GQL = {
+    "int": "Int",
+    "tinyint": "Int",
+    "mediumint": "Int",
+    "binary_integer": "Int",
+    "number": "Float",
+    "float": "Float",
+    "double": "Float",
+    "decfloat": "Float",
+    "money": "Float",
+    "smallmoney": "Float",
+    "binary_float": "Float",
+    "binary_double": "Float",
+    "pl/sql boolean": "Boolean",
+    "datetime": "DateTime",
+    "datetime2": "DateTime",
+    "smalldatetime": "DateTime",
+}
+
+
+def _procedure_argument_type(source_type: str, dialect: str) -> str:
+    """The argument type of a procedure's parameter of ``source_type``."""
+    base = source_type.strip().lower().split("(")[0].strip()
+    if base == "date":
+        return "DateTime" if dialect == "oracle" else "Date"  # Oracle's DATE holds a time
+    if base == "time":
+        return "String"
+    if base == "bit" and dialect == "tsql":
+        return "Boolean"
+    if dialect != "postgres" and base in _VENDOR_TYPE_TO_GQL:
+        return _VENDOR_TYPE_TO_GQL[base]
+    return _pg_type_to_gql(source_type)
+
+
+# A source's stored procedures (REQ-205), one row per parameter in its declared order and one for a
+# procedure with none: which procedure it is (overloads share a name), its name, its comment, then
+# the parameter's name, mode, type, length, precision and scale.
+_TSQL_PROCEDURES = (
+    "SELECT r.SPECIFIC_NAME, r.ROUTINE_NAME, NULL, p.PARAMETER_NAME, p.PARAMETER_MODE, "
+    "p.DATA_TYPE, p.CHARACTER_MAXIMUM_LENGTH, p.NUMERIC_PRECISION, p.NUMERIC_SCALE "
+    "FROM INFORMATION_SCHEMA.ROUTINES r LEFT JOIN INFORMATION_SCHEMA.PARAMETERS p "
+    "ON p.SPECIFIC_SCHEMA = r.SPECIFIC_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME "
+    "WHERE r.ROUTINE_SCHEMA = $1 AND r.ROUTINE_TYPE = 'PROCEDURE' "
+    # SQL Server's own in a user's schema: msdb.dbo.sp_add_jobstep runs the SQL it is given.
+    "AND OBJECTPROPERTY(OBJECT_ID(QUOTENAME(r.SPECIFIC_SCHEMA) + '.' + "
+    "QUOTENAME(r.SPECIFIC_NAME)), 'IsMSShipped') = 0 "
+    "ORDER BY r.ROUTINE_NAME, p.ORDINAL_POSITION"
+)
+# A MySQL function may share its procedure's name; PARAMETERS says whose each one is.
+_MYSQL_PROCEDURES = (
+    "SELECT r.SPECIFIC_NAME, r.ROUTINE_NAME, r.ROUTINE_COMMENT, p.PARAMETER_NAME, "
+    "p.PARAMETER_MODE, p.DATA_TYPE, p.CHARACTER_MAXIMUM_LENGTH, p.NUMERIC_PRECISION, "
+    "p.NUMERIC_SCALE FROM information_schema.ROUTINES r LEFT JOIN information_schema.PARAMETERS p "
+    "ON p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME "
+    "AND p.ROUTINE_TYPE = 'PROCEDURE' "
+    "WHERE r.ROUTINE_SCHEMA = $1 AND r.ROUTINE_TYPE = 'PROCEDURE' "
+    "ORDER BY r.ROUTINE_NAME, p.ORDINAL_POSITION"
+)
+# A procedure of a package is not listed: a command names a schema and a procedure.
+_ORACLE_PROCEDURES = (
+    "SELECT p.object_id, p.object_name, NULL, a.argument_name, a.in_out, a.data_type, "
+    "NULL, NULL, NULL FROM all_procedures p LEFT JOIN all_arguments a "
+    "ON a.object_id = p.object_id AND a.data_level = 0 AND a.argument_name IS NOT NULL "
+    "WHERE p.owner = $1 AND p.object_type = 'PROCEDURE' ORDER BY p.object_name, a.position"
+)
+# ROWTYPE: P an input, O an output, B both; the others are of a result.
+_DB2_PROCEDURES = (
+    "SELECT r.SPECIFICNAME, r.ROUTINENAME, r.REMARKS, p.PARMNAME, p.ROWTYPE, p.TYPENAME, "
+    "NULL, NULL, NULL FROM SYSCAT.ROUTINES r LEFT JOIN SYSCAT.ROUTINEPARMS p "
+    "ON p.ROUTINESCHEMA = r.ROUTINESCHEMA AND p.SPECIFICNAME = r.SPECIFICNAME "
+    "AND p.ROWTYPE IN ('P', 'O', 'B') "
+    "WHERE r.ROUTINESCHEMA = $1 AND r.ROUTINETYPE = 'P' "
+    "ORDER BY r.ROUTINENAME, r.SPECIFICNAME, p.ORDINAL"
+)
+_PROCEDURES_BY_DIALECT = {
+    "tsql": _TSQL_PROCEDURES,
+    "mysql": _MYSQL_PROCEDURES,
+    "oracle": _ORACLE_PROCEDURES,
+    "db2": _DB2_PROCEDURES,
+}
+_CATALOG_MODES = {
+    "IN": IN,
+    "OUT": OUT,
+    "INOUT": INOUT,
+    "IN/OUT": INOUT,
+    "P": IN,
+    "O": OUT,
+    "B": INOUT,
+}
+_LENGTH_TYPES = frozenset({"char", "varchar", "nchar", "nvarchar", "binary", "varbinary"})
+
+
+def _spelled(data_type: str, length: int | None, precision: int | None, scale: int | None) -> str:
+    """A parameter's type with the size it is declared with: a T-SQL variable without one holds
+    one character, or no fraction."""
+    name = data_type.lower()
+    if name in _LENGTH_TYPES and length is not None:
+        return f"{data_type}({'max' if length == -1 else length})"
+    if name in ("decimal", "numeric") and precision is not None:
+        return f"{data_type}({precision}, {scale or 0})"
+    return data_type
+
+
+def _procedures(schema_name: str, rows, dialect: str) -> list[DiscoveredRoutine]:
+    """The procedures of ``rows``, one per parameter (:data:`_PROCEDURES_BY_DIALECT`)."""
+    found: dict[object, tuple[str, str | None, list[ProcedureParameter]]] = {}
+    for specific, name, comment, parameter, mode, data_type, length, precision, scale in rows:
+        _name, _comment, parameters = found.setdefault(specific, (name, comment or None, []))
+        if mode is None:
+            continue
+        parameters.append(
+            ProcedureParameter(
+                # T-SQL's own name for a parameter begins with @.
+                name=(parameter or f"arg{len(parameters) + 1}").removeprefix("@"),
+                mode=_CATALOG_MODES[mode.strip()],
+                type=_spelled(data_type, length, precision, scale),
+            )
+        )
+    return [
+        DiscoveredRoutine(
+            schema_name=schema_name,
+            routine_name=name,
+            kind="mutation",
+            returns_setof=False,
+            arguments=[
+                RoutineArg(name=p.name, type=_procedure_argument_type(p.type, dialect))
+                for p in parameters
+                if p.takes_value
+            ],
+            description=comment,
+            procedure=tuple(parameters),
+        )
+        for name, comment, parameters in found.values()
+    ]
+
+
+async def _pg_routines(
+    source_id: str, schema_name: str, pool: "SourceHandles"
+) -> list[DiscoveredRoutine]:
+    result = await pool.execute(
+        source_id, catalog_read(pool, source_id, _PG_ROUTINE_SQL, [schema_name])
+    )
+    routines = [_row_to_routine(row) for row in result.rows]
+    if is_the_databases_own("postgres", schema_name):
+        return [r for r in routines if r.procedure is None]
+    return routines
 
 
 async def native_routines(  # REQ-887
@@ -2769,10 +2955,25 @@ async def native_routines(  # REQ-887
 
     t = source_type.lower()
     if t == "postgresql":
-        result = await pool.execute(
-            source_id, catalog_read(pool, source_id, _PG_ROUTINE_SQL, [schema_name])
-        )
-        return [_row_to_routine(row) for row in result.rows]
+        return await _pg_routines(source_id, schema_name, pool)
 
-    # Other vendors (mysql, sqlserver, oracle) not yet wired — no fallback.
-    return None
+    # REQ-205: every other relational source that has stored procedures lists those alone: a
+    # function of theirs is no relation SELECT * FROM reads.
+    if t not in ("jdbc", "mysql", "mariadb", "sqlserver", "oracle"):
+        return None
+    dialect = pool.dialect_for(source_id)
+    if dialect not in DIALECTS:
+        return None
+    if dialect != "postgres" and is_the_databases_own(dialect, schema_name):
+        return []  # no command calls them
+    if t == "jdbc":
+        driver = _jdbc_source_driver(pool, source_id)
+        # SQL Server's metadata lists its own procedures among a schema's: its catalog tells them.
+        if driver.is_jdbc and not driver.is_sql_server:
+            listed = await driver.procedure_parameters(schema_name)
+            return _procedures(schema_name, listed, dialect)
+    if dialect == "postgres":
+        return await _pg_routines(source_id, schema_name, pool)
+    listing = _PROCEDURES_BY_DIALECT[dialect]
+    result = await pool.execute(source_id, catalog_read(pool, source_id, listing, [schema_name]))
+    return _procedures(schema_name, result.rows, dialect)

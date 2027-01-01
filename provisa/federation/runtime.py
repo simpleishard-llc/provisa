@@ -524,11 +524,18 @@ class EngineRuntime:  # REQ-825, REQ-840
             result = self._backend.execute_sync(self._state, bound, session_hints=session_hints)
         return self._published(answer(result, authorization), kept)
 
-    def lends(self, statement: "BoundStatement") -> bool:
+    def lends(self, statement: "BoundStatement", *, streamed: bool = False) -> bool:
         """REQ-2404: whether the engine reads ``statement`` on a connection its read pool lends
         as a direct PostgreSQL source's pool does, the compiled adapter's kept reads too
-        (:meth:`execute_engine_lent`)."""
-        return self._backend.lends(self._state, statement)
+        (:meth:`execute_engine_lent`). ``streamed``: its reader takes the rows as they come, so
+        they may be more than one batch."""
+        return self._backend.lends(self._state, statement, streamed=streamed)
+
+    def names_its_databases(self, statement: "BoundStatement") -> bool:
+        """REQ-2404: whether ``statement``, one the engine :meth:`lends`, may call a function or an
+        operator its database defines under a name of the engine's own, which has it read as any
+        other. Waits for the engine: never called on the event loop."""
+        return self._backend.names_its_databases(self._state, statement)
 
     def execute_engine_lent(
         self,
@@ -554,6 +561,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         engine."""
         return self._backend.keeps_reads
 
+    @property
+    def lends_reads(self) -> bool:
+        """REQ-2404: whether it keeps them on connections the engine lends (:meth:`lends`)."""
+        return self._backend.lends_reads
+
     def kept_line(self) -> Any | None:
         """REQ-2404: what the compiled adapter's line of this engine is made for, when the
         engine's own driver runs the reads it keeps (:meth:`execute_engine_kept`); else None."""
@@ -562,6 +574,11 @@ class EngineRuntime:  # REQ-825, REQ-840
     def keeps(self, tree: "exp.Expr") -> bool:
         """REQ-2404: whether the engine's own driver runs a kept read of the lowered ``tree``."""
         return self._backend.keeps(self._state, tree)
+
+    def defines(self, tree: "exp.Expr") -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's
+        (``server_functions.acts_on_its_server``)."""
+        return self._backend.defines(self._state, tree)
 
     def execute_engine_kept(
         self,
@@ -978,18 +995,20 @@ class EngineRuntime:  # REQ-825, REQ-840
         """Land a source's ``rows`` into the materialization store through the write face — delegated
         to the backend so an embedded single-connection store (DuckDB, REQ-989) writes through the
         engine's own connection instead of a second connection onto the same file."""
-        return await self._backend.land_source_table(
-            self._state,
-            schema=schema,
-            table=table,
-            columns=columns,
-            rows=rows,
-            change_signal=change_signal,
-            watermark_column=watermark_column,
-            pk_columns=pk_columns,
-            match_floor=match_floor,
-            shape=shape,
-        )
+        # REQ-2087: the rows are not yet read by the role's rules.
+        with source_errors(of_a_role=True):
+            return await self._backend.land_source_table(
+                self._state,
+                schema=schema,
+                table=table,
+                columns=columns,
+                rows=rows,
+                change_signal=change_signal,
+                watermark_column=watermark_column,
+                pk_columns=pk_columns,
+                match_floor=match_floor,
+                shape=shape,
+            )
 
     @property
     def takes_arrow(self) -> bool:
@@ -1006,9 +1025,10 @@ class EngineRuntime:  # REQ-825, REQ-840
     ) -> None:
         """Append ``batch`` to the store table ``schema.table`` as the bound engine's store takes
         a bulk load, no value of it written into a statement (REQ-990, REQ-2404)."""
-        await self._backend.append_arrow(
-            self._state, schema=schema, table=table, columns=columns, batch=batch
-        )
+        with source_errors(of_a_role=True):  # REQ-2087, as land_source_table
+            await self._backend.append_arrow(
+                self._state, schema=schema, table=table, columns=columns, batch=batch
+            )
 
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         """Where the replica of a source table lives in the bound engine's store (REQ-1912) —
@@ -1028,6 +1048,11 @@ class EngineRuntime:  # REQ-825, REQ-840
         """Run ``statements``, over the bound engine's store alone, then put ``placed`` in place --
         delegated to the backend (``EngineBackend.write_store``)."""
         await self._backend.write_store(self._state, self, statements, placed, reason=reason)
+
+    def store_commit(self) -> "Callable[[Sequence[exp.Expr]], None] | None":
+        """What commits statements over the bound engine's store together, or None -- delegated to
+        the backend (``EngineBackend.store_commit``)."""
+        return self._backend.store_commit(self._state)
 
     async def lays_out_placed_rows(self, *, schema: str, table: str) -> bool:
         """Whether the standing table ``schema.table`` takes rows put in place in one step --

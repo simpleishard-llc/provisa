@@ -2724,11 +2724,36 @@ export async function explainSql(
 }
 
 /** REQ-2377: one surface's equivalent of a SQL statement: its query (text, or a gRPC or MCP
- * call), or the clause of the statement with none there and why. */
+ * call), or why it has none there, with the part of the statement to blame. ``clause`` is null
+ * where no part of it is: the statement lacks something, or is refused as a whole. */
 export interface SqlEquivalent<Q = string> {
   query: Q | null;
   clause: string | null;
   reason: string | null;
+}
+
+/** REQ-2377: a JSON:API request reads a page. ``first_page`` is set where the statement reads more
+ * rows than one holds: the request reads its first ``rows``. The rest are at the answer's
+ * ``links.next`` where it is ``linked``, else at the next ``page[number]``, up to the statement's
+ * own ``limit`` where it has one. */
+export interface JsonApiEquivalent extends SqlEquivalent {
+  first_page: { rows: number; limit: number | null; linked: boolean } | null;
+}
+
+/** REQ-2377: a relationship a statement joins along that is not registered: the two tables, their
+ * columns in pairs, and how many rows meet, null where the tables' keys do not settle it. */
+export interface MissingRelationship {
+  source_table_id: number;
+  source_columns: string[];
+  target_table_id: number;
+  target_columns: string[];
+  cardinality: string | null;
+}
+
+/** REQ-2377: where the statement has no GraphQL form only because relationships are missing,
+ * ``missing`` is them; else it is empty. */
+export interface GraphqlEquivalent extends SqlEquivalent {
+  missing: MissingRelationship[];
 }
 
 /** A gRPC call as the server writes it: the root field its method is named from, the method's
@@ -2747,9 +2772,9 @@ export interface McpCall {
 
 /** REQ-2377: a SQL statement's equivalent on each other API (POST /data/sql/convert). */
 export interface SqlConversion {
-  graphql: SqlEquivalent;
+  graphql: GraphqlEquivalent;
   rest: SqlEquivalent;
-  jsonapi: SqlEquivalent;
+  jsonapi: JsonApiEquivalent;
   grpc: SqlEquivalent<GrpcCall>;
   mcp: SqlEquivalent<McpCall>;
   cypher: SqlEquivalent;

@@ -48,10 +48,11 @@
     "itemAuthentication": "प्रमाणीकरण",
     "itemAiModels": "AI मॉडल",
     "itemPackageRegistries": "पैकेज रजिस्ट्री",
-    "itemImport": "आयात",
+    "itemMigrations": "माइग्रेशन",
     "itemTags": "टैग",
     "itemClassificationKinds": "वर्गीकरण",
     "itemDataProducts": "प्रोडक्ट",
+    "itemAgents": "एजेंट",
     "itemReports": "रिपोर्टें",
     "itemGlossary": "शब्दावली",
     "itemObservability": "ऑब्ज़र्वेबिलिटी",
@@ -85,8 +86,8 @@
     "itemContextHealth": "संदर्भ स्वास्थ्य",
     "itemDocuments": "दस्तावेज़",
     "itemContextSync": "संदर्भ सिंक",
-    "itemEntities": "एंटिटी",
     "itemSearch": "खोज",
+    "itemEntities": "एंटिटी",
     "listNarrow": "सूची संकरी करें",
     "listWiden": "सूची चौड़ी करें",
     "clusterLanguages": "क्वेरी भाषाएँ",
@@ -109,7 +110,6 @@
     "shortContainerRegistries": "कंटेनर",
     "shortObservability": "टेलीमेट्री",
     "shortPlatformObservability": "प्लेटफ़ॉर्म टेलीमेट्री",
-    "shortRequests": "अनुरोध",
-    "itemAgents": "एजेंट"
+    "shortRequests": "अनुरोध"
   }
 }

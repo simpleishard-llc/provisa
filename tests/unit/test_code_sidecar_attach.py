@@ -132,6 +132,8 @@ def test_a_postgres_engine_attaches_a_dev_sources_sidecar_through_postgres_fdw(i
     )
     # Its foreign tables are never ANALYZEd: the host does not answer pg_relation_size.
     assert details["never_analyzed"] is True
+    # Where it dials: a server left by an earlier process, at another port, is pointed here.
+    assert details["endpoint"] == "host.docker.internal:15433"
 
 
 def test_clickhouse_mounts_a_dev_sources_sidecar_through_its_postgresql_engine(isolated):
@@ -153,6 +155,8 @@ def test_clickhouse_mounts_a_dev_sources_sidecar_through_its_postgresql_engine(i
         # REQ-2267: attach_source uses this flag to create the DATABASE at the live-view-schema
         # path and skip the VIEW wrapper that prevents _nf_ parameter pushdown in ClickHouse JOINs.
         "is_code_source": True,
+        # Where it dials: a database left by an earlier process, at another port, is made again.
+        "endpoint": "host.docker.internal:15433",
     }
     assert isolated == [_PREPARED]  # the attach started (or found) the sidecar of its code
 
@@ -317,10 +321,10 @@ async def test_a_sidecar_stopped_for_good_drops_the_engines_catalog_of_it(prepar
     await attach.prepare(state)
     await attach.prepare(state)  # a rebuild names its listener again: still one
     assert len(pgwire_sidecar._listeners) == 1
-    pgwire_sidecar._stopped([("acme", "scores-src")])
+    pgwire_sidecar._stopped([("acme", "prod", "scores-src")])
     assert registered == [("dropped", "scores-src", "org_acme__scores_src")]
     # A deleted source's catalog was dropped with it: there is nothing left to drop.
-    pgwire_sidecar._stopped([("acme", "deleted-src")])
+    pgwire_sidecar._stopped([("acme", "prod", "deleted-src")])
     assert registered == [("dropped", "scores-src", "org_acme__scores_src")]
 
 
@@ -346,7 +350,7 @@ async def test_a_sidecar_stopped_for_good_drops_clickhouses_database_of_it(prepa
     # REQ-2267: ClickHouse has no named catalog directory; _drop_on_engine forwards source id only.
     del state.source_catalogs
     await attach.prepare(state)
-    pgwire_sidecar._stopped([("acme", "scores-src")])
+    pgwire_sidecar._stopped([("acme", "prod", "scores-src")])
     assert registered == [("dropped", "scores-src", None)]
 
 

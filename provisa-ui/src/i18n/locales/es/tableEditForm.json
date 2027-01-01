@@ -8,7 +8,7 @@
     "namingConventionHelp": "Controla cómo se escribe el alias en el esquema de la API: Snake y Hasura dan my_table, Apollo da myTable. «Heredar» usa la convención de la fuente. Afecta a los nombres de campo de GraphQL, las etiquetas de Cypher y la salida SDL.",
     "rootFieldSelectByPkLabel": "Campo raíz de lectura por clave",
     "rootFieldSelectAggregateLabel": "Campo raíz de agregado",
-    "rootFieldHelp": "El nombre exacto del campo raíz de GraphQL con el que se lee la tabla cuando se sirve en una convención de nomenclatura de Hasura, tal como lo conservó una importación de Hasura. Déjelo vacío para usar el nombre compuesto a partir del campo raíz de la tabla.",
+    "rootFieldHelp": "El nombre exacto del campo raíz de GraphQL con el que se lee la tabla cuando se sirve en una convención de nomenclatura de Hasura, tal como lo conservó una migración de Hasura. Déjelo vacío para usar el nombre compuesto a partir del campo raíz de la tabla.",
     "rootFieldPlaceholder": "Compuesto a partir del campo raíz de la tabla",
     "rootFieldInvalid": "No es un nombre de GraphQL: empiece con una letra o _, use luego letras, dígitos o _, y no empiece con __.",
     "rootFieldSameName": "Los campos raíz de lectura por clave y de agregado necesitan nombres distintos.",

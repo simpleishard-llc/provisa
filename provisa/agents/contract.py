@@ -312,7 +312,8 @@ class Widget(BaseModel):
     group: Literal["page", "ask", "answer", "conversation", "data", "action"]
     shows: str
     parameters: tuple[Parameter, ...] = ()
-    #: A data widget draws a result or a source of its own, exactly one of the two.
+    #: A data widget draws a result, a source of its own, or both: the source is then what it opens
+    #: on, until an update of the results gives the result.
     drawn_from: tuple[str, ...] = ()
 
 
@@ -710,11 +711,9 @@ def _block_refusal(
         return f"needs its {missing[0]!r}"
     if widget.drawn_from:
         drawn = [n for n in widget.drawn_from if block.parameters.get(n) is not None]
-        if len(drawn) != 1:
+        if not drawn:
             either = " or its ".join(map(repr, widget.drawn_from))
-            return (
-                f"needs its {either}, one of them" if not drawn else f"takes its {either}, not both"
-            )
+            return f"needs its {either}"
         if drawn == ["result"] and block.parameters.get("filters"):
             return "draws a result, which the page's values do not narrow; filters are a source's"
     if block.widget == "filter":
@@ -1278,8 +1277,8 @@ def is_headless(agent: Mapping[str, Any]) -> bool:
 
 
 def plain_layout(contract: AgentContract, settings: Sequence[AgentSetting]) -> list[LayoutBlock]:
-    """The page of an agent that lays out none, drawn from its contract and settings; a pin to its
-    page writes it out, with the answer under it."""
+    """The page of an agent that lays out none, drawn from its contract and settings; adding an
+    answer to its page writes it out."""
     return [
         *(
             LayoutBlock(widget="setting", parameters={"setting": s.name})

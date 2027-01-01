@@ -675,7 +675,7 @@ Every surface signs callers in through the same provider, so a credential that w
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | via terminating proxy |
 | pgwire | password field (cleartext or SCRAM) | password field, OIDC deployments | password field | yes |
 | Bolt | `basic` scheme | `bearer` scheme | `bearer` scheme | yes |
-| Arrow Flight | — | `token` in the handshake or ticket payload; `authorization: Bearer` call header on `list_flights`, `get_flight_info` and `get_schema` | same | yes |
+| Arrow Flight | — | `token` in the ticket payload; `authorization: Bearer` call header on `list_flights`, `get_flight_info`, `get_schema` and every Flight SQL call; the handshake takes no credential | same | yes |
 | gRPC | — | `authorization` metadata | `authorization` metadata | yes |
 | Airport (DuckDB `airport` extension, opt-in) | — | `authorization: Bearer` (the secret's `auth_token`) | same | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | via terminating proxy |
