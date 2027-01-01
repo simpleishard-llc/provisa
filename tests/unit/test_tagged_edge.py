@@ -10,11 +10,11 @@
 
 """REQ-2268: the TAGGED edge from a table or a column to each tag on it. Its junction, the meta view
 ``tagged``, holds one row per object and tag, with who applied the tag, when, its origin and the
-glossary term a column has it through; a role reads the rows of the tables it reaches; and the edge
-is one of the seed's own relationships, which nothing but the seed may write.
+glossary term a column has it through; a role reads a row where it reads the tag's assignment; and
+the edge is one of the seed's own relationships, which nothing but the seed may write.
 
 The model: table 1 (sales.orders: email, total, note) and table 2 (hr.staff). The term "e-mail
-address" is bound to email and total."""
+address" is bound to email and total; the term "pay grade", which is hr's, to grade."""
 
 # Requirements: REQ-2268
 
@@ -29,9 +29,10 @@ from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.api.app_loaders import _META_TABLES
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_types import CompilationContext, TableMeta
-from provisa.compiler.stage2 import build_governance_context
+from provisa.compiler.stage2 import build_governance_context, tag_row_predicate
 from provisa.core.schema_org import (
     domains,
+    glossary_term_domains,
     glossary_term_refs,
     glossary_terms,
     registered_tables,
@@ -39,7 +40,12 @@ from provisa.core.schema_org import (
     table_columns,
     tag_assignments,
 )
-from provisa.security.rights import META_DOMAIN_ID, META_ROW_SCOPED_VIEWS
+from provisa.security.rights import (
+    DEFAULT_TIER_META_TABLES,
+    META_DOMAIN_ID,
+    META_ROW_SCOPED_VIEWS,
+    TAG_ROW_VIEWS,
+)
 
 APPLIED = "2026-11-22T10:00:00+00:00"
 
@@ -72,7 +78,7 @@ async def tagged(control_plane):
                     id=tid, source_id="pg", domain_id=domain, schema_name="public", table_name=name
                 )
             )
-        for column in ("email", "total", "note"):
+        for column in ("email", "total", "note", "grade"):
             await conn.execute_core(
                 insert(table_columns).values(
                     table_id=1, domain_id="sales", column_name=column, data_type="varchar"
@@ -81,9 +87,13 @@ async def tagged(control_plane):
         await conn.execute_core(
             insert(glossary_terms).values(id=7, name="e-mail address", definition="Where to write.")
         )
-        for column in ("email", "total"):
+        await conn.execute_core(
+            insert(glossary_terms).values(id=8, name="pay grade", definition="What a job pays.")
+        )
+        await conn.execute_core(insert(glossary_term_domains).values(term_id=8, domain_id="hr"))
+        for term, column in ((7, "email"), (7, "total"), (8, "grade")):
             await conn.execute_core(
-                insert(glossary_term_refs).values(term_id=7, table_id=1, column_name=column)
+                insert(glossary_term_refs).values(term_id=term, table_id=1, column_name=column)
             )
         for row in (
             _assigned("approved", "table", "table:1", table_id=1, **by_ann),
@@ -98,10 +108,11 @@ async def tagged(control_plane):
                 tag_origin="model",
             ),
             _assigned("pii", "term", "term:7", term_id=7, decided_by="bo", decided_at=at),
+            _assigned("pii", "term", "term:8", term_id=8, decided_by="cy", decided_at=at),
             _assigned("reviewed", "domain", "domain:sales", domain_id="sales"),
         ):
             await conn.execute_core(insert(tag_assignments).values(**row))
-        for view in ("effective_column_tags", "tagged"):
+        for view in ("tag_objects", "effective_column_tags", "tagged"):
             await conn.execute_core(text(_META_TABLE_VIEWS[view]))
         rows = (await conn.execute_core(text("SELECT * FROM tagged"))).mappings().all()
     yield [dict(r) for r in rows]
@@ -124,6 +135,7 @@ async def test_one_row_per_table_or_column_and_tag_on_it(tagged):
         (r["object_type"], r["table_id"], r["column_key"], r["tag_id"]) for r in tagged
     ) == [
         ("column", 1, "1:email", "pii"),
+        ("column", 1, "1:grade", "pii"),
         ("column", 1, "1:note", "entity:customer"),
         ("column", 1, "1:total", "pii"),
         ("table", 1, None, "approved"),
@@ -188,8 +200,8 @@ def _column(name: str, granted: list[str], scope: str = "domain") -> dict:
     return {"column_name": name, "visible_to": granted, "scope": scope, "native_filter_type": None}
 
 
-def _rule(staff_columns: list[dict]) -> str:
-    """The rows of the junction a reader of sales reads."""
+def _rule(staff_columns: list[dict], role: dict = READER) -> str:
+    """The rows of the junction ``role`` reads."""
     ctx = CompilationContext()
     ctx.tables["tagged"] = TableMeta(
         table_id=TAGGED,
@@ -206,7 +218,7 @@ def _rule(staff_columns: list[dict]) -> str:
         {"id": STAFF, "domain_id": "hr", "columns": staff_columns},
     ]
     gov = build_governance_context(
-        "reader", RLSContext.empty(), {}, ctx, described, READER, relationships=[]
+        "reader", RLSContext.empty(), {}, ctx, described, role, relationships=[]
     )
     return gov.rls_rules[TAGGED].sql(dialect="postgres")
 
@@ -222,19 +234,64 @@ async def _read_under(control_plane, rule: str) -> set[tuple]:
     return rows
 
 
-async def test_a_role_reads_no_tag_of_a_table_it_does_not_reach(control_plane, tagged):
-    assert META_ROW_SCOPED_VIEWS["tagged"] == ("table_id",)
-    rows = await _read_under(control_plane, _rule([_column("salary", ["hr"])]))
+def test_the_junction_is_read_as_a_tag_assignment_is():
+    """By its object's domains, never the table scope, and by no role without catalog_read."""
+    assert (META_DOMAIN_ID, "tagged") in TAG_ROW_VIEWS
+    assert "tagged" not in META_ROW_SCOPED_VIEWS
+    assert "tagged" not in DEFAULT_TIER_META_TABLES
+
+
+SALARY = [_column("salary", ["hr"])]
+LISTED = [_column("name", ["hr"], "listed"), _column("salary", ["hr"])]
+
+
+@pytest.mark.parametrize("staff_columns", [SALARY, LISTED], ids=["unreached", "only listed"])
+async def test_a_role_reads_no_tag_of_a_table_outside_its_domains(
+    control_plane, tagged, staff_columns
+):
+    """A table it only lists too: its name is the role's to read, who tagged it is not."""
+    rows = await _read_under(control_plane, _rule(staff_columns))
     assert {t for t, _c in rows} == {ORDERS}
-    assert len(rows) == 4
+
+
+async def test_a_tag_through_a_term_is_read_where_the_term_is_too(control_plane, tagged):
+    """The row says who tagged the term: grade has its tag through hr's."""
+    rows = await _read_under(control_plane, _rule(SALARY))
+    assert rows == {(1, None), (1, "1:email"), (1, "1:note"), (1, "1:total")}
+    both = {**READER, "domain_access": ["sales", "hr"]}
+    assert (1, "1:grade") in await _read_under(control_plane, _rule(SALARY, both))
+
+
+async def test_a_role_reads_the_edge_exactly_where_it_reads_the_assignment(control_plane, tagged):
+    db = control_plane.org()
+    read = {}
+    async with db.acquire() as conn:
+        await conn.execute_core(text(_META_TABLE_VIEWS["tag_assignments"]))
+        for view in ("tag_assignments_meta", "tagged"):
+            columns = TAG_ROW_VIEWS[(META_DOMAIN_ID, view)]
+            rule = tag_row_predicate(READER, frozenset({"sales"}), columns).sql(dialect="postgres")
+            own = "object_type IN ('table', 'column')" if view != "tagged" else "term_id IS NULL"
+            rows = await conn.execute_core(
+                text(f"SELECT object_key, tag_id FROM {view} WHERE {own} AND {rule}")
+            )
+            read[view] = {tuple(r) for r in rows.fetchall()}
+    await db.close()
+    assert read["tagged"] == read["tag_assignments_meta"]
+    assert ("table:1", "approved") in read["tagged"]
 
 
 async def test_a_role_that_only_lists_a_table_reads_no_tag_of_its_other_columns(
     control_plane, tagged
 ):
+    """In a domain it reaches, whose table serves it no column."""
     db = control_plane.org()
     async with db.acquire() as conn:
         for column in ("name", "salary"):
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=2, domain_id="hr", column_name=column, data_type="varchar"
+                )
+            )
             await conn.execute_core(
                 insert(tag_assignments).values(
                     **_assigned(
@@ -243,7 +300,7 @@ async def test_a_role_that_only_lists_a_table_reads_no_tag_of_its_other_columns(
                 )
             )
     await db.close()
-    listed = [_column("name", ["hr"], "listed"), _column("salary", ["hr"])]
-    rows = await _read_under(control_plane, _rule(listed))
+    both = {**READER, "domain_access": ["sales", "hr"]}
+    rows = await _read_under(control_plane, _rule(LISTED, both))
     # The table's own tag, and the listed column's; the salary's is not named.
     assert {r for r in rows if r[0] == STAFF} == {(STAFF, None), (STAFF, "2:name")}

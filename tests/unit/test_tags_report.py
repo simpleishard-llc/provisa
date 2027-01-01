@@ -229,6 +229,7 @@ async def report(control_plane):
             "tag_objects",
             "tag_assignments",
             "tag_expiry",
+            "tagged",
         ):
             await conn.execute_core(text(_META_TABLE_VIEWS[name]))
         await conn.execute_core(text(_OPS_REPORT_VIEWS["tags_report"]))
@@ -288,6 +289,7 @@ def test_the_tags_report_is_a_meta_table_and_a_standard_report():
         (OPS_DOMAIN_ID, "tags_report"),
         (META_DOMAIN_ID, "tag_assignments_meta"),
         (META_DOMAIN_ID, "tag_expiry"),
+        (META_DOMAIN_ID, "tagged"),
     }
     # Read as the tag admin reads assignments, not by the catalog's table scope.
     assert "tag_instances" not in META_ROW_SCOPED_VIEWS
@@ -401,6 +403,8 @@ async def _read(db, role: dict, readable_in: frozenset[str] | None) -> set[str]:
     assert read["tag_instances"] == read["tags_report"]
     held = {k for k in read["tags_report"] if not k.startswith("document:")}
     assert read["tag_assignments_meta"] == read["tag_expiry"] == held
+    # The TAGGED edge's junction holds the tags on tables and columns, which reviewed is on none of.
+    assert read["tagged"] == set()
     return read["tags_report"]
 
 
@@ -525,6 +529,7 @@ def test_the_compiler_applies_the_predicate_to_every_relation():
         (101, "tags_report", OPS_DOMAIN_ID, "op_tags_report"),
         (102, "tag_assignments_meta", META_DOMAIN_ID, "tag_assignments"),
         (103, "tag_expiry", META_DOMAIN_ID, "tag_expiry"),
+        (104, "tagged", META_DOMAIN_ID, "tagged"),
     ):
         ctx.tables[name] = TableMeta(
             table_id=tid,

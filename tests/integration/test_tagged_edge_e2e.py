@@ -14,7 +14,8 @@ read over HTTP and over Bolt on a booted server, and changed by nothing but the 
 Two domains: sales.orders (email; home_address; margin, no value of which the reader is served), and
 people.staff (id, listed to every role; salary). The configuration tags both tables, the salary and
 the margin "approved", and the term home_address means "pii"; a signed-in steward then tags
-orders.email. One role reads sales alone."""
+orders.email. Two roles read sales alone, one of them with no right to the catalog. An edge says who
+applied its tag, so a role reads it where it reads the tag's assignment: in its object's domain."""
 
 # Requirements: REQ-2268, REQ-1585
 
@@ -39,6 +40,8 @@ pytest.importorskip("duckdb")
 
 _ADMIN = "org_admin"
 _READER = "sales_reader"
+#: Reads what the reader does, and holds no catalog_read.
+_NO_CATALOG = "sales_no_catalog"
 _ORG = "tagged_edge_e2e"
 _SCHEMA = "tagged_e2e"
 #: Each role's one member, named for it, signed in with the one test password.
@@ -54,7 +57,7 @@ _AUTH = {
                 "password_hash": bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt(4)).decode(),
                 "roles": [role],
             }
-            for role in (_ADMIN, _READER)
+            for role in (_ADMIN, _READER, _NO_CATALOG)
         ]
     },
     "role_mapping": [],
@@ -91,7 +94,7 @@ def _table(domain: str, name: str, columns: list[dict]) -> dict:
 
 
 def _config() -> dict:
-    both = [_ADMIN, _READER]
+    both = [_ADMIN, _READER, _NO_CATALOG]
     ref = f"tagged-pg.{_SCHEMA}"
     return {
         "naming": {"domain_prefix": False, "rules": []},
@@ -167,7 +170,13 @@ def _config() -> dict:
                 "description": "Reads the sales domain and its catalog.",
                 "capabilities": ["catalog_read", "query_development", "full_results"],
                 "domain_access": ["sales"],
-            }
+            },
+            {
+                "id": _NO_CATALOG,
+                "description": "Reads the sales domain, and not its catalog.",
+                "capabilities": ["query_development", "full_results"],
+                "domain_access": ["sales"],
+            },
         ],
     }
 
@@ -326,12 +335,12 @@ async def test_the_edge_names_the_glossary_term_a_column_has_its_tag_through(ser
 
 
 @_surfaces
-async def test_a_role_gets_only_the_tags_of_what_its_catalog_shows(server, surface):
-    """staff is listed to the role: its name and its listed column, never its salary. Of a table it
-    reads the catalog names every column, the margin it is served no value of too; an edge is seen
-    exactly where its column's node is."""
+async def test_a_role_gets_only_the_tags_of_its_own_domains(server, surface):
+    """staff is listed to the role: it reads that table's name and its listed column, and not who
+    tagged it. Of a table it reads the catalog names every column, the margin it is served no value
+    of too."""
     rows = await _SURFACES[surface](server, _SCENARIO, _READER)
-    assert _named(rows) == ["email", "margin", "orders", "staff"], rows
+    assert _named(rows) == ["email", "margin", "orders"], rows
     nodes = await _SURFACES[surface](
         server, "MATCH (c:TableColumns) RETURN c.columnName AS name", _READER
     )
@@ -339,16 +348,74 @@ async def test_a_role_gets_only_the_tags_of_what_its_catalog_shows(server, surfa
     assert {"email", "margin"} <= shown and "salary" not in shown, shown
 
 
-async def test_the_junction_names_no_column_the_role_is_not_told_of(server):
-    headers = await _headers(server, _READER)
+async def _sql(server, query: str, role: str) -> httpx.Response:
+    headers = await _headers(server, role)
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
-        read = await client.post(
-            "/data/sql",
-            json={"sql": "SELECT * FROM meta.tagged"},
-            headers=headers,
-        )
+        return await client.post("/data/sql", json={"sql": query}, headers=headers)
+
+
+async def test_the_junction_names_no_column_the_role_is_not_told_of(server):
+    read = await _sql(server, "SELECT * FROM meta.tagged", _READER)
     assert read.status_code == 200, read.text
     assert "email" in read.text and "salary" not in read.text
+
+
+async def test_the_junction_is_read_as_the_tags_assignments_are(server):
+    """The same objects and tags as tag_instances answers the role, and no other domain's."""
+    of_edge = await _sql(server, "SELECT object_key, tag_id FROM meta.tagged", _READER)
+    of_tag = await _sql(
+        server,
+        "SELECT object_key, tag_id FROM meta.tag_instances "
+        "WHERE via IN ('assigned', 'inherited') AND object_kind IN ('table', 'column')",
+        _READER,
+    )
+    assert (of_edge.status_code, of_tag.status_code) == (200, 200), of_edge.text + of_tag.text
+    edges, tags = (
+        sorted((r["object_key"], r["tag_id"]) for r in answer.json()["data"]["sql"])
+        for answer in (of_edge, of_tag)
+    )
+    assert edges == tags
+    assert len(edges) == 4, edges  # orders, its email and its margin; home_address by its term
+
+
+async def test_a_role_with_no_right_to_the_catalog_reads_no_edge(server):
+    """Refused as meta.tag_instances refuses it."""
+    edge = await _sql(server, "SELECT applied_by FROM meta.tagged", _NO_CATALOG)
+    tag = await _sql(server, "SELECT decided_by FROM meta.tag_instances", _NO_CATALOG)
+    assert 400 <= tag.status_code < 500, tag.text
+    assert edge.status_code == tag.status_code, edge.text
+
+
+async def _sparql_tagged(server, role: str) -> list[str]:
+    """The tagged objects the junction's class answers ``role``, by the last part of their keys."""
+    headers = await _headers(server, role)
+    async with httpx.AsyncClient(base_url=server.base_url, timeout=120) as client:
+        vocabulary = await client.get("/data/sparql/vocabulary", headers=headers)
+        assert vocabulary.status_code == 200, vocabulary.text
+        tagged = f"{vocabulary.json()['base']}/vocab/meta/tagged"
+        answer = await client.post(
+            "/data/sparql",
+            content=f"SELECT ?k WHERE {{ ?t a <{tagged}> ; <{tagged}#object_key> ?k }}",
+            headers={
+                **headers,
+                "Content-Type": "application/sparql-query",
+                "Accept": "application/sparql-results+json",
+            },
+        )
+    assert answer.status_code == 200, answer.text
+    return sorted(b["k"]["value"].split(":")[-1] for b in answer.json()["results"]["bindings"])
+
+
+async def test_sparql_reads_the_junction_by_the_same_rule(server):
+    tables = {
+        t["tableName"]: str(t["id"])
+        for t in (await _admin(server, "{ tables { id tableName } }"))["tables"]
+    }
+    sales = ["email", "home_address", "margin", tables["orders"]]
+    every = [*sales, "salary", tables["staff"]]
+    assert await _sparql_tagged(server, _ADMIN) == sorted(every)
+    assert await _sparql_tagged(server, _READER) == sorted(sales)
+    assert await _sparql_tagged(server, _NO_CATALOG) == []
 
 
 @_surfaces

@@ -1588,22 +1588,31 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # REQ-2268: the junction of the graph's TAGGED edge: one row per table or column and tag on it,
     # with who applied the tag, when and its origin, and the glossary term a column has it through.
     # A column with the tag of its own and through its term has one edge, its own assignment's.
-    # After effective_column_tags, which it reads.
-    "tagged": """
+    # A row is read where the tag's assignment is (TAG_ROW_VIEWS): in the object's domains, and one
+    # through a term, which says who tagged the term, where the term is read too, as tag_instances.
+    # After tag_objects and effective_column_tags, which it reads.
+    "tagged": f"""
         CREATE OR REPLACE VIEW tagged AS
         SELECT ta.object_type || ':' || CAST(ta.id AS TEXT) AS id, ta.object_type, ta.table_id,
                CAST(ta.table_id AS TEXT) || ':' || ta.column_name AS column_key,
                ta.tag_id, ta.base_tag_id, ta.decided_by AS applied_by, ta.decided_at AS applied_at,
-               ta.tag_origin AS origin, CAST(NULL AS INTEGER) AS term_id, CAST(NULL AS TEXT) AS term
+               ta.tag_origin AS origin, CAST(NULL AS INTEGER) AS term_id,
+               CAST(NULL AS TEXT) AS term, ta.object_key,
+               {_TAGGED_OBJECT_COLUMNS}
         FROM tag_assignments ta
+        LEFT JOIN tag_objects o ON o.object_key = ta.object_key
         WHERE ta.object_type IN ('table', 'column')
         UNION ALL
         SELECT e.id, 'column', e.table_id, e.column_key, e.tag_id, e.base_tag_id,
-               ta.decided_by, ta.decided_at, ta.tag_origin, e.term_id, e.term
+               ta.decided_by, ta.decided_at, ta.tag_origin, e.term_id, e.term,
+               'column:' || e.column_key, o.object_id, o.domain_id,
+               o.read_all_domains, o.read_any_domains, t.read_term_domains, o.read_roles
         FROM effective_column_tags e
         JOIN tag_assignments ta
           ON ta.object_type = 'term' AND ta.term_id = e.term_id
          AND ta.base_tag_id = e.base_tag_id
+        JOIN tag_objects t ON t.object_key = ta.object_key
+        LEFT JOIN tag_objects o ON o.object_key = 'column:' || e.column_key
         WHERE e.via = 'term'
           AND NOT EXISTS (
               SELECT 1 FROM tag_assignments own

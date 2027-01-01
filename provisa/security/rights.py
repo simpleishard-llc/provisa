@@ -978,8 +978,6 @@ META_ROW_SCOPED_VIEWS: dict[str, tuple[str, ...]] = {
     "table_columns_meta": ("table_id",),
     # REQ-2145: a column's tags are seen where the column is.
     "effective_column_tags": ("table_id",),
-    # REQ-2268: a table's or a column's TAGGED edges, seen where the table is.
-    "tagged": ("table_id",),
     # REQ-2190: a table's catalog entry, its columns' and its keys'; a foreign key is read where
     # the table it references is too.
     "table_details": ("id",),
@@ -1009,6 +1007,9 @@ TAG_ROW_VIEWS: dict[tuple[str, str], TagRowColumns] = {
     # Their domain_id is the domain the tag is on, when its object is one.
     (META_DOMAIN_ID, "tag_assignments_meta"): TagRowColumns("object_type", "object_domain_id"),
     (META_DOMAIN_ID, "tag_expiry"): TagRowColumns("object_type", "object_domain_id"),
+    # REQ-2268: the TAGGED edge's junction says who applied a tag, so an edge is read where the
+    # assignment is, never where the table is only named.
+    (META_DOMAIN_ID, "tagged"): TagRowColumns("object_type", "object_domain_id"),
 }
 #: REQ-2208 (decision 2026-11-13): the relations connecting tags, library documents and sections,
 #: and objects, each (domain, relation) to whether its rows may name an object. A row is read where

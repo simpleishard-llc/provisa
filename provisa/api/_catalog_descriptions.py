@@ -829,6 +829,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "registration) or source (supplied by the table's source)",
         "term_id": "The glossary term the column has the tag through; null for a tag of its own",
         "term": "That term's name",
+        "object_key": "Canonical key of the tagged object, unique across kinds",
+        **_TAGGED_OBJECT_COLUMNS,
     },
     "model_names": {
         "id": "Synthesized row identity (kind:object:surface)",
