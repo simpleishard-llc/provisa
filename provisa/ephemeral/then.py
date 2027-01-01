@@ -75,6 +75,22 @@ class Link:
 #: The parameter the rest's rows are given in, and the variable each is unwound to.
 PARAM = "__bound"
 ROW = "__b"
+
+
+class Found(list[dict[str, Any]]):
+    """The rows a rest is given (:data:`PARAM`), as this module makes them: a client's own
+    parameter of that name is never one. ``given``: the variables among them whose values are the
+    client's (:func:`given_by`). ``judged``: whether the statement was judged whole before the
+    write these are of (judge.Judge)."""
+
+    def __init__(
+        self, rows: list[dict[str, Any]], given: frozenset[str], judged: bool = False
+    ) -> None:
+        super().__init__(rows)
+        self.given = given
+        self.judged = judged
+
+
 #: While the rest runs, a session relationship's id reads as this property (read.overlay), which
 #: the rest finds it again by; it is taken out of the answer's values.
 REL_ID = SESSION_REL_ID
@@ -141,6 +157,8 @@ class Split:
     scope: tuple[str, ...]
     #: Those of them the rest writes a property of (written_later).
     propertied: frozenset[str] = frozenset()
+    #: The clauses leading the head's write (the IR's steps).
+    leading: tuple[Any, ...] = ()
 
 
 def clause_starts(statement: str) -> list[int]:
@@ -209,6 +227,63 @@ def scope_of(steps: list[Any]) -> list[str]:
             for _, var in step.yields:
                 add(var)
     return out
+
+
+def given_by(steps: Collection[Any], params: dict[str, Any]) -> frozenset[str]:
+    """The variables in scope after ``steps`` whose values are the client's own: unwound from, or
+    written of, literals, parameters and one another alone. A value read of a row is none, nor is
+    one a call makes but ``range``'s."""
+    from provisa.gql import expr_ast as e
+    from provisa.gql.ir import MatchStep, UnwindClause, WithClause
+
+    found = params.get(PARAM)
+    of_rest = found.given if isinstance(found, Found) else frozenset()
+    given: set[str] = set()
+
+    def clients(expr: Any) -> bool:
+        if isinstance(expr, e.Variable):
+            return expr.name in given
+        if isinstance(expr, e.Property):
+            if (
+                isinstance(expr.obj, e.Variable)
+                and expr.obj.name == ROW
+                and isinstance(found, Found)
+            ):
+                return expr.name in of_rest
+            return clients(expr.obj)
+        if isinstance(expr, e.Parameter):
+            # A rest's rows hold what the statement read.
+            return expr.name != PARAM or not isinstance(found, Found)
+        if isinstance(expr, (e.Literal, e.TypedLiteral)):
+            return True
+        if isinstance(expr, e.Paren):
+            return clients(expr.inner)
+        if isinstance(expr, e.Unary):
+            return clients(expr.operand)
+        if isinstance(expr, e.Binary):
+            return clients(expr.left) and clients(expr.right)
+        if isinstance(expr, e.Index):
+            return clients(expr.obj) and clients(expr.index)
+        if isinstance(expr, e.ListLiteral):
+            return all(map(clients, expr.items))
+        if isinstance(expr, e.MapLiteral):
+            return all(clients(value) for _, value in expr.entries)
+        if isinstance(expr, e.FunctionCall):
+            return expr.name.lower() == "range" and all(map(clients, expr.args))
+        return False
+
+    for step in steps:
+        if isinstance(step, UnwindClause):
+            (given.add if clients(step.expression) else given.discard)(step.variable)
+        elif isinstance(step, MatchStep):
+            given -= set(scope_of([step]))
+        elif isinstance(step, WithClause):
+            on = set(given) if any(item.name == "*" for item in step.items) else set()
+            named = {i.alias or i.name: clients(i.expression) for i in step.items if i.name != "*"}
+            given = (on - named.keys()) | {name for name, own in named.items() if own}
+        else:
+            given -= set(scope_of([step]))
+    return frozenset(given)
 
 
 def written_later(scope: Collection[str], steps: list[Any]) -> frozenset[str]:
@@ -321,7 +396,9 @@ def split_of(statement: str) -> Split | None:
         # MERGE p = <pattern>: the path is found again by the elements it matched or made.
         rest = f"MATCH {first.path_variable} = {_path_text(first.pattern)} {rest}"
     later_props = written_later(scope, pipeline[end + 1 :])
-    return Split(statement[:rest_at].rstrip(), rest, kind, tuple(scope), later_props)
+    return Split(
+        statement[:rest_at].rstrip(), rest, kind, tuple(scope), later_props, tuple(pipeline[:at])
+    )
 
 
 def _path_text(path: Any) -> str:
@@ -702,8 +779,8 @@ def found_again(prefix: str, params: dict[str, Any]) -> dict[str, tuple[str, str
     answers the place of the row it is of as ``_at``. None for any other clauses, or a variable
     whose rows are of several tables."""
     unwind = f"UNWIND ${PARAM} AS {ROW} "
-    if not prefix.startswith(unwind):
-        return None
+    if not prefix.startswith(unwind) or not isinstance(params.get(PARAM), Found):
+        return None  # a client's own statement, whatever it names its parameter, is no rest
     out: dict[str, tuple[str, str]] = {}
     at = len(unwind)
     while at < len(prefix):
@@ -770,10 +847,12 @@ async def write_then_read(
     again: Again,
     run_read: Callable[[str, dict[str, Any]], Awaitable[list[dict[str, Any]]]],
     run_write: Callable[[str, dict[str, Any]], Awaitable[None]],
+    judged: Callable[[], bool],
 ) -> Answered | None:
     """Do ``statement`` when a write in it is followed by more: the head by ``head``, the rest
     over its rows through ``again`` (the seam: a later write), else ``run_read``. None when no
-    write is followed by more, or the head is the governed path's."""
+    write is followed by more, or the head is the governed path's. ``judged``: whether the
+    statement was judged whole before the head's first write (judge.Judge)."""
     from provisa.cypher.parser import has_write_clause
 
     split = split_of(statement)
@@ -784,7 +863,7 @@ async def write_then_read(
         return None
     made, rows = done
     tail, bound = rest_read(split, rows, store.graph(session))
-    values = {**params, PARAM: bound}
+    values = {**params, PARAM: Found(bound, given_by(split.leading, params), judged())}
     held = session.extensions.get(_FLAG)
     session.extensions[_FLAG] = True
     try:

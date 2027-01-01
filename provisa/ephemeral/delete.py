@@ -37,13 +37,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import store
 from provisa.ephemeral.write import Read, Write, _identity, _model_identity, matched_ends
+
+if TYPE_CHECKING:
+    from provisa.ephemeral.judge import Judge
 
 
 def _never_deleted() -> tuple[type, ...]:
@@ -175,11 +178,13 @@ async def delete_bound(
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
     whole: str | None = None,
+    judge: Judge | None = None,
 ) -> tuple[Deleted, list[dict[str, Any]]] | None:
     """:func:`delete`, and with ``keep`` (the variables a read after it names) each row's
     bindings of them (then.Bound): a variable it deleted is null after it. ``whole``: the
     statement ``statement`` heads (then.py), whose form decides whether the governed path takes
-    it while the session holds nothing; ``statement`` itself when None."""
+    it while the session holds nothing; ``statement`` itself when None. ``judge``: what
+    judges the clauses after it before its first write."""
     from provisa.ephemeral.then import bound_value
 
     d = delete_of(statement)
@@ -252,6 +257,8 @@ async def delete_bound(
                 translator.detached(nm)
             except CypherWriteParseError as exc:
                 raise CypherParseError(str(exc)) from exc
+    if judge is not None and (unrelated or model_nodes):
+        await judge.rest(bound_rows)
     # Every refusal is decided: the governed deletes first, then the session's parts.
     for text, values in unrelated:
         await governed_write(text, values)

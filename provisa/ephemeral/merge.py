@@ -34,7 +34,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError
@@ -59,11 +59,16 @@ from provisa.ephemeral.write import (
     given_properties,
     identified,
     links,
+    node_value,
     read_rows,
     refuse_unwritable,
+    rel_value,
     settled,
     write_rows,
 )
+
+if TYPE_CHECKING:
+    from provisa.ephemeral.judge import Judge
 
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -88,6 +93,7 @@ class MergeOf:
     prefix: str
     items: list[str]
     own: tuple[str, ...]  # the variables the pattern itself introduces
+    leading: tuple[Any, ...]  # the leading clauses (the IR's steps)
     on_create: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
     on_match: tuple[tuple[str, tuple[str, ...]], ...] = field(default=())
     trailing: str | None = None
@@ -226,6 +232,7 @@ def merge_of(statement: str, keep: tuple[str, ...] = ()) -> MergeOf | None:
         prefix,
         items,
         tuple(v for v in own if v is not None),
+        tuple(ast.pipeline[:at]),
         _label_items(merge.on_create),
         _label_items(merge.on_match),
         trailing,
@@ -285,8 +292,16 @@ def _read(
     created_nodes = _made_nodes(p, bound)
     items = [f"{v} AS _v_{v}" for v in reached]
     items += [f"{v} AS _v_{v}" for v in extra if v not in reached]
-    items += [f"{v} AS _n{i}_{k}" for i in created_nodes for k, v in p.nodes[i].properties]
-    items += [f"{v} AS _r{j}_{k}" for j, r in enumerate(p.rels) for k, v in r.properties]
+    items += [
+        f"{v} AS {node_value(i, at)}"
+        for i in created_nodes
+        for at, (_, v) in enumerate(p.nodes[i].properties)
+    ]
+    items += [
+        f"{v} AS {rel_value(j, at)}"
+        for j, r in enumerate(p.rels)
+        for at, (_, v) in enumerate(r.properties)
+    ]
     matched = ", ".join([*(f"{v} AS _v_{v}" for v in own), *items])
     return (
         f"{prefix} OPTIONAL MATCH {text}{where} RETURN {matched}".strip(),
@@ -294,16 +309,22 @@ def _read(
     )
 
 
-def _by_rows(m: MergeOf, label_map: Any, graph: store.Graph) -> bool:
-    """Whether the pattern is matched from each row its leading clauses give (_matched): it has a
+def by_rows(m: MergeOf, params: dict[str, Any], label_map: Any, graph: store.Graph) -> bool:
+    """Whether the pattern is matched from each row its leading clauses give (matched_rows): it has a
     relationship of a model type with an end they bind and no one label names the table of, or is
-    one node of a model table's named by values that read nothing they bind. The two are then no join, which the
-    relationship guard would judge (REQ-603), and are read as two statements would read them."""
-    from provisa.ephemeral.then import names_in
+    one node of a model table's named by values the client gives (then.given_by: an UNWIND's, a
+    parameter's or none of a bound variable's), beside rows of the model. The two are then no join,
+    which the relationship guard would judge (REQ-603), and are read as two statements would read
+    them. A value of a row read is a join of the two, and is judged as one."""
+    from provisa.ephemeral.then import given_by, names_in
 
     [first, *others] = m.pattern.nodes
     if m.bound and not others and first.properties and resolve(first.labels, label_map).models:
-        return not any(names_in(str(v)) & m.bound.keys() for _, v in first.properties)
+        named = set().union(*(names_in(str(v)) & m.bound.keys() for _, v in first.properties))
+        if not named:
+            return True
+        given = given_by(m.leading, params)
+        return named <= given and not m.bound.keys() <= given
     return any(
         _model_type(label_map, rel.rel_type)
         and any(
@@ -315,7 +336,7 @@ def _by_rows(m: MergeOf, label_map: Any, graph: store.Graph) -> bool:
     )
 
 
-async def _matched(
+async def matched_rows(
     m: MergeOf,
     rows: list[dict[str, Any]],
     params: dict[str, Any],
@@ -326,21 +347,27 @@ async def _matched(
     """``rows`` (what the leading clauses read) as the pattern's OPTIONAL MATCH gives them: each
     once for every match of the pattern from its bound nodes, else as it is. The rows whose bound
     nodes are of the same tables are matched together, each node by its label and identity."""
-    from provisa.ephemeral.then import IDENTITY, PARAM, ROW
+    from provisa.ephemeral.then import IDENTITY, PARAM, ROW, names_in
     from provisa.ephemeral.write import _identity
 
     p = m.pattern
     reached = sorted({n.variable for n in p.nodes if n.variable in m.bound})
     fresh = _made_nodes(p, m.bound)
     values = [
-        (p.nodes[i].variable, k, f"n{i}_{k}") for i in fresh for k, _ in p.nodes[i].properties
+        (p.nodes[i].variable, k, node_value(i, at))
+        for i in fresh
+        for at, (k, _) in enumerate(p.nodes[i].properties)
     ]
-    values += [(r.variable, k, f"r{j}_{k}") for j, r in enumerate(p.rels) for k, _ in r.properties]
+    values += [
+        (r.variable, k, rel_value(j, at))
+        for j, r in enumerate(p.rels)
+        for at, (k, _) in enumerate(r.properties)
+    ]
     alike: dict[tuple[tuple[bool, str], ...], list[dict[str, Any]]] = {}
     for at, row in enumerate(rows):
-        if any(row[f"_{field_}"] is None for _, _, field_ in values):
-            continue  # null equals nothing: the row matches none (_refuse_null)
-        given: dict[str, Any] = {"at": at} | {f: row[f"_{f}"] for _, _, f in values}
+        if any(row[name] is None for _, _, name in values):
+            continue  # null equals nothing: the row matches none (refuse_null)
+        given: dict[str, Any] = {"at": at} | {f: row[f] for _, _, f in values}
         labels: list[tuple[bool, str]] = []
         for i, var in enumerate(reached):
             node_id, read_by = _identity(row[f"_v_{var}"], label_map, graph)
@@ -358,9 +385,9 @@ async def _matched(
             parts = [label] if own else label.split(":")
             spelled[var] = "".join(f":{_name(part)}" for part in parts if part)
             conditions.append(f"{IDENTITY}({_name(var)}) {'ENDS WITH' if own else '='} {ROW}.v{i}")
-        if p.rels:
+        if p.rels or any(names_in(str(v)) & m.bound.keys() for _, v in p.nodes[0].properties):
             conditions += [f"{var}.{_name(k)} = {ROW}.{_name(f)}" for var, k, f in values]
-        else:  # one node, by values that read nothing bound (_by_rows): each as it is written
+        else:  # one node, by values that read nothing bound: each as it is written
             conditions += [
                 f"{p.nodes[0].variable}.{_name(k)} = {v}" for k, v in p.nodes[0].properties
             ]
@@ -391,10 +418,13 @@ async def merge(
     state: Any,
     read: Read,
     governed_write: Write,
+    judge: Judge | None = None,
 ) -> Created | None:
     """Run ``statement`` when it is a MERGE the ephemeral layer takes; None when it merges
     nothing or merges a model relationship (the governed path's)."""
-    done = await merge_bound(statement, params, label_map, session, state, read, governed_write)
+    done = await merge_bound(
+        statement, params, label_map, session, state, read, governed_write, judge=judge
+    )
     return None if done is None else done[0]
 
 
@@ -408,10 +438,13 @@ async def merge_bound(
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
     propertied: frozenset[str] = frozenset(),
+    judge: Judge | None = None,
 ) -> tuple[Created, list[dict[str, Any]]] | None:
     """:func:`merge`, and with ``keep`` (the variables a read after it names) each row's
     bindings of them (then.Bound): what the pattern matched, or what it made. ``propertied``:
-    the variables a later clause writes a property of."""
+    the variables a later clause writes a property of. ``judge``: what judges the
+    statement before its first write."""
+    from provisa.ephemeral.judge import as_made
     from provisa.ephemeral.then import LINK, bound_value
     from provisa.ephemeral.write import _identity
 
@@ -419,29 +452,24 @@ async def merge_bound(
     if await governed(statement, params, label_map, graph, read):
         if keep is None:
             return None
-        return await _governed_head(statement, params, label_map, graph, read, governed_write, keep)
+        return await _governed_head(
+            statement, params, label_map, graph, read, governed_write, keep, judge
+        )
     keep = keep or ()
-    m = merge_of(statement, keep)
-    if m is None:
+    if merge_of(statement, keep) is None:
         return None
-    # The variables an ON CREATE or ON MATCH property item names, bound as a read after the
-    # MERGE binds them (then.py), so its SET finds them again.
-    named_by_sets = _named_by_sets(m)
-    scope = tuple(dict.fromkeys([*keep, *named_by_sets]))
-    if any(v in m.bound and v not in keep for v in named_by_sets):
-        m = merge_of(statement, scope)
-        assert m is not None
+    m, scope = scoped(statement, keep)
     kind = classify_create(m.pattern, m.bound, label_map, graph)
     if m.trailing is not None:
         raise CypherParseError(
             f"A MERGE of ephemeral objects ends its statement; it is followed by {m.trailing}"
         )
-    matchable = _matchable(m, kind, label_map, graph)
-    if matchable and _by_rows(m, label_map, graph):
+    may_match = matchable(m, kind, label_map, graph)
+    if may_match and by_rows(m, params, label_map, graph):
         rows = await read_rows(read, m.prefix, m.items, params, m.pattern, label_map, graph)
-        rows = await _matched(m, rows, params, label_map, graph, read)
+        rows = await matched_rows(m, rows, params, label_map, graph, read)
     else:
-        rows = await read(m.read if matchable else m.read_unmatched, params)
+        rows = await read(m.read if may_match else m.read_unmatched, params)
     index = {n.variable: i for i, n in reversed(list(enumerate(m.pattern.nodes)))}
     reached = {n.variable for n in m.pattern.nodes if n.variable in m.bound}
     matched: list[tuple[str, str, str | None]] = []  # (node id, label, model type) to give
@@ -466,7 +494,7 @@ async def merge_bound(
         key = tuple(
             repr(v) for k, v in sorted(row.items()) if not k.startswith("_v_") or k[3:] in reached
         )
-        _refuse_null(m, row)
+        refuse_null(m, row)
         if key in made_for:
             again.append(made_for[key])
             making.append(made_for[key])
@@ -482,6 +510,35 @@ async def merge_bound(
     if again:  # a row that matches what an earlier one makes writes its ON MATCH SET to it
         given_to |= on_match_of
     named = {var for var, _ in m.on_create + m.on_match} | set(scope)
+
+    def matched_row(row: dict[str, Any]) -> dict[str, Any]:
+        out = {var: bound_value(row.get(f"_v_{var}"), label_map, graph) for var in scope}
+        if scope:
+            made_ids = {
+                j: _session_id(row[f"_v_{r.variable}"], label_map, graph)
+                for j, r in enumerate(m.pattern.rels)
+            }
+            out |= links(m.pattern, made_ids, _ends_matched(m, row, label_map, graph), label_map)
+        return out
+
+    async def judge_rest() -> None:
+        """Judge the clauses after this one over what each row read will bind."""
+        assert judge is not None, "asked only of a judged statement"
+        will_bind = []
+        for row, at in zip(rows, making, strict=True):
+            if at is None:
+                will_bind.append(matched_row(row))
+                continue
+            held = {
+                v: bound_value(row[f"_v_{v}"], label_map, graph)
+                for v in {*scope, *reached}
+                if v in m.bound
+            }
+            will_bind.append(as_made(m.pattern, kind, held, scope, label_map, graph))
+        await judge.rest(
+            [{k: v for k, v in r.items() if k in keep or k.startswith(LINK)} for r in will_bind]
+        )
+
     created, ids, rel_ids = await write_rows(
         m.pattern,
         kind,
@@ -492,6 +549,8 @@ async def merge_bound(
         governed_write,
         identify=identified(m.pattern, {i: v for v, i in index.items()}, named),
         propertied=given_properties(m.pattern, given_to),
+        judge=judge,
+        judge_rest=judge_rest,
     )
     on_create = _resolved(m.on_create, label_map)
     on_match = _resolved(m.on_match, label_map)
@@ -503,9 +562,12 @@ async def merge_bound(
     rel_at = {r.variable: j for j, r in enumerate(m.pattern.rels)}
     bound_rows: list[dict[str, Any]] = []
     for row, at in zip(rows, making, strict=True):
+        if at is None:
+            bound_rows.append(matched_row(row))
+            continue
         out: dict[str, Any] = {}
         for var in scope:
-            if at is None or var in m.bound or var not in m.own:
+            if var in m.bound or var not in m.own:
                 out[var] = bound_value(row.get(f"_v_{var}"), label_map, graph)
             elif var in rel_at:
                 j = rel_at[var]
@@ -514,14 +576,8 @@ async def merge_bound(
                 node_id, labels = ids[at][index[var]]
                 out[var] = ("n", node_id, labels)
         if scope:
-            ends = ids[at] if at is not None else _ends_matched(m, row, label_map, graph)
-            made_ids = {
-                j: rel_ids[at].get(j)
-                if at is not None
-                else _session_id(row[f"_v_{r.variable}"], label_map, graph)
-                for j, r in enumerate(m.pattern.rels)
-            }
-            out |= links(m.pattern, made_ids, ends, label_map)
+            made_ids = {j: rel_ids[at].get(j) for j in range(len(m.pattern.rels))}
+            out |= links(m.pattern, made_ids, ids[at], label_map)
         bound_rows.append(out)
     for items, when, made_them in (
         (m.on_create_props, "CREATE", True),
@@ -592,6 +648,36 @@ def _refuse_model_properties(
                 )
 
 
+_RENAMED = (
+    "A MERGE followed by another finds its node again by the pattern it states, which its "
+    "ON CREATE or ON MATCH SET changed: write it in a statement of its own"
+)
+
+
+def refuse_renamed(m: MergeOf) -> None:
+    """Refuse, before it writes, a governed MERGE whose ON CREATE or ON MATCH SET writes a property
+    its pattern states: a clause after it would find its node by the value it had."""
+    stated = {(n.variable, k) for n in m.pattern.nodes for k, _ in n.properties}
+    stated |= {(r.variable, k) for r in m.pattern.rels for k, _ in r.properties}
+    for item in (*m.on_create_props, *m.on_match_props):
+        if item.property is None or (item.variable, item.property) in stated:
+            raise CypherParseError(_RENAMED)
+
+
+def scoped(statement: str, keep: tuple[str, ...]) -> tuple[MergeOf, tuple[str, ...]]:
+    """The statement's MERGE, and the variables its rows are bound to: ``keep``, and those an ON
+    CREATE or ON MATCH property item names, bound as a read after the MERGE binds them (then.py),
+    so its SET finds them again."""
+    m = merge_of(statement, keep)
+    assert m is not None, "a MERGE merges"
+    named_by_sets = _named_by_sets(m)
+    scope = tuple(dict.fromkeys([*keep, *named_by_sets]))
+    if any(v in m.bound and v not in keep for v in named_by_sets):
+        m = merge_of(statement, scope)
+        assert m is not None
+    return m, scope
+
+
 async def _governed_head(
     statement: str,
     params: dict[str, Any],
@@ -600,20 +686,28 @@ async def _governed_head(
     read: Read,
     governed_write: Write,
     keep: tuple[str, ...],
+    judge: Judge | None,
 ) -> tuple[Created, list[dict[str, Any]]]:
     """A MERGE that is the governed path's, of a statement done a MERGE at a time: written there,
     then each row's bindings of ``keep`` read, the pattern matching what it made."""
+    from provisa.ephemeral.judge import as_made
     from provisa.ephemeral.then import bound_value
 
     m = merge_of(statement, keep)
     assert m is not None, "a governed MERGE merges"
+    refuse_renamed(m)
+    if judge is not None:
+        kind = classify_create(m.pattern, m.bound, label_map, graph)
+        found = await read(m.read, params)
+        held = [
+            {v: bound_value(row[f"_v_{v}"], label_map, graph) for v in keep if v in m.bound}
+            for row in found
+        ]
+        await judge.rest([as_made(m.pattern, kind, r, keep, label_map, graph) for r in held])
     await governed_write(statement, params)
     rows = await read(m.read, params)
     if any(row[f"_v_{v}"] is None for row in rows for v in m.own):
-        raise CypherParseError(
-            "A MERGE followed by another finds its node again by the pattern it states, which its "
-            "ON CREATE or ON MATCH SET changed: write it in a statement of its own"
-        )
+        raise CypherParseError(_RENAMED)
     bound = [{v: bound_value(row[f"_v_{v}"], label_map, graph) for v in keep} for row in rows]
     return Created(0, 0, 0), bound
 
@@ -631,18 +725,18 @@ def _named_by_sets(m: MergeOf) -> tuple[str, ...]:
     return tuple(dict.fromkeys(v for v in named if v in in_scope))
 
 
-def _refuse_null(m: MergeOf, row: dict[str, Any]) -> None:
+def refuse_null(m: MergeOf, row: dict[str, Any]) -> None:
     """Refuse a MERGE whose pattern names a property null, as Cypher does: a null never matches,
     and no node or relationship is made with it."""
     for i, node in enumerate(m.pattern.nodes):
-        for k, _ in node.properties:
-            if f"_n{i}_{k}" in row and row[f"_n{i}_{k}"] is None:
+        for at, (k, _) in enumerate(node.properties):
+            if node_value(i, at) in row and row[node_value(i, at)] is None:
                 raise CypherParseError(
                     f"Cannot merge the node {node.variable} using a null value of its {k}"
                 )
     for j, rel in enumerate(m.pattern.rels):
-        for k, _ in rel.properties:
-            if f"_r{j}_{k}" in row and row[f"_r{j}_{k}"] is None:
+        for at, (k, _) in enumerate(rel.properties):
+            if rel_value(j, at) in row and row[rel_value(j, at)] is None:
                 raise CypherParseError(
                     f"Cannot merge the relationship {rel.variable} using a null value of its {k}"
                 )
@@ -672,7 +766,7 @@ async def _set_properties(
     try:
         done = await props.write_props(
             tail,
-            {**params, then.PARAM: bound},
+            {**params, then.PARAM: then.Found(bound, frozenset(), True)},
             label_map,
             session,
             state,
@@ -738,7 +832,7 @@ async def governed(
     return kind.governed and (len(merges) > 1 or sets_property)
 
 
-def _matchable(m: MergeOf, kind: Any, label_map: Any, graph: store.Graph) -> bool:
+def matchable(m: MergeOf, kind: Any, label_map: Any, graph: store.Graph) -> bool:
     """Whether anything can match the pattern: every label it names is the model's or carried in
     the session, and every relationship type written in the session or the model's between two
     nodes as its ends are matched (classify.of_model)."""

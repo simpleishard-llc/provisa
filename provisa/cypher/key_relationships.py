@@ -208,30 +208,27 @@ async def relate(
     decision: Deciding,
 ) -> None:
     """Make the relationship ``ast`` creates between the two rows it matches by their keys."""
-    from provisa.cypher.write_translator import CypherWriteParseError
-
     if plan.kept is not None:
         return decision.is_(plan.kept)
 
-    async def pointed() -> list[tuple[Any, Any]]:
-        """Each key property's value in the holder's row, and the value naming the other's."""
+    async def pointed() -> list[tuple[Any, Any]] | None:
+        """Each key property's value in the holder's row, and the value naming the other's; None
+        where the two rows are not there, as where one was deleted since the statement read it."""
         answers = [(await read(q, p))[1] for q, p in translator.matched_reads(ast, provided)]
         rows = translator.pairs(ast, answers)
         if len(rows) != 1:
-            raise CypherWriteParseError(
-                f"a {plan.rel_type} relationship joins two rows: {len(rows)} pairs were found"
-            )
+            return None
         width = len(plan.pairs)
         start, end = rows[0][:width], rows[0][width:]
         return list(zip(start, end) if plan.start_holds else zip(end, start))
 
-    def there(values: list[tuple[Any, Any]]) -> bool:
-        return all(same(held, named) for held, named in values)
+    def there(values: list[tuple[Any, Any]] | None) -> bool:
+        return values is not None and all(same(held, named) for held, named in values)
 
     found = await pointed()
     if there(found):
         return decision.is_(None)
-    if any(named is None for _, named in found):
+    if found is None or any(named is None for _, named in found):
         return decision.is_(NO_ONE_ROW)
     if any(held is not None and not same(held, named) for held, named in found):
         return decision.is_(HELD)
@@ -327,7 +324,8 @@ async def create(
         if why is None or not decision.added:
             raise
         holder = translator._resolve_mapping(ast.label)
-        unnamed = [p for p in map(holder.property_of, holder.key_columns) if p not in ast.props]
+        columns = holder.key_columns or (holder.id_column,)
+        unnamed = [p for p in map(holder.property_of, columns) if p not in ast.props]
         if unnamed:
             # Kept in the session, a relationship names the row it is of by its key.
             raise CypherWriteParseError(

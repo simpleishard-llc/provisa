@@ -29,8 +29,9 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, replace
+from functools import partial
 from types import MappingProxyType
-from typing import Any, Awaitable, Callable, Collection, Mapping
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Collection, Mapping
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.core.statement_warnings import warn
@@ -48,6 +49,9 @@ from provisa.ephemeral.classify import (
 from provisa.ephemeral.pattern import CreatePattern
 from provisa.ephemeral.store import NewNode, NewRel, Writes
 
+if TYPE_CHECKING:
+    from provisa.ephemeral.judge import Judge
+
 #: The surface's own governed read: a Cypher read and its values to its rows (column -> value,
 #: a node as its answer writes it).
 Read = Callable[[str, dict[str, Any]], Awaitable[list[dict[str, Any]]]]
@@ -64,6 +68,17 @@ class Created:
     labels: int
 
 
+def node_value(i: int, at: int) -> str:
+    """What a read names the value of property ``at`` (its place among those written) of the
+    pattern's node ``i``: no name of the client's, whose capitals a source may not keep."""
+    return f"_n{i}_{at}"
+
+
+def rel_value(j: int, at: int) -> str:
+    """:func:`node_value`, of the pattern's relationship ``j``."""
+    return f"_r{j}_{at}"
+
+
 def _items(p: CreatePattern, kind: CreateKind, bound: dict[str, tuple[str, ...]]) -> list[str]:
     """The read's RETURN items: each new node's and relationship's property values, and each
     node the patterns reach back to."""
@@ -72,19 +87,30 @@ def _items(p: CreatePattern, kind: CreateKind, bound: dict[str, tuple[str, ...]]
     for c in kind.created:
         node = p.nodes[c.index]
         values = {k: _made_values(value, made) for k, value in node.properties}
-        items += [f"{value} AS _n{c.index}_{k}" for k, value in values.items()]
+        items += [
+            f"{values[k]} AS {node_value(c.index, at)}" for at, (k, _) in enumerate(node.properties)
+        ]
         if node.variable is not None and node.variable not in bound:
             made[node.variable] = values
     items += [
-        f"{_made_values(value, made)} AS _r{j}_{k}"
+        f"{_made_values(value, made)} AS {rel_value(j, at)}"
         for j, rel in enumerate(p.rels)
-        for k, value in rel.properties
+        for at, (_, value) in enumerate(rel.properties)
     ]
     reached = sorted(
         {n.variable for n in p.nodes if n.variable is not None and n.variable in bound}
     )
     items += [f"{var} AS _v_{var}" for var in reached]
     return items or ["1 AS _one"]
+
+
+def created_items(c: pattern.CreateOf, kind: CreateKind, keep: Collection[str]) -> list[str]:
+    """:func:`_items` of the statement's CREATE, and each variable of ``keep`` its leading clauses
+    bind and its patterns do not reach."""
+    reached = {n.variable for n in c.pattern.nodes if n.variable in c.bound}
+    return _items(c.pattern, kind, c.bound) + [
+        f"{v} AS _v_{v}" for v in keep if v in c.bound and v not in reached
+    ]
 
 
 #: A string literal, or a variable's property ``v.k`` (not a parameter's or a map's member).
@@ -490,6 +516,7 @@ async def create(
     state: Any,
     read: Read,
     governed_write: Write,
+    judge: Judge | None = None,
 ) -> Created | None:
     """Run ``statement`` when the governing rule does not make it wholly the governed write;
     None when it creates nothing or is the governed write (the governed path's, unchanged).
@@ -500,7 +527,9 @@ async def create(
     one, having properties or decided by the row matched, is written by the governed path and the
     session's parts land in the session. The two paths are not one transaction: the outcome is
     the parts written as statements of their own."""
-    done = await create_bound(statement, params, label_map, session, state, read, governed_write)
+    done = await create_bound(
+        statement, params, label_map, session, state, read, governed_write, judge=judge
+    )
     return None if done is None else done[0]
 
 
@@ -514,11 +543,13 @@ async def create_bound(
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
     propertied: frozenset[str] = frozenset(),
+    judge: Judge | None = None,
 ) -> tuple[Created, list[dict[str, Any]]] | None:
     """:func:`create`, and with ``keep`` (the variables a read after it names) each row's
     bindings of them (then.Bound): a variable of the leading clauses as it was read, a new node
     by its graph identity, a new relationship by its id. ``propertied``: the variables a later
-    clause writes a property of."""
+    clause writes a property of. ``judge``: what judges the statement before its first write."""
+    from provisa.ephemeral.judge import as_made
     from provisa.ephemeral.then import bound_value
 
     create = pattern.create_of(statement)
@@ -535,9 +566,8 @@ async def create_bound(
             f"A CREATE of ephemeral objects ends its statement; it is followed by {create.trailing}"
         )
     keep = keep or ()
-    items = _items(p, kind, bound)
+    items = created_items(create, kind, keep)
     reached = {n.variable for n in p.nodes if n.variable in bound}
-    items += [f"{v} AS _v_{v}" for v in keep if v in bound and v not in reached]
     answer = await read_rows(read, prefix, items, params, p, label_map, graph)
     whole = {
         j: (
@@ -554,6 +584,20 @@ async def create_bound(
     }
     created_at = {c.index: p.nodes[c.index].variable for c in kind.created}
     identify = identified(p, created_at, keep)
+
+    async def judge_rest() -> None:
+        """Judge the clauses after this one over what each row read will bind."""
+        assert judge is not None, "asked only of a judged statement"
+        held = [
+            {
+                v: bound_value(row[f"_v_{v}"], label_map, graph)
+                for v in {*keep, *reached}
+                if v in bound
+            }
+            for row in answer
+        ]
+        await judge.rest([as_made(p, kind, row, keep, label_map, graph) for row in held])
+
     made, ids, rel_ids = await write_rows(
         p,
         kind,
@@ -565,6 +609,8 @@ async def create_bound(
         identify,
         whole,
         given_properties(p, propertied),
+        judge,
+        judge_rest,
     )
     node_at = {n.variable: i for i, n in reversed(list(enumerate(p.nodes))) if n.variable}
     rel_at = {r.variable: j for j, r in enumerate(p.rels) if r.variable}
@@ -770,6 +816,8 @@ async def write_rows(
     identify: frozenset[int] = frozenset(),
     whole: Mapping[int, tuple[str, dict[str, Any]]] = MappingProxyType({}),
     propertied: frozenset[int] | None = None,
+    judge: Judge | None = None,
+    judge_rest: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[Created, list[RowIds], list[dict[int, str]]]:
     """Make ``p``'s nodes and relationships once per row (``rows``: what the leading clauses read,
     as _items names it): each governed row and relationship through the governed write, the
@@ -777,7 +825,9 @@ async def write_rows(
     statement and its values write for every row. Each row's node identities are given back,
     a governed row's only when a relationship ends on it or ``identify`` names it, and
     each row's session relationships' ids, by their index among the pattern's. ``propertied``:
-    the relationships given a property (given_properties), the pattern's own where not stated."""
+    the relationships given a property (given_properties), the pattern's own where not stated.
+    ``judge`` and ``judge_rest``: what judges the statement, and its clauses after this one,
+    before any model data is written."""
     graph = store.graph(session)
     if propertied is None:
         propertied = given_properties(p, ())
@@ -805,7 +855,10 @@ async def write_rows(
 
     props_of: list[dict[int, dict[str, Any]]] = [
         {
-            c.index: {k: row[f"_n{c.index}_{k}"] for k, _ in p.nodes[c.index].properties}
+            c.index: {
+                k: row[node_value(c.index, at)]
+                for at, (k, _) in enumerate(p.nodes[c.index].properties)
+            }
             for c in kind.created
         }
         for row in rows
@@ -816,6 +869,67 @@ async def write_rows(
         )
         for row, joined, made_props in zip(rows, joined_of, props_of, strict=True)
     ]
+
+    def end_row(row: dict[str, Any], made_props: dict[int, Any], end: int) -> tuple[Any, Any]:
+        # A governed relationship's end: its node mapping, and its properties as made or read.
+        type_name = _row_type(p, kind, end, row, label_map, graph)
+        at = created_of(end)
+        var = p.nodes[end].variable
+        held = _properties_of(row[f"_v_{var}"]) if at is None else made_props[at]
+        return label_map.nodes[type_name], held
+
+    def rel_write(
+        row: dict[str, Any], made_props: dict[int, Any], j: int
+    ) -> tuple[str, dict[str, Any]]:
+        rel = p.rels[j]
+        props = {k: row[rel_value(j, at)] for at, (k, _) in enumerate(rel.properties)}
+        source, target = (end_row(row, made_props, end) for end in _ends(rel))
+        return _governed_rel(rel, source, target, props)
+
+    def named_after(keys: _Keys) -> set[int | None]:
+        # The governed rows a relationship ends on: only theirs need a graph identity, but not one
+        # whose relationships are all its own key's.
+        return {
+            created_of(end)
+            for j, rel in enumerate(p.rels)
+            if j not in whole and j not in keys.written
+            for end in _ends(rel)
+        } | identify
+
+    # Each governed write, by its text: what the role may write of a row is said by the columns
+    # it names.
+    governed_writes: dict[str, Callable[[], Awaitable[Any]]] = {
+        text: partial(governed_write, text, values) for text, values in whole.values()
+    }
+    for row, joined, made_props, keys in zip(rows, joined_of, props_of, keys_of, strict=True):
+        ended_on = named_after(keys)
+        for c in sorted(kind.created, key=lambda c: keys.order[c.index]):
+            if not c.governed:
+                continue
+            props = made_props[c.index]
+            if c.index in ended_on:
+                _model_identity(label_map.nodes[c.labels.models[0]], props)
+            text, given = _governed_row(p.nodes[c.index], c.labels.written), keys.rows.get(c.index)
+            write = (
+                partial(governed_write, text, props)
+                if given is None
+                else partial(_decided, governed_write, text, props, given.added, given.links)
+            )
+            governed_writes.setdefault(f"{text} {sorted(given.added) if given else ''}", write)
+        for j, of in joined.items():
+            if j in whole or j in keys.written or j in keys.kept:
+                continue
+            text, values = rel_write(row, made_props, j)
+            governed_writes.setdefault(
+                text,
+                partial(governed_write, text, values)
+                if plans[of] is None
+                else partial(_decided, governed_write, text, values, {}, 1),
+            )
+    if judge is not None and governed_writes:
+        await judge.writes(governed_writes.values())
+        if judge_rest is not None:
+            await judge_rest()
     for text, values in whole.values():
         await governed_write(text, values)
     writes = Writes()
@@ -827,14 +941,7 @@ async def write_rows(
     ):
         ids: RowIds = {}
         rel_ids: dict[int, str] = {}
-        # The governed rows a relationship ends on: only theirs need a graph identity, but not one
-        # whose relationships are all its own key's.
-        ended_on = {
-            created_of(end)
-            for j, rel in enumerate(p.rels)
-            if j not in whole and j not in keys.written
-            for end in _ends(rel)
-        } | identify
+        ended_on = named_after(keys)
         for c in sorted(kind.created, key=lambda c: keys.order[c.index]):
             props = made_props[c.index]
             if c.governed:
@@ -880,23 +987,13 @@ async def write_rows(
                 continue
             ids[i] = _identity(row[f"_v_{var}"], label_map, graph)
 
-        def end_row(end: int) -> tuple[Any, dict[str, Any]]:
-            # A governed relationship's end: its node mapping, and its properties as made or read.
-            type_name = _row_type(p, kind, end, row, label_map, graph)
-            var = p.nodes[end].variable
-            at = created_of(end)
-            held = _properties_of(row[f"_v_{var}"]) if at is None else made_props[at]
-            return label_map.nodes[type_name], held
-
         for j, rel in enumerate(p.rels):
             if j in whole:
                 continue
-            props = {k: row[f"_r{j}_{k}"] for k, _ in rel.properties}
+            props = {k: row[rel_value(j, at)] for at, (k, _) in enumerate(rel.properties)}
             if governed[j]:
                 if j not in keys.kept:
-                    text, values = _governed_rel(
-                        rel, end_row(rel.source), end_row(rel.target), props
-                    )
+                    text, values = rel_write(row, made_props, j)
                     if plans[joined[j]] is None:
                         await governed_write(text, values)
                         continue

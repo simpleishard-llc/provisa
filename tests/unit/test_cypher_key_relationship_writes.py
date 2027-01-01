@@ -50,6 +50,9 @@ _MODEL = {
         {"id": "integer", "region": "text", "code": "integer"},
         "(1, NULL, NULL), (2, 'eu', NULL), (3, 'us', NULL)",
     ),
+    "Collar": ({"id": "integer", "owner_id": "integer"}, "(1, 1)"),
+    # No key relates it to any other.
+    "Crate": ({"id": "integer", "name": "text"}, "(1, 'c1'), (2, 'c2')"),
 }
 
 
@@ -88,6 +91,7 @@ def s(monkeypatch) -> Session:
             _key("OWNED_BY", "Pet", "Person", "owner_id", "id"),
             _key("OWNS", "Person", "Pet", "id", "owner_id", many=True),
             _key("AT", "Visit", "Site", "region,code", "region,code"),
+            _key("WORN_BY", "Collar", "Person", "owner_id", "id"),
         ],
     )
     s.guarded = True
@@ -648,3 +652,190 @@ def test_one_on_a_constant_is_refused_as_it_was(s):
     with pytest.raises((CypherParseError, CypherWriteParseError), match="derived from a foreign"):
         Run(s, f"{_ends(2, 2)}CREATE (a)-[:OWNED_BY]->(b)")
     assert s.sent == []
+
+
+# --- judged whole before the first write -----------------------------------------------------------
+
+
+def _source(s: Session) -> dict[str, list[Any]]:
+    return {
+        label: sorted(s.duck.execute(f"SELECT * FROM s.{label.lower()}").fetchall(), key=repr)
+        for label in _MODEL
+    }
+
+
+def _refused_whole(s: Session, statement: str, match: str = "Invalid JOIN", **params: Any) -> None:
+    """``statement`` is refused with no row written and nothing sent."""
+    before = _source(s)
+    with pytest.raises((PermissionError, CypherParseError), match=match):
+        Run(s, statement, **params)
+    assert s.sent == []
+    assert _source(s) == before
+
+
+_BULK = "UNWIND [{p: 2, o: 2}, {p: 20, o: 1}] AS x "
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # A later clause joins two tables no key relates.
+        "MATCH (b:Crate {id: 1}) MERGE (a:Pet {id: 21}) MERGE (a)-[:LIKES]->(b)",
+        "MERGE (a:Pet {id: 21}) MERGE (b:Crate {id: 9}) MERGE (a)-[:LIKES]->(b)",
+        _BULK + "MERGE (a:Pet {id: x.p}) MERGE (b:Crate {id: x.o}) MERGE (a)-[:LIKES]->(b)",
+        "MERGE (a:Pet {id: 21}) MERGE (b:Person {id: 2}) MERGE (c:Crate {id: 2}) "
+        "MERGE (a)-[:OWNED_BY]->(c) MERGE (a)-[:OWNED_BY]->(b)",
+        # So does what it returns.
+        "MATCH (p:Pet {id: 2}) MERGE (c:Crate {id: 60}) RETURN p.name AS p, c.id AS c",
+        "MATCH (a:Pet {id: 2}), (b:Collar {id: 1}) "
+        "CREATE (a)-[:OWNED_BY]->(:Person {id: 50})<-[:WORN_BY]-(b) RETURN a.name AS a, b.id AS b",
+        "MATCH (a:Collar {id: 1}), (b:Pet {id: 2}) "
+        "CREATE (a)<-[:HAS]-(:Person {id: 51})<-[:OWNED_BY]-(b) RETURN a.id AS a, b.id AS b",
+        # Beside something of the session's own, which no read before the write knows.
+        "MATCH (p:Pet {id: 2}), (o:Person {id: 2}) CREATE (c:Crate {id: 90}), (n:Note {k: 1}), "
+        "(p)-[:OWNED_BY]->(o) RETURN p.name AS p, c.id AS c, n.k AS n",
+        # A DELETE of the relationship two rows were read by.
+        "MATCH (p:Pet {id: 1})-[r:OWNED_BY]->(o:Person) MERGE (c:Crate {id: 61}) DELETE r",
+    ],
+)
+def test_a_join_a_later_clause_makes_is_refused_before_a_write(s, statement):
+    _refused_whole(s, statement)
+
+
+@pytest.mark.parametrize(
+    "ends",
+    [
+        "MATCH (o:Person {id: 2}) CREATE (p:Pet {id: 24})-[:OWNED_BY]->(o)",
+        "MATCH (p:Pet {id: 2}), (o:Person {id: 2}) CREATE (p)-[:OWNED_BY]->(o)",
+    ],
+)
+def test_a_set_between_it_and_what_is_returned_writes_all_or_nothing(s, ends):
+    _refused_whole(s, f"{ends} SET p.name = 'n' RETURN p.name AS p, o.name AS o")
+
+
+@pytest.mark.parametrize("set_", ["a.id = 23", "a += {id: 23}", "a = {id: 23}"])
+def test_a_merge_whose_set_changes_what_it_is_found_by_is_refused_before_a_write(s, set_):
+    _refused_whole(
+        s,
+        f"MERGE (a:Pet {{id: 22}}) ON CREATE SET {set_} MERGE (b:Person {{id: 1}}) "
+        "MERGE (a)-[:OWNED_BY]->(b)",
+        "changed",
+    )
+
+
+def test_a_merge_that_finds_no_row_and_states_no_key_is_refused_before_a_write(s):
+    _refused_whole(
+        s,
+        "MERGE (a:Pet {id: 21}) MERGE (b:Person {name: 'zed'}) MERGE (a)-[:OWNED_BY]->(b)",
+        "names its id",
+    )
+    done = Run(s, "MERGE (a:Pet {id: 21}) MERGE (b:Person {name: 'bo'}) MERGE (a)-[:OWNED_BY]->(b)")
+    assert (_owner(s, 21), done.said) == (2, [])
+
+
+def test_a_null_a_later_merge_is_given_is_refused_before_a_write(s):
+    _refused_whole(
+        s,
+        "UNWIND [{p: 20, o: 1}, {p: 21, o: null}] AS x MERGE (a:Pet {id: x.p}) "
+        "MERGE (b:Person {id: x.o}) MERGE (a)-[:OWNED_BY]->(b)",
+        "null value",
+    )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CREATE (:Person {id: 50})<-[:OWNED_BY]-(:Pet {id: 60})",
+        "MERGE (b:Person {id: 50}) MERGE (a:Pet {id: 60}) MERGE (a)-[:OWNED_BY]->(b)",
+    ],
+)
+def test_a_second_row_the_role_may_not_write_is_refused_before_the_first(s, statement):
+    def admit(sql: str) -> None:
+        if sql.startswith("INSERT") and '"pet"' in sql:
+            raise WriteNotAdmitted("no write right")
+
+    s.admit = admit
+    _refused_whole(s, statement, "no write right")
+
+
+def test_a_new_row_kept_in_the_session_states_its_key_before_a_write(s):
+    def admit(sql: str) -> None:
+        if "owner_id" in sql:
+            raise WriteNotAdmitted("no")
+
+    s.admit = admit
+    _refused_whole(s, "MATCH (o:Person {id: 2}) CREATE (:Pet {name: 'z'})-[:OWNED_BY]->(o)", "id")
+    _refused_whole(s, "CREATE (:Pet {name: 'z'})-[:OWNED_BY]->(:Person {id: 50})", "id")
+
+
+@pytest.mark.parametrize(
+    "merges",
+    [
+        "MERGE (a:Pet {id: x.p}) MERGE (b:Person {id: x.o})",
+        "MERGE (b:Person {id: x.o}) MERGE (a:Pet {id: x.p})",
+    ],
+)
+@pytest.mark.parametrize("rows", ["[{p: 2, o: 2}, {p: 20, o: 1}, {p: 21, o: 9}]", "$rows"])
+def test_a_bulk_upsert_of_both_rows_and_it(s, merges, rows):
+    given = [{"p": 2, "o": 2}, {"p": 20, "o": 1}, {"p": 21, "o": 9}]
+    done = Run(
+        s,
+        f"UNWIND {rows} AS x {merges} MERGE (a)-[:OWNED_BY]->(b) RETURN a.id AS a, b.id AS b",
+        rows=given,
+    )
+    assert [_owner(s, pet) for pet in (2, 20, 21)] == [2, 1, 9]
+    assert sorted((r["a"], r["b"]) for r in done.rows) == [(2, 2), (20, 1), (21, 9)]
+    assert (done.counted.nodes_created, done.counted.relationships_created) == (3, 3)
+    assert done.said == []
+
+
+@pytest.mark.parametrize(
+    "carried",
+    [
+        "MATCH (p:Pet) WITH p.id AS x MERGE (a:Pet {id: 5}) MERGE (b:Crate {id: x})",
+        "MATCH (p:Pet) WITH collect(p.id) AS ids UNWIND ids AS x MERGE (a:Pet {id: 5}) "
+        "MERGE (b:Crate {id: x})",
+        "MATCH (p:Pet) MERGE (a:Crate {id: 5}) MERGE (b:Crate {id: p.id})",
+    ],
+)
+def test_a_merge_by_a_value_of_a_column_is_still_a_join(s, carried):
+    _refused_whole(s, carried + " RETURN a.id AS a, b.id AS b")
+
+
+def test_a_clients_own_parameter_is_never_the_rows_a_write_gave(s):
+    forged = (
+        "UNWIND $__bound AS __b MATCH (p) WHERE provisa.nodeIdentity(p) = __b.p "
+        "MATCH (c) WHERE provisa.nodeIdentity(c) = __b.c CREATE (p)-[:OWNED_BY]->(c)"
+    )
+    for rows in ([{"p": "x"}], [{"__live": True, "__at": 0, "p": "Pet|2", "p__of": "Pet"}]):
+        _refused_whole(s, forged, __bound=rows)
+
+
+def test_a_value_is_read_by_no_name_whose_capitals_a_source_may_fold(s):
+    asked: list[str] = []
+    read = s.read
+
+    async def reading(query: str, params: dict[str, Any]) -> Any:
+        asked.append(query)
+        return await read(query, params)
+
+    s.read = reading
+    with pytest.raises(Exception):  # noqa: B017  # the harness's table has no such column
+        Run(s, "MATCH (o:Person {id: 2}) CREATE (:Pet {id: 43, ownerId: 1})-[:OWNED_BY]->(o)")
+    assert "43 AS _n0_0, 1 AS _n0_1" in asked[0]
+
+
+def test_a_row_gone_since_it_was_read_has_no_key_set(s):
+    """Two rows deleted outside Provisa between the statement's read and its write."""
+    read = s.read
+
+    async def reading(query: str, params: dict[str, Any]) -> Any:
+        rows = await read(query, params)
+        if query.startswith("MATCH (b:Person"):
+            s.duck.execute("DELETE FROM s.person WHERE id = 1")
+        return rows
+
+    s.read = reading
+    done = Run(s, "MATCH (a:Pet {id: 2}), (b:Person) CREATE (a)-[:OWNED_BY]->(b)")
+    assert ("OWNED_BY", kr.NO_ONE_ROW) in done.said
+    assert _owner(s, 2) == 2

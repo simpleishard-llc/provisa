@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import Any, Awaitable, Callable
 
 from provisa.core.statement_warnings import ServerWarning
@@ -118,6 +118,13 @@ def count(**by: int) -> None:
         return
     for name, n in by.items():
         setattr(found, name, getattr(found, name) + n)
+
+
+def standing() -> Counters | None:
+    """The statement's counters as they stand, to compare with what they are later; None where no
+    surface counts."""
+    found = _open.get()
+    return None if found is None else replace(found, unknown=list(found.unknown))
 
 
 def unknown(reason: str) -> None:

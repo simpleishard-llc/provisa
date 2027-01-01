@@ -67,10 +67,10 @@ def _run(statement: str, answer: list[dict[str, Any]], session=None, governed=No
 def test_the_values_are_read_by_the_statements_own_clauses(written):
     made, asked = _run(
         "UNWIND $xs AS x CREATE (:Temp {n: x, d: x * 2})",
-        [{"_n0_n": 1, "_n0_d": 2}, {"_n0_n": 3, "_n0_d": 6}],
+        [{"_n0_0": 1, "_n0_1": 2}, {"_n0_0": 3, "_n0_1": 6}],
         xs=[1, 3],
     )
-    assert asked == ["UNWIND $xs AS x RETURN x AS _n0_n, x * 2 AS _n0_d"]
+    assert asked == ["UNWIND $xs AS x RETURN x AS _n0_0, x * 2 AS _n0_1"]
     assert made == write.Created(nodes=2, relationships=0, labels=2)
     [w] = written
     assert [(n.node_id, n.anchor, n.labels, n.properties) for n in w.nodes] == [
@@ -80,8 +80,8 @@ def test_the_values_are_read_by_the_statements_own_clauses(written):
 
 
 def test_a_create_with_no_leading_clause_reads_one_row(written):
-    _, asked = _run("CREATE (), (:A:B {k: 1})", [{"_n1_k": 1}])
-    assert asked == ["RETURN 1 AS _n1_k"]
+    _, asked = _run("CREATE (), (:A:B {k: 1})", [{"_n1_0": 1}])
+    assert asked == ["RETURN 1 AS _n1_0"]
     assert [(n.anchor, n.labels) for n in written[0].nodes] == [
         ("cypher__anchor", ()),
         (store.anchor_table("A"), ("A", "B")),
@@ -92,9 +92,9 @@ def test_relationships_join_new_nodes_and_matched_model_nodes(written):
     person = {"id": 4, "label": "Person", "properties": {"_id": 7, "id": 7}}
     _, asked = _run(
         "MATCH (p:Person) CREATE (p)-[:OWNS {since: 1}]->(r:Robot), (r)-[:NEXT]->(r)",
-        [{"_r0_since": 1, "_v_p": person}],
+        [{"_r0_0": 1, "_v_p": person}],
     )
-    assert asked == ["MATCH (p:Person) RETURN 1 AS _r0_since, p AS _v_p"]
+    assert asked == ["MATCH (p:Person) RETURN 1 AS _r0_0, p AS _v_p"]
     [w] = written
     assert [(r.rel_type, r.from_id, r.to_id, r.properties) for r in w.rels] == [
         ("OWNS", "Person|7", "e:1", {"since": 1}),
@@ -103,15 +103,15 @@ def test_relationships_join_new_nodes_and_matched_model_nodes(written):
 
 
 def test_a_model_node_is_tagged_by_its_labels_on_an_ephemeral_node(written):
-    _run("CREATE (:Person:Temp {name: 'x'})", [{"_n0_name": "x"}])
+    _run("CREATE (:Person:Temp {name: 'x'})", [{"_n0_0": "x"}])
     [node] = written[0].nodes
     assert (node.anchor, node.labels) == (store.anchor_table("Temp"), ("Person", "Temp"))
 
 
 def test_the_anchor_a_free_label_creates_anchors_its_later_nodes(written):
     session = TempSession()
-    _run("CREATE (:Scratch {k: 1})", [{"_n0_k": 1}], session)
-    _run("CREATE (:Temp:Scratch {k: 2})", [{"_n0_k": 2}], session)
+    _run("CREATE (:Scratch {k: 1})", [{"_n0_0": 1}], session)
+    _run("CREATE (:Temp:Scratch {k: 2})", [{"_n0_0": 2}], session)
     assert [n.anchor for w in written for n in w.nodes] == [
         store.anchor_table("Scratch"),
         store.anchor_table("Scratch"),
@@ -140,7 +140,7 @@ def test_a_mixed_create_writes_its_governed_row_and_its_session_parts(written):
     governed: list[tuple[str, dict[str, Any]]] = []
     made, _ = _run(
         "CREATE (c:Person {id: 42}), (n:Note {text: 'x'}), (c)-[:ABOUT]->(n)",
-        [{"_n0_id": 42, "_n1_text": "x"}],
+        [{"_n0_0": 42, "_n1_0": "x"}],
         governed=governed,
     )
     assert governed == [("CREATE (n:Person {id: $id})", {"id": 42})]
@@ -159,7 +159,7 @@ def test_a_governed_row_a_session_relationship_ends_on_names_its_key(written):
     with pytest.raises(CypherParseError, match="names its id"):
         _run(
             "CREATE (c:Person {name: 'x'}), (c)-[:ABOUT]->(:Note)",
-            [{"_n0_name": "x"}],
+            [{"_n0_0": "x"}],
             governed=[],
         )
 

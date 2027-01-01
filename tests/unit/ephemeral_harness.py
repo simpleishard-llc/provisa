@@ -28,6 +28,7 @@ from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import parse_cypher
 from provisa.cypher.write_translator import WriteTranslator, parse_cypher_write, written
 from provisa.ephemeral import seam
+from provisa.ephemeral.judge import judging
 from provisa.gql.assembler import assemble_rows, to_serializable
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import ColumnFacts, CypherLabelMap, NodeMapping
@@ -333,6 +334,8 @@ class Session:
         ) -> tuple[list[str], list[list[Any]], int | None]:
             sql = statement.sql(dialect="postgres")
             self.admit(sql)
+            if judging():
+                return [], [], 1  # admitted, as the pipeline admits it, and not done
             self.sent.append(sql)
             result = self.duck.execute(sql.replace('"memory".', ""), bound)
             columns = [d[0] for d in result.description or []]
