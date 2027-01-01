@@ -736,7 +736,7 @@ async def draft_of_bid(conn: "Connection", bid_id: int, requester: str) -> dict[
     return _draft(
         bid["terms"]["role_id"],
         bid["product_id"],
-        bid["reason"],
+        bid["purpose"],
         [
             ColumnRef(named[c.table_id].domain_id, named[c.table_id].table_name, c.column_name)
             for c in columns

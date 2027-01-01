@@ -1487,3 +1487,31 @@ def test_a_trace_a_recursive_cte_cut_short_is_not_kept(first):
     ).format(first.format("r.p = v.customer_id"))
     said = _v002(sql)
     assert any("orders.id" in one and "visits.customer_id" in one for one in said), said
+
+
+@pytest.mark.parametrize(("compared", "refused"), [(" WHERE y.k > r.p + 0", True), ("", False)])
+def test_what_a_recursive_cte_draws_on_is_not_kept_where_the_trace_was_cut_short(compared, refused):
+    """Of the computed columns ``p``, ``q`` and ``s``, each is another a step earlier. What ``q``
+    draws on is traced first, and the trace of ``s`` in it stops where it comes back to ``q``: kept
+    as it stood there, it would tell ``p`` to draw on nothing, and comparing it to ``y`` would pass."""
+    import sqlglot
+
+    from provisa.compiler import join_guard
+
+    sql = (
+        "WITH RECURSIVE r AS (SELECT 7 AS p, t.k + 0 AS q, 7 AS s, t.k AS j FROM c t "
+        "UNION ALL SELECT r.s + 0 AS p, r.p + 0 AS q, r.q + 0 AS s, r.j AS j FROM r "
+        "WHERE EXISTS (SELECT r.s FROM c m WHERE m.k = r.j) "
+        "UNION ALL SELECT r.p + 0 AS p, 7 AS q, r.p + 0 AS s, r.j AS j FROM r "
+        f"JOIN a y ON y.k = r.j{compared}) SELECT 1 AS o FROM r WHERE r.q + 0 > 0"
+    )
+    tables = {"a": 1, "b": 2, "c": 3}
+    said = join_guard.unrelated_tables(
+        sqlglot.parse_one(sql, read="postgres"),
+        resolve_table_id=lambda table: tables.get(table.name),
+        columns_of=lambda _table_id: {"k"},
+        registered={(x, y, "k", "k") for x in tables.values() for y in tables.values()},
+        exempt_table=lambda _table_id: False,
+        same_remote_source=lambda _left, _right: False,
+    )
+    assert bool(said) is refused, said

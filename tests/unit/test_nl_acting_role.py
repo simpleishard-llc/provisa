@@ -135,27 +135,36 @@ def test_the_acting_role_rule():
     assert acting_role(bare, None, None, "default") == "default"
 
 
-# REQ-603: non-strict NL is the bypass's, by the one bypass rule.
+# REQ-603: any join is the bypass's, by the one bypass rule.
 
 
-async def test_a_role_held_to_the_approved_relationships_runs_strict_when_it_asks_non_strict(nl):
+async def test_a_role_held_to_the_approved_relationships_is_answered_without_any_join(nl):
     mode = await nl.client.get("/query/nl/mode")
-    assert mode.status_code == 200 and mode.json() == {"non_strict": False}
-    resp = await nl.client.post("/query/nl", json={"q": "count orders", "strict": False})
+    assert mode.status_code == 200 and mode.json() == {"choices": ["api", "sql_cypher"]}
+    resp = await nl.client.post("/query/nl", json={"q": "count orders", "strict": "any_join"})
     assert resp.status_code == 202, resp.text
     await _settle()
-    assert (await nl.jobs.get(resp.json()["job_id"])).strict is True
+    assert (await nl.jobs.get(resp.json()["job_id"])).strict == "sql_cypher"
 
 
-async def test_a_role_that_may_bypass_the_guard_runs_non_strict_as_asked(nl):
+async def test_a_role_that_may_bypass_the_guard_is_answered_with_any_join(nl):
     nl.state.roles["analyst"]["relationship_guard"] = False
-    assert (await nl.client.get("/query/nl/mode")).json() == {"non_strict": True}
-    resp = await nl.client.post("/query/nl", json={"q": "count orders", "strict": False})
+    assert (await nl.client.get("/query/nl/mode")).json() == {
+        "choices": ["api", "sql_cypher", "any_join"]
+    }
+    resp = await nl.client.post("/query/nl", json={"q": "count orders", "strict": "any_join"})
     await _settle()
-    assert (await nl.jobs.get(resp.json()["job_id"])).strict is False
+    assert (await nl.jobs.get(resp.json()["job_id"])).strict == "any_join"
 
 
-async def test_high_security_mode_holds_every_role_to_strict(nl):
+async def test_high_security_mode_offers_no_role_any_join(nl):
     nl.state.roles["analyst"]["relationship_guard"] = False
     nl.state.security_high = True
-    assert (await nl.client.get("/query/nl/mode")).json() == {"non_strict": False}
+    assert (await nl.client.get("/query/nl/mode")).json() == {"choices": ["api", "sql_cypher"]}
+
+
+async def test_a_question_sent_with_no_choice_is_answered_by_the_api_languages(nl):
+    nl.state.roles["analyst"]["relationship_guard"] = False
+    resp = await nl.client.post("/query/nl", json={"q": "count orders"})
+    await _settle()
+    assert (await nl.jobs.get(resp.json()["job_id"])).strict == "api"

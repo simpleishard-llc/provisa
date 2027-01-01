@@ -52,7 +52,7 @@ async def _cypher(monkeypatch, capabilities: list[str], role: str = "analyst"):
     request = MagicMock()
     request.state.role = role
     request.headers = {}
-    body = CypherRequest(query=_CYPHER, params={"min": 1})
+    body = CypherRequest(query=_CYPHER, variables={"min": 1})
     return await cypher_query(body, request, query_id=None, x_provisa_stats="true")
 
 

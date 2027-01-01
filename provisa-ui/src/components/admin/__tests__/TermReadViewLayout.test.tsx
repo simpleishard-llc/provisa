@@ -24,6 +24,12 @@ vi.mock("../../graph3d/OntologyGraph", () => ({
 vi.mock("../GlossaryGroundedTables", () => ({ GlossaryGroundedTables: () => null }));
 vi.mock("../GlossaryRelationships", () => ({ GlossaryRelationships: () => null }));
 vi.mock("../../TagControl", () => ({ TagControl: () => null }));
+// REQ-2141: the Class's own lists, as the term page reads them.
+const lists = vi.hoisted(() => ({ refers_to: [] as { term_id: number; name: string }[] }));
+vi.mock("../../../api/glossary", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/glossary")>()),
+  fetchClassProperties: async () => ({ classes: [], properties: [], referred_to_by: [], ...lists }),
+}));
 // REQ-2384: the grounded lists' links are drawn for the viewer's rights.
 const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
 vi.mock("../../../context/AuthContext", async (importOriginal) => ({
@@ -32,6 +38,7 @@ vi.mock("../../../context/AuthContext", async (importOriginal) => ({
 }));
 
 import { TermReadView } from "../TermReadView";
+import { writeCollapsibleState } from "../../collapsible/collapsibleState";
 
 const term: GlossaryTermDetail = {
   command_refs: [],
@@ -363,5 +370,28 @@ describe("a term's Measured by", () => {
     render(view({ ...term, calculation_method: "Active accounts over all accounts." }));
     expect(screen.queryByTestId("glossary-detail-measured-by")).toBeNull();
     expect(cells().map(([label]) => label)).not.toContain("Measured by");
+  });
+});
+
+describe("the section a role card's +N more leads to", () => {
+  const classes = Array.from({ length: 15 }, (_, i) => ({ term_id: 100 + i, name: `c${i}` }));
+  const asClass = { ...term, table_count: 1 };
+
+  it("lists them all, opened and scrolled to by the link though it was left closed", async () => {
+    lists.refers_to = classes;
+    writeCollapsibleState("glossary-term.class-properties", { "class-properties": false });
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+    render(view(asClass), {
+      initialEntries: ["/context/ontology?term=1&section=class-properties"],
+    });
+    const list = await screen.findByTestId("glossary-term-classes-refers-to");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(15);
+    expect(screen.queryByTestId("glossary-term-classes-refers-to-more")).toBeNull();
+    expect(scrolled.mock.contexts).toContain(screen.getByTestId("glossary-term-class-section"));
+  });
+
+  it("is not on a Concept's page", () => {
+    render(view(term));
+    expect(screen.queryByTestId("glossary-term-class-section")).toBeNull();
   });
 });

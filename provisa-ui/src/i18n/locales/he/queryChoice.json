@@ -1,0 +1,12 @@
+{
+  "queryChoice": {
+    "label": "התשובות רשאיות להשתמש ב",
+    "help": "במה התשובות רשאיות להשתמש",
+    "api": "API",
+    "sql_cypher": "SQL / Cypher",
+    "any_join": "SQL / Cypher, כל צירוף",
+    "api_help": "API: שאילתות ששפות ה-API יכולות לבטא, לאורך קשרים מאושרים. דבר אינו נוסף עליהן.",
+    "sql_cypher_help": "SQL / Cypher: כל SQL ו-Cypher, לאורך קשרים מאושרים.",
+    "any_join_help": "SQL / Cypher, כל צירוף: כל SQL ו-Cypher, ואפשר לצרף טבלאות ללא קשר מאושר."
+  }
+}

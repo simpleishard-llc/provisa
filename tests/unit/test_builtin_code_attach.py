@@ -464,7 +464,7 @@ def test_a_builtins_table_with_a_registered_column_its_code_does_not_serve_is_no
 @pytest.mark.parametrize("source_type", BUILTINS)
 def test_a_builtins_table_whose_row_holds_every_registered_column_is_attached(source_type):
     """A registered column named as its row's field in another spelling (``petName`` for
-    ``pet_name``) is the same column of the sidecar's catalog, which names it in sql form."""
+    ``pet_name``) is the same column of the sidecar's catalog, and is read by the name the code declares."""
     connector = DuckDBCodeHostConnector(source_type)
     state = _state(source_type, connector)
     pets = SimpleNamespace(
@@ -482,3 +482,99 @@ def test_a_builtins_table_whose_row_holds_every_registered_column_is_attached(so
     )
     state.tables.append(table)
     assert attach.attached(state, table)
+
+
+# -- the names an attached or replicated table's columns are read by (REQ-301) ---------------------
+
+
+def _pets_state(source_type: str, connector, **routes):
+    """A state whose built-in source serves ``pets``, two of whose names are not their SQL
+    names."""
+    state = _state(source_type, connector)
+    pets = SimpleNamespace(
+        name="pets",
+        kind="table",
+        parameters=(SimpleNamespace(name="petStatus", required=False),),
+        returns=_row("id", "photoUrls", "petName"),
+        relation=None,
+    )
+    connector.dev_source("api-src").prepared.manifest.exports.append(pets)
+    state.source_catalogs = {"api-src": "api_src"}
+    # The model names petName as SQL does; the code's own name for it is what the sidecar serves.
+    columns = ["id", "photoUrls", "pet_name"]
+    state.tables = [
+        _table(
+            source_type,
+            id=11,
+            table_name="pets",
+            columns=[
+                *({"column_name": c, "native_filter_type": None} for c in columns),
+                {"column_name": "_nf_petStatus", "native_filter_type": "query_arg"},
+            ],
+        )
+    ]
+    if routes:
+        state.replica_routes = ReplicaRoutes(**routes)
+    return state
+
+
+def _read(state, sql: str) -> str:
+    from sqlglot import parse_one
+
+    from provisa.api.data.materialization import read_apis_by_stored_names
+
+    tree = parse_one(sql, read="postgres")
+    read_apis_by_stored_names(state, tree)
+    return tree.sql(dialect="postgres")
+
+
+#: The governed relation of ``pets`` as a statement carries it, read at ``address``.
+_GOVERNED = (
+    'SELECT COUNT(*) FROM (SELECT "s"."id" AS "id", "s"."photo_urls" AS "photo_urls", '
+    '"s"."pet_name" AS "pet_name" FROM {address} AS "s" WHERE "s"."_nf_pet_status" = \'sold\') '
+    'AS "p" WHERE "p"."photo_urls" IS NOT NULL'
+)
+
+
+@pytest.mark.parametrize("connector_class", _CONNECTORS)
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_an_attached_table_is_read_by_the_names_its_code_declares(connector_class, source_type):
+    """The demo's Class pet reads the Petstore's photoUrls in place, and was refused: "Values list
+    "_provisa_source" does not have a column named "photo_urls""."""
+    state = _pets_state(source_type, connector_class(source_type))
+    assert attach.attached(state, state.tables[0])
+    assert _read(state, _GOVERNED.format(address=f'"api_src"."{source_type}"."pets"')) == (
+        'SELECT COUNT(*) FROM (SELECT "s"."id" AS "id", "s"."photoUrls" AS "photo_urls", '
+        f'"s"."petName" AS "pet_name" FROM "api_src"."{source_type}"."pets" AS "s" '
+        'WHERE "s"."_nf_petStatus" = \'sold\') '
+        'AS "p" WHERE "p"."photo_urls" IS NOT NULL'
+    )
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_column_selected_bare_keeps_the_name_it_was_read_by(source_type):
+    state = _pets_state(source_type, DuckDBCodeHostConnector(source_type))
+    assert _read(state, f'SELECT "photo_urls" FROM "api_src"."{source_type}"."pets"') == (
+        f'SELECT "photoUrls" AS "photo_urls" FROM "api_src"."{source_type}"."pets"'
+    )
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_replicated_api_table_is_read_by_its_registered_names(source_type):
+    """Its replica holds the columns the model registers, under their registered names."""
+    state = _pets_state(
+        source_type, DuckDBCodeHostConnector(source_type), floored={11: ("api-src", "replicate")}
+    )
+    assert not attach.attached(state, state.tables[0])
+    read = _read(state, _GOVERNED.format(address=f'"api_src"."{source_type}"."pets"'))
+    assert '"s"."photoUrls" AS "photo_urls"' in read
+    assert '"s"."pet_name" AS "pet_name"' in read
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+@pytest.mark.parametrize("address", ['"_hot_pets"', '"mat_store"."org_acme_api_cache"."pets"'])
+def test_rows_put_in_for_an_api_table_are_read_by_their_sql_names(source_type, address):
+    """REQ-301: what the API stage put in for the table holds its columns under SQL names."""
+    state = _pets_state(source_type, DuckDBCodeHostConnector(source_type))
+    sql = _GOVERNED.format(address=address)
+    assert _read(state, sql) == sql

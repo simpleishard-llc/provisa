@@ -116,6 +116,7 @@
       "unknown_key": "No row has these keys (master id {{master}})",
       "several_rows": "Several rows have these keys (master id {{master}})",
       "mdms_disagree": "MDMs disagree about this record (master id {{master}})"
-    }
+    },
+    "relationshipsCheck_one_side_repeats": "Values held more than once on the \"one\" side of a relationship: {{count}}"
   }
 }

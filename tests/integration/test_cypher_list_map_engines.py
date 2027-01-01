@@ -171,7 +171,7 @@ def test_rows_of_maps_keep_each_keys_type(server):
         def asked(rest, lead=lead, params=params):
             resp = httpx.post(
                 f"{server.base_url}/data/cypher",
-                json={"query": lead + rest, "params": params},
+                json={"query": lead + rest, "variables": params},
                 headers={"x-provisa-role": _ROLE},
                 timeout=server.request_timeout + 30,
             )
