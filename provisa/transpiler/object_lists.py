@@ -114,9 +114,11 @@ def _resolved(node: exp.Expr, dialect: str) -> exp.Expr:
         return alone
     read: Fields = json.loads(fields.name)
     item = json_object(object_pairs(read, _ITEM, as_held=True))
+    # PostgreSQL's JSON_OBJECT is jsonb where a member is, and a CASE of json and jsonb is refused.
+    held = exp.cast(column.copy(), "JSON") if dialect == "postgres" else column
     alone = exp.Case(
         ifs=[exp.If(this=exp.Is(this=column.copy(), expression=exp.Null()), true=exp.Null())],
-        default=json_object(object_pairs(read, column, as_held=True)),
+        default=json_object(object_pairs(read, held, as_held=True)),
     )
     if dialect == "clickhouse":
         listed = fill(_CLICKHOUSE_LIST, v=column, object=item, dialect=dialect)
