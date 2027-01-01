@@ -608,8 +608,8 @@ def test_a_merge_whose_set_changes_what_it_is_found_by_is_refused_before_a_write
 @pytest.mark.parametrize(
     "merges",
     [
-        "MERGE (myPet:Pet {id: aRow.p, name: aRow.n}) MERGE (b:Owner {id: aRow.o})",
-        "MERGE (b:Owner {id: aRow.o}) MERGE (myPet:Pet {id: aRow.p, name: aRow.n})",
+        "MERGE (myPet:Pet {id: x.p, name: x.n}) MERGE (b:Owner {id: x.o})",
+        "MERGE (b:Owner {id: x.o}) MERGE (myPet:Pet {id: x.p, name: x.n})",
     ],
 )
 @pytest.mark.parametrize(
@@ -617,7 +617,7 @@ def test_a_merge_whose_set_changes_what_it_is_found_by_is_refused_before_a_write
 )
 def test_a_bulk_upsert_of_both_rows_and_it(source, merges, rows):
     done, counted, said = source.run(
-        f"UNWIND {rows} AS aRow {merges} MERGE (myPet)-[:OWNED_BY]->(b) "
+        f"UNWIND {rows} AS x {merges} MERGE (myPet)-[:OWNED_BY]->(b) "
         "RETURN myPet.id AS a, b.id AS b",
         rows=[{"p": 2, "n": "tom", "o": 2}, {"p": 20, "n": "new", "o": 1}],
     )
