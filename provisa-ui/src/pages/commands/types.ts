@@ -236,6 +236,16 @@ export function deriveReturnSchema(outputColumns: DatasetColumn[]): Record<strin
   return { type: "array", items: { type: "object", properties } };
 }
 
+// REQ-2001: an empty list declares that the command returns nothing, so the save refuses one beside
+// the registered table it returns: that command declares no columns (null).
+export function declaredOutput(
+  form: Pick<FormState, "returnSchemaMode" | "returns" | "outputColumns">,
+): DatasetColumn[] | null {
+  const columns = form.outputColumns.filter((c) => c.name.trim() !== "");
+  const returnsTable = form.returnSchemaMode === "table" && form.returns !== "";
+  return returnsTable && columns.length === 0 ? null : columns;
+}
+
 // Reverse-project a legacy return_schema into IR-typed dataset columns (edit-time only).
 export function columnsFromReturnSchema(
   schema: Record<string, unknown> | null | undefined,

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import sqlglot.expressions as exp
 
 from provisa.compiler.walk_checks import as_key
-from provisa.gql import spatial, temporal
+from provisa.gql import object_reads, spatial, temporal
 from provisa.gql.expr_ast import (
     CypherExpr,
     FunctionCall,
@@ -863,8 +863,13 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         named as the statement writes it, as openCypher names a column: ``a.name``, ``min(x)``."""
         from provisa.gql.translator_types import GraphVarKind
 
-        parsed = self._parse_expr(expr)
         name = alias or (written if written and not isinstance(expr, Variable) else None)
+        if name:
+            fields = object_reads.selected_fields(expr, self._temporal_context().served_object)
+            if fields is not None:  # REQ-1929: decoded as the column itself is, below
+                expr = fields
+                self._graph_vars[name.lower()] = GraphVarKind.MAP
+        parsed = self._parse_expr(expr)
         if name is None and isinstance(expr, Variable):
             name = expr.name if self._temporal_context().temporal_kind(expr) else None
         held = self._temporal_context().temporal_kind(expr) if name else None
