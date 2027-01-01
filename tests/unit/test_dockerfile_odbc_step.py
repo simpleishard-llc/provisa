@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 3cd16f50-0e14-464d-8db0-404db017684c
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """The app image's msodbcsql18 step asks again for a download Microsoft refused.
 
 packages.microsoft.com answered 429 to both signing keys and failed the packaging build (run
