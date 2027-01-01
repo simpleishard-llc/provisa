@@ -462,9 +462,18 @@ export function AuthProvider({
     () => (selectedRole === "all" ? availableRoles : [selectedRole as Role]),
     [selectedRole, availableRoles],
   );
+  // REQ-1528: what owning the environment confers is added only while acting as every role held,
+  // counted as the server counts them (AuthIdentity.acts_as_all): the data-plane roles.
+  const actsAsAll = useMemo(
+    () =>
+      availableRoles.every(
+        (held) => isControlPlaneOnly(held) || activeRoles.some((r) => r.id === held.id),
+      ),
+    [availableRoles, activeRoles],
+  );
   const capabilities = useMemo(
-    () => [...new Set([...unionCapabilities(activeRoles), ...envCapabilities])],
-    [activeRoles, envCapabilities],
+    () => [...new Set([...unionCapabilities(activeRoles), ...(actsAsAll ? envCapabilities : [])])],
+    [activeRoles, actsAsAll, envCapabilities],
   );
   // A selection survives only while the derived role is still held (an identity re-read can drop it).
   const selectedDerivedRoles = useMemo(

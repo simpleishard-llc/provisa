@@ -128,7 +128,7 @@ def _pgwire(state: Any, identity: AuthIdentity, monkeypatch) -> Any:
     monkeypatch.setattr(pg, "state", state)
     monkeypatch.setattr(
         "provisa.auth.held_assignments.sign_in",
-        AsyncMock(return_value=SignIn("analyst", ["analyst"], None)),
+        AsyncMock(return_value=SignIn("analyst", ["analyst"], None, ("analyst",))),
     )
     monkeypatch.setattr(pg, "_acting", lambda *_a: ("analyst", ("analyst",), ()))
     monkeypatch.setattr(role_probe, "suspended", AsyncMock(return_value=False))

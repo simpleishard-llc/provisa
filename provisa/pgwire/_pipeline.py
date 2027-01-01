@@ -8216,14 +8216,32 @@ async def _org_secrets_bound(plan: _Plan, state: Any) -> AsyncIterator[None]:
     yield
 
 
+def _deadline_told_above(plan: _Plan, exc: Exception) -> bool:
+    """Whether ``exc`` is the request's deadline ending a read of the engine's stream, which the
+    request's own record tells (REQ-2404). The deadline ends the read by cancelling its wait, which
+    records no failed read, or, whichever comes first, by an exception: the statement's own, once
+    its driver's cancel has ended it, or the one the watchdog raises in the thread, wherever the
+    read then is. Each is the one timeout, so none of them records the read. One that says more than
+    the time (a replica still building, a source with no place free) is the read's own failure, and
+    a statement whose start is in the log gets its outcome all the same (REQ-2410)."""
+    from provisa.core import request_deadline as rd
+
+    deadline = rd.current()
+    return (
+        type(exc) in (TimeoutError, rd.RequestTimedOut, rd.DeadlinePassed)
+        and deadline is not None
+        and deadline.fired
+        and not deadline.ended_early
+        and (plan.audit is None or plan.audit.start is None)
+    )
+
+
 async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
-    from provisa.core.request_deadline import RequestTimedOut
     from provisa.federation.engine_wake import ensure_engine_awake
     from provisa.federation.live_concurrency import acquire_plan_permits
     from provisa.federation.query_residency import prepare_engine_residency
 
     engine = state.federation_engine
-    ended: RequestTimedOut | None = None
     try:
         if wakes_engine(state):
             await ensure_engine_awake(state)  # REQ-1448
@@ -8239,11 +8257,7 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             return await _lent_plan_rows(plan, state, statement)
         permits = acquire_plan_permits(state, plan)  # REQ-1909: held until the stream ends
         try:
-            try:
-                handed_failure.raise_for_read()  # REQ-2404
-            except RequestTimedOut as exc:
-                ended = exc
-                raise
+            handed_failure.raise_for_read()  # REQ-2404
             async with _org_secrets_bound(plan, state):
                 stream = await asyncio.to_thread(
                     engine.execute_engine_sync,
@@ -8255,9 +8269,7 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             permits.release()
             raise
     except Exception as exc:
-        # REQ-2404: the deadline cancels this wait for the engine, which records no failed read, so
-        # neither does a kept read the deadline ended: the request's own record tells the timeout.
-        if exc is not ended:
+        if not _deadline_told_above(plan, exc):
             from provisa.audit.pipeline import failed_status
 
             await finalize_audit(plan, failed_status(exc), state)
@@ -8266,7 +8278,13 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
     return PlanRows(
         list(stream.column_names),
         stream.column_types,
-        _drained(plan, state, _thread_batches(stream.batches()), stream.close),
+        _drained(
+            plan,
+            state,
+            _thread_batches(stream.batches()),
+            stream.close,
+            told_above=_deadline_told_above,
+        ),
     )
 
 
@@ -8419,10 +8437,13 @@ async def _drained(
     state: Any,
     batches: AsyncIterator[Sequence[tuple]],
     close: Callable[[], Any],
+    *,
+    told_above: Callable[[_Plan, Exception], bool] = lambda _plan, _exc: False,
 ) -> AsyncIterator[Sequence[tuple]]:
     """``batches`` passed on as they come; at their end the row limit's cut is settled
     (REQ-1949) and the statement's audit row written (REQ-074/REQ-1386), as at the pipeline
-    terminal. The cursor is closed however the stream ends."""
+    terminal. ``told_above``: whether a failure is the request's record's to tell, and not the
+    statement's. The cursor is closed however the stream ends."""
     delivered = 0
     try:
         try:
@@ -8430,10 +8451,11 @@ async def _drained(
                 delivered += len(batch)
                 yield batch
         except Exception as exc:
-            # REQ-1044: a stream ended at its tier ceiling is the tier's refusal (402).
-            from provisa.audit.pipeline import failed_status
+            if not told_above(plan, exc):
+                # REQ-1044: a stream ended at its tier ceiling is the tier's refusal (402).
+                from provisa.audit.pipeline import failed_status
 
-            await finalize_audit(plan, failed_status(exc), state)
+                await finalize_audit(plan, failed_status(exc), state)
             raise
     finally:
         closed = close()
