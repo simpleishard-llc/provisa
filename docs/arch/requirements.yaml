@@ -82051,7 +82051,15 @@
     files it needs its reason said. On landing, a test that passed on the branch is repeated only when something
     changed since then can reach it. The full unit suite runs on main every few hours, not on each push,
     and not when only documentation changed since its last finished run. No test is removed by this, and
-    scripts enforce it, not a worker''s judgement.'
+    scripts enforce it, not a worker''s judgement. (Amended 2027-01-01, maintainer: ''I thought integration
+    testing historically is more oriented towards a release'', then ''yes'' to the rule, and ''2 yes'' to
+    the batches): INTEGRATION TESTS BELONG TO THE NIGHTLY AND THE RELEASE. A branch runs an integration
+    test only when it fixes a failing one, changes a connector or protocol that only the real system can
+    prove, or touches access rights, masking or a wrong answer; then once, on its final commit, with only
+    the files that apply. A release fix keeps its own. Everything else waits for the nightly run on main
+    and the release''s full set, and a new nightly failure is a fix job at once, or a revert when the fix
+    is not quick. A branch that passed its independent review and is not security work joins a batch; a
+    security branch lands alone.'
   notes: 'Maintainer 2026-10-12, through the lead: release notes generated between two tags and committed with the release, the release body set from them, and a generation failure blocks the tag; he chose a hand-run cut workflow that commits the notes before it tags (option A of ci-fix''s two), and that releases are made only through it. "A hand-written release page is never overwritten" is the lead''s instruction. The rest -- the workflow starting every workflow a v* tag starts, since a tag it pushes starts none -- is ci-fix''s implementation. Group, category, priority and type are ci-fix''s choices. Roadmap audit 2026-10-13: delivered; verified against the code'
   code:
   - .github/workflows/release-cut.yml
