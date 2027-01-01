@@ -44,7 +44,6 @@ pytestmark = [
     pytest.mark.asyncio(loop_scope="session"),
 ]
 
-DOMAIN = "refreshcopies"
 NAMES = ["Biscuit", "Clover"]
 
 
@@ -61,9 +60,10 @@ async def copied(connector_client, tmp_path, request) -> AsyncIterator[SimpleNam
     import provisa.api.app as app_mod
     from provisa.core.database import create_engine_from_url
 
-    # Each test's own, and left standing as every connector test's source is: both are of one
-    # control plane, where an entity keeps its name.
+    # Each test's own, and left standing as every connector test's source is: both tests are of
+    # one control plane, where a domain, a source and an entity keep their names.
     source, table = (f"refreshcopies_{kind}_{request.param}" for kind in ("files", "animals"))
+    domain = f"refreshcopies_{request.param}"
     key = (source, "main", table)
     path = tmp_path / "animals.sqlite"
     with sqlite3.connect(path) as file:
@@ -98,14 +98,14 @@ async def copied(connector_client, tmp_path, request) -> AsyncIterator[SimpleNam
         path=str(path),
         cache_ttl=300,
     )
-    await create_domain(client, DOMAIN)
+    await create_domain(client, domain)
     before = {t["id"] for t in await _sent(client, "GET", "/admin/glossary/terms")}
     registered = await _gql(
         client,
         f"""
         mutation {{
             registerTable(input: {{
-                sourceId: "{source}", domainId: "{DOMAIN}", schemaName: "{key[1]}",
+                sourceId: "{source}", domainId: "{domain}", schemaName: "{key[1]}",
                 tableName: "{table}", alias: "{table}", columns: [
                     {{name: "id", visibleTo: ["org_admin"], dataType: "integer",
                       isPrimaryKey: true}},
@@ -121,7 +121,7 @@ async def copied(connector_client, tmp_path, request) -> AsyncIterator[SimpleNam
 
     async def read() -> list[str]:
         """What a reader's own query of the table answers."""
-        rows = await query_semantic(client, f'SELECT "name" FROM "{DOMAIN}"."{table}"')
+        rows = await query_semantic(client, f'SELECT "name" FROM "{domain}"."{table}"')
         return sorted(r["name"] for r in rows)
 
     assert await read() == NAMES  # landed by the first read, where nothing had landed it yet
@@ -224,6 +224,7 @@ async def test_a_refresh_asks_for_a_copy_the_store_no_longer_holds(copied, monke
     import provisa.api.app as app_mod
     from provisa.core.config_loader import load_control_plane
     from provisa.core.config_location import config_path_str
+    from provisa.entities import views
     from provisa.federation import replica_converge, replica_state
     from provisa.federation.replica_locks import BuildLocks
 
@@ -242,6 +243,16 @@ async def test_a_refresh_asks_for_a_copy_the_store_no_longer_holds(copied, monke
             if copied.address.table not in copied.standing(copied.address.schema):
                 break
             await asyncio.sleep(0.5)
+    assert copied.address.table not in copied.standing(copied.address.schema)
+
+    # A build that does not ask for the copy fails on it, and nothing else brings it back.
+    async def asks_for_none(_state, _signalled) -> None:
+        return None
+
+    with monkeypatch.context() as unasked:
+        unasked.setattr(views, "_have_copies", asks_for_none)
+        state, error = await copied.refresh()
+        assert state == "failed", error
     assert copied.address.table not in copied.standing(copied.address.schema)
 
     assert await copied.refresh() == ("built", None)
