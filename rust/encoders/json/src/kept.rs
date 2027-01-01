@@ -75,21 +75,26 @@ pub struct KeptRows {
     pub joined: Vec<(String, u64)>,
 }
 
+/// The columns of a data route's statement, as `KeptField::of_statement` is given them.
+pub fn statement_columns(columns: Vec<(String, bool, bool)>, exact: bool) -> Vec<Col> {
+    let paths = Arc::new(JsonPaths { exact, ..JsonPaths::default() });
+    let column = |(field, integer, json)| Col {
+        field,
+        nested_in: None,
+        one_to_many: false,
+        is_agg: false,
+        mode: if json { Mode::Json(paths.clone()) } else { Mode::Response { integer, exact } },
+        row_id: None,
+    };
+    columns.into_iter().map(column).collect()
+}
+
 impl KeptField {
     /// The rows of a data route's statement (`/data/sql`), each column by its name, whether its values
     /// are written as integers, whether as the JSON their text holds (REQ-1965), and the form of its
     /// decimals: as `json_response.dumps` writes them.
     pub fn of_statement(columns: Vec<(String, bool, bool)>, exact: bool, read: Vec<(u32, Kind)>) -> Self {
-        let paths = Arc::new(JsonPaths { exact, ..JsonPaths::default() });
-        let column = |(field, integer, json)| Col {
-            field,
-            nested_in: None,
-            one_to_many: false,
-            is_agg: false,
-            mode: if json { Mode::Json(paths.clone()) } else { Mode::Response { integer, exact } },
-            row_id: None,
-        };
-        Self::over(columns.into_iter().map(column).collect(), Shape::Rows(None, field::DEPTH), read)
+        Self::over(statement_columns(columns, exact), Shape::Rows(None, field::DEPTH), read)
     }
 
     /// The rows of a Cypher read, each column by its name and what it holds; None when one is of a
