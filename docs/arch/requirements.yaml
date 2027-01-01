@@ -74880,7 +74880,19 @@
     and no hot table of a homed table is kept in another region''s Redis. On materialized views, "we should
     just not allow use of a homed table in an MV outside its region. If a view is needed the regions can
     work it out with discussion (so the homed region creates the MV)": the rule above stands, with no copy
-    per calling region.'
+    per calling region. (Amended 2027-01-01, maintainer, WHAT IS KEPT FOR ANOTHER REGION IS KEPT IN THE
+    HOME REGION:) Whatever Provisa keeps of a homed table for another region is kept in the home region''s
+    stores, as its replicas are. A cached response that reads tables homed in one region is kept in that
+    region''s Redis, under the calling region''s own entries, and read from there; where that Redis is slow
+    or cannot be reached the statement runs without the cache. An answer that reads tables homed in two
+    regions is cached nowhere. Hot tables stay the home region''s alone. Until this is built, such an answer
+    is cached nowhere outside the home region. A table a user makes from a query (CREATE TABLE AS SELECT)
+    that reads a homed table follows the materialized view rule: it is stored in the home region, and refused
+    elsewhere naming the table and its home region. A large answer that reads a homed table is never written
+    to the deployment''s shared result store: it is sent to the client directly, and a request that asks
+    for a file of it is refused with the reason. What a reader does with rows they were allowed to see,
+    a download or a copy in their own tool, is not policed by homing: the row and column rules decide who
+    may have them, and the documentation says so.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
