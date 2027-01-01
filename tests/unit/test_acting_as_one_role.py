@@ -180,13 +180,12 @@ async def test_a_command_has_the_owners_rights_only_when_every_role_is_acted_as(
     assert await _allowed(owned, wire, call, role, _owner()) is allowed
 
 
-@pytest.mark.parametrize(("settled", "allowed"), [(True, True), (False, False)])
-async def test_a_command_of_an_http_request_goes_by_what_its_sign_in_settled(
-    owned, settled, allowed
-):
-    owned.held = ["viewer"]
-    identity = _owner(acting_roles=["viewer"], acts_as_all=settled)
-    assert await _allowed(owned, "http", _by_sql, "viewer", identity) is allowed
+@pytest.mark.parametrize(("role", "allowed"), [("viewer", False), (_ALL, True)])
+async def test_a_command_of_an_http_request_goes_by_the_role_it_runs_as(owned, role, allowed):
+    """A route may name the role a command runs as in its path: the request acts as every role
+    held, and the command as one."""
+    identity = _owner(acting_roles=["analyst", "viewer"], acts_as_all=True)
+    assert await _allowed(owned, "http", _by_sql, role, identity) is allowed
 
 
 async def test_a_call_bound_with_no_credential_has_its_roles_rights_alone(owned):

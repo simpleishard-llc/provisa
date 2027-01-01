@@ -404,6 +404,67 @@ async def test_a_tool_call_acts_there_as_the_role_it_acts_as(deployment, role, m
         server._request_identity.reset(named)
 
 
+async def _created(deployment, env: str, who: str) -> None:
+    async with deployment.platform.acquire() as conn:
+        await conn.execute_core(
+            environments.update().where(environments.c.name == env).values(created_by=who)
+        )
+
+
+@pytest.mark.parametrize("served", [None, "dev"])
+async def test_an_owner_acts_as_the_roles_held_in_the_environment_owned(deployment, served):
+    """REQ-1528 (amended 2026-11-14): Lee's one role in prod is one of two in dev, which Lee
+    created. Named alone it is that role there, whichever environment serves the request."""
+    await _created(deployment, "dev", "lee")
+    merge = {"from_env": "dev", "message": "done"}
+    status, answer = await deployment.ask(
+        "lee", "POST", "/prod/merge", served=served, role="analyst", json=merge
+    )
+    assert (status, _code(answer)) == REFUSED, answer.text
+    status, answer = await deployment.ask("lee", "POST", "/prod/merge", served=served, json=merge)
+    assert status == 200, answer.text
+
+
+async def test_an_owners_one_role_there_is_every_role_though_they_hold_more_elsewhere(deployment):
+    await _created(deployment, "qa", "ada")
+    async with deployment.stores["prod"].acquire() as conn:
+        await conn.execute_core(
+            insert(user_role_assignments).values(user_id="ada", role_id="analyst", domain_id="*")
+        )
+    status, answer = await deployment.ask(
+        "ada",
+        "POST",
+        "/prod/merge",
+        role="keeper",
+        json={"from_env": "qa", "message": "done"},
+    )
+    assert status == 200, answer.text
+
+
+@pytest.mark.parametrize(("role", "owns"), [("analyst", False), ("meta:analyst+org_admin", True)])
+async def test_a_command_served_by_prod_has_the_owners_rights_as_every_role_there(
+    deployment, source, role, owns
+):
+    """A command's caller is settled for the environment serving it, and may change another."""
+    from provisa.api.app import state
+    from provisa.audit.context import audit_identity_scope
+    from provisa.auth.derived_roles import principal_scope
+
+    await _created(deployment, "dev", "lee")
+    identity = _caller("lee", ["analyst", "org_admin"])
+    with (
+        serving(ORG, "prod"),
+        audit_identity_scope("lee", "pgwire"),
+        principal_scope(state, identity, role),
+    ):
+        for member in ("analyst", "org_admin", role):
+            state.contexts[member] = object()
+        request = await data_change_commands.caller_request(state, role)
+        held = await rights_in(request, ORG, "dev")
+    assert held.identity.env_capabilities
+    assert bool(held.identity.owner_rights) is owns
+
+
 async def test_owning_the_serving_environment_gives_nothing_in_another(deployment):
     async with deployment.platform.acquire() as conn:
         await conn.execute_core(

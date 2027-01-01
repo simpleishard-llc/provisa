@@ -103,15 +103,13 @@ def _signed_in(user_id: str) -> Any:
 
 
 async def _acts_as_all(state: Any, acting: tuple[str, ...], signed_in: Any, org_id: str) -> bool:
-    """Whether a call acting as ``acting`` acts as every role its caller holds (REQ-1528). An HTTP
-    request settled it at its sign-in; any other surface's caller has its roles read now, in the
-    environment bound for the call."""
+    """Whether a call acting as ``acting`` acts as every role its caller holds (REQ-1528), read
+    now in the environment bound for the call. What an HTTP request settled at its sign-in is of
+    the roles the request named, and a route may run a command as another one it holds."""
     if signed_in is None:
         # Bound again from what a call captured, with no credential (EntitlementRequest): which
         # roles its person holds is not known, so the call has its role's rights and no more.
         return False
-    if signed_in.acts_as_all is not None:
-        return signed_in.acts_as_all
     from provisa.auth.held_assignments import acts_as_all, held_assignments
 
     held = await held_assignments(state, signed_in, org_id)

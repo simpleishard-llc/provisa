@@ -143,6 +143,7 @@ async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
         settle,
     )
     from provisa.core.environments import org_schema
+    from provisa.security.rights import is_control_plane_role
 
     store = _EnvironmentStore(await _org_model_db(org_id), org_schema(org_id, env))
     async with store.acquire() as conn:
@@ -168,7 +169,13 @@ async def rights_in(request: "Request", org_id: str, env: str) -> EnvRights:
     there = copy.copy(identity)
     there.roles = _assignments_to_claims(assigned)
     there.acting_roles = _assignments_to_claims([a for a in assigned if a.role_id in acting])
-    # REQ-1528: what owning this environment confers, in place of what owning the serving one did.
+    # REQ-1528: what owning this environment confers, in place of what owning the serving one did,
+    # added when the request acts as every data-plane role held here, whatever it acts as there.
+    there.acts_as_all = {
+        a.role_id
+        for a in assigned
+        if a.role_id in roles and not is_control_plane_role(a.role_id, roles)
+    } <= acting
     await bind_owner_capabilities(state.admin_db, org_id, env, there)
     return EnvRights(there, roles)
 

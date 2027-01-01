@@ -1526,6 +1526,21 @@ def test_a_token_on_an_org_host_is_resolved_as_before_req1058(_org_base):
     assert body["active_org_id"] == "acme"
 
 
+def test_a_caller_with_no_org_has_no_environments_roles_read(monkeypatch):
+    """A sign-in that belongs to no org yet is bound to none: a per-org read is refused there."""
+
+    def _unbound():
+        raise AssertionError("an environment's roles were read with no org bound")
+
+    monkeypatch.setattr("provisa.auth.middleware._loaded_roles", _unbound)
+    db = _Pool(rows_by_table={"user_role_assignments": []})
+    admin = _Pool(rows_by_table={"user_org_memberships": []})
+    app = _make_app(assignments_source="provisa", db_pool=db, admin_pool=admin, multitenancy=True)
+    resp = TestClient(app).get("/auth/me", headers=_auth("newbie"))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["active_org_id"] is None
+
+
 @pytest.mark.parametrize(
     ("held", "named", "owns"),
     [

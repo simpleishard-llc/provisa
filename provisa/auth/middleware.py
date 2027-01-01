@@ -1825,8 +1825,11 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         )
         # REQ-1528: judged by the roles the request NAMED, so a control-plane role picked alone is
         # not every role held. Counted as the UI counts them: the data-plane roles the environment
-        # serving the request defines.
-        served_roles = self._in_org(_org_binding, _loaded_roles)
+        # serving the request defines; with no org bound there is none, and the platform plane's
+        # definitions answer, as above.
+        served_roles = (
+            _all_roles if _org_binding is None else self._in_org(_org_binding, _loaded_roles)
+        )
         identity.acts_as_all = {r for r in _data_plane_roles if r in served_roles} <= (
             set(requested_roles) if requested_roles else acting_ids
         )
