@@ -81,13 +81,47 @@ Schema browsing (`getTables`, `getColumns`, primary and foreign keys) is read fr
 
 Download [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (always the latest release) and add it to your tool's driver path.
 
-JDBC URL:
+The JDBC URL names the server's HTTP address. Put the `https://` address after `jdbc:provisa:` when the server has one:
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
 
-Authentication uses standard JDBC `user` / `password` properties. The driver exchanges them for a session token and sends it on every request; a refused sign-in fails the connection with the server's status and reason. Provisa derives the role from the signed-in identity. The optional `role` property (or `?role=` in the URL) asks to act as one role the user holds, or a comma-separated set of them; a role the user does not hold is refused. On a deployment with no auth provider there is no sign-in, and the user name is taken as the requested role.
+The second form is plain HTTP. The port in the URL is the HTTP port, where the driver signs in. With no port in the URL the driver takes Flight to be on 8815.
+
+| Property | Default | Description |
+| ----------- | --------- | ------------- |
+| `user`, `password` | none | Your Provisa sign-in |
+| `role` | none | The role to act as; omit it to let Provisa derive the role from your identity |
+| `flight_port` | the port beside the HTTP port | The Arrow Flight port. Set it when the URL names a port such as 443 |
+| `flight_tls` | follows the URL | Whether Flight uses TLS, `true` or `false`; an https URL means TLS |
+
+Set `role`, `flight_port` and `flight_tls` as connection properties or in the URL: `jdbc:provisa:https://<host>:443?flight_port=8815`.
+
+Authentication uses standard JDBC `user` / `password` properties. The driver exchanges them for a session token and sends it on every request. A refused sign-in fails the connection with the server's status and reason. Provisa derives the role from the signed-in identity. The optional `role` property (or `?role=` in the URL) asks to act as one role the user holds, or a comma-separated set of them; a role the user does not hold is refused. On a deployment with no auth provider there is no sign-in, and the user name is taken as the requested role.
+
+### Flight over TLS
+
+Your session token travels on the Flight connection, so the driver encrypts that connection whenever the URL is https. It checks the server's certificate and host name before it sends anything else.
+
+If the certificate doesn't check out, or the Flight port isn't serving TLS, opening the connection fails with the reason. The driver doesn't retry without TLS. If nothing is listening on the Flight port, queries go to the https address.
+
+Set `flight_tls=false` when an https API sits in front of a plaintext Flight port on a private network, or `flight_tls=true` when only the Flight port serves TLS.
+
+A server whose certificate comes from a private authority, or is self-signed, needs that authority in the trust store of the Java runtime your tool runs on. Import it into a trust store:
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+Then name the store in your tool's Java options. One store covers both sign-in and Flight, and it takes the place of the runtime's own list of public authorities:
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### BI Tool Setup
 
@@ -95,14 +129,14 @@ Authentication uses standard JDBC `user` / `password` properties. The driver exc
 
 1. Manage → Drivers → Install Provisa JDBC
 2. Connect → Other Databases (JDBC)
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Enter your username and password when prompted
 
 **DBeaver** (the JDBC path; the pgwire path is above)
 
 1. Database → New Connection → JDBC
 2. Driver: add `provisa-jdbc.jar`
-3. URL: `jdbc:provisa://localhost:8815`
+3. URL: `jdbc:provisa://localhost:8001`
 4. Enter your username and password in the Authentication tab
 
 **Power BI.** Use the ODBC gateway with the Provisa JDBC-ODBC bridge (included in the installer).
@@ -111,14 +145,14 @@ Authentication uses standard JDBC `user` / `password` properties. The driver exc
 
 ## Arrow Flight Clients
 
-Arrow Flight (port 8815) is the recommended path for data tools that support it. Results stream as Arrow RecordBatches without materializing in Provisa memory.
+Arrow Flight (port 8815) is the recommended path for data tools that support it. Most results stream as Arrow record batches while they are read, so a large one doesn't have to fit in Provisa's memory. [Arrow Flight Endpoint](api-reference.md#arrow-flight-endpoint) lists the ones that are read whole first.
 
 ### Python (`provisa-client`)
 
 The recommended Python path wraps both GraphQL and Arrow Flight:
 
 ```bash
-pip install provisa-client
+pip install "provisa-client[pandas]"
 ```
 
 ```python
@@ -148,19 +182,23 @@ The same calls take Cypher. [Export large Cypher results with Arrow Flight](cyph
 import pyarrow.flight as flight
 
 client = flight.connect("grpc://localhost:8815")
-ticket = flight.Ticket(b'{"query": "SELECT id, amount FROM sales.orders"}')
+ticket = flight.Ticket(b'{"query": "SELECT id, amount FROM sales.orders", "role": "analyst"}')
 df = client.do_get(ticket).read_all().to_pandas()
 ```
 
-Flight carries its credential in the JSON payload, as a `token` field, which holds a provider bearer token or a personal access token. Both the handshake and every ticket accept it, and both validate it the same way, so a client that authenticated at handshake still presents the token on each `do_get`. A `role` field alongside it *requests* a role; the server derives the identity's permitted roles and substitutes the authorized value, so a role string in a ticket is never the identity. See [Security Model](security.md#surfaces-and-credentials).
+That ticket works where sign-in is off, and there it must name a role. With sign-in on, every ticket carries the credential in the JSON payload, as a `token` field, which holds a provider bearer token or a personal access token. The `role` field then *requests* a role, and you can leave it out; the server derives the identity's permitted roles and substitutes the authorized value, so a role string in a ticket is never the identity. See [Security Model](security.md#surfaces-and-credentials).
 
 ```python
+import json
+
 ticket = flight.Ticket(json.dumps({
     "query": "SELECT id, amount FROM sales.orders",
     "token": "provisa_pat_...",
     "role": "analyst",
 }).encode())
 ```
+
+Dial `grpc+tls://` when the server's Flight port serves TLS, so the token is encrypted on the way.
 
 Browsing needs the credential too. `list_flights`, `get_flight_info` and `get_schema` carry no ticket, so they read the credential from the call's `authorization: Bearer <token>` header and the requested role from `x-provisa-role` (one role, or a comma-separated set of held roles). With authentication on, a browsing call without a credential is refused, and the catalog it returns is the authorized role's: the tables, columns and commands that role is granted, and nothing else. A catalog ticket (a ticket with no `query`) is answered the same way from its own `token` and `role`. A client must therefore send its credential before it browses; `provisa-client` does this in `list_tables()`. On a deployment with no auth provider these calls list the whole catalog and take no credential.
 
@@ -178,11 +216,16 @@ for info in client.list_flights(b"", options):
 ```python
 import adbc_driver_flightsql.dbapi as adbc
 
-conn = adbc.connect("grpc://localhost:8815", db_kwargs={"username": "alice", "password": "secret"})
+conn = adbc.connect("grpc://localhost:8815", db_kwargs={
+    "adbc.flight.sql.authorization_header": "Bearer provisa_pat_...",
+    "adbc.flight.sql.rpc.call_header.x-provisa-role": "analyst",
+})
 cursor = conn.cursor()
 cursor.execute("SELECT id, amount FROM sales.orders")
 table = cursor.fetch_arrow_table()
 ```
+
+This driver can't sign in with a username and password. To use those, connect with [`adbc_connect`](python-client.md#adbc) from `provisa-client`, which exchanges them for a token first.
 
 ### DuckDB
 
@@ -190,7 +233,7 @@ table = cursor.fetch_arrow_table()
 import duckdb, pyarrow.flight as flight
 
 client = flight.connect("grpc://localhost:8815")
-ticket = flight.Ticket(b'{"query": "SELECT * FROM sales.orders"}')
+ticket = flight.Ticket(b'{"query": "SELECT * FROM sales.orders", "role": "analyst"}')
 arrow_table = client.do_get(ticket).read_all()
 
 conn = duckdb.connect()
@@ -200,13 +243,18 @@ result = conn.execute("SELECT region, sum(amount) FROM arrow_table GROUP BY 1").
 ### Spark (PySpark)
 
 ```python
-from pyspark.sql import SparkSession
-spark = SparkSession.builder \
-    .config("spark.jars.packages", "org.apache.arrow:flight-core:14.0.0") \
-    .getOrCreate()
+from provisa_pyspark import ProvisaDataSource
 
-# Use ADBC Flight connector or load via pandas → Spark
+spark.dataSource.register(ProvisaDataSource)
+orders = (
+    spark.read.format("provisa")
+    .option("uri", "grpc://localhost:8815")
+    .option("token", "provisa_pat_...")
+    .load("sales.orders")
+)
 ```
+
+Install it with `pip install provisa-pyspark`; it needs Spark 4.0 or later. [Spark data source](spark-data-source.md) lists the options and how a read is split across executors.
 
 ---
 
@@ -427,7 +475,7 @@ The server parses the document with `parse_ossie_model`, which validates structu
 Any structural problem is a `400` with a path-named error, e.g.
 `ossie import: missing $.datasets[1].source`.
 
-The importer reads the flat document shape only. Three things are refused by name:
+The importer reads the flat document shape only. Three things are refused:
 
 - A document that wraps its model in `semantic_model`, the shape the draft spec had before
   September 2026. The error says the document predates the flat shape and how to move it.
@@ -468,7 +516,7 @@ Two limits to know before converting:
 
 - A converter's output follows the spec as that converter's own commit has it. Provisa reads
   the flat shape of `apache/ossie` commit `642cb894`; a converter older than September 2026
-  writes the `semantic_model` wrapper, which Provisa refuses by name.
+  writes the `semantic_model` wrapper, which Provisa refuses.
 
 Both paths were run on 2026-10-10 with the converters installed from `apache/ossie` commit
 `642cb894` (they are not published as packages; they install from the repository's

@@ -606,10 +606,8 @@ async def _build_columns_for_input(pool, input) -> "tuple[list, MutationResult |
         from provisa.core.models import Column as ColumnModel
         from provisa.mv.bitemporal import with_read_columns
 
-        given = [{"name": c.name, "visible_to": c.visible_to} for c in columns]
-        added = with_read_columns(given, list(input.business_key), input.recorded_time)[
-            len(given) :
-        ]
+        given = [c.model_dump(include={"name", "visible_to", "masks"}) for c in columns]
+        added = with_read_columns(given, input.valid_time, input.recorded_time)[len(given) :]
         columns += [ColumnModel(**c) for c in added]
     if not input.view_sql:
         from_schema = await _graphql_columns_for_input(input, columns)

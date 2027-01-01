@@ -116,6 +116,29 @@ _ANSWERED = [
         "SELECT d.name FROM (SELECT t.name AS b FROM _terms AS t) AS q, book AS d WHERE EXISTS (SELECT 1 FROM (SELECT t.name AS b FROM _terms AS t) AS x WHERE d.id=2)",
         "s.name='a'",
     ),
+    # The nearest relation's own column is read before an output of its name.
+    (
+        "SELECT p.name FROM _terms AS p WHERE EXISTS (SELECT r.term_id AS column_name FROM _term_refs AS r WHERE r.term_id=p.id AND column_name='a')",
+        "s.name='a'",
+    ),
+    (
+        "SELECT p.name FROM _terms AS p WHERE EXISTS (SELECT r.column_name AS status FROM _term_refs AS r WHERE r.term_id=p.id AND status='a')",
+        "s.name='a'",
+    ),
+    ("SELECT alias.name, alias.id AS k FROM _terms AS alias WHERE alias.name='a'", "s.name='a'"),
+    (
+        "WITH c AS (SELECT t.id AS k FROM _terms AS t) SELECT d.k FROM (WITH c AS (SELECT b.name AS k FROM book AS b) SELECT c.k FROM c) AS d",
+        "s.k='a'",
+    ),
+    (
+        'WITH "C" AS (SELECT t.id AS k FROM _terms AS t) SELECT d.k FROM (WITH c AS (SELECT b.name AS k FROM book AS b) SELECT c.k FROM c) AS d',
+        "s.k='a'",
+    ),
+    ("SELECT MAX(t.id), t.name FROM _terms AS t GROUP BY t.name", "s.name='a'"),
+    (
+        "SELECT g.name FROM ((SELECT b.name FROM book AS b) AS g CROSS JOIN _terms AS t)",
+        "s.name='a'",
+    ),
 ]
 
 _REFUSED = [
@@ -338,6 +361,90 @@ _REFUSED = [
     (
         "SELECT unnest(s), MIN(t.name) AS name, t.id % 2 AS k FROM (SELECT STRUCT_PACK(a := 1, b := 2) AS s) AS q, _terms AS t GROUP BY s, 4",
         "s.name='a'",
+    ),
+    # An output, or a whole row, of a nearer query than the one whose relation gives the name.
+    (
+        "SELECT p.name FROM _terms AS p WHERE EXISTS (SELECT CAST(r.term_id AS VARCHAR) AS status FROM _term_refs AS r WHERE r.term_id=p.id AND status='2')",
+        "s.name='a'",
+    ),
+    (
+        "SELECT p.name FROM _terms AS p WHERE EXISTS (SELECT CAST(r.term_id AS VARCHAR) AS status FROM _term_refs AS r WHERE r.term_id=p.id AND EXISTS (SELECT 1 FROM (SELECT 1 AS z) AS q WHERE status='2'))",
+        "s.name='a'",
+    ),
+    (
+        "SELECT b.name FROM book AS b WHERE EXISTS (SELECT 1 FROM _term_refs AS region WHERE region::text LIKE '%2%')",
+        "s.name='a'",
+    ),
+    (
+        "SELECT b.name FROM book AS b WHERE EXISTS (SELECT 1 FROM _term_refs AS \"REGION\" WHERE region::text LIKE '%2%')",
+        "s.name='a'",
+    ),
+    # An output by the name an engine gives a query's outputs.
+    (
+        "SELECT t.name, CAST(t.id AS VARCHAR) AS k FROM _terms AS t, (SELECT 1 AS z) AS alias WHERE alias.k='2'",
+        "s.name='a'",
+    ),
+    (
+        "SELECT b.name FROM book AS b, (SELECT 1 AS k) AS alias WHERE EXISTS (SELECT t.id AS k FROM _terms AS t WHERE alias.k=2)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT t.name, t.id AS k FROM _terms AS t WHERE EXISTS (SELECT 1 FROM (SELECT 1 AS z) AS alias WHERE ALIAS.k=2)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT MIN(alias.name) AS name, MAX(t.id) AS k FROM _terms AS t, (SELECT 1 AS k, 'a' AS name) AS alias HAVING alias.k=2",
+        "s.name='a'",
+    ),
+    # A relation of the name further out, where the nearest does not have the column.
+    (
+        "SELECT t.name FROM _terms AS t WHERE EXISTS (SELECT 1 FROM (SELECT 1 AS z) AS t WHERE t.id=2)",
+        "s.name='a'",
+    ),
+    (
+        "SELECT t.name FROM _terms AS t WHERE EXISTS (SELECT 1 FROM (SELECT 1+1) AS t WHERE t.id=2)",
+        "s.name='a'",
+    ),
+    # A join group under a name of its own.
+    (
+        "SELECT g.k FROM ((SELECT 1 AS z) AS x CROSS JOIN (SELECT t.id AS k, t.name FROM _terms AS t) AS y) AS g",
+        "s.k=2",
+    ),
+    (
+        "SELECT g.name FROM ((SELECT 1 AS z) AS x CROSS JOIN (SELECT t.id AS k, t.name FROM _terms AS t) AS y) AS g WHERE k=2",
+        "s.name='a'",
+    ),
+    (
+        "SELECT g.id_1 AS k FROM ((SELECT 1 AS id) AS x CROSS JOIN (SELECT t.id, 'x' AS id_1 FROM _terms AS t) AS y) AS g",
+        "s.k=2",
+    ),
+    (
+        "SELECT q.* FROM (SELECT g.* FROM ((SELECT 1 AS z) AS x CROSS JOIN (SELECT t.id AS k FROM _terms AS t) AS y) AS g) AS q",
+        "s.k=2",
+    ),
+    # A nearer CTE of the name in another letter case.
+    (
+        'WITH c AS (SELECT 1 AS k) SELECT d.k FROM (WITH "C" AS (SELECT t.id AS k FROM _terms AS t) SELECT c.k FROM c) AS d',
+        "s.k=2",
+    ),
+    (
+        'WITH c AS (SELECT 1 AS z) SELECT b.name FROM book AS b, (SELECT 1 AS k) AS o WHERE EXISTS (WITH "C" AS (SELECT t.id AS k FROM _terms AS t) SELECT 1 FROM (SELECT * FROM c) AS q WHERE k=2)',
+        "s.name='a'",
+    ),
+    (
+        "SELECT t.id, t.name FROM _terms AS t",
+        'EXISTS (WITH c AS (SELECT 1 AS k) SELECT 1 FROM (WITH "C" AS (SELECT s.id AS k) SELECT c.k FROM c) AS q WHERE q.k=2)',
+    ),
+    # An output an engine names by its text.
+    ("SELECT (q.w).id, t.id AS id FROM _terms AS t, (SELECT b AS w FROM book AS b) AS q", "s.id=2"),
+    (
+        "SELECT (q.w).id, t.id AS id, b.region FROM _terms AS t, (SELECT b AS w FROM book AS b) AS q, book AS b",
+        "s.id=2",
+    ),
+    ("SELECT MAX(t.id), 'x' AS \"max(t.id)\" FROM _terms AS t", 's."max(t.id)"=2'),
+    (
+        "SELECT MAX(t.id), 'x' AS \"max(t.id)\", b.* FROM _terms AS t, book AS b",
+        's."max(t.id)"=2',
     ),
 ]
 

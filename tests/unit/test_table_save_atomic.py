@@ -15,7 +15,7 @@ naming convention, the role TTLs, replicate and the write grants -- and apply al
 with the table in one control-plane transaction. A refusal of any one leaves nothing stored: no
 table row, no columns, no grants on a registration; the stored table as it was on an update."""
 
-# Requirements: REQ-2109, REQ-1907, REQ-826, REQ-2074, REQ-1921, REQ-1969
+# Requirements: REQ-1922, REQ-2109, REQ-1907, REQ-826, REQ-2074, REQ-1921, REQ-1969
 
 from __future__ import annotations
 
@@ -787,3 +787,49 @@ async def test_a_caller_who_may_not_read_every_affected_object_is_given_no_confi
     assert (refused.success, refused.code) == (False, "schema.column_has_dependents")
     assert "confirmation" not in refused.params
     assert "same_status" not in refused.message
+
+
+async def test_a_materialized_view_registered_again_starts_with_its_sources_masks(plane):
+    """REQ-1922, REQ-433: removed and registered again it is the table it was, its columns new."""
+    from provisa.core import model_change
+    from provisa.core.repositories import table as table_repo
+
+    assert (await _register()).success
+    masks = [{"mask": {"type": "constant", "value": "gone"}}]
+    view = {
+        "source_id": DERIVED_SOURCE_ID,
+        "schema_name": "views",
+        "table_name": "standing",
+        "view_sql": "SELECT status FROM sales.orders",
+        "materialize": True,
+        "columns": [ColumnInput(name="status", data_type="varchar", visible_to=["support"])],
+    }
+
+    async def _view() -> tuple[int, list[dict]]:
+        async with plane.acquire() as conn:
+            row = (
+                await conn.execute_core(
+                    select(registered_tables.c.id, table_columns.c.masks)
+                    .join(table_columns, table_columns.c.table_id == registered_tables.c.id)
+                    .where(registered_tables.c.table_name == "standing")
+                )
+            ).one()
+        return row.id, row.masks
+
+    result = await _register(**view)
+    assert result.success, result.message
+    first, held = await _view()
+    assert held == []
+    async with plane.acquire() as conn:
+        async with model_change.scope("test"):
+            assert await table_repo.delete(conn, first)
+            orders = select(registered_tables.c.id).where(
+                registered_tables.c.table_name == "orders"
+            )
+            table_id = (await conn.execute_core(orders)).scalar_one()
+            await table_repo.update_column_values(conn, table_id, "status", {"masks": masks})
+    result = await _register(**view)
+    assert result.success, result.message
+    again, held = await _view()
+    assert again == first
+    assert [e["mask"]["value"] for e in held] == ["gone"]

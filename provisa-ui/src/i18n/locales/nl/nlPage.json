@@ -62,6 +62,8 @@
     "howSentTerms_one": "De definitie van {{count}} term",
     "howSentTerms_other": "De definities van {{count}} termen",
     "howSentPassages_one": "{{count}} passage uit de referentiebibliotheek",
-    "howSentPassages_other": "{{count}} passages uit de referentiebibliotheek"
+    "howSentPassages_other": "{{count}} passages uit de referentiebibliotheek",
+    "leftOut": "Niet-getoonde kolommen: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }

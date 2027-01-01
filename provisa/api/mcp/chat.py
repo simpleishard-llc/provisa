@@ -55,7 +55,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from provisa.api.admin._platform_guard import is_unsecured_user
-from provisa.agents import approvals, as_command, chat_page, mcp_address
+from provisa.agents import approvals, as_command, chat_page, mcp_address, paused
 from provisa.agents.chat_page import AgentTurn
 from provisa.agents.contract import IMAGE_COLUMNS, image_of
 from provisa.api.mcp import (
@@ -1255,8 +1255,9 @@ _CLIENT_TOOLS: list[Any] = [
             "is shown to the user in the chat with `summary`, and only when they confirm there is "
             "it sent, by their own browser session, so it meets every capability check the UI "
             "meets and is refused where the UI would refuse it. Read the mutation with "
-            "admin_schema first. The result is the mutation's own answer, or "
-            "'Cancelled by the user.'"
+            "admin_schema first, and select success, message and code. The result is the mutation's "
+            "own answer, 'Refused: ' and the reason, or 'Cancelled by the user.' A refused change "
+            "is never proposed again as it was, only corrected."
         ),
         "input_schema": {
             "type": "object",
@@ -1545,7 +1546,7 @@ _REGISTER_AND_RELATE = (
     + " (updateRelationship to change one)"
     + CUT
     + "; read RelationshipInput with admin_schema first. Its fields: id (a new name, "
-    "unique); sourceTableId and targetTableId (registered table names); sourceColumn and "
+    "unique); sourceTableId, targetTableId and viaTable (each a registered table's name or its id); sourceColumn and "
     "targetColumn (the join columns; a composite key is a comma-separated ordered list on each "
     "side); cardinality, one of many-to-one, one-to-many, one-to-one (a many-to-many is a "
     "junction, below); alias (the Cypher edge type, e.g. PLACED_BY) and graphqlAlias (the "
@@ -1716,7 +1717,7 @@ _GUIDANCE = (
     "mechanism, or UI state (a search box, a filter, a stuck setting) the error does not name, "
     "and never tell the user to change something you have not seen. An error from Provisa's "
     "own machinery -- an engine, binder, planner or compiler error ('Execution failed', "
-    "'Binder Error', an internal column such as _nf_query) -- is a Provisa error: say so, quote "
+    "'Binder Error') -- is a Provisa error: say so, quote "
     "it, and offer a working way to the same answer (e.g. the same question in SQL over a "
     "registered view), never a step for the user to fix it. "
     + CUT
@@ -1794,8 +1795,13 @@ _GUIDANCE = (
     "admin_mutation: it shows the user the change and its one-sentence summary in the chat and "
     "sends it from their own session only when they confirm there, so it meets exactly the "
     "capability checks the UI meets. Where the user's roles do not allow it, the mutation is "
-    "refused, or queued as a request for approval, exactly as on the admin page -- report its "
-    "answer as it came. A UI action that is a REST route and not a mutation (a file upload, a "
+    "refused, or queued as a request for approval, exactly as on the admin page. Select success, "
+    "message and code in every mutation: success false is a refusal, not a change made. WHEN A "
+    "CHANGE IS REFUSED, read its reason, find with admin_schema and admin_query what is wrong, "
+    "and propose the corrected change with admin_mutation, without asking whether to. Never "
+    "propose the same change again as it was refused. Where the user lacks the right, or you find "
+    "no correction, say once what was refused and why, and stop. A request queued for approval is "
+    "not a refusal: say what it waits for. A UI action that is a REST route and not a mutation (a file upload, a "
     "setting, the organization folder's encryption, a code archive) is found with "
     "admin_rest_routes and reached with admin_request. What the user can do on a page you can "
     "do here, unless their rights refuse it: never say you have no tool for a change because one "
@@ -1837,7 +1843,8 @@ _GUIDANCE = (
     + _REGISTER_AND_RELATE
     + "\n\n"
     + CUT
-    + "After an admin_mutation or admin_request completes (success, refusal or cancel), ALWAYS say "
+    + "After an admin_mutation or admin_request is made, cancelled, or refused with no "
+    "correction left to propose, ALWAYS say "
     "so in a short final message; never end the turn silently right after a tool call."
     + about("createSource")
     + " After a source is created, suggest the natural next step -- e.g. 'Would you like me to register a "
@@ -2831,12 +2838,28 @@ def _as_agent(
     return _execute
 
 
+def _statements_withheld(agent: AgentTurn | None, person: Person) -> bool:
+    """Whether the browser is sent none of the statements the turn runs: an agent's are shown only
+    to a person who may open the Explore pages (REQ-2469)."""
+    return agent is not None and not person.explores()
+
+
 def _badge(event: dict, agent: AgentTurn | None, person: Person) -> dict:
-    """``event`` as the browser is sent it. An agent's step shows what it was given, a statement
-    among it, only to a person who may open the Explore pages (REQ-2469)."""
-    if agent is None or person.explores() or event["type"] != "tool_use":
+    """``event`` as the browser is sent it: a step shows what it was given, a statement among it,
+    only where statements are shown."""
+    if not _statements_withheld(agent, person) or event["type"] != "tool_use":
         return event
     return {k: v for k, v in event.items() if k != "input"}
+
+
+def _done(rounds: list[Any], agent: AgentTurn | None, person: Person) -> dict:
+    """The end of an answer, with ``rounds``, those of its tool rounds that ran on the server
+    alone: the browser sends them again with later questions (as REQ-1850's, of a paused answer),
+    so a later answer knows what this one ran and read. They hold its statements, so they are left
+    out where those are withheld."""
+    if not rounds or _statements_withheld(agent, person):
+        return {"type": "done"}
+    return {"type": "done", "prior_messages": rounds}
 
 
 def _source_types(name: str | None) -> dict:
@@ -4286,7 +4309,7 @@ async def _run_chat_anthropic(
             if over is not None:
                 yield {"type": "error", "error": client_value(over)}
                 yield polly_usage.usage_event(model, usage)
-                yield {"type": "done"}
+                yield _done(prior_messages, agent, person)
                 return
             if not any(b.type == "tool_use" for b in resp.content):
                 text = "".join(b.text for b in resp.content if b.type == "text" and b.text)
@@ -4361,7 +4384,7 @@ async def _run_chat_anthropic(
             if over is not None:
                 yield {"type": "error", "error": client_value(over)}
                 yield polly_usage.usage_event(model, usage)
-                yield {"type": "done"}
+                yield _done(prior_messages, agent, person)
                 return
 
         refused, confirmed = await _checked_graph_navigates(
@@ -4444,7 +4467,7 @@ async def _run_chat_anthropic(
         prior_messages.append({"role": "user", "content": tool_results})
 
     yield polly_usage.usage_event(model, usage)
-    yield {"type": "done"}
+    yield _done(prior_messages, agent, person)
 
 
 async def _resolve_aisuite_routing(state: Any, vendor: str, model: str) -> tuple[str, dict]:
@@ -4686,7 +4709,7 @@ async def _run_chat_aisuite(
         if over is not None:
             yield {"type": "error", "error": client_value(over)}
             yield polly_usage.usage_event(model_name, usage, billed)
-            yield {"type": "done"}
+            yield _done(prior_messages, agent, person)
             return
         message = resp.choices[0].message
         calls_tools = resp.choices[0].finish_reason == "tool_calls" and bool(
@@ -4756,7 +4779,7 @@ async def _run_chat_aisuite(
             if over is not None:
                 yield {"type": "error", "error": client_value(over)}
                 yield polly_usage.usage_event(model_name, usage, billed)
-                yield {"type": "done"}
+                yield _done(prior_messages, agent, person)
                 return
 
         refused, confirmed = await _checked_graph_navigates(
@@ -4824,7 +4847,7 @@ async def _run_chat_aisuite(
         prior_messages.append({"role": "user", "content": tool_results})
 
     yield polly_usage.usage_event(model_name, usage, billed)
-    yield {"type": "done"}
+    yield _done(prior_messages, agent, person)
 
 
 _log = logging.getLogger(__name__)
@@ -4989,12 +5012,27 @@ async def run_chat(
         return
 
     vendor = await _resolve_vendor(state) if named is None else named[0]
-    # A reply that was stopped or failed before it said anything comes back as a blank assistant
-    # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
-    convo: list[Any] = [m for m in messages if not _said_nothing(m)]
     # REQ-2246: what the person may do, read as the turn begins. Off the event loop: the first turn
     # with a set of rights reads the admin API's own checks for it.
     person = await asyncio.to_thread(person_of, state, role, request)
+    # REQ-1850: an agent's paused answer goes on with what is kept of it, by who, as what and with
+    # whom it is asked, and by how the role reads as the turn begins.
+    asking: dict[str, Any] | None = None
+    if (
+        agent is not None
+        and agent.reader is not None
+        and (_statements_withheld(agent, person) or paused.marks(messages))
+    ):
+        asking = {
+            "person": agent.reader,
+            "role": role,
+            "agent": agent.name,
+            "read_as": await asyncio.to_thread(standing_approval.reads_as_every, state, role),
+        }
+        messages = await paused.restored(state, messages, **asking)
+    # A reply that was stopped or failed before it said anything comes back as a blank assistant
+    # turn. It holds nothing to tell the model, and Anthropic refuses a message with empty content.
+    convo: list[Any] = [m for m in messages if not _said_nothing(m)]
     # REQ-1174: the turn is held to the LLM budget of the roles it acts as, in the org's control
     # plane: admitted once its model is known, ended at its role's per-call cap, debited at its end.
     from provisa.security import llm_budget
@@ -5054,6 +5092,14 @@ async def run_chat(
                 answered &= event["type"] not in ("awaiting_client_tools", "error")
                 if event["type"] == "usage" and debits:
                     await budget.debit(_event_usage(event), event["model"])
+                if (
+                    event["type"] == "awaiting_client_tools"
+                    and not unread
+                    and _statements_withheld(agent, person)
+                ):
+                    if asking is None:
+                        raise RuntimeError("an agent's answer that pauses names its reader")
+                    event = await paused.held(state, event, **asking)
                 yield event
     except BaseException as failure:
         turn_log.finish(failure)

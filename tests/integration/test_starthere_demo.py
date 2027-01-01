@@ -79,6 +79,7 @@ def server(home, tmp_path_factory):
         env={"PROVISA_NAMED_DEMO_DIR": str(home), "PROVISA_DATA_DIR": str(data / "provisa")},
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         yield srv
     finally:

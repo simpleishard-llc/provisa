@@ -47,7 +47,7 @@ The append-only path here is the portable floor that is correct on every engine.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -409,25 +409,43 @@ def declared_spec(
     )
 
 
-def with_read_columns(columns: list[dict], key: list[str], source_time: str | None) -> list[dict]:
-    """A bitemporal view's columns (as a config or a save gives them, ``name`` and ``visible_to``
-    each) with the three read columns it answers (REQ-2064) appended where missing, granted as its
-    clock column is -- its source-time column, else the first of its key."""
-    names = {c["name"] for c in columns}
-    clock = source_time or (key[0] if key else None)
-    granted = next((c.get("visible_to") for c in columns if c["name"] == clock), None)
-    if granted is None:
-        return columns
-    return columns + [
-        {
-            "name": name,
-            "data_type": "timestamp",
-            "visible_to": list(granted),
-            "description": _READ_DESCRIPTIONS[name],
-        }
-        for name in READ_COLUMNS
-        if name not in names
+def masks_of_time(masks: Iterable[dict]) -> list[dict]:
+    """The mask list of a time read from a column with the list ``masks``: a truncation applies as
+    it is; any other mask is made for that column's own values and leaves the time completely
+    masked."""
+    whole = {"type": "constant", "value": None}
+    return [
+        entry
+        if entry.get("mask") is None or entry["mask"]["type"] == "truncate"
+        else {**entry, "mask": whole}
+        for entry in masks
     ]
+
+
+def with_read_columns(
+    columns: list[dict], valid_time: str | None, recorded_time: str | None
+) -> list[dict]:
+    """A bitemporal view's columns (as a config or a save gives them: ``name``, ``visible_to`` and
+    ``masks`` each) with the three read columns it answers (REQ-2064) appended where missing, each
+    granted and masked as the column it is read from: the view's valid time, or its recorded
+    time."""
+    held = {c["name"]: c for c in columns}
+    out = list(columns)
+    for name in READ_COLUMNS:
+        clock = held.get(recorded_time if name == RECORDED_AT else valid_time)
+        if name in held or clock is None or clock.get("visible_to") is None:
+            continue
+        masks = masks_of_time(clock.get("masks") or [])
+        out.append(
+            {
+                "name": name,
+                "data_type": "timestamp",
+                "visible_to": list(clock["visible_to"]),
+                "description": _READ_DESCRIPTIONS[name],
+                **({"masks": masks} if masks else {}),
+            }
+        )
+    return out
 
 
 _TS_FMT = "%Y-%m-%d %H:%M:%S.%f"

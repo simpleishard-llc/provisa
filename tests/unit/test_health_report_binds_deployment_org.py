@@ -14,97 +14,56 @@ config stamps -- is bound to the deployment's own org by name (REQ-1266)."""
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
 from provisa.api import health_report as health_report_mod
+from provisa.core import config_stamp
+from provisa.core.database import bounded_connection
 from provisa.core.request_context import current_org
+from tests.deployment_state import DeploymentState
 
 
-class _Conn:
-    async def fetchval(self, _sql):
-        return 1
-
-
-class _Acquire:
-    async def __aenter__(self):
-        return _Conn()
-
-    async def __aexit__(self, *_exc):
-        return False
-
-
-class _Db:
-    def acquire(self):
-        return _Acquire()
+@pytest.fixture
+def state(control_plane, monkeypatch):
+    """A deployment outside a launch, each plane behind a pool of one connection."""
+    monkeypatch.delenv("PROVISA_LAUNCH_ID", raising=False)
+    monkeypatch.delenv("PROVISA_WORKERS", raising=False)
+    engines = [control_plane.engine(pool_size=1, max_overflow=0) for _ in range(2)]
+    return DeploymentState(*engines)
 
 
 @pytest.mark.unbound
-def test_a_healthy_report_reads_config_stamps_bound_to_the_deployment_org(monkeypatch):
-    monkeypatch.delenv("PROVISA_LAUNCH_ID", raising=False)
-    monkeypatch.delenv("PROVISA_WORKERS", raising=False)
+def test_a_healthy_report_reads_config_stamps_bound_to_the_deployment_org(state, monkeypatch):
     seen: list[str | None] = []
+    bound = state._active_runtime
 
-    async def _config_health():
+    def _runtime():
         seen.append(current_org.get(None))
-        return {}
+        return bound()
 
-    async def _no_nodes(_db):
-        return []
-
-    async def _warnings(_state):
-        # REQ-2291: the deployment's standing warnings are read bound to the deployment org too.
-        seen.append(current_org.get(None))
-        return []
-
-    monkeypatch.setattr("provisa.api.model_reload.health", _config_health)
-    monkeypatch.setattr("provisa.core.platform_state.nodes.live", _no_nodes)
-    monkeypatch.setattr(health_report_mod, "deployment_warnings", _warnings)
-    state = SimpleNamespace(org_id="deploy", tenant_db=_Db(), platform_state_db=object())
+    monkeypatch.setattr(state, "_active_runtime", _runtime)
 
     report = asyncio.run(health_report_mod.health_report(state))
 
     assert report["dependencies"]["postgres"] == "ok"
     assert report["warnings"] == []
-    assert seen == ["deploy", "deploy"]
+    # The stamps are the deployment org's own, from its schema (the platform's are its own too).
+    stored = asyncio.run(config_stamp.read(state.model_db))
+    assert report["config"]["model"]["stored"] == stored[config_stamp.MODEL]
+    assert seen == [state.org_id]
     assert current_org.get(None) is None
 
 
-class _BusyDb:
-    """A control plane whose every connection is checked out: the checkout gives up as busy."""
-
-    def acquire(self):
-        from provisa.core.database import PoolBusy
-
-        class _Refused:
-            async def __aenter__(self):
-                raise PoolBusy("no control-plane connection freed within 1.0s")
-
-            async def __aexit__(self, *_exc):
-                return False
-
-        return _Refused()
-
-
 @pytest.mark.unbound
-def test_a_busy_control_plane_is_reported_busy_at_once_never_healthy(monkeypatch):
+def test_a_busy_control_plane_is_reported_busy_at_once_never_healthy(state, monkeypatch):
     """REQ-1900: the probe answers fast and says why. A pool with no free connection is the
     dependency's state, ``busy``; the report is ``degraded``, and nothing that needs a connection
     is reported as read."""
-    from provisa.core.database import PoolBusy
+    monkeypatch.setattr(health_report_mod, "_PROBE_WAIT_S", 0.05)
 
-    monkeypatch.delenv("PROVISA_LAUNCH_ID", raising=False)
-    monkeypatch.delenv("PROVISA_WORKERS", raising=False)
-
-    async def _busy(*_a):
-        raise PoolBusy("no control-plane connection freed within 1.0s")
-
-    monkeypatch.setattr("provisa.api.model_reload.health", _busy)
-    monkeypatch.setattr("provisa.core.platform_state.nodes.live", _busy)
-    state = SimpleNamespace(org_id="deploy", tenant_db=_BusyDb(), platform_state_db=object())
-
-    report = asyncio.run(health_report_mod.health_report(state))
+    with bounded_connection(state.tenant_engine), bounded_connection(state.platform_engine):
+        report = asyncio.run(health_report_mod.health_report(state))
 
     assert report["status"] == "degraded"
     assert report["dependencies"]["postgres"] == "busy"

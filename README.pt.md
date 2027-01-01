@@ -212,9 +212,9 @@ Colunas mascaradas são recusadas em cláusulas `WHERE` e `HAVING`. Do contrári
 
 ### Governança de relacionamento {: #relationship-governance }
 
-No SQL, uma condição de JOIN deve corresponder a um relacionamento registrado e aprovado entre as tabelas, e um join não aprovado é recusado. Cada relacionamento carrega um motivo e uma descrição legíveis, que dizem a pessoas e a agentes autônomos por que o caminho existe. Isto é política de governança. Não é uma fronteira rígida de segurança. As camadas 2 a 5 valem seja qual for o formato do join, então um contorno deliberado não expõe nada que o papel não alcançaria com duas consultas separadas, e toda tentativa é registrada para auditoria.
+No SQL, uma condição de JOIN deve corresponder a um relacionamento registrado e aprovado entre as tabelas, e um join não aprovado é recusado. Cada relacionamento carrega um motivo e uma descrição legíveis, que dizem às pessoas e à IA por que o caminho existe. Isto é política de governança. Não é uma fronteira rígida de segurança. As camadas 2 a 5 valem seja qual for o formato do join, então um contorno deliberado não expõe nada que o papel não alcançaria com duas consultas separadas, e toda tentativa é registrada para auditoria.
 
-Nenhum join inválido roda nos seus dados. Os papéis são governados por padrão, e sair disso significa conceder de propósito o direito `ignore_relationships` a um papel de confiança. O token OAuth de um agente corresponde a um papel, então um agente recebe as mesmas camadas que uma pessoa. Catálogos de dados com uma camada de contexto dizem a um agente o que ele deveria fazer; o Provisa impõe o que ele pode fazer.
+Nenhum join inválido roda nos seus dados. Os papéis são governados por padrão, e sair disso significa conceder de propósito o direito `ignore_relationships` a um papel de confiança. O token OAuth de um cliente de IA corresponde a um papel, então o cliente recebe as mesmas camadas que uma pessoa. Catálogos de dados com uma camada de contexto dizem à IA o que ela deveria fazer; o Provisa impõe o que ela pode fazer.
 
 ---
 
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-Os extras acrescentam capacidades: `provisa[vector]` acrescenta a biblioteca em que rodam os modelos de embeddings locais (a busca no catálogo, a biblioteca de referência) e `provisa[demo]` o verificador que a varredura de qualidade de dados da demo executa. No Linux, acrescente `--extra-index-url https://download.pytorch.org/whl/cpu` a uma instalação com `vector` para obter o torch somente de CPU. `provisa run --demo` inicia a API na porta 8000 e a UI na porta 3000, implanta a demo de pet store incluída e abre o navegador. Execute uma primeira consulta nela:
+O Provisa roda em Python 3.12. Os extras acrescentam capacidades: `provisa[vector]` acrescenta a biblioteca em que rodam os modelos de embeddings locais (a busca no catálogo, a biblioteca de referência) e `provisa[demo]` o verificador que a varredura de qualidade de dados da demo executa. No Linux, acrescente `--extra-index-url https://download.pytorch.org/whl/cpu` a uma instalação com `vector` para obter o torch somente de CPU. `provisa run --demo` inicia a API na porta 8000 e a UI na porta 3000, implanta a demo de pet store incluída e abre o navegador. Execute uma primeira consulta nela:
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \
@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 Baixe [provisa-jdbc.jar](https://provisa.dev/dl/jdbc) (sempre a versão mais recente) e adicione-o ao caminho de drivers da sua ferramenta de BI.
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+A URL indica a porta da API, onde o driver faz login. `flight_port` é a porta do Arrow Flight, de onde os resultados são transmitidos. Com um endereço https, as duas conexões usam TLS.
 
 Autentique-se com seu usuário e senha do Provisa, e o servidor atribui o seu papel.
 
@@ -434,8 +439,8 @@ Veja [docs/python-client.md](docs/python-client.md) para a referência completa.
 | API de administração | [docs/admin.md](docs/admin.md) |
 | Implantação (Docker Compose, Kubernetes, macOS) | [docs/deployment.md](docs/deployment.md) |
 | Importação Hasura v2 / DDN | [docs/import.md](docs/import.md) |
-| Fluxo de trabalho de release (tags alpha/beta/stable) | [docs/releasing.md](docs/releasing.md) |
 | Como uma mudança vira uma release | [docs/release-process.md](docs/release-process.md) |
+| Fluxo de trabalho de release (tags alpha/beta/stable) | [docs/releasing.md](docs/releasing.md) |
 
 ## Dimensionamento {: #sizing }
 

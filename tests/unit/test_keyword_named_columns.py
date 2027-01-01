@@ -288,6 +288,21 @@ def unregistered(embedded_postgres, pg, tmp_path, bind_org, monkeypatch):  # noq
     return _shop("duckdb", [], embedded_postgres, pg, tmp_path, bind_org, monkeypatch)
 
 
+def _command(state, name: str, role: str) -> dict:
+    table = next(t for t in state.contexts[role].tables.values() if t.table_id == _TABLE_ID)
+    return {
+        "name": name,
+        "source_id": table.source_id,
+        "schema_name": "shop",
+        "function_name": name,
+        "kind": "query",
+        "domain_id": table.domain_id,
+        "visible_to": [role],
+        "arguments": [],
+        "output_columns": [],
+    }
+
+
 async def _outcome(
     shop,
     path: str,
@@ -296,9 +311,11 @@ async def _outcome(
     stored: str,
     rule: str | None,
     macros: tuple[str, ...] = (),
+    registered: str | None = None,
 ):
     """What ``sql`` answers, or the kind of its refusal, and the rows after it, over a table whose
-    keyword-named columns hold ``stored``, in a file with ``macros`` of its own."""
+    keyword-named columns hold ``stored``, in a file with ``macros`` of its own, the one named
+    ``registered`` a query command of the role's (REQ-870)."""
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     with duckdb.connect(path) as con:
@@ -312,6 +329,11 @@ async def _outcome(
         state.masking_rules[(_TABLE_ID, "masked")].update(
             {name: (mask, "varchar") for name in _COLUMNS}
         )
+        if registered is not None:
+            state.tracked_functions = {registered: _command(state, registered, role)}
+            held = state.roles[role]
+            capabilities = [*held["capabilities"], "command_execution"]
+            state.roles = {**state.roles, role: {**held, "capabilities": capabilities}}
         if rule is not None:
             state.rls_contexts[role] = RLSContext(rules={_TABLE_ID: rule})
         try:
@@ -362,8 +384,17 @@ async def test_a_row_rule_reads_the_keyword(shop, tmp_path, sql, said):
 async def test_a_select_calls_a_sources_own_macro(shop, tmp_path, create, call, answer):
     path = str(tmp_path / "rows.duckdb")
     sql = f"SELECT {call} AS q FROM shop.item WHERE id = 1"
-    told, _ = await _outcome(shop, path, sql, "reader", "11", None, (create,))
+    name = call.removeprefix("shop.").partition("(")[0]
+    told, _ = await _outcome(shop, path, sql, "reader", "11", None, (create,), name)
     assert told == [(answer,)]
+
+
+@pytest.mark.parametrize("create,call,answer", list(_OWN.values()), ids=list(_OWN))
+async def test_a_select_calls_no_macro_not_registered(shop, tmp_path, create, call, answer):
+    path = str(tmp_path / "rows.duckdb")
+    sql = f"SELECT {call} AS q FROM shop.item WHERE id = 1"
+    told, _ = await _outcome(shop, path, sql, "reader", "11", None, (create,))
+    assert told != [(answer,)] and "V009" in told
 
 
 @pytest.mark.parametrize("create,call,answer", list(_OWN.values()), ids=list(_OWN))

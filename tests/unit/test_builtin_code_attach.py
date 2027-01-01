@@ -154,7 +154,9 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
             relation=None,
         )
         prepared = SimpleNamespace(
-            source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
+            source_id="api-src",
+            content_hash=_BUILTIN_MAPPING["content_hash"],
+            manifest=SimpleNamespace(exports=[list_pets]),
         )
         connector.remember_dev(
             "acme", {"api-src": codehost_connectors.DevSource(prepared, source_type)}
@@ -269,9 +271,14 @@ def saved(tmp_path, monkeypatch):
 
     monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
     org_files.folder("acme").mkdir(parents=True)
-    directory = builtin.code_directory("acme", "api-src")
-    (directory / "source.py").write_text("# as its save wrote\n")
-    return content_hash(directory)
+    written = tmp_path / "written"
+    written.mkdir()
+    (written / "source.py").write_text("# as its save wrote\n")
+    saved_as = content_hash(written)
+    directory = builtin.code_directory("acme", "api-src", saved_as)
+    directory.parent.mkdir(parents=True)
+    written.rename(directory)
+    return saved_as
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)

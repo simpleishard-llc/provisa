@@ -20,7 +20,9 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 // conversion produced, apply loads the YAML the administrator approved. The server keeps nothing
 // between them — what apply receives is exactly what was reviewed, including any hand edits.
 
-export type ImportFlavor = "auto" | "hasura_v2" | "ddn";
+/** The products a project can be migrated from (REQ-1483); a later one is one more entry. */
+export const MIGRATION_TYPES = ["hasura_v2", "ddn"] as const;
+export type MigrationType = (typeof MIGRATION_TYPES)[number];
 
 export interface ImportSummary {
   sources: number;
@@ -83,7 +85,7 @@ export interface ImportPreview {
 export interface ImportPreviewRequest {
   filename: string;
   content_b64: string;
-  flavor: ImportFlavor;
+  flavor: MigrationType;
   domain_map: Record<string, string>;
   source_overrides: Record<string, unknown>;
 }
