@@ -295,6 +295,8 @@ Cypher-Abfragen können auch an den reinen Cypher-Endpunkt `POST /data/cypher` g
 }
 ```
 
+`variables` enthält die Variablen einer GraphQL-Abfrage oder die Parameter einer Cypher-Abfrage, nach Namen ohne das `$`. `POST /data/cypher` nimmt sie auf dieselbe Weise. An beiden Endpunkten wird eine Cypher-Anfrage, die `params` sendet, mit `400` und dem Code `cypher.refused` abgewiesen.
+
 Gibt `{"data": ...}` für GraphQL und `{"columns": [...], "rows": [...]}` für SQL und Cypher zurück.
 
 Die Header `X-Provisa-Redirect`, `X-Provisa-Redirect-Format` und `X-Provisa-Redirect-Threshold` gelten für alle drei. Siehe [Redirect](#redirect).
@@ -368,7 +370,9 @@ Automatisch generierter reiner REST-Endpunkt für jede registrierte Tabelle. Der
 - `offset`: zu überspringende Zeilen (≥ 0)
 - `fields`: kommagetrennte Feldnamen in der Schreibweise des GraphQL-Schemas, unter der Standard-Namenskonvention camelCase, z. B. `?fields=orderId,amount` (Standard: alle skalaren Felder). Feldnamen in `filter` und `orderBy` folgen derselben Schreibweise. JSON:API nimmt stattdessen den physischen Spaltennamen (`fields[orders]=order_id`).
 - `filter`: JSON-Array von `{"field", "comparator", "value"}`-Filterobjekten. Ein Wert wird als Typ seiner Spalte gelesen, `"100"` auf einer Zahlenspalte vergleicht also als 100; ein Wert, den der Spaltentyp nicht fassen kann, liefert `400`.
-- `orderBy`: JSON-Array von `{"field", "direction"}`-Sortierobjekten
+- `where`: eine ganze Bedingung als ein JSON-Objekt, aufgebaut wie das GraphQL-Argument `where`: `_and`, `_or`, `_not`, jeder Operator und die eigene Bedingung einer Beziehung, z. B. `?where={"_or":[{"region":{"eq":"EU"}},{"customer":{"name":{"like":"A%"}}}]}`. Die Namen folgen der GraphQL-Schreibweise. Eine Anfrage gibt `filter` oder `where` an; beide zusammen liefern `400`.
+- `orderBy`: JSON-Array von `{"field", "direction"}`-Sortierobjekten. `direction` ist einer der sechs Werte des [`orderBy`-Formats](#orderby-argument-format). `field` darf ein Punktpfad über eine Zu-eins-Beziehung sein (`customer.name`); mit `groupBy` darf es `aggregate.count` oder `aggregate.<function>.<field>` sein.
+- `fieldArgs`: die Argumente der gelesenen Felder als ein JSON-Objekt, nach dem Punktpfad des Feldes, z. B. `?fields=id,lines.sku&fieldArgs={"lines":{"order_by":[{"sku":"asc"}],"limit":2}}`. Der Schlüssel `""` ist die Tabelle selbst und nimmt die Argumente ohne eigenen Parameter auf, etwa `distinct_on` oder `having`. Ein Pfad, den die Anfrage nicht liest, liefert `400`.
 - `params`: die Parameter der Tabelle als ein JSON-Objekt, nach Parametername, z. B. `?params={"region":"EU"}`. Eine über eine API registrierte Tabelle oder eine Abfragetabelle hat für jede Eingabe ihrer Quelle einen Parameter. Fehlt einem Lesevorgang ein Pflichtparameter, liefert er `400` mit seinem Namen, ebenso bei einem Namen, für den die Tabelle keinen Parameter hat. Jeder Wert wird gegen den Typ seines Parameters geprüft.
 
 Filter- und Parameterwerte reisen als Variablen neben dem GraphQL-Text, den der Endpunkt baut; ein Wert mit Anführungszeichen wird daher so verglichen, wie er geschrieben ist.
@@ -383,7 +387,7 @@ Die OpenAPI-Explorer-Seite (`/app/openapi`) bettet die Swagger UI in einen abges
 
 Die Seite lädt das Spezifikations-HTML mit `fetch()` statt über ein direktes iframe-`src`. So trägt die Anfrage das Bearer-Token der Sitzung, und die eigenen relativen Anfragen der Swagger UI werden gegen denselben Ursprung aufgelöst.
 
-Über einen NL-Link „In OpenAPI öffnen“ aufgerufen, klappt die Seite den Ziel-Endpunkt auf, füllt die Abfrageparameter aus der NL-generierten URL aus (z. B. `aggregate`, `groupBy`) und klickt auf Execute, wobei sie das DOM abfragt, damit jeder Schritt fertig ist, bevor der nächste beginnt.
+Über einen NL-Link „In OpenAPI öffnen“ oder über „In OpenAPI ansehen“ im Provisa-Panel der GraphQL-Seite aufgerufen, klappt die Seite den Ziel-Endpunkt auf, füllt die Abfrageparameter aus der übergebenen URL aus (z. B. `aggregate`, `groupBy`) und klickt auf Execute, wobei sie das DOM abfragt, damit jeder Schritt fertig ist, bevor der nächste beginnt.
 
 ---
 
@@ -397,9 +401,12 @@ Automatisch generierter, [JSON:API](https://jsonapi.org)-konformer Endpunkt für
 
 - `fields[<type>]`: Sparse Fieldsets, z. B. `?fields[orders]=amount`. Die Namen sind die physischen Spaltennamen, z. B. `fields[orders]=order_id`, ebenso bei `filter[...]`, `sort` und den ausgegebenen Attributschlüsseln. REST nimmt stattdessen die GraphQL-Schreibweise (`fields=orderId`).
 - `filter[<col>]` / `filter[<col>][<op>]`: z. B. `?filter[region]=US`, `?filter[amount][gt]=100`. Ein Wert wird als Typ seiner Spalte gelesen; ein Wert, den der Typ nicht fassen kann, liefert `400`.
+- `filter`: eine ganze Bedingung als ein JSON-Objekt, wie `where` beim REST-Endpunkt, mit physischen Namen: `?filter={"_or":[{"region":{"eq":"EU"}},{"order_total":{"gt":100}}]}`.
 - `params`: die Parameter der Tabelle als ein JSON-Objekt, nach Parametername, z. B. `?params={"region":"EU"}`, wie beim REST-Endpunkt. Ein fehlender Pflichtparameter liefert `400` mit seinem Namen; ein unbekannter Name oder ein Wert falschen Typs liefert `400` mit `source.parameter` gleich `params`. Paginierungslinks behalten den Parameter.
-- `sort`: kommagetrennt, `-`-Präfix für absteigend, z. B. `?sort=-created_at,amount`
+- `sort`: kommagetrennt, `-`-Präfix für absteigend, z. B. `?sort=-created_at,amount`. Ein Schlüssel darf ein Punktpfad über eine Zu-eins-Beziehung sein (`customer.name`) und auf `:nulls_first` oder `:nulls_last` enden. Mit `groupBy` darf er `aggregate.count` oder `aggregate.<function>.<column>` sein.
 - `page[number]` / `page[size]`: Paginierung
+- `page[offset]`: die vor der ersten Seite übersprungenen Zeilen, für einen Start, der kein Vielfaches von `page[size]` ist
+- `fieldArgs`: die Argumente der gelesenen Felder, wie beim REST-Endpunkt, mit physischen Namen
 - `page[total]`: `true` zählt die Zeilen, die der Filter trifft, und liefert `meta.total` und `links.last`. Ohne ihn trägt die Antwort nur `links.self`, `links.first`, `links.prev` und `links.next`, und die Datenbank führt keine Zählung aus. Jeder Wert außer `true` oder `false` liefert `400`. Links in einer Antwort behalten den Parameter.
 - `aggregate`: kommagetrennte Aggregatfunktionen, die anstelle des Zeilenabrufs ausgeführt werden: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. Verwenden Sie `?aggregate=count,sum`, um eine Teilmenge anzufordern. Aggregat-Antworten geben `data: null` mit Ergebnissen in `meta.aggregate` zurück.
 - `groupBy`: kommagetrennte Spaltennamen; wird zusammen mit `?aggregate=` verwendet, um Ergebnisse zu gruppieren. Nur Spalten im `DistinctOnColumn`-Enum der Tabelle sind gültig; der Server gibt `400` für jede Spalte zurück, die die Rolle nicht sehen kann.
@@ -457,6 +464,8 @@ Reicht eine natürlichsprachliche Frage ein. Der Dienst startet einen asynchrone
 ```json
 {"q": "How many orders were placed last month?", "role": "org_admin"}
 ```
+
+`strict` legt fest, was die generierten Abfragen verwenden dürfen: `"api"` (der Standard), `"sql_cypher"` oder `"any_join"`. Für eine Rolle, die genehmigte Beziehungen nicht umgehen darf, wird der letzte Wert wie `"sql_cypher"` beantwortet. `GET /query/nl/mode` listet die Auswahlmöglichkeiten der handelnden Rolle als `{"choices": [...]}`. Die älteren Werte `true` und `false` funktionieren weiterhin, als `"api"` und `"any_join"`.
 
 Gibt `{"job_id": "<id>"}` zurück. Das Überschreiten des NL-Ratenlimits pro Rolle gibt `429` mit einem `Retry-After`-Header zurück.
 
@@ -1451,7 +1460,7 @@ Port `8815`. Nativer Arrow-Columnar-Transport über gRPC.
 
 Abfragen und Katalog-Discovery sind beide auf derselben Verbindung verfügbar. Die vollständige Governance-Pipeline (RLS, Maskierung, Sampling) wird auf jede Abfrage angewendet.
 
-Die Katalog-Discovery (`list_flights`, `get_flight_info`, `get_schema` und ein Ticket ohne `query`) listet, was der Rolle des Aufrufers freigegeben ist. Mit eingeschalteter Authentifizierung nehmen die drei Aufrufe ohne Ticket das Credential aus dem Aufruf-Header `authorization: Bearer` und die Rolle aus `x-provisa-role` und werden ohne Credential abgelehnt; siehe [Integrationen](integrations.md).
+Die Katalog-Discovery (`list_flights`, `get_flight_info`, `get_schema` und ein Ticket ohne `query`) listet, was der Rolle des Aufrufers freigegeben ist. Mit eingeschalteter Authentifizierung nehmen die drei Aufrufe ohne Ticket das Credential aus dem Aufruf-Header `authorization: Bearer` und die Rolle aus `x-provisa-role` und werden ohne Credential abgelehnt; siehe [Integrationen](integrations.md#arrow-flight-clients). Ein Ticket trägt das Credential selbst, in einem Feld `token`.
 
 **Ticket-Format** (JSON):
 
@@ -1475,7 +1484,9 @@ for batch in client.do_get(ticket):
 table = client.do_get(ticket).read_all()
 ```
 
-Wenn der Zaychik-Flight-SQL-Proxy verfügbar ist (Port 8480), streamen Record-Batches End-to-End ohne vollständige Materialisierung. Fällt auf Materialisierung über die föderierte Abfrageschicht zurück, wenn Zaychik nicht verfügbar ist.
+Die meisten Antworten werden gestreamt: Provisa sendet jeden Record-Batch, sobald es ihn liest. Einige werden vollständig gelesen, bevor der erste Batch gesendet wird, darunter eine Antwort aus dem Antwort-Cache, das Ergebnis eines Befehls, ein SPARQL-`SELECT`, eine direkt aus einer einzigen Quelle beantwortete GraphQL-Abfrage und ein Lesen aus einer Quelle, deren Treiber nicht streamen kann.
+
+Wenn Trino die Engine ist, erreichen seine Abfrageergebnisse Provisa über den Zaychik-Flight-SQL-Proxy (`ZAYCHIK_HOST` und `ZAYCHIK_PORT`, standardmäßig 8480). Einen anderen Weg gibt es nicht. Ist der Proxy nicht erreichbar, versucht Provisa es bis zu `PROVISA_RETRY_BUDGET_SECS` lang erneut (standardmäßig 30 Sekunden), und dann schlägt die Anfrage mit dem Verbindungsfehler fehl.
 
 **Warnungen.** Was eine Antwort über sich selbst sagt, reist im Stream als `app_metadata` eines Batches ohne Zeilen: `{"provisa_warnings": [{"code", "params", "message"}]}`. Warnungen, die vor dem Lesen der Zeilen bekannt sind, kommen in einem zeilenlosen Batch vor ihnen. Eine Warnung, die erst nach dem Lesen der Zeilen bekannt ist, kommt in einem zweiten zeilenlosen Batch, dem letzten des Streams: `statement.rows_cut` sagt, dass die Antwort an einem Zeilenlimit abgeschnitten wurde und weitere Zeilen passen. Lesen Sie `app_metadata` bei jedem Batch, den letzten eingeschlossen.
 
@@ -1499,6 +1510,8 @@ service ProvisaService {
 Jede Tabelle an der Wurzel des Schemas der Rolle erzeugt eine streamende RPC `Query{TypeName}`. Das sind die Tabellen, die der GraphQL-Typ `Query` der Rolle auflistet. Eine Tabelle, die die Rolle nur über eine Beziehung erreicht, hat keine eigene RPC, so wie sie in GraphQL kein Wurzelfeld hat. `Insert{TypeName}`-RPCs existieren aus Gründen der Schema-Symmetrie, brechen aber mit `UNIMPLEMENTED` ab.
 
 **Parameter.** Eine Tabelle mit Parametern (eine über eine API registrierte Tabelle oder eine Abfragetabelle) hat eine Nachricht `{TypeName}Params` mit einem optionalen Feld je Parameter, benannt ohne das Präfix `_nf_`, und `Query{TypeName}Request` trägt sie als `params`. Jeder dort gesetzte Wert erreicht die Quelle als der Parameter, gebunden in die Anweisung; ein Name, der kein Parameter der Tabelle ist, wird mit `INVALID_ARGUMENT` abgewiesen, und ein Lesen ohne einen Pflichtparameter wird unter dessen Namen abgewiesen. Der HTTP-gRPC-Proxy nimmt dieselben Werte als Objekt `params` des Bodys (HTTP 400, Code `data.invalid_parameter`, bei unbekanntem Namen oder falschem JSON-Typ).
+
+**Bedingungen, Sortierung und Feldargumente.** `Query{TypeName}Request` nimmt `filter` für Gleichheit auf Spalten und `where` für eine ganze Bedingung: ein `google.protobuf.Struct`, aufgebaut wie das GraphQL-Argument `where`, mit den Feldnamen der Nachricht. `order_by` ist eine Liste von `{field, direction}`; `field` darf ein Punktpfad über eine Zu-eins-Beziehung sein. `field_args` ist ein `Struct` mit den Argumenten der gelesenen Felder, nach Punktpfad, mit `""` für die Tabelle selbst. Auch die Aggregat- und Group-by-Anfragen nehmen `where` und `field_args`, und der HTTP-gRPC-Proxy nimmt alle in seinem JSON-Body.
 
 Eine Methode, die nicht zum Service der Rolle des Aufrufers gehört, antwortet mit `UNIMPLEMENTED`.
 
