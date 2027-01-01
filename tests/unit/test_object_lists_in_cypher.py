@@ -32,7 +32,7 @@ from provisa.compiler.parser import parse_query
 from provisa.compiler.schema_gen import generate_schema
 from provisa.compiler.sql_gen import compile_query
 from provisa.transpiler.object_lists import MARKER
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.unit.test_nl_object_column_every_language import _ROLE, _column, _schema_input
 from tests.unit.test_object_column_types import _field
 
@@ -171,7 +171,7 @@ def _on_duckdb(sql: str, held: object) -> tuple[list[str], tuple]:
     con.execute("CREATE TABLE public.pets (id INTEGER, species VARCHAR, employee_id INTEGER)")
     con.execute("INSERT INTO public.employees VALUES (1, 'care', ?)", [said(held)])
     con.execute("INSERT INTO public.pets VALUES (7, 'cat', 1)")
-    cursor = con.execute(transpile(sql, "duckdb", generated=True))
+    cursor = con.execute(transpile_to_duckdb(sql, generated=True))
     columns = [d[0] for d in cursor.description]
     (row,) = cursor.fetchall()
     return columns, row
