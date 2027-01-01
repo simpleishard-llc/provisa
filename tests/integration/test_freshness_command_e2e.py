@@ -65,6 +65,7 @@ def _commanded(pg, *, gated: bool) -> dict:
         "probe_type": "command",
         "freshness_command": "orders_version",
         "freshness_gate": gated,
+        "replicate": 0,  # read from its copy always: its source could answer a read itself
     }
     del table["watermark_column"]
     config["functions"] = [

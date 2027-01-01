@@ -268,12 +268,13 @@ async def _invoke(
     from provisa.core import request_deadline
     from provisa.events.app_wiring import bound_to
 
-    [argument] = _commands(state)[name]["arguments"]
     with (
         bound_to(wiring),
         audit_identity_scope(f"freshness:{node}", "scheduler"),
         request_deadline.within(contract.time_limit),
     ):
+        # Read with the org bound: the commands a state holds are those of the org it serves.
+        [argument] = _commands(state)[name]["arguments"]
         async with asyncio.timeout(contract.time_limit):
             rows, _enforcement = await invoke_command(
                 name,

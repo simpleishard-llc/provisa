@@ -27,7 +27,11 @@ from provisa.core import freshness_contract
 from provisa.core.freshness_contract import FreshnessContract
 from provisa.core.models import Function, FunctionArgument, ProvisaConfig, Webhook
 from provisa.core.read_refusal import FreshnessUnknown
-from provisa.core.request_context import reset_current_org, set_current_org
+from provisa.core.request_context import (
+    require_current_org,
+    reset_current_org,
+    set_current_org,
+)
 from provisa.core.schema_org import node_freshness_state
 from provisa.events import probes, queue
 from provisa.events.handlers import make_source_build
@@ -299,15 +303,28 @@ def plane(control_plane):
     reset_current_org(token)
 
 
+class _Server:
+    """A server's state: what it holds of an org is read with that org bound (api.org_runtime)."""
+
+    tracked_webhooks: dict = {}
+
+    def __init__(self, tenant_db, functions):
+        self.tenant_db = tenant_db
+        self.functions = functions
+
+    @property
+    def tracked_functions(self) -> dict:
+        require_current_org()
+        return self.functions
+
+
 def _server(plane, **contract):
     """A server of the org: its own handle on the one control plane."""
     declared = {
         "arguments": [{"name": "subject", "type": "text"}],
         "freshness_contract": {**CONTRACT, **contract},
     }
-    return SimpleNamespace(
-        tenant_db=plane.org(), tracked_functions={NAME: declared}, tracked_webhooks={}
-    )
+    return _Server(plane.org(), {NAME: declared})
 
 
 SOURCE = SimpleNamespace(id=KEY[0])
