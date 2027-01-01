@@ -46,6 +46,8 @@
     "blockingKeysDefault": "מפתח פונטי ומילה ראשונה",
     "blockSizeLimitLabel": "מגבלת גודל בלוק",
     "blockSizeLimitHelp": "בלוק שמכיל יותר שורות מזה לעולם אינו מושווה; הוא מופיע ב-Context Health כדי שאפשר יהיה לצמצם את המפתח שלו.",
+    "hubSizeLimitLabel": "מגבלת גודל מיזוג",
+    "hubSizeLimitHelp": "שורות שהיו מתמזגות לרשומה אחת עם יותר שורות מזה נשארות נפרדות ומופיעות ב-Context Health, ושם אחראי משחרר אותן או משאיר אותן נפרדות.",
     "blockingKey": {
       "phonetic": "מפתח פונטי",
       "first_token": "מילה ראשונה",
@@ -258,12 +260,12 @@
     "pickNoTerm": "אין מונח מתאים? ישות צריכה קודם מונח.",
     "pickCreate": "יצירת מונח במילון",
     "pickCreateNamed": "יצירת המונח \"{{name}}\" במילון",
-    "linkCount_two": "{{count}} קישורים",
-    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
     "goldenRelationships": "קשרים שנוצרו איתה:",
     "definitionGenerated": "נוצרה אוטומטית",
     "textSource": "שמות שנמצאו בטקסט",
     "textSourceOf": "שמות שנמצאו בטקסט שנסרק הם רשומות של ישות זו: {{type}}.",
-    "textHandling": "הטיפול בשמות שנמצאו בטקסט"
+    "textHandling": "הטיפול בשמות שנמצאו בטקסט",
+    "linkCount_two": "{{count}} קישורים",
+    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם."
   }
 }

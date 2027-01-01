@@ -46,6 +46,8 @@
     "blockingKeysDefault": "语音键和第一个词",
     "blockSizeLimitLabel": "分块大小上限",
     "blockSizeLimitHelp": "行数超过此值的分块永远不会被比较；它会列在 Context Health 上，以便收窄其键。",
+    "hubSizeLimitLabel": "合并大小上限",
+    "hubSizeLimitHelp": "如果合并后的一条记录行数会超过此值，这些行将保持分开，并列在 Context Health 上，由数据管理员放行或保持分开。",
     "blockingKey": {
       "phonetic": "语音键",
       "first_token": "第一个词",

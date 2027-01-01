@@ -101,6 +101,7 @@ vi.mock("../api/favorites", async (importOriginal) => ({
     favorites.states.push(structuredClone(target.state));
     return { id: favorites.states.length, kind: "diagram", label };
   },
+  fetchFavorites: async () => ({ favorites: [] }),
   fetchFavorite: async (id: number) => ({
     id,
     kind: "diagram",
@@ -522,7 +523,9 @@ const laidOut = () =>
 describe("a diagram favorite (REQ-2425) in the Entities view", () => {
   const keep = async (n = 1): Promise<ErdDiagramState> => {
     await laidOut();
-    fireEvent.click(screen.getByTestId("erd-favorite"));
+    const star = screen.getByTestId("erd-favorite");
+    await waitFor(() => expect(star).toBeEnabled());
+    fireEvent.click(star);
     await waitFor(() => expect(favorites.states).toHaveLength(n));
     return favorites.states[n - 1] as ErdDiagramState;
   };

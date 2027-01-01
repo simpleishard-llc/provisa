@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Fonetische sleutel en eerste woord",
     "blockSizeLimitLabel": "Limiet voor blokgrootte",
     "blockSizeLimitHelp": "Een blok met meer rijen dan dit wordt nooit vergeleken; het staat op Context Health zodat de sleutel kan worden versmald.",
+    "hubSizeLimitLabel": "Limiet voor samenvoegen",
+    "hubSizeLimitHelp": "Rijen die zouden samengaan tot één record met meer rijen dan dit blijven gescheiden en staan op Context Health, waar een steward ze vrijgeeft of gescheiden houdt.",
     "blockingKey": {
       "phonetic": "Fonetische sleutel",
       "first_token": "Eerste woord",
