@@ -85,7 +85,7 @@ from provisa.compiler.sql_where import (
     where_names_relationship,
 )
 from provisa.transpiler.json_member import DIGITS, array_kind, member_kind, member_marker
-from provisa.transpiler.object_lists import Fields, object_or_items, object_pairs
+from provisa.transpiler.object_lists import Fields, object_pairs
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -520,11 +520,6 @@ def object_value(selections, column: exp.Expr) -> exp.Expr:
         ifs=[exp.If(this=exp.Is(this=column.copy(), expression=exp.Null()), true=exp.Null())],
         default=json_object(_extract_json_blob_kv(selections, column)),
     )
-
-
-def object_or_list_value(selections, column: exp.Expr) -> exp.Expr:
-    """:func:`object_value`, or the list of its items' where the column holds a list of objects."""
-    return object_or_items(object_value(selections, column), column, object_fields(selections))
 
 
 def _build_rel_json_kv(

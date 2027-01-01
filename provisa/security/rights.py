@@ -607,14 +607,16 @@ def with_served_fields(role: dict, column: dict) -> dict | None:
     """``column``, already served to ``role``, with the object fields the role is served. A field's
     own ``visible_to`` narrows its column's grant; an empty one inherits it (``ObjectField``). None
     when the column has fields and the role is served none: without them it would be read as its
-    whole JSON value."""
+    whole JSON value. ``object_fields_whole`` says whether every declared field is served."""
     declared = column.get("object_fields")
     if not declared:
         return column
     if isinstance(declared, str):
         declared = json.loads(declared)
     served = _served_object_fields(role, declared)
-    return {**column, "object_fields": served} if served else None
+    if not served:
+        return None
+    return {**column, "object_fields": served, "object_fields_whole": served == declared}
 
 
 def _served_object_fields(role: dict, declared: list[dict]) -> list[dict]:

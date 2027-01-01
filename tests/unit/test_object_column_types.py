@@ -293,7 +293,7 @@ _ITEMS = [
 #: A number and a boolean are ones, and a field the item has not is null.
 _READ = [
     {"phone": 'a "b" \u00e9', "age": 5, "ok": True, "pay": 1.5, "addr": {"street": "Elm"}},
-    {"phone": None, "age": None, "ok": False, "pay": None, "addr": {"street": None}},
+    {"phone": None, "age": None, "ok": False, "pay": None, "addr": None},
 ]
 _VALUES = [
     pytest.param(_ITEMS, _READ, id="two items"),
@@ -302,6 +302,17 @@ _VALUES = [
     pytest.param(_ITEMS[0], _READ[0], id="one object"),
     pytest.param(None, None, id="no value"),
 ]
+
+
+def test_a_json_null_in_a_groups_nodes_is_null():
+    compiled = _listed_statement()
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA public")
+    con.execute("CREATE TABLE public.employees (id INTEGER, department VARCHAR, contact JSON)")
+    con.execute("INSERT INTO public.employees VALUES (1, 'care', 'null')")
+    cursor = con.execute(transpile_to_duckdb(compiled.sql, generated=True), list(compiled.params))
+    columns = [d[0] for d in cursor.description]
+    assert _nodes(QueryResult(cursor.fetchall(), columns), compiled) == [None]
 
 
 def _listed_statement() -> Any:
@@ -352,11 +363,12 @@ def test_a_groups_nodes_answer_each_item_on_clickhouse(held, read):
 
 
 @pytest.mark.parametrize("dialect", ["mysql", "sqlite", "snowflake", "bigquery", "databricks"])
-def test_a_dialect_with_no_list_form_reads_the_object_alone(dialect):
+def test_a_dialect_with_no_list_form_answers_the_whole_value_where_every_field_is_served(dialect):
+    """Never an object of nulls; a role hidden a field is refused (test_object_lists_in_cypher)."""
     from provisa.transpiler.object_lists import MARKER
 
     said = transpile(_listed_statement().sql, dialect, generated=True).lower()
-    assert MARKER not in said and "phone" in said and "pin" not in said
+    assert MARKER not in said and "contact" in said and "phone" not in said
 
 
 # -- a column that declares fields and is no JSON -----------------------------------------------------

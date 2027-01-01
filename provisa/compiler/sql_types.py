@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 import sqlglot.expressions as exp
 
 from provisa.compiler.naming import model_table_name
+from provisa.compiler.object_columns import ServedObject
 from provisa.core.ir_types import to_ir
 
 if TYPE_CHECKING:
@@ -421,6 +422,8 @@ class CompilationContext:
     column_types: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, col_name) pairs where the column is a GQL OBJECT stored as JSON
     gql_json_columns: set[tuple[int, str]] = field(default_factory=set)
+    # REQ-1929: what the role is served of each of them it may read, by the same pair
+    served_objects: dict[tuple[int, str], ServedObject] = field(default_factory=dict)
     # (table_id, col_name) pairs where the GQL OBJECT type is itself a governed (registered) table —
     # these columns are excluded from HOT materialization and must not appear in domain UNION branches
     gql_governed_object_cols: set[tuple[int, str]] = field(default_factory=set)

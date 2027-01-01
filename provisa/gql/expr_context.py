@@ -75,6 +75,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586
 from provisa.gql.translator_helpers import via_column as _via_column  # REQ-1586
 
 if TYPE_CHECKING:
+    from provisa.compiler.object_columns import ServedObject
     from collections.abc import Callable, Iterator
 
     from provisa.gql.expr_ast import ListComprehension
@@ -1181,6 +1182,12 @@ class TranslatorExprContext:
                 return isinstance(nm, NodeMapping) and expr.name in nm.map_properties
             expr = expr.obj
         return False
+
+    def served_object(self, var: str, prop: str) -> ServedObject | None:
+        """What the role is served of the object column ``prop`` of the node ``var``; None for any
+        other property."""
+        nm = self._t._var_table.get(var, (None, None))[1]
+        return dict(nm.served_objects).get(prop) if isinstance(nm, NodeMapping) else None
 
     def is_json_property(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a property held as one JSON value: a column of type json, as a

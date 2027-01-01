@@ -33,11 +33,12 @@ from typing import Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.object_columns import ServedObject
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_nodes import json_key
 from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.gql.mistakes import invalid_regex, kind_of_type, regex_problem, type_mismatch
-from provisa.gql import virtual
+from provisa.gql import object_reads, virtual
 from provisa.gql.expr_ast import (
     Binary,
     Case,
@@ -77,6 +78,7 @@ from provisa.gql.translator_types import (
     WRITTEN,
     CypherTranslateError,
 )
+from provisa.transpiler.object_lists import object_or_items
 from provisa.transpiler.quantified_lists import uncast
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
@@ -287,6 +289,10 @@ class ExprContext(Protocol):
 
     def reads_object_column(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a node's declared object column or a key inside one."""
+        ...
+
+    def served_object(self, var: str, prop: str) -> ServedObject | None:
+        """What the role is served of a node's declared object column, None for another property."""
         ...
 
     def is_json_property(self, expr: CypherExpr) -> bool:
@@ -2076,6 +2082,13 @@ class ExprLowering:
         return self._ctx.resolve_function(node.name, args, distinct=node.distinct)
 
     def _lower_Case(self, node: Case) -> exp.Expression:
+        read = object_reads.selected_fields(node, self._ctx.served_object)
+        if read is not None:
+            # REQ-1929: an object column's selected fields, of each item where it holds a list;
+            # json on every engine, as a key of the column is.
+            column = self.lower(read.column)
+            value = object_or_items(column, read.fields, column.copy() if read.whole else None)
+            return exp.Paren(this=exp.Cast(this=value, to=exp.DataType.build("json")))
         whens = node.whens
         if node.subject is not None:
             # A WHEN of another kind than the subject ('0' and 0) never matches (openCypher): never

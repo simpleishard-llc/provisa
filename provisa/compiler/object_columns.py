@@ -19,6 +19,7 @@ writes its fields, and one that names columns names it as a column."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from graphql import GraphQLObjectType
@@ -28,6 +29,28 @@ if TYPE_CHECKING:
 
 #: A selection inside an object column: field name -> the selection inside it, None for its value.
 FieldTree = dict[str, "FieldTree | None"]
+
+
+@dataclass(frozen=True)
+class ServedObject:
+    """What a role is served of an object column: ``fields``, the tree of its declared fields by the
+    names the value holds them under, None where it declares none; ``whole``, whether no declared
+    field is left out, so the value may be answered as it is."""
+
+    fields: FieldTree | None
+    whole: bool
+
+
+def served_object(column: Mapping[str, Any]) -> ServedObject:
+    """The :class:`ServedObject` of a visible column (``security.rights.with_served_fields``)."""
+    declared = column.get("object_fields")
+    if not declared:
+        return ServedObject(None, True)
+    return ServedObject(_declared_tree(declared), column["object_fields_whole"])
+
+
+def _declared_tree(declared: list[dict]) -> FieldTree:
+    return {f["name"]: _declared_tree(f["fields"]) if f.get("fields") else None for f in declared}
 
 
 def is_object_column(ctx: CompilationContext, type_name: str, table_id: int, field: str) -> bool:
