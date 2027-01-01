@@ -2651,7 +2651,7 @@ def _where_object(
         # The next link says itself that it is matched.
         beside = tuple(j for j in link.joins if not further or j.name != further[0].name)
         related_type = _related_type(link, where_type)
-        return {link.field: _rows_where((*link.on, *met), beside, related_type, ctx, link.meta)}
+        return {link.field: _related_where(link, (*link.on, *met), beside, related_type, ctx)}
     if isinstance(cond, Junction):
         parts = [_where_object(p, where_type, ctx, meta) for p in cond.parts]
         name = _connective(where_type, cond.kind, cond.sql)
@@ -2673,6 +2673,21 @@ def _related_type(join: JoinedRead, where_type: GraphQLInputObjectType) -> Graph
     if not isinstance(related_type, GraphQLInputObjectType):
         raise NoEquivalent(join.sql, "the table's where has no condition on the relationship")
     return related_type
+
+
+def _related_where(
+    join: JoinedRead,
+    conditions: Sequence[Condition],
+    joins: Sequence[JoinedRead],
+    related_type: GraphQLInputObjectType,
+    ctx: CompilationContext,
+) -> dict[str, Any]:
+    """What is said of the rows ``join`` relates. That of a relationship not yet made is checked
+    here: its parent's ``where`` has no field of it, so the check of the whole would pass it over."""
+    value = _rows_where(conditions, joins, related_type, ctx, join.meta)
+    if join.assumed is not None:
+        _value(value, related_type, join.sql)
+    return value
 
 
 def _rows_where(
@@ -2697,9 +2712,7 @@ def _rows_where(
             continue
         related_type = _related_type(join, where_type)
         kept = {
-            join.field: _rows_where(
-                (*join.on, *join.where), join.joins, related_type, ctx, join.meta
-            )
+            join.field: _related_where(join, (*join.on, *join.where), join.joins, related_type, ctx)
         }
         if not join.required:
             # A LEFT join's row is kept with no related row too, as its columns are then null.
