@@ -66,7 +66,7 @@ def server(tmp_path_factory):
             "columns": columns,
         }
 
-    def related(name: str, source: str, target: str, cardinality: str) -> dict:
+    def related(name: str, field: str, source: str, target: str, cardinality: str) -> dict:
         source_table, source_column = source.split(".")
         target_table, target_column = target.split(".")
         return {
@@ -78,6 +78,7 @@ def server(tmp_path_factory):
             "cardinality": cardinality,
             "relation_kind": "related",
             "alias": name.upper().replace("-", "_"),
+            "graphql_alias": field,
         }
 
     config = {
@@ -118,9 +119,13 @@ def server(tmp_path_factory):
             ),
         ],
         "relationships": [
-            related("order-code", "orders.customer_code", "customers.code", "many-to-one"),
-            related("code-orders", "customers.code", "orders.customer_code", "one-to-many"),
-            related("order-customer", "orders.customer_id", "customers.id", "many-to-one"),
+            related(
+                "order-code", "byCode", "orders.customer_code", "customers.code", "many-to-one"
+            ),
+            related(
+                "code-orders", "codeOrders", "customers.code", "orders.customer_code", "one-to-many"
+            ),
+            related("order-customer", "buyer", "orders.customer_id", "customers.id", "many-to-one"),
         ],
     }
     path = home / "config.yaml"

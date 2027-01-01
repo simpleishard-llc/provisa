@@ -375,3 +375,50 @@ async def test_one_key_named_by_several_relationships_is_read_once_a_run(plane):
     async with plane.db.acquire() as conn:
         latest = await checks.latest_run(conn)
     assert latest is not None and latest["counts"][checks.ONE_SIDE_REPEATS] == 2
+
+
+async def test_a_table_that_requires_a_parameter_is_never_asked(plane, monkeypatch):
+    """REQ-1986: a read of it without its parameter is refused, so no check of it is run, on the
+    relationship or for Context Health, and the others still are."""
+    from sqlalchemy import update
+
+    from provisa.core.schema_org import table_columns
+
+    monkeypatch.setattr(router, "require_active_org_id", lambda request: "default")
+    from provisa.api.data import materialization
+
+    monkeypatch.setattr(materialization, "frozen_parameter_filters", lambda state, ids: {})
+    async with plane.db.acquire() as conn:
+        await conn.execute_core(
+            update(table_columns)
+            .where(
+                table_columns.c.table_id == plane.ids["statuses"],
+                table_columns.c.column_name == "label",
+            )
+            .values(native_filter_type="query_param", native_filter_required=True)
+        )
+    request = SimpleNamespace(state=SimpleNamespace(role="steward"))
+    read = await router.repeats(request, "status-order")  # type: ignore[arg-type]
+    assert (read, plane.ran) == ({"repeats": [], "unread": 0}, [])
+    counts = await scheduled.run_org("default")
+    assert plane.ran and not any("statuses" in sql for sql, _role, _org in plane.ran)
+    assert (counts[checks.ONE_SIDE_REPEATS], counts[checks.LOOKUP_KEY_REPEATS]) == (0, 1)
+
+
+async def test_a_source_that_cannot_answer_leaves_the_others_checked(plane, monkeypatch):
+    from provisa.core.read_refusal import SourceUnavailable
+
+    answered = router._rows
+
+    async def one_down(sql: str, role: str) -> list[tuple]:
+        if "teams" in sql:
+            raise SourceUnavailable("pg")
+        return await answered(sql, role)
+
+    monkeypatch.setattr(router, "_rows", one_down)
+    counts = await scheduled.run_org("default")
+    assert (counts[checks.ONE_SIDE_REPEATS], counts[checks.LOOKUP_KEY_REPEATS]) == (1, 1)
+    async with plane.db.acquire() as conn:
+        latest = await checks.latest_run(conn)
+    # The team lookup's two checks: its key's repeats, and the values it does not hold.
+    assert latest is not None and latest["unread"] == 2
