@@ -110,7 +110,9 @@ pub fn cypher(text: &[u8]) -> Option<Body<'_>> {
         let mut value = Reader { text: value, at: 0 };
         match &*name {
             "query" => query = Some(value.string()?),
-            "params" => variables = value.object(0)?,
+            "variables" if value.text != "null" => variables = value.object(0)?,
+            // Python's to refuse: a Cypher query's values are its variables (REQ-352).
+            "params" => return None,
             "results" if value.string()? != "last" => return None,
             _ => {}
         }
@@ -558,19 +560,22 @@ mod tests {
 
     #[test]
     fn a_cypher_request_keeps_each_parameter_as_it_was_sent() {
-        let read = cypher(br#"{"query":"RETURN $a","params":{"b":[1],"a":1.50},"results":"last","x":1}"#).unwrap();
+        let read = cypher(br#"{"query":"RETURN $a","variables":{"b":[1],"a":1.50},"results":"last","x":1}"#).unwrap();
         assert_eq!((&*read.query, read.sql), ("RETURN $a", None));
         assert_eq!((read.variable("a"), read.variable("b"), read.variable("0")), (Some("1.50"), Some("[1]"), None));
         assert!(cypher(br#"{"query":"q"}"#).unwrap().variables.is_empty());
+        assert!(cypher(br#"{"query":"q","variables":null}"#).unwrap().variables.is_empty());
         for text in [
             r#"{"query":""}"#,
             r#"{"sql":"q"}"#,
             r#"{"query":"q","results":"each"}"#,
             r#"{"query":"q","results":null}"#,
             r#"{"query":"q","params":null}"#,
-            r#"{"query":"q","params":[1]}"#,
-            r#"{"query":"q","params":{"0":1}}"#,
-            r#"{"query":"q","params":{"a":1,"a":2}}"#,
+            r#"{"query":"q","params":{}}"#,
+            r#"{"query":"q","variables":{"a":1},"params":{"a":1}}"#,
+            r#"{"query":"q","variables":[1]}"#,
+            r#"{"query":"q","variables":{"0":1}}"#,
+            r#"{"query":"q","variables":{"a":1,"a":2}}"#,
         ] {
             assert!(cypher(text.as_bytes()).is_none(), "{text}");
         }

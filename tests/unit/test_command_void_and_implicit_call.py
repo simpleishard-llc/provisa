@@ -172,7 +172,7 @@ async def _http(query: str, params: dict, state):
 
     from provisa.api.rest.registered_call import intercept_precompile
 
-    body = SimpleNamespace(query=query, params=params)
+    body = SimpleNamespace(query=query, variables=params)
     response = await intercept_precompile(body, state, "reader", None)
     return json.loads(response.body)
 

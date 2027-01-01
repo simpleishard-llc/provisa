@@ -119,6 +119,29 @@ Les sources d'entreprise prennent rarement en charge le temps réel. Les donnée
 
 Une sonde qui n'a rien à comparer (ni filigrane, ni sentinelle, ni requête de sonde) se rabat sur le TTL.
 
+### Une commande de fraîcheur {: #a-freshness-command }
+
+Une [commande](commands.md) enregistrée peut répondre pour une table quand un autre système sait que ses données ont changé, comme une exécution dbt, un manifeste de fichiers ou une procédure stockée. Provisa appelle la commande avec le nom de la table, `source_id.schema.table`, et conserve l'unique valeur qu'elle renvoie à côté de la copie de la table. Cette valeur est une version : un horodatage, un identifiant d'exécution ou un hash convient. Quand un appel ultérieur en renvoie une différente, la copie est périmée.
+
+La commande doit être en lecture seule, prendre un argument texte et renvoyer une ligne d'une seule valeur. Sur son formulaire, cochez **Indique si une table est à jour** et renseignez les trois réglages. Dans un fichier de configuration, ils forment le `freshness_contract` de la commande :
+
+```yaml
+    freshness_contract:
+      min_interval: 60      # seconds between two calls about one table
+      time_limit: 5         # seconds one call may take
+      role: data_steward    # the role it is called as, whoever's query needs the answer
+```
+
+Choisissez ensuite la commande sur la table, avec un signal de changement `probe` ou `ttl_probe` :
+
+```yaml
+    change_signal: probe
+    probe_type: command
+    freshness_command: orders_version
+```
+
+Tant que `min_interval` n'est pas écoulé, la dernière réponse reste valable. Un appel qui échoue, ou qui dépasse `time_limit`, laisse la fraîcheur de la table inconnue. La page de la table affiche alors l'erreur, et une requête qui attend la fraîcheur de la table est refusée avec cette erreur. Les vues suivent leurs entrées et ne peuvent pas désigner de commande de fraîcheur.
+
 ### Quasi temps réel depuis un flux de changements {: #near-real-time-from-a-change-feed }
 
 Lorsqu'une source ne peut pas supporter de charge de requêtes en direct mais publie déjà ses changements, un flux de changements donne des données quasi temps réel sans toucher la source au moment de la requête. Les requêtes lisent la réplique locale, rapide et sans charge pour la source, tandis que la boucle d'événements applique les changements à mesure qu'ils arrivent. Les données ne sont en retard que du retard du flux, typiquement quelques secondes.

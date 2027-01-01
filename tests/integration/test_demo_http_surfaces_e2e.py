@@ -59,7 +59,7 @@ def instance() -> Iterator[Instance]:
 def _cypher(inst: Instance, query: str, params: dict | None = None) -> httpx.Response:
     body: dict[str, Any] = {"query": query}
     if params is not None:
-        body["params"] = params
+        body["variables"] = params
     return httpx.post(f"{inst.url}/data/cypher", json=body, headers=_ADMIN, timeout=_TIMEOUT)
 
 

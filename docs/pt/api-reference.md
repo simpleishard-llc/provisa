@@ -290,7 +290,6 @@ Consultas Cypher também podem ser enviadas ao endpoint exclusivo Cypher `POST /
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }

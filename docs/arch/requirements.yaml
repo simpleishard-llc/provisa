@@ -1630,7 +1630,18 @@
     200 relationships counted at each hop, is not written out; one joined flat is limited to 500 ways. An
     unbounded walk over several types is searched as far as it can be written out, at most 20 hops, and
     is refused by name when rows go on past that; it is never answered in part. Where a role''s or the model''s
-    depth limit is shorter than the model''s longest path, an unbounded path that was cut by it says so.'
+    depth limit is shorter than the model''s longest path, an unbounded path that was cut by it says so.
+    (Amended 2027-01-01, maintainer: ''1 yes'', amending their decision of 2026-11-03 that the guard exempts
+    a walk''s own trail check and only it): the exemption also covers the check the compiler itself writes
+    between a walk and the other patterns of the same MATCH, that no relationship is taken twice. It covers
+    this one check more and no other, and only when the compiler wrote it: a condition a user writes is
+    never exempt, whatever its text, and a check never stands in for a registered relationship between the
+    tables it reads, nor does a tie to a table that is exempt from the rule count as one. (Amended 2027-01-01,
+    maintainer, THE ANY JOIN CHOICE OF AN AGENT:) An agent set to SQL / Cypher, any join, used by someone
+    whose role may not bypass approved relationships, answers that person as SQL / Cypher does: all of SQL
+    and Cypher, over approved relationships only. The agent lends nobody the bypass. Maintainer 2027-01-01:
+    "I think its ok if the agent allows sql/cypher even though executing principal does not have the ignore
+    relationships right."'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -9166,7 +9177,27 @@
   feature: cypher-and-graph-analytics-endpoint
   priority: SHOULD
   type: behavioral
-  description: 'Provisa exposes a `POST /query/cypher` endpoint that accepts a Cypher SELECT query and optional named parameters (`$param`). The query is compiled to SQL and executed via Trino. All existing governance (RLS, column masking, domain visibility, row ceiling) applies via Stage 2 identically to GraphQL-compiled queries. (Amended 2026-10-23, WHERE SCOPE:) A WHERE belongs to the MATCH or OPTIONAL MATCH it follows. A MATCH''s WHERE filters the rows. An OPTIONAL MATCH''s WHERE is that match''s condition, every conjunct of it, and never removes a row: where it does not hold, the optional match''s variables are null. (Amended 2026-12-26, maintainer, via the bugs session:) Where no relationship of a hop''s type joins its two bound ends, an OPTIONAL MATCH binds null and no SQL is written for it; a MATCH finds nothing. Neither is an error. (Amended 2026-12-29, ONE RELATIONSHIP ONCE IN A MATCH, as Neo4j answers.) Within one MATCH, its comma-separated parts included, two hops never bind the same relationship; two MATCH clauses may. An OPTIONAL MATCH whose only match would take one twice matches nothing and keeps its row. A junction''s relationship is told by its type and its key, or by its two ends where the junction table declares no key; a session''s by its own id; a foreign key''s by the rows it joins. (Amended 2026-12-31, lead, A NODE READ FOR ITS KEY ALONE:) Where a query uses nothing of a node but the key its relationship already holds, the statement sent straight to a PostgreSQL source does not read the node''s table, provided the role''s governed read of that table is the whole table with plain columns (a row rule, a mask on the key or any other column in use keeps the read) and the source enforces the foreign key over not-null columns of one type. The table that holds the foreign key is always read under its own rules. The answer is the one the full read gives.'
+  description: 'Provisa exposes a `POST /query/cypher` endpoint that accepts a Cypher SELECT query and optional
+    named parameters (`$param`). The query is compiled to SQL and executed via Trino. All existing governance
+    (RLS, column masking, domain visibility, row ceiling) applies via Stage 2 identically to GraphQL-compiled
+    queries. (Amended 2026-10-23, WHERE SCOPE:) A WHERE belongs to the MATCH or OPTIONAL MATCH it follows.
+    A MATCH''s WHERE filters the rows. An OPTIONAL MATCH''s WHERE is that match''s condition, every conjunct
+    of it, and never removes a row: where it does not hold, the optional match''s variables are null. (Amended
+    2026-12-26, maintainer, via the bugs session:) Where no relationship of a hop''s type joins its two
+    bound ends, an OPTIONAL MATCH binds null and no SQL is written for it; a MATCH finds nothing. Neither
+    is an error. (Amended 2026-12-29, ONE RELATIONSHIP ONCE IN A MATCH, as Neo4j answers.) Within one MATCH,
+    its comma-separated parts included, two hops never bind the same relationship; two MATCH clauses may.
+    An OPTIONAL MATCH whose only match would take one twice matches nothing and keeps its row. A junction''s
+    relationship is told by its type and its key, or by its two ends where the junction table declares no
+    key; a session''s by its own id; a foreign key''s by the rows it joins. (Amended 2026-12-31, lead, A
+    NODE READ FOR ITS KEY ALONE:) Where a query uses nothing of a node but the key its relationship already
+    holds, the statement sent straight to a PostgreSQL source does not read the node''s table, provided
+    the role''s governed read of that table is the whole table with plain columns (a row rule, a mask on
+    the key or any other column in use keeps the read) and the source enforces the foreign key over not-null
+    columns of one type. The table that holds the foreign key is always read under its own rules. The answer
+    is the one the full read gives. (Amended 2027-01-01, as built): A Cypher request over HTTP, to /data/cypher
+    or /data/query, takes its parameters in variables, as GraphQL and SQL do; null is none given. A Cypher
+    request that sends params, even an empty one, is refused with 400 naming both fields.'
   use_case: Graph-native users write Cypher against Provisa without learning GraphQL or SQL.
   code:
   - provisa/cypher/
@@ -9304,7 +9335,63 @@
   feature: cypher-and-graph-analytics-paths
   priority: SHOULD
   type: behavioral
-  description: 'Path queries — `shortestPath(...)`, `allShortestPaths(...)`, and variable-length relationship patterns `[*1..n]` — translate to Trino recursive CTEs (`WITH RECURSIVE`) against the adjacency relation defined in the label mapping. [SUPERSEDED by REQ-348, 2026-11-03 -- an unbounded path compiles with the maximum depth substituted. Kept here for history; do not implement against it.] Maximum hop depth is enforced at compile time; unbounded `[*]` is rejected. [END SUPERSEDED BLOCK] (Amended 2026-10-28, A SHORTEST PATH NAMES ITS ENDPOINTS'' LABELS:) [SUPERSEDED by REQ-348 amendment UNLABELLED SHORTEST PATHS IN A SESSION, 2026-10-28 -- unlabelled endpoints are allowed in a graph session. Kept here for history; do not implement against it.] shortestPath and allShortestPaths require a labelled source node and a labelled target node, in the model graph and in a graph session alike: a label is what places an endpoint, and a path search from an unlabelled node would start from every table and walk every relationship. A shortest-path pattern with an unlabelled endpoint is refused by name, and the conformance cases that use one are skipped by design under this decision. [END SUPERSEDED BLOCK] (Amended 2026-10-28, UNLABELLED SHORTEST PATHS IN A SESSION:) On the model graph, shortestPath and allShortestPaths require a labelled source node and a labelled target node: a label places an endpoint in its table and the hops in their relationship tables, and without it every hop would be a union over all of them. An unlabelled endpoint there is refused by name, and conformance cases that need one on the model graph are skipped by design under this decision. In a graph session the endpoints need no label: every session relationship lives in the session''s one relationships table, indexed on both ends, so an unlabelled shortest path walks the same table a labelled one does, at the same cost. (Amended 2026-10-28, LABELLED OR BOUND:) [SUPERSEDED by REQ-348 amendment ONE END BOUND OR BINDABLE, 2026-10-28 -- the rule needs one anchored end, not both. Kept here for history; do not implement against it.] Wherever an endpoint must be labelled (shortestPath, allShortestPaths and variable-length patterns on the model graph), it must be labelled or bound: [END SUPERSEDED BLOCK] a variable an earlier clause bound, as in `MATCH (n0:Terms) OPTIONAL MATCH (n0)-[*..2]->(m:Terms)`, satisfies the rule, written bare or not (REQ-347). (Amended 2026-10-28, ONE END BOUND OR BINDABLE:) A path search (shortestPath, allShortestPaths and variable-length patterns on the model graph) must not start from a free node: at least one of its ends must be bound (by an earlier clause) or bindable (labelled, which binds it to its table). The search starts from that end and walks outward, each hop following only the relationships that leave the tables reached so far, so the other end may be free: it is whatever the walk reaches within the hop bound. A pattern with both ends free is refused by name. (Amended 2026-11-03, An unbounded path takes the maximum depth:) Maintainer 2026-11-03: Cypher may claim unbounded paths, but it dies once a certain level is breached. Provisa does the same: when compiling Cypher and an unbounded path is encountered (`[*]`, `[*n..]`, an unbounded shortestPath), the compiler substitutes the maximum recursion depth, a very large configured number. A walk that still breaches it fails by name. The Cypher conformance group that skips unbounded variable-length patterns by design is withdrawn; those scenarios run. (Amended 2026-11-03, How the maximum depth is held:) Lead 2026-11-03, on the maintainer''s maximum-depth decision: a variable-length walk keeps Cypher''s trail rule (no relationship is traversed twice in one path), so the substituted maximum is a safety limit, not what decides the answer; a walk that reaches the maximum and could still extend fails by name rather than returning a truncated answer; and the one configured maximum is applied by each engine''s lowering, including Trino''s max_recursion_depth session property. (Amended 2026-11-26 by the maintainer: an undirected relationship whose two ends are the same type, under OPTIONAL MATCH, is answered, not refused as reaching several relationships: one outer join matches either direction.) (Amended 2026-11-27, lead under the standing Cypher conformance goal, an end that the walk''s relationship types place on one label, because every mapping of those types joins that label to itself, is bindable, so a variable-length pattern with two free ends over such types, alternated or not, is walked and not refused. An untyped walk, a graph-session walk, or types that reach several labels are still refused by name.) (Amended 2026-12-30, maintainer: "if trino can''t do 10 hops that''s OK, just refuse it clearly" and "refusing no hop limit paths on trino is fine", PATHS ON TRINO:) On the Trino engine a path that needs more stages than Trino allows is refused by name (cypher.too_many_stages, 400), and a path with no hop limit is refused by name and asks for a hop limit (cypher.nested_too_deep, 400). (Amended 2026-12-30, lead, from fix/cypher-shortest-path-in-data, A SEARCH THAT STOPS EARLY SAYS SO:) A shortest path search that stops before its hop limit without an answer fails by name with the hops it searched. Where that cannot be told (ORDER BY, CALL) it is refused before it runs, naming the hop limit that fits.'
+  description: 'Path queries — `shortestPath(...)`, `allShortestPaths(...)`, and variable-length relationship
+    patterns `[*1..n]` — translate to Trino recursive CTEs (`WITH RECURSIVE`) against the adjacency relation
+    defined in the label mapping. [SUPERSEDED by REQ-348, 2026-11-03 -- an unbounded path compiles with
+    the maximum depth substituted. Kept here for history; do not implement against it.] Maximum hop depth
+    is enforced at compile time; unbounded `[*]` is rejected. [END SUPERSEDED BLOCK] (Amended 2026-10-28,
+    A SHORTEST PATH NAMES ITS ENDPOINTS'' LABELS:) [SUPERSEDED by REQ-348 amendment UNLABELLED SHORTEST
+    PATHS IN A SESSION, 2026-10-28 -- unlabelled endpoints are allowed in a graph session. Kept here for
+    history; do not implement against it.] shortestPath and allShortestPaths require a labelled source node
+    and a labelled target node, in the model graph and in a graph session alike: a label is what places
+    an endpoint, and a path search from an unlabelled node would start from every table and walk every relationship.
+    A shortest-path pattern with an unlabelled endpoint is refused by name, and the conformance cases that
+    use one are skipped by design under this decision. [END SUPERSEDED BLOCK] (Amended 2026-10-28, UNLABELLED
+    SHORTEST PATHS IN A SESSION:) On the model graph, shortestPath and allShortestPaths require a labelled
+    source node and a labelled target node: a label places an endpoint in its table and the hops in their
+    relationship tables, and without it every hop would be a union over all of them. An unlabelled endpoint
+    there is refused by name, and conformance cases that need one on the model graph are skipped by design
+    under this decision. In a graph session the endpoints need no label: every session relationship lives
+    in the session''s one relationships table, indexed on both ends, so an unlabelled shortest path walks
+    the same table a labelled one does, at the same cost. (Amended 2026-10-28, LABELLED OR BOUND:) [SUPERSEDED
+    by REQ-348 amendment ONE END BOUND OR BINDABLE, 2026-10-28 -- the rule needs one anchored end, not both.
+    Kept here for history; do not implement against it.] Wherever an endpoint must be labelled (shortestPath,
+    allShortestPaths and variable-length patterns on the model graph), it must be labelled or bound: [END
+    SUPERSEDED BLOCK] a variable an earlier clause bound, as in `MATCH (n0:Terms) OPTIONAL MATCH (n0)-[*..2]->(m:Terms)`,
+    satisfies the rule, written bare or not (REQ-347). (Amended 2026-10-28, ONE END BOUND OR BINDABLE:)
+    A path search (shortestPath, allShortestPaths and variable-length patterns on the model graph) must
+    not start from a free node: at least one of its ends must be bound (by an earlier clause) or bindable
+    (labelled, which binds it to its table). The search starts from that end and walks outward, each hop
+    following only the relationships that leave the tables reached so far, so the other end may be free:
+    it is whatever the walk reaches within the hop bound. A pattern with both ends free is refused by name.
+    (Amended 2026-11-03, An unbounded path takes the maximum depth:) Maintainer 2026-11-03: Cypher may claim
+    unbounded paths, but it dies once a certain level is breached. Provisa does the same: when compiling
+    Cypher and an unbounded path is encountered (`[*]`, `[*n..]`, an unbounded shortestPath), the compiler
+    substitutes the maximum recursion depth, a very large configured number. A walk that still breaches
+    it fails by name. The Cypher conformance group that skips unbounded variable-length patterns by design
+    is withdrawn; those scenarios run. (Amended 2026-11-03, How the maximum depth is held:) Lead 2026-11-03,
+    on the maintainer''s maximum-depth decision: a variable-length walk keeps Cypher''s trail rule (no relationship
+    is traversed twice in one path), so the substituted maximum is a safety limit, not what decides the
+    answer; a walk that reaches the maximum and could still extend fails by name rather than returning a
+    truncated answer; and the one configured maximum is applied by each engine''s lowering, including Trino''s
+    max_recursion_depth session property. (Amended 2026-11-26 by the maintainer: an undirected relationship
+    whose two ends are the same type, under OPTIONAL MATCH, is answered, not refused as reaching several
+    relationships: one outer join matches either direction.) (Amended 2026-11-27, lead under the standing
+    Cypher conformance goal, an end that the walk''s relationship types place on one label, because every
+    mapping of those types joins that label to itself, is bindable, so a variable-length pattern with two
+    free ends over such types, alternated or not, is walked and not refused. An untyped walk, a graph-session
+    walk, or types that reach several labels are still refused by name.) (Amended 2026-12-30, maintainer:
+    "if trino can''t do 10 hops that''s OK, just refuse it clearly" and "refusing no hop limit paths on
+    trino is fine", PATHS ON TRINO:) On the Trino engine a path that needs more stages than Trino allows
+    is refused by name (cypher.too_many_stages, 400), and a path with no hop limit is refused by name and
+    asks for a hop limit (cypher.nested_too_deep, 400). (Amended 2026-12-30, lead, from fix/cypher-shortest-path-in-data,
+    A SEARCH THAT STOPS EARLY SAYS SO:) A shortest path search that stops before its hop limit without an
+    answer fails by name with the hops it searched. Where that cannot be told (ORDER BY, CALL) it is refused
+    before it runs, naming the hop limit that fits. (Amended 2027-01-01, as built): ONE RELATIONSHIP IS
+    TAKEN ONCE IN A WHOLE MATCH, as openCypher requires: between a walk of variable length and every other
+    pattern of the same MATCH too, optional and undirected ones, hops to a domain''s node and graph sessions
+    included, not only inside the walk. A walk is searched from the end that a predicate, a parameter or
+    an earlier MATCH narrows most; its rows, paths and path order do not depend on which end that is.'
   use_case: Path queries and variable-length traversals translate to recursive CTEs for graph algorithms over relational data.
   code:
   - provisa/cypher/
@@ -9462,9 +9549,11 @@
   feature: cypher-and-graph-analytics-translation
   priority: MUST
   type: behavioral
-  description: Cypher named parameters (`$param`) are translated to Trino positional parameters at compile
+  description: 'Cypher named parameters (`$param`) are translated to Trino positional parameters at compile
     time. Parameter types are inferred from the label mapping schema. Missing parameters with no default
-    are rejected at compile time.
+    are rejected at compile time. (Amended 2027-01-01, as built): A Cypher request over HTTP, to /data/cypher
+    or /data/query, takes its parameters in variables, as GraphQL and SQL do; null is none given. A Cypher
+    request that sends params, even an empty one, is refused with 400 naming both fields.'
   use_case: Named parameters in Cypher translate to parameterized SQL; prevents injection and enables
     query reuse.
   code:
@@ -59764,7 +59853,10 @@
     its profile shows to be unique; a FOREIGN KEY is placed only where its referenced columns are such a
     key, as before. When the side a relationship declares as its ''one'' side has duplicated values (registration
     or the profiler can see it), the relationship shows it, so the steward corrects the cardinality or declares
-    it many-to-many.'
+    it many-to-many. (Amended 2027-01-01, as built): the check one_side_repeats covers many-to-one, one-to-many
+    and both ends of one-to-one relationships; the relationship''s panel names the side, the count and the
+    correction to someone who may edit it. A column read masked, a table that needs an argument and a source
+    that cannot answer count as not checked and never stop the other checks. Composite keys are not checked.'
   use_case: 'Horizon Catalog renders a table''s keys and join paths from Snowflake''s informational constraints,
     and consumers query the per-source views. Keys are model state, not catalog state: tying them to the
     catalog publish left every landed table key-less until a publish ran and left every table outside
@@ -75569,7 +75661,89 @@
   priority: MUST
   type: behavioral
   target: 2026-Q4
-  description: 'GraphQL is the canonical API, and gRPC, JSON:API and OpenAPI are derived from it. Everything a surface offers a role -- tables, columns, relationships, aggregates, filter arguments and commands -- comes from that role''s compiled GraphQL schema: each role''s gRPC .proto, its OpenAPI spec with the REST routes it describes, and its JSON:API resources are generated from that schema, as REST already is (REQ-256). The decision of what a role is offered (assignment, domain, kind, name, column visibility) is made once, in the role''s GraphQL schema. No surface keeps visibility or naming logic of its own: whatever GraphQL offers a role, every other surface offers under its own wire conventions, and nothing more. COMMANDS: the other surfaces derive their command operations from the role''s GraphQL command fields, never from the raw command list (REQ-1156). A field on Query, a query-kind command, is a read: REST `GET` with the same where, order_by, limit and offset parameters tables take; a gRPC RPC returning rows; a JSON:API read under its conventions for non-resource operations. A field on Mutation is a write: REST `POST`, a gRPC RPC, and a JSON:API write. Arguments and return types follow the GraphQL field. A command a role''s GraphQL schema does not offer is not offered on any other surface. Every call is still checked by the one command admission in the executor, as defence in depth. NAMES follow each API''s own conventions. GraphQL names are translated by one deterministic function per surface: proto3 style for gRPC (PascalCase messages, services and RPCs; snake_case fields), JSON:API''s member-name conventions, and the REST surface''s path and parameter conventions for OpenAPI. Two GraphQL names that would collide after translation are refused at schema build, with an error naming both. gRPC field numbers stay stable across regenerations (REQ-1903). (Amended 2026-10-03, THE DERIVATION IS THE CONTRACT, NOT NECESSARILY THE EXECUTION PATH:) gRPC, JSON:API and OpenAPI are derived from GraphQL in what they offer, in their names and in their shapes. A surface may compile a request straight to semantic SQL as an optimization, as gRPC table reads do, provided it produces the same semantic SQL as the equivalent GraphQL request would, and so the same governed result. That equivalence is held by a test for each optimized path, which compares the two lowerings. (Amended 2026-11-16, REST AND GRPC READ A ROW''S RELATIONSHIPS NESTED, AS GRAPHQL DOES:) Maintainer 2026-11-16. Every surface reads a row with its relationships nested, as the GraphQL it is derived from does. REST''s fields parameter takes dot-paths through relationships (building_permit.permit_id), the form its node includes already take; gRPC''s read_mask takes relationship paths and the response fills the relationship''s field the proto already declares; JSON:API uses include with fields per type. The NL page derives its gRPC, JSON:API and OpenAPI panels from the GraphQL with the relationships nested in each surface''s own form, so each panel shows a request its real endpoint accepts and the nested data it returns. (Amended 2026-11-18, JSON:API INCLUDED FIELDS AND DOTTED INCLUDES ON ROW READS; A GRPC FIELD PER RELATIONSHIP:) Maintainer 2026-11-18. A JSON:API row read honours fields[<type>] for included resources and dotted includes that go more than one relationship deep, as a group-by read already does. In gRPC each relationship has its own field on the row message, named by its GraphQL relationship name, so a read_mask path names the relationship itself and every relationship to the same table can be read; field numbers stay stable for fields that already exist. (Amended 2026-11-18, A JSON:API READ AND ITS INCLUDES NEED NO PRIMARY KEY; THEY FOLLOW APPROVED RELATIONSHIPS:) Maintainer 2026-11-18 (''pk should be irrelevant. it should just work on approved relationships''). No JSON:API read or include is refused because a table declares no primary key. An include follows the approved relationship, and an included resource''s id is the value of the column that relationship points at. A root resource''s id is its primary key where one is declared; otherwise the column an approved relationship points at; otherwise its position in the response. (Amended 2026-11-18, A ONE-TO-MANY INCLUDE NEVER COLLAPSES ITS RESOURCES:) Lead 2026-11-18, refining the no-primary-key rule so no row is lost: an included resource reached by a many-to-one relationship is identified by the column that relationship points at; one reached by a one-to-many relationship is identified by its primary key where one is declared, otherwise by its position among its parent''s included resources, so every child row stays a resource of its own. (Amended 2026-11-18, A ONE-TO-MANY INCLUDE''S POSITION ID CARRIES ITS PARENT''S ID:) Lead 2026-11-18, making the one-to-many rule exact: an included resource with no declared primary key, reached by a one-to-many relationship, has the id ''<parent id>:<n>'', n its 0-based position among that parent''s included resources (a '':'' or ''\\'' in the parent id escaped), so children of different parents never share an id; resource linkage uses the same ids. (Amended 2026-11-18, A REAL IDENTIFIER WHERE ONE EXISTS; NO SINGLE-RESOURCE LOOKUP WHERE NONE DOES:) Maintainer 2026-11-18 (''if graphql can do it, why can''t other apis''; ''i think not offering it is better for that scenario''). Reads and includes never require a key. A root resource''s id is, in order: its declared primary key; otherwise the column an approved relationship points at; otherwise a column named id; otherwise its position in the response. A single-resource lookup (GET /<type>/<id>) is offered only for a type whose id is a real identifier (one of the first three), never a position; for a type identified only by position the lookup is not offered, in the API and its spec. (Amended 2026-11-19, A RELATIONSHIP NEVER HIDES A COLUMN; A NAME CLASH IS REFUSED:) Maintainer 2026-11-19. Registering a source does not add a nested object as a column when the same field is offered as a relationship. Any other clash between a column and a relationship of one table, after a surface''s name translation, is refused by name when the model is built, on every surface including GraphQL; a relationship never silently hides a column. (Amended 2026-11-19, A STORED RELATIONSHIP TAKES ITS NESTED COLUMN:) Maintainer 2026-11-19. When a relationship over a remote nested object is stored after both tables were registered one at a time, the nested column it rides on leaves the registered table, as it does when the whole source is mapped at once, so the relationship and a column never share a name. (Amended 2026-11-19, A COLUMN IN USE REFUSES THE REGISTRATION:) Maintainer 2026-11-19. When the nested column a relationship would take is used by a view, metric or row filter, registering the table is refused, naming what uses it, and nothing is written. (Amended 2026-11-21 by the maintainer. A Query-kind command read over REST or JSON:API is lowered to the role''s GraphQL command field and runs through the one SQL pipeline, so its filtering, ordering, paging and governance match GraphQL. The REST read is GET on the command and takes the table parameters filter, orderBy, limit and offset plus the declared arguments; a Mutation-kind command stays POST. JSON:API serves commands at /data/jsonapi/<domain>/commands/<name>, GET to read and POST to write.) (Amended again 2026-11-21 by the maintainer. A JSON:API command answers its rows under meta.rows, and a POST takes its arguments in the body meta, since a command row is not a resource. The name commands is reserved: a table named commands is refused by name at registration, so the command path never shadows a table.) (Amended 2026-12-25, maintainer: null is the implication of not required.) No query parameter in the OpenAPI document lists null as a type: whether it is required says whether it may be left out, and one left out is null, or its stated default (REQ-2168). A JSON request body and a response still say where null is a value.'
+  description: 'GraphQL is the canonical API, and gRPC, JSON:API and OpenAPI are derived from it. Everything
+    a surface offers a role -- tables, columns, relationships, aggregates, filter arguments and commands
+    -- comes from that role''s compiled GraphQL schema: each role''s gRPC .proto, its OpenAPI spec with
+    the REST routes it describes, and its JSON:API resources are generated from that schema, as REST already
+    is (REQ-256). The decision of what a role is offered (assignment, domain, kind, name, column visibility)
+    is made once, in the role''s GraphQL schema. No surface keeps visibility or naming logic of its own:
+    whatever GraphQL offers a role, every other surface offers under its own wire conventions, and nothing
+    more. COMMANDS: the other surfaces derive their command operations from the role''s GraphQL command
+    fields, never from the raw command list (REQ-1156). A field on Query, a query-kind command, is a read:
+    REST `GET` with the same where, order_by, limit and offset parameters tables take; a gRPC RPC returning
+    rows; a JSON:API read under its conventions for non-resource operations. A field on Mutation is a write:
+    REST `POST`, a gRPC RPC, and a JSON:API write. Arguments and return types follow the GraphQL field.
+    A command a role''s GraphQL schema does not offer is not offered on any other surface. Every call is
+    still checked by the one command admission in the executor, as defence in depth. NAMES follow each API''s
+    own conventions. GraphQL names are translated by one deterministic function per surface: proto3 style
+    for gRPC (PascalCase messages, services and RPCs; snake_case fields), JSON:API''s member-name conventions,
+    and the REST surface''s path and parameter conventions for OpenAPI. Two GraphQL names that would collide
+    after translation are refused at schema build, with an error naming both. gRPC field numbers stay stable
+    across regenerations (REQ-1903). (Amended 2026-10-03, THE DERIVATION IS THE CONTRACT, NOT NECESSARILY
+    THE EXECUTION PATH:) gRPC, JSON:API and OpenAPI are derived from GraphQL in what they offer, in their
+    names and in their shapes. A surface may compile a request straight to semantic SQL as an optimization,
+    as gRPC table reads do, provided it produces the same semantic SQL as the equivalent GraphQL request
+    would, and so the same governed result. That equivalence is held by a test for each optimized path,
+    which compares the two lowerings. (Amended 2026-11-16, REST AND GRPC READ A ROW''S RELATIONSHIPS NESTED,
+    AS GRAPHQL DOES:) Maintainer 2026-11-16. Every surface reads a row with its relationships nested, as
+    the GraphQL it is derived from does. REST''s fields parameter takes dot-paths through relationships
+    (building_permit.permit_id), the form its node includes already take; gRPC''s read_mask takes relationship
+    paths and the response fills the relationship''s field the proto already declares; JSON:API uses include
+    with fields per type. The NL page derives its gRPC, JSON:API and OpenAPI panels from the GraphQL with
+    the relationships nested in each surface''s own form, so each panel shows a request its real endpoint
+    accepts and the nested data it returns. (Amended 2026-11-18, JSON:API INCLUDED FIELDS AND DOTTED INCLUDES
+    ON ROW READS; A GRPC FIELD PER RELATIONSHIP:) Maintainer 2026-11-18. A JSON:API row read honours fields[<type>]
+    for included resources and dotted includes that go more than one relationship deep, as a group-by read
+    already does. In gRPC each relationship has its own field on the row message, named by its GraphQL relationship
+    name, so a read_mask path names the relationship itself and every relationship to the same table can
+    be read; field numbers stay stable for fields that already exist. (Amended 2026-11-18, A JSON:API READ
+    AND ITS INCLUDES NEED NO PRIMARY KEY; THEY FOLLOW APPROVED RELATIONSHIPS:) Maintainer 2026-11-18 (''pk
+    should be irrelevant. it should just work on approved relationships''). No JSON:API read or include
+    is refused because a table declares no primary key. An include follows the approved relationship, and
+    an included resource''s id is the value of the column that relationship points at. A root resource''s
+    id is its primary key where one is declared; otherwise the column an approved relationship points at;
+    otherwise its position in the response. (Amended 2026-11-18, A ONE-TO-MANY INCLUDE NEVER COLLAPSES ITS
+    RESOURCES:) Lead 2026-11-18, refining the no-primary-key rule so no row is lost: an included resource
+    reached by a many-to-one relationship is identified by the column that relationship points at; one reached
+    by a one-to-many relationship is identified by its primary key where one is declared, otherwise by its
+    position among its parent''s included resources, so every child row stays a resource of its own. (Amended
+    2026-11-18, A ONE-TO-MANY INCLUDE''S POSITION ID CARRIES ITS PARENT''S ID:) Lead 2026-11-18, making
+    the one-to-many rule exact: an included resource with no declared primary key, reached by a one-to-many
+    relationship, has the id ''<parent id>:<n>'', n its 0-based position among that parent''s included resources
+    (a '':'' or ''\\'' in the parent id escaped), so children of different parents never share an id; resource
+    linkage uses the same ids. (Amended 2026-11-18, A REAL IDENTIFIER WHERE ONE EXISTS; NO SINGLE-RESOURCE
+    LOOKUP WHERE NONE DOES:) Maintainer 2026-11-18 (''if graphql can do it, why can''t other apis''; ''i
+    think not offering it is better for that scenario''). Reads and includes never require a key. A root
+    resource''s id is, in order: its declared primary key; otherwise the column an approved relationship
+    points at; otherwise a column named id; otherwise its position in the response. A single-resource lookup
+    (GET /<type>/<id>) is offered only for a type whose id is a real identifier (one of the first three),
+    never a position; for a type identified only by position the lookup is not offered, in the API and its
+    spec. (Amended 2026-11-19, A RELATIONSHIP NEVER HIDES A COLUMN; A NAME CLASH IS REFUSED:) Maintainer
+    2026-11-19. Registering a source does not add a nested object as a column when the same field is offered
+    as a relationship. Any other clash between a column and a relationship of one table, after a surface''s
+    name translation, is refused by name when the model is built, on every surface including GraphQL; a
+    relationship never silently hides a column. (Amended 2026-11-19, A STORED RELATIONSHIP TAKES ITS NESTED
+    COLUMN:) Maintainer 2026-11-19. When a relationship over a remote nested object is stored after both
+    tables were registered one at a time, the nested column it rides on leaves the registered table, as
+    it does when the whole source is mapped at once, so the relationship and a column never share a name.
+    (Amended 2026-11-19, A COLUMN IN USE REFUSES THE REGISTRATION:) Maintainer 2026-11-19. When the nested
+    column a relationship would take is used by a view, metric or row filter, registering the table is refused,
+    naming what uses it, and nothing is written. (Amended 2026-11-21 by the maintainer. A Query-kind command
+    read over REST or JSON:API is lowered to the role''s GraphQL command field and runs through the one
+    SQL pipeline, so its filtering, ordering, paging and governance match GraphQL. The REST read is GET
+    on the command and takes the table parameters filter, orderBy, limit and offset plus the declared arguments;
+    a Mutation-kind command stays POST. JSON:API serves commands at /data/jsonapi/<domain>/commands/<name>,
+    GET to read and POST to write.) (Amended again 2026-11-21 by the maintainer. A JSON:API command answers
+    its rows under meta.rows, and a POST takes its arguments in the body meta, since a command row is not
+    a resource. The name commands is reserved: a table named commands is refused by name at registration,
+    so the command path never shadows a table.) (Amended 2026-12-25, maintainer: null is the implication
+    of not required.) No query parameter in the OpenAPI document lists null as a type: whether it is required
+    says whether it may be left out, and one left out is null, or its stated default (REQ-2168). A JSON
+    request body and a response still say where null is a value. (Amended 2027-01-01, as built): REST takes
+    where, fieldArgs and orderBy by dot-paths, all six directions and aggregate keys; JSON:API takes a bare
+    filter= JSON condition, page[offset], fieldArgs and sort by dot-paths, :nulls_first / :nulls_last and
+    aggregate keys; gRPC takes where, order_by and field_args on row requests, where and field_args on aggregate
+    and group-by requests. A query an API cannot serve shows the clause and the reason in place of the link.'
   use_case: An operator who assigns a command to a role, hides a column, or moves an object to another
     domain changes what every API offers in one place, and no surface can offer what another surface hides.
   scenario: 'Given a query-kind command find_pets in domain petstore, assigned to role analyst
@@ -79913,7 +80087,114 @@
   feature: environments-test-data
   priority: MUST
   type: behavioral
-  description: 'Every environment other than production has one data mode, chosen when it is created and changeable afterwards: Inherit, Unbound, Test (fake) or Test (synthetic). Inherit: each source''s connection details are copied from the parent environment when it is created, exactly as written. A value that is a reference to a secret or an environment variable is copied as that reference, so rotating the secret or changing the variable reaches the copy with nothing to do, and a literal value does not follow later changes to the parent, which is the operator''s choice to make by using references; the tables show the parent''s data. Unbound: the whole model with no connections; each source reads nothing until the operator binds it to a database of their own. Test (fake): the parent''s real rows, with every column that declares a fake read through its fake. Test (synthetic): rows generated from the parent''s profile runs into the environment''s own store. Mutation handling is chosen alongside the mode and applies to any of them: Refused, where every mutation is refused, naming the environment; Reversible, where mutations work, but the data underneath is never changed: they are kept in the environment''s own change log, reads show the data with the log applied (the latest version of each key, deleted rows dropped), and Reset mutations returns the environment to its baseline, whether that is the parent''s real rows, the generated rows or a database of its own; Direct, where mutations change the data, offered only where the environment owns it (the synthetic store, or a source bound to a database of its own) and never over an inherited source. A mutation is any semantic SQL statement in the one query pipeline that inserts, updates, deletes or merges rows -- TRUNCATE among them, identified as a mutation and run as itself, never rewritten; because a TRUNCATE cannot apply a row filter, it runs only when the role holds write and has no row filter on the table, and is otherwise refused, naming the filter and pointing to DELETE; under Reversible it is kept as one entry deleting every row -- or any command declared kind mutation, whichever surface it arrived on; every surface reduces to semantic SQL, so mutation handling is decided once, in the pipeline, and a surface never adds a rule of its own. DDL -- any statement that creates, alters or drops an object, a table-creating SELECT among them -- is never accepted in SQL on any surface; objects are declared in the configuration or the UI. The one exception is a session''s own temporary tables (REQ-615): a session may create, write and drop them, they are not model objects, and writes into them are not mutations, since they never reach a source or the environment''s data and end with the session. Provisa''s own writes -- replica refresh, profiler results, synthetic generation, copy and move -- are not mutations and are not subject to mutation handling. A new environment''s mutation handling is Refused. Reversible needs a primary key on every table it writes; an API mutation cannot be reversed, so under Reversible it is refused, and under Direct it is allowed only to an API bound to an address the environment owns. The parent an environment was created from is always recorded, whatever its mode. Once created, an environment''s sources are its own: every field of a source is editable on the Sources page in that environment, a source with no connection is one nobody has filled in yet, and Re-copy from parent copies a source''s connection from the parent again on demand, so any environment can be switched back to Inherit at any time. No connection is resolved through the parent at build time; an environment never depends on its parent existing. Test (synthetic) generates the whole model: every table except an API table that needs a required parameter, each from a profile run the operator picks in one modal that lists every table with its profile status, preselected to its latest successful run in the parent, or from a declared profile: the same facts a profile run measures, written by hand -- the table''s row count; each column''s null share, distinct count, range or distribution and, for a category, its values and weights; each relationship''s fan-out; optionally the dependence between columns -- so a table with no data to profile can be generated, and a profile run can be copied into a declared profile and changed to generate a what-if (ten times the orders, a new region''s mix) without touching its source. A column a declared profile leaves out takes its fake or its synthetic rule. Generation reads a measured and a declared profile alike. Generate is enabled once every such table has one or the other, and a table with neither, or a column with no profile fact, fake or rule, is named as the reason it is not. Generating binds each generated source to the environment''s synthetic store as a connection of its own, so the environment''s sources point at the generated data and an environment created from it inherits that data through its connections like any other; dropping the dataset or leaving Test (synthetic) restores each source''s previous binding. Generating changes each generated source''s type as well as its connection, to the synthetic store''s, so nothing in a Test (synthetic) environment calls a source API: an API table that can be read in full is generated like any table; an API table that needs a required parameter has no full set of rows to measure, so it is generated from a declared profile -- after which it is an ordinary table in the synthetic store, its required parameter a filter on it, readable in the environment and ready for a developer''s own copy of the API to serve -- and without one it is not available in a Test (synthetic) environment, a read of it refused naming why and that declaring a profile generates it; and the commands backed by a generated API source are not defined there, a call to one refused naming why. Pressing Generate first shows a Limitations of Synthetic Data warning and generates nothing until the operator confirms it. The warning explains, in general, that a synthetic environment calls no source API, that tables needing a required parameter and the commands of a generated API are unavailable, and how a developer can restore them by hand, for example by standing up their own instance of the API that reads the synthetic tables and editing the source to point at it; and, for this generation: each table to be generated with its profile, measured or declared, the scale and an estimate of rows and time; each source whose type and connection will change to the synthetic store; each table that will not be available, and why; each command that will not be defined, grouped by its source, stated as a warning to the developer; and any kept mutations that generating will discard. Generation runs in the background: the environment shows Generating, then Ready or Failed with the reason, and the report when it finishes; until it finishes the tables read what they read before. The environment list opens a detail panel for each environment, as every list does, showing its parent, data mode, mutation handling, each source''s binding and where its mutations land, its test data (faked column count and sensitive columns without a fake, or the synthetic dataset''s status, settings and report) and its kept mutations with Reset mutations, with an Edit that changes the data mode, the sources'' bindings, the mutation handling, the synthetic settings and the expiry; the name is not editable. A change of data mode that changes row keys -- to or from Test (synthetic), or regenerating it -- discards the kept mutations, which the edit form states and asks to confirm; a change between Inherit and Test (fake) keeps them. Changing an environment''s data choices, including creating it as Inherit, needs the environment_data right; creating or switching an environment to Inherit also needs the right to read the parent''s data, and is audited with the real data it makes visible and to how many members. environment_data is held by org_admin by default and by no developer. Test (fake) never shows a sensitive column (REQ-1943: one carrying a tag with the Sensitive data option, pii among them) unless that column declares a fake: creating or switching to Test (fake), and every request into a Test (fake) environment, is refused while any sensitive column has no fake, naming the columns and that a holder of the sensitive_data right can fix them. Prod has the detail panel but no data mode; it is always real. Generation does not try to keep any API working; once it has run, a developer may fix up the environment by hand -- for example by editing a source back to an API of their own on the Sources page -- and that is theirs to do. (Amended 2026-10-07, maintainer: how a source is bound to the synthetic store.) A source generated for Test (synthetic) carries a fourth binding, synthetic: its type becomes the synthetic store''s type, its connection fields are cleared and its schema in the store is recorded on it; the platform resolves the store, so no store credential is written into a source. The type of a source bound synthetic is never carried by a merge or a deploy. Generating records each source''s previous type, binding and connection in the control plane; leaving Test (synthetic) or dropping the dataset restores exactly that and removes the record. Generation is asked for in two calls: the first returns the Limitations of Synthetic Data warning and a digest of what was shown and generates nothing; the second repeats the request with the digest and starts generation, and is refused with the fresh warning when the model or its profiles changed in between. A measured profile copied into a declared profile keeps the real values of a category column that is not sensitive; the documentation says so. (Amended 2026-10-21, lead:) "Every table" means the operator''s data: like the built-in sources'' tables, the tables of a Data Profiler or a data-quality checker (Soda, Great Expectations) are Provisa''s own results about the environment''s tables, so a Test (synthetic) environment neither generates them nor binds their sources to its store. Generated from the parent''s profile they would carry its real values; in the environment they hold what was run there. (Amended 2026-12-10, A READ OF KEPT MUTATIONS GOES TO THE ENGINE:) A read of a table that has kept mutations in a Reversible environment always runs on the engine, never directly on the source: the environment''s change log lives on the control plane and only the engine reads it beside the source.'
+  description: 'Every environment other than production has one data mode, chosen when it is created and
+    changeable afterwards: Inherit, Unbound, Test (fake) or Test (synthetic). Inherit: each source''s connection
+    details are copied from the parent environment when it is created, exactly as written. A value that
+    is a reference to a secret or an environment variable is copied as that reference, so rotating the secret
+    or changing the variable reaches the copy with nothing to do, and a literal value does not follow later
+    changes to the parent, which is the operator''s choice to make by using references; the tables show
+    the parent''s data. Unbound: the whole model with no connections; each source reads nothing until the
+    operator binds it to a database of their own. Test (fake): the parent''s real rows, with every column
+    that declares a fake read through its fake. Test (synthetic): rows generated from the parent''s profile
+    runs into the environment''s own store. Mutation handling is chosen alongside the mode and applies to
+    any of them: Refused, where every mutation is refused, naming the environment; Reversible, where mutations
+    work, but the data underneath is never changed: they are kept in the environment''s own change log,
+    reads show the data with the log applied (the latest version of each key, deleted rows dropped), and
+    Reset mutations returns the environment to its baseline, whether that is the parent''s real rows, the
+    generated rows or a database of its own; Direct, where mutations change the data, offered only where
+    the environment owns it (the synthetic store, or a source bound to a database of its own) and never
+    over an inherited source. A mutation is any semantic SQL statement in the one query pipeline that inserts,
+    updates, deletes or merges rows -- TRUNCATE among them, identified as a mutation and run as itself,
+    never rewritten; because a TRUNCATE cannot apply a row filter, it runs only when the role holds write
+    and has no row filter on the table, and is otherwise refused, naming the filter and pointing to DELETE;
+    under Reversible it is kept as one entry deleting every row -- or any command declared kind mutation,
+    whichever surface it arrived on; every surface reduces to semantic SQL, so mutation handling is decided
+    once, in the pipeline, and a surface never adds a rule of its own. DDL -- any statement that creates,
+    alters or drops an object, a table-creating SELECT among them -- is never accepted in SQL on any surface;
+    objects are declared in the configuration or the UI. The one exception is a session''s own temporary
+    tables (REQ-615): a session may create, write and drop them, they are not model objects, and writes
+    into them are not mutations, since they never reach a source or the environment''s data and end with
+    the session. Provisa''s own writes -- replica refresh, profiler results, synthetic generation, copy
+    and move -- are not mutations and are not subject to mutation handling. A new environment''s mutation
+    handling is Refused. Reversible needs a primary key on every table it writes; an API mutation cannot
+    be reversed, so under Reversible it is refused, and under Direct it is allowed only to an API bound
+    to an address the environment owns. The parent an environment was created from is always recorded, whatever
+    its mode. Once created, an environment''s sources are its own: every field of a source is editable on
+    the Sources page in that environment, a source with no connection is one nobody has filled in yet, and
+    Re-copy from parent copies a source''s connection from the parent again on demand, so any environment
+    can be switched back to Inherit at any time. No connection is resolved through the parent at build time;
+    an environment never depends on its parent existing. Test (synthetic) generates the whole model: every
+    table except an API table that needs a required parameter, each from a profile run the operator picks
+    in one modal that lists every table with its profile status, preselected to its latest successful run
+    in the parent, or from a declared profile: the same facts a profile run measures, written by hand --
+    the table''s row count; each column''s null share, distinct count, range or distribution and, for a
+    category, its values and weights; each relationship''s fan-out; optionally the dependence between columns
+    -- so a table with no data to profile can be generated, and a profile run can be copied into a declared
+    profile and changed to generate a what-if (ten times the orders, a new region''s mix) without touching
+    its source. A column a declared profile leaves out takes its fake or its synthetic rule. Generation
+    reads a measured and a declared profile alike. Generate is enabled once every such table has one or
+    the other, and a table with neither, or a column with no profile fact, fake or rule, is named as the
+    reason it is not. Generating binds each generated source to the environment''s synthetic store as a
+    connection of its own, so the environment''s sources point at the generated data and an environment
+    created from it inherits that data through its connections like any other; dropping the dataset or leaving
+    Test (synthetic) restores each source''s previous binding. Generating changes each generated source''s
+    type as well as its connection, to the synthetic store''s, so nothing in a Test (synthetic) environment
+    calls a source API: an API table that can be read in full is generated like any table; an API table
+    that needs a required parameter has no full set of rows to measure, so it is generated from a declared
+    profile -- after which it is an ordinary table in the synthetic store, its required parameter a filter
+    on it, readable in the environment and ready for a developer''s own copy of the API to serve -- and
+    without one it is not available in a Test (synthetic) environment, a read of it refused naming why and
+    that declaring a profile generates it; and the commands backed by a generated API source are not defined
+    there, a call to one refused naming why. Pressing Generate first shows a Limitations of Synthetic Data
+    warning and generates nothing until the operator confirms it. The warning explains, in general, that
+    a synthetic environment calls no source API, that tables needing a required parameter and the commands
+    of a generated API are unavailable, and how a developer can restore them by hand, for example by standing
+    up their own instance of the API that reads the synthetic tables and editing the source to point at
+    it; and, for this generation: each table to be generated with its profile, measured or declared, the
+    scale and an estimate of rows and time; each source whose type and connection will change to the synthetic
+    store; each table that will not be available, and why; each command that will not be defined, grouped
+    by its source, stated as a warning to the developer; and any kept mutations that generating will discard.
+    Generation runs in the background: the environment shows Generating, then Ready or Failed with the reason,
+    and the report when it finishes; until it finishes the tables read what they read before. The environment
+    list opens a detail panel for each environment, as every list does, showing its parent, data mode, mutation
+    handling, each source''s binding and where its mutations land, its test data (faked column count and
+    sensitive columns without a fake, or the synthetic dataset''s status, settings and report) and its kept
+    mutations with Reset mutations, with an Edit that changes the data mode, the sources'' bindings, the
+    mutation handling, the synthetic settings and the expiry; the name is not editable. A change of data
+    mode that changes row keys -- to or from Test (synthetic), or regenerating it -- discards the kept mutations,
+    which the edit form states and asks to confirm; a change between Inherit and Test (fake) keeps them.
+    Changing an environment''s data choices, including creating it as Inherit, needs the environment_data
+    right; creating or switching an environment to Inherit also needs the right to read the parent''s data,
+    and is audited with the real data it makes visible and to how many members. environment_data is held
+    by org_admin by default and by no developer. Test (fake) never shows a sensitive column (REQ-1943: one
+    carrying a tag with the Sensitive data option, pii among them) unless that column declares a fake: creating
+    or switching to Test (fake), and every request into a Test (fake) environment, is refused while any
+    sensitive column has no fake, naming the columns and that a holder of the sensitive_data right can fix
+    them. Prod has the detail panel but no data mode; it is always real. Generation does not try to keep
+    any API working; once it has run, a developer may fix up the environment by hand -- for example by editing
+    a source back to an API of their own on the Sources page -- and that is theirs to do. (Amended 2026-10-07,
+    maintainer: how a source is bound to the synthetic store.) A source generated for Test (synthetic) carries
+    a fourth binding, synthetic: its type becomes the synthetic store''s type, its connection fields are
+    cleared and its schema in the store is recorded on it; the platform resolves the store, so no store
+    credential is written into a source. The type of a source bound synthetic is never carried by a merge
+    or a deploy. Generating records each source''s previous type, binding and connection in the control
+    plane; leaving Test (synthetic) or dropping the dataset restores exactly that and removes the record.
+    Generation is asked for in two calls: the first returns the Limitations of Synthetic Data warning and
+    a digest of what was shown and generates nothing; the second repeats the request with the digest and
+    starts generation, and is refused with the fresh warning when the model or its profiles changed in between.
+    A measured profile copied into a declared profile keeps the real values of a category column that is
+    not sensitive; the documentation says so. (Amended 2026-10-21, lead:) "Every table" means the operator''s
+    data: like the built-in sources'' tables, the tables of a Data Profiler or a data-quality checker (Soda,
+    Great Expectations) are Provisa''s own results about the environment''s tables, so a Test (synthetic)
+    environment neither generates them nor binds their sources to its store. Generated from the parent''s
+    profile they would carry its real values; in the environment they hold what was run there. (Amended
+    2026-12-10, A READ OF KEPT MUTATIONS GOES TO THE ENGINE:) A read of a table that has kept mutations
+    in a Reversible environment always runs on the engine, never directly on the source: the environment''s
+    change log lives on the control plane and only the engine reads it beside the source. (Amended 2027-01-01,
+    as built): a MERGE in a reversible environment answers as PostgreSQL does: a target row that two source
+    rows match is refused, SQLSTATE 21000, "MERGE command cannot affect row a second time", before anything
+    is kept; WHEN MATCHED THEN DO NOTHING keeps nothing; and a clause whose condition is NULL passes the
+    row to the next clause.'
   use_case: An org admin creates a QA environment as Test (fake) over production, a developer works in it without
     seeing a single real email or name, and the admin later switches it back to Inherit for a release rehearsal
     with that change audited.
@@ -92058,6 +92339,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_offer_hooks.py
   - tests/unit/test_offer_decision_hook.py
   - tests/unit/test_product_suggestions.py
+  - tests/unit/test_person_gates.py
 
 - id: REQ-2181
   value: 'A buyer sees what a data product offers, not what only makes sense once access is granted.'
@@ -95070,6 +95352,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_rust_install.py
   - tests/unit/test_rust_image_linker.py
   - tests/integration/test_rust_worker.py
+  - tests/unit/test_runtime_download_resumed.py
+  - tests/unit/test_rust_toolchain_action.py
 - id: REQ-2228
   value: 'A dbt project is a source type: its manifest offers its models as governed tables and commands,
     while dbt keeps building them.'
@@ -96051,11 +96335,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: glossary-tags-ontology-terms
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-14: ''just show a list of differences with Accept buttons''; ''predetermined choices
-    made by the data steward on how to handle diffs''; an ontology ''is just added to the catalog list'';
-    ''the catalog list is where you declare how to handle diffs''. This replaces the earlier wording of the
-    same day about declaring which system owns each kind of fact; no system is declared the owner of
-    anything. An external ontology system is an entry in the Catalogs panel (REQ-2122), beside the data
+  description: 'Maintainer 2026-11-14: ''just show a list of differences with Accept buttons''; ''predetermined
+    choices made by the data steward on how to handle diffs''; an ontology ''is just added to the catalog
+    list''; ''the catalog list is where you declare how to handle diffs''. This replaces the earlier wording
+    of the same day about declaring which system owns each kind of fact; no system is declared the owner
+    of anything. An external ontology system is an entry in the Catalogs panel (REQ-2122), beside the data
     catalogs, and every entry works the same way. Whenever Provisa and an entry hold different values (a
     description, a column description, an owner, a tag, a glossary link, a term''s definition or place in
     the hierarchy, or an ending on either side), the difference is listed with both values and an Accept
@@ -96063,66 +96347,78 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     its count, opens to its rows, and can be accepted as a whole. For runs with nobody watching (a scheduled
     export or import, an uploaded ontology release), the steward sets, on the entry''s page in the Catalogs
     panel, a standing choice for each kind of difference: take Provisa''s value, take the other system''s
-    value, or hold for review. A kind with no standing choice is held. A standing choice can be set from the
-    difference list at the moment a group is accepted, and is shown and changed on the entry''s page. A held
-    difference waits in the list; an unattended run never decides one. To tell which side changed, a run
-    compares each value with the one last exchanged with that entry. An ontology''s releases are uploaded to
-    its entry (REQ-2237); nothing is fetched. (Amended 2026-11-14, THE PANEL IS SYNC POINTS:) Maintainer
+    value, or hold for review. A kind with no standing choice is held. A standing choice can be set from
+    the difference list at the moment a group is accepted, and is shown and changed on the entry''s page.
+    A held difference waits in the list; an unattended run never decides one. To tell which side changed,
+    a run compares each value with the one last exchanged with that entry. An ontology''s releases are uploaded
+    to its entry (REQ-2237); nothing is fetched. (Amended 2026-11-14, THE PANEL IS SYNC POINTS:) Maintainer
     2026-11-14: the Catalogs panel is named Sync Points. It is the one place for every outside system kept
     in sync with Provisa and for that system''s details: its connection, what is kept in sync with it, its
     open differences, the steward''s standing choices, and when it last ran with what it applied and held.
-    An entry has a type, Data Catalog or Ontology, and the list is shown under those two headings; the
-    difference list and the standing choices are the same for both, and a later type of synced system is
-    added as a new type here. The panel''s description says it keeps descriptions, owners, tags and terms in
-    step, not data. (Amended 2026-11-14, THE PAGE IS SYNCING, WITH EXPORT, SCHEDULES AND A WEBHOOK CHOICE:)
-    Maintainer 2026-11-14. The page is named Syncing; this replaces the name Sync Points given earlier the
-    same day. The Metadata Export screen becomes part of it: an entry carries what an export target carried
-    (the role it publishes as, its provider''s export settings, Publish now and the result of its last run),
-    so a system is set up in one place and the separate Metadata Export screen and its targets go away. Each
-    entry has its own schedules in place of the one schedule for the whole organisation: one for sending to
-    the system and one for reading from it, each optional, each with Run now and its last result. An
+    An entry has a type, Data Catalog or Ontology, and the list is shown under those two headings; the difference
+    list and the standing choices are the same for both, and a later type of synced system is added as a
+    new type here. The panel''s description says it keeps descriptions, owners, tags and terms in step,
+    not data. (Amended 2026-11-14, THE PAGE IS SYNCING, WITH EXPORT, SCHEDULES AND A WEBHOOK CHOICE:) Maintainer
+    2026-11-14. The page is named Syncing; this replaces the name Sync Points given earlier the same day.
+    The Metadata Export screen becomes part of it: an entry carries what an export target carried (the role
+    it publishes as, its provider''s export settings, Publish now and the result of its last run), so a
+    system is set up in one place and the separate Metadata Export screen and its targets go away. Each
+    entry has its own schedules in place of the one schedule for the whole organisation: one for sending
+    to the system and one for reading from it, each optional, each with Run now and its last result. An
     ontology entry normally has neither, since its releases are uploaded. Publishing a change as it happens,
-    the plan check and the per-table lock are unchanged. The steward''s standing choice for a kind of
-    difference has a fourth option, ask a webhook: Provisa sends the one difference (the entry and its type,
-    the kind of difference, the object by its name, both values, the value last exchanged and which side
-    changed) and the webhook answers take Provisa''s value, take the other system''s value, or hold. No
-    answer in time, an error or any other answer is a hold, the same as a kind with no standing choice. The
-    webhook is called the way the approval hook is (REQ-247: its transports and timeout setting), and every
-    applied difference records who decided it: the steward by name, a standing choice, or the webhook.
-    (Amended 2026-11-14, AN ENTRY SAYS ITS DIRECTION:) Maintainer 2026-11-14. Each entry says which
-    direction it syncs: Export (Provisa to the system), Import (the system to Provisa), or both. The two
-    directions are named Export and Import everywhere, in place of ''sending'' and ''reading'' above, and
-    each has its own schedule, Run now and last result. A direction that is off never runs, on a schedule or
-    by hand, and lists no differences; an entry with Export only never changes Provisa, and one with Import
-    only never changes the other system. (Amended 2026-11-14, A WEBHOOK PER DIRECTION:) Maintainer
-    2026-11-14: an approval on the receiving system is that system''s feature, and the webhook is how it is
-    reached. An entry''s standing choices are set per direction and per kind of difference, and an entry has
-    one webhook for Export and one for Import, each optional, since the system that must agree differs by
-    direction. A webhook that answers hold (an approval still open on the other system, for example) leaves
-    the difference in the list, and each later run of that direction asks it again until it answers take or
-    a steward accepts the difference by hand; Provisa keeps no approval state of its own for the other
-    system. (Amended 2026-11-14, THE WEBHOOK MAY MODIFY OR HANDLE A CHANGE:) Maintainer 2026-11-14: Provisa
-    knows how to write to a catalog, and cannot know how a customer has set that catalog up (its approval
-    workflow, required fields, starting statuses); the webhook covers that part. A webhook is passed the
-    change in Provisa''s own form, not the vendor''s API call: the entry, the direction, the kind, the
-    object by its name, both values, the value last exchanged, and an open set of extra fields. It answers
-    one of four ways: take as is; take with these changes (a changed value or extra fields, which the
-    adapter writes on Export and Provisa applies on Import); handled (the webhook made the change itself and
-    Provisa writes nothing); or hold. What was actually written is recorded as the value last exchanged. A
-    handled change is not confirmed separately: the next run''s comparison shows whether it happened. This
-    widens the answers given in the earlier amendments of the same day. An entry has a third type, Custom,
-    for a system Provisa has no adapter for: its Export and Import are done entirely by its webhooks.
-    (Amended 2026-11-19, TERMS SOURCED FROM CATALOGS:) Maintainer 2026-11-19. A term present only in a
-    catalog''s business glossary is listed as a new-from-catalog difference in its own kind group, with
-    Accept. Accepting creates a draft term with its definition, its place in the hierarchy and its
-    provenance (the catalog and the time), which goes through normal review, so the Glossary shows it only
-    once approved. Before creating it, matches are proposed from the ontology import''s existing alignment
-    so the steward can merge instead of duplicating. The steward''s standing choice per catalog applies, for
-    example always accepting new terms from one catalog as drafts. The page lives in the Context group as
-    Context Sync (REQ-2259). (Amended 2026-11-19, MERGE FILLS AN EMPTY DEFINITION:) Maintainer 2026-11-19.
-    Merging a catalog term into an existing term records the provenance on the chosen term and copies the
-    catalog''s definition only when the term has none, as the ontology import does for a same-as match. The
-    difference list leaves out the glossary Provisa itself publishes to that catalog, and its group terms. (Amended 2026-11-22 by the maintainer. A difference that has never been exchanged is listed under both Export and Import, since neither side is known to have moved; once exchanged, a difference is listed only under the direction whose side moved, or both when both moved.) (Amended 2026-11-22 by the maintainer. A scheduled, unattended import applies a standing choice only to a difference that has been exchanged before. A difference never exchanged is held as a waiting difference for a person to decide, even when the standing choice says take, since the run cannot tell whether the Provisa value is a local edit.) (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2355.)'
+    the plan check and the per-table lock are unchanged. The steward''s standing choice for a kind of difference
+    has a fourth option, ask a webhook: Provisa sends the one difference (the entry and its type, the kind
+    of difference, the object by its name, both values, the value last exchanged and which side changed)
+    and the webhook answers take Provisa''s value, take the other system''s value, or hold. No answer in
+    time, an error or any other answer is a hold, the same as a kind with no standing choice. The webhook
+    is called the way the approval hook is (REQ-247: its transports and timeout setting), and every applied
+    difference records who decided it: the steward by name, a standing choice, or the webhook. (Amended
+    2026-11-14, AN ENTRY SAYS ITS DIRECTION:) Maintainer 2026-11-14. Each entry says which direction it
+    syncs: Export (Provisa to the system), Import (the system to Provisa), or both. The two directions are
+    named Export and Import everywhere, in place of ''sending'' and ''reading'' above, and each has its
+    own schedule, Run now and last result. A direction that is off never runs, on a schedule or by hand,
+    and lists no differences; an entry with Export only never changes Provisa, and one with Import only
+    never changes the other system. (Amended 2026-11-14, A WEBHOOK PER DIRECTION:) Maintainer 2026-11-14:
+    an approval on the receiving system is that system''s feature, and the webhook is how it is reached.
+    An entry''s standing choices are set per direction and per kind of difference, and an entry has one
+    webhook for Export and one for Import, each optional, since the system that must agree differs by direction.
+    A webhook that answers hold (an approval still open on the other system, for example) leaves the difference
+    in the list, and each later run of that direction asks it again until it answers take or a steward accepts
+    the difference by hand; Provisa keeps no approval state of its own for the other system. (Amended 2026-11-14,
+    THE WEBHOOK MAY MODIFY OR HANDLE A CHANGE:) Maintainer 2026-11-14: Provisa knows how to write to a catalog,
+    and cannot know how a customer has set that catalog up (its approval workflow, required fields, starting
+    statuses); the webhook covers that part. A webhook is passed the change in Provisa''s own form, not
+    the vendor''s API call: the entry, the direction, the kind, the object by its name, both values, the
+    value last exchanged, and an open set of extra fields. It answers one of four ways: take as is; take
+    with these changes (a changed value or extra fields, which the adapter writes on Export and Provisa
+    applies on Import); handled (the webhook made the change itself and Provisa writes nothing); or hold.
+    What was actually written is recorded as the value last exchanged. A handled change is not confirmed
+    separately: the next run''s comparison shows whether it happened. This widens the answers given in the
+    earlier amendments of the same day. An entry has a third type, Custom, for a system Provisa has no adapter
+    for: its Export and Import are done entirely by its webhooks. (Amended 2026-11-19, TERMS SOURCED FROM
+    CATALOGS:) Maintainer 2026-11-19. A term present only in a catalog''s business glossary is listed as
+    a new-from-catalog difference in its own kind group, with Accept. Accepting creates a draft term with
+    its definition, its place in the hierarchy and its provenance (the catalog and the time), which goes
+    through normal review, so the Glossary shows it only once approved. Before creating it, matches are
+    proposed from the ontology import''s existing alignment so the steward can merge instead of duplicating.
+    The steward''s standing choice per catalog applies, for example always accepting new terms from one
+    catalog as drafts. The page lives in the Context group as Context Sync (REQ-2259). (Amended 2026-11-19,
+    MERGE FILLS AN EMPTY DEFINITION:) Maintainer 2026-11-19. Merging a catalog term into an existing term
+    records the provenance on the chosen term and copies the catalog''s definition only when the term has
+    none, as the ontology import does for a same-as match. The difference list leaves out the glossary Provisa
+    itself publishes to that catalog, and its group terms. (Amended 2026-11-22 by the maintainer. A difference
+    that has never been exchanged is listed under both Export and Import, since neither side is known to
+    have moved; once exchanged, a difference is listed only under the direction whose side moved, or both
+    when both moved.) (Amended 2026-11-22 by the maintainer. A scheduled, unattended import applies a standing
+    choice only to a difference that has been exchanged before. A difference never exchanged is held as
+    a waiting difference for a person to decide, even when the standing choice says take, since the run
+    cannot tell whether the Provisa value is a local edit.) (Split 2026-11-27 after verification: the rules
+    not yet delivered moved to REQ-2355.) (Amended 2027-01-01, as built): a catalog''s own term that Provisa
+    does not have is a difference of the kind new_term, with the existing terms it may duplicate. It is
+    accepted as a draft or merged into one of them, filling an empty definition only. It has no Provisa
+    value to overwrite, so the standing choice "always accept new terms as drafts" takes it without the
+    hold of a difference never exchanged, except one that may duplicate an existing term, which is held.
+    A decided term is not offered again, also when its draft is deleted later.'
   scenario: 'Given a catalog entry whose asset descriptions differ from Provisa''s for forty columns and
     two owners
 
@@ -96952,14 +97248,17 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: glossary-tags-ontology-queryable-metadata
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-22. Tags are served in the Cypher graph like data. Each tag is a Tag node
-    carrying its name, description, owner and the policy it triggers, a shared dimension of the metadata.
-    Each tagged table or column node has a TAGGED edge to the tag, a junction of the metadata, whose
-    properties are who applied it, when, its origin (a person or the model), whether it is confirmed and the
-    glossary term it came from. Only the tables, columns and tags the caller''s role can read appear, with
-    the same masking and visibility as any read. These nodes and edges are generated from the tag
-    assignments: they are not registered relationships, never appear on the Relationships page, and cannot be
-    edited there or in Cypher; they change only when the tags change.'
+  description: 'Maintainer 2026-11-22. Tags are served in the Cypher graph like data. Each tag is a Tag
+    node carrying its name, description, owner and the policy it triggers, a shared dimension of the metadata.
+    Each tagged table or column node has a TAGGED edge to the tag, a junction of the metadata, whose properties
+    are who applied it, when, its origin (a person or the model), whether it is confirmed and the glossary
+    term it came from. Only the tables, columns and tags the caller''s role can read appear, with the same
+    masking and visibility as any read. These nodes and edges are generated from the tag assignments: they
+    are not registered relationships, never appear on the Relationships page, and cannot be edited there
+    or in Cypher; they change only when the tags change. (Amended 2027-01-01, as built): a tag is the node
+    (g:Tags {name: ''pii''}), whose name is the tag''s id, and the TAGGED edge follows the column''s node:
+    where the scenario writes (g:Tag {name: ''PII''}) read that. Who owns a tag and whether it is confirmed
+    are not on the edge yet.'
   scenario: 'Given a column tagged PII by a steward and confirmed, and a role that reads the column
 
     When the role runs MATCH (c)-[t:TAGGED]->(g:Tag {name: ''PII''}) RETURN c, t, g
@@ -98667,7 +98966,12 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     is masked in it. A rename that a view still reads by the old name is refused, unless the load writes
     that view again. (Amended 2027-01-01, lead: A FIRST BUILD IS WAITED FOR.) A request that reads an entity
     view before its first build has ended waits for it, within the view''s read wait or the request''s deadline.
-    It is refused as before when the build failed, when none is coming, or when the wait runs out.'
+    It is refused as before when the build failed, when none is coming, or when the wait runs out. (Amended
+    2027-01-01, as built): A column the entity loses and offers again returns with its old readers, mask
+    and alias; a source mask its owner removed is not put back. A column the adopter drops while it is kept
+    empty counts as left out. A view with no recorded columns waits only where its own SQL does not give
+    a column it holds; otherwise the missing column is retired and returns with its settings. Columns kept
+    that the caller is not served are counted, never named.'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches both sources through the hub with no registered relationship, a role that can read only the first domain sees one reference and a count of one more, and a link a steward excluded is shown to nobody after the next refresh. (Amended 2026-12-07, maintainer, ANY TERM KIND:) Any term may be made an entity, whatever OWL role it derives: a Class, a Property or an abstract Concept. A Property grounded across many Classes (the name of a person, carried by customers, employees and contacts) is still an entity, its instances being the values its grounded columns hold. Make an entity is never restricted to Class terms. (Amended 2026-12-07, maintainer, ATTRIBUTES FROM THE TERM:) An entity need not have attributes. Its attributes are never declared on the entity; they come from its term. An entity whose term is a Property or a Concept has none. An entity whose term is a Class has that Class''s attributes: the columns of the Class''s definition tables other than its keys and identifiers, each named by the Property term grounded in it where there is one. An entity that spans Properties and Classes has the union of the attributes of its Classes. Survivorship stays per attribute (most complete by default, a steward may change it). The attribute role on an entity grounding stated earlier in this requirement is superseded. (Amended 2026-12-07, maintainer accepted the recommended option, LOCATOR SOURCES:) A table an identity relationship joins to an entity''s source tables is also a source of the entity, with role locator, when its joining column holds a reference to a term in the entity''s kind-of closure: its rows are located through that relationship and linked by that column, and it observes no value of its own. Billing''s accounts.customer_id stays linked to the customer this way, through IS_CUSTOMER.
 
 
@@ -98773,6 +99077,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   tests:
   - provisa-ui/src/__tests__/siteContactSales.test.ts
   - provisa-ui/src/__tests__/siteContactSalesForm.test.ts
+  - tests/unit/test_site_nav.py
+  - provisa-ui/src/__tests__/sitePrivacyPolicy.test.ts
   target: 2027-Q1
   group: 11. Platform, Infrastructure & Delivery
   category: Onboarding & Entry Points
@@ -100379,25 +100685,181 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: semantic-model-relationships
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-12-01. Every registered relationship has a kind, identity or association. An identity
-    relationship says its referencing column names the same thing as the column it references (a crosswalk, an
-    is_equal or is_synonymous mapping, or a key such as billing.customer_id naming the customer that
-    crm.customers.id names, where the billing row itself is not that customer). An association relationship
-    relates two different things (customers.sub to customers.id, two different customers, or an order row that is
-    itself an entity instance to its customer). The kind is suggested from whether the referencing row is itself an
-    instance of an entity grounded on the referenced side, and a steward confirms or changes it with the same right
-    as the relationship. Discovered key matches default to identity. Consumers read the kind, entity resolution
-    (REQ-2281) using identity relationships to resolve and offering association relationships as entity edges, the
-    ontology and SPARQL serving identity as equivalence and association as an object property, and query planning
-    and NL treating an identity join as one subject. (Amended 2026-12-01, maintainer) Relationship discovery always proposes identity, on every path (key matches, junction and shared-dimension proposals, SQL-modeling candidates). Every shipped demo states each relationship''s kind in its config, confirmed. An existing control plane gives each relationship with no kind its suggested kind, unconfirmed, at startup. (Amended 2026-12-01, maintainer, supersedes discovery always proposing identity) Discovery proposes a relationship''s kind by cardinality. A referencing column that is unique (one to one) proposes identity, since the rows are the same thing in two places. A referencing column that repeats (many to one), a relationship to its own table, and every junction or shared-dimension proposal (a shared dimension is never identity) propose association. The same rule gives an existing relationship with no kind its suggested kind at startup, and a steward confirms every kind. (Amended 2026-12-02, maintainer) Entity edges are derived from association relationships, never declared. When exactly one entity relationship type connects the two resolved entities the edges follow by rule with the relationship as origin; several, none, or a type relating an entity to itself go to review, where the model guesses the type and direction. A hybrid score (model confidence, domain fit, shape fit, resolution, agreement) applies a guess automatically at or above the org''s auto threshold (default 0.9), logged and undoable, and hides it below the floor (default 0.3); org admins set the thresholds and stewards of the Entities domain decide types. Relationships through a junction table and composite keys yield no edges for now. (Amended 2026-12-02, maintainer) Entity relationship type names follow the Cypher convention, an upper snake case verb phrase read from the from entity to the to entity (PARENT_OF, SUBSIDIARY_OF, EMPLOYS), and each type carries one inverse name (CHILD_OF, HAS_SUBSIDIARY, EMPLOYED_BY). A type and its inverse are one type read in two directions, never two types, so a walk follows either name and the two cannot drift apart. The name is the Cypher relationship type served for its edges. When an association is classified, the model proposes the type name and inverse from the relationship name and its two entities, and a steward confirms them. (Amended 2026-12-02, maintainer, supersedes classifying every association into a closed type list) An association relationship whose two ends ground entities is the entity edge, with nothing to classify or review. Its type is the relationship''s name in the Cypher convention with an inverse, and its edges join the hub rows its rows resolve to, aggregated over every association stating them. The closed list of relationship types is optional, used by a steward only to unify several associations under one meaning (orders and invoices both as BUYS_FROM) or to mark a type hierarchical or transitive. The model''s guess and the hybrid score are used only to propose such a unification as a review item, never as a gate on an association''s edges. (Amended 2026-12-03, maintainer, A THIRD KIND, LOOKUP:) A relationship''s kind is identity, association or lookup. A lookup relationship is many-to-one onto the referenced table''s key, and the referenced row describes a value of the referencing row rather than a separate thing (a status code to its label, a country code to its country). Its cardinality is checked against the data as a one-to-one is (REQ-2281); a key on the referencing side with no single referenced row is listed as suspicious. It is suggested for a small referenced table holding a code and a label that many tables reference, and a steward confirms or changes it as with the other kinds. Consumers read it: entity resolution takes the referenced row''s columns as attributes of the referencing entity, named by table and column, never an edge; the ontology and SPARQL serve the referenced label as a datatype property of the referencing class; query planning and NL treat it as a join that never multiplies rows; and the relationship consistency checks never count it as uncovered. (Amended 2026-12-03, maintainer, FOUR KINDS FOR INFERENCE:) Association splits into hierarchical and related, so a relationship''s kind is identity, lookup, hierarchical or related; each kind standardizes what may be inferred from it. Identity: the two rows name the same thing (equivalence, symmetric and transitive, so a chain of identity relationships is one thing). Lookup: functional, many-to-one, the referenced row a value of the referencing row. Hierarchical: the referenced row is the parent or container of the referencing row; [SUPERSEDED by REQ-2371, 2026-12-03 -- cardinality, not the declared direction, says which end is the parent. Kept here for history; do not implement against it.] the relationship''s direction says which end is the child (a foreign key points from child to parent; a junction-backed one''s via source column is the child and its via target column the parent); it is transitive (ancestors and descendants at any depth), acyclic and single-parent, and the build checks the data for cycles and for a child with two parents, listing each as suspicious; [END SUPERSEDED BLOCK] Cypher may walk it to any depth and metrics may roll up along it. Related: two different things, with nothing inferred beyond the edge. There are no separate parent-to-child and child-to-parent kinds: reading a hierarchy from either end is its edge name and that name''s inverse. (Amended 2026-12-03, maintainer, CARDINALITY GIVES THE HIERARCHY''S DIRECTION:) In a hierarchical relationship the one side is the parent and the many side the child, whichever way the relationship is declared, so a child-to-parent many-to-one and a parent-to-children one-to-many are the same hierarchy. A one-to-one relationship cannot be hierarchical (neither end is the one side) and is refused by name as hierarchical. A many-to-many hierarchy is junction-backed: its via target column is the parent and its via source column the child, and a child may have several parents (a directed acyclic graph, as a bill of materials). Every hierarchy is transitive and acyclic; a many-to-one hierarchy is also single-parent. The build checks the data for cycles in every hierarchy, and for a child with two parents in a many-to-one one, listing each as suspicious. (Amended 2026-12-03, maintainer, RELATIONSHIPS SHARING A NAME AGREE ON KIND:) The kind stays on each table relationship. Table relationships served under one Cypher relationship name must have the same kind; two that disagree are listed as suspicious, so a query or inference over that name never has two meanings. A relationship registered under a name already in use starts with that name''s kind, and a steward confirms it, so a kind is decided once per name in practice. Cardinality, the hierarchy''s direction and the data checks stay per relationship. (Amended 2026-12-03, maintainer, KIND CHECKS RUN ON DEMAND AND ON A SCHEDULE:) The kind data checks (names disagreeing on kind, lookup keys repeated or missing, hierarchy cycles, a child with two parents in a many-to-one hierarchy) run when Context Health is read and on a schedule, each through the governed pipeline under the reader''s role, never inside every schema build. The entity build''s own check of the one-to-one relationships that feed attributes (REQ-2281) is unchanged. (Amended 2026-12-05, maintainer, KIND ON THE RELATIONSHIPS LIST:) The Relationships page lists each relationship''s kind (identity, lookup, hierarchical, related) in its own Kind column, sortable and filterable like the other columns; a suggested kind not yet confirmed by a steward is shown as suggested, distinct from a confirmed one.
-    (Amended 2026-12-10 by the maintainer, CONTAINMENT IS HIERARCHICAL: a relationship whose one side contains
-    the many side (an order and its items, a sonnet and its lines, a county and its farms) is hierarchical, not
-    related; every shipped config declares it so, and the kind suggestion proposes hierarchical for it. An
-    ownership hierarchy through a junction table is declared child to parent, so its via target column is the
-    parent: GLEIF parent links are SUBSIDIARY_OF (via_source child_lei, via_target parent_lei), hierarchical.
-    A closure such as ULTIMATE_PARENT_OF is not walkable and stays related.)
-    (Amended 2026-12-10 by the maintainer, LOOKUP DRAWS DOTTED: in the 2D graph a lookup relationship (a reference to a code or lookup table) is drawn with a dotted line, and the legend says so; identity, hierarchical and related stay solid. Dashed keeps its existing meanings.)
-    (Amended 2026-12-10 by the maintainer, SUGGESTED CONTAINMENT AND GEOGRAPHY: the kind suggestion proposes hierarchical when the referencing column is one column of the child tables composite primary key. A record located in a geography (a policy, allocation or farm in a county) is contained by it, so those relationships are hierarchical in every demo.) (Amended 2026-12-23, maintainer) The kind related proposes no term edge between the terms of its tables (REQ-2281, THE GLOSSARY SAYS WHAT THINGS MEAN, THE TABLES SAY HOW THEY CONNECT). Hierarchical and lookup propose as before. (Amended 2026-12-24, maintainer: "so it has to look for an IS_EQUALS relationship."; supersedes, for this case only, that every junction proposal is an association) A JUNCTION CAN SAY TWO ROWS ARE THE SAME THING. Discovery proposes identity (shown as IS_EQUAL) for a junction-backed relationship when both ends feed the same entity, each end''s key appears about once in the junction, and the names and identifiers of a sample of the pairs agree by that entity''s matching rules. Any other junction stays an association. A table with one row per system, whose rows share a master id, gives one such proposal for each pair of systems, its rows paired on that id. The proposal shows the junction table, the count of pairs, the share that agree and sample pairs. A confirmed one is checked for disagreeing names as a direct identity relationship is. (Amended 2026-12-24, maintainer: "MDM crosswalk tables usuall have some sort of encoded column for mixed types and keys - right?"; supersedes that a cross-reference whose keys are stored changed is not found) THE KEY''S ENCODING IS WORKED OUT FROM THE REAL KEYS. A cross-reference''s key column holds every system''s key as text: numbers cast, composite keys joined by a separator, padded or prefixed. For each system value on its own, discovery reads a sample as the target table''s key in each usual form (a cast, leading zeros dropped, a fixed prefix dropped, a split on one separator into the key''s columns, in any order their types and values allow) and takes a form only when nearly all of that system''s values become keys that exist, preferring the simplest. When two forms fit equally, it proposes neither and shows both to choose from. The proposal shows one stored value beside how it is read, and how many were found. The accepted reading is stored with the relationship and applied by every read of it. A key that cannot be read back, such as a hash, is never proposed. (Amended 2026-12-24, maintainer: "so a encoded key from mdm might include - db identifier, schema, table, column(s), key(s). Something like that?"; refines THE KEY''S ENCODING IS WORKED OUT FROM THE REAL KEYS) AN ENCODED KEY MAY CARRY ITS LOCATION. One text may hold any of database or system, schema, table, key column names and key values, as in CRM.sales.accounts.id=1007 or ERP|vendors|US|V-88. Discovery splits the text into parts, takes the parts that repeat across many rows as the location and the rest as the key, and reads each location''s rows on their own. Schema, table and column parts are compared with the registered tables'' source names, which only orders the tables to try; the key values found in a table decide. A database or system part is the MDM''s own label, so it is matched to a source by the keys found and never by its name alone. Location parts held in columns of their own are read the same way. The proposal lists each location with the registered table it was matched to, one line each, and a location matched to none says its rows will not be linked. (Amended 2026-12-24, maintainer: "if you can find the match, then you probably ought to be able to write the mapping rules (as suggestions) - correct"; refines AN ENCODED KEY MAY CARRY ITS LOCATION) THE MATCH IS WRITTEN AS MAPPING RULES THE PERSON REVIEWS. The proposal carries one suggested rule per location: which rows it covers (SYS_04, sales, accounts), the registered table they map to, and how the key text becomes that table''s key columns. Each rule is shown in words with a stored value beside the key it reads to, the count of rows it covers, the count found, and sample rows not found. The person accepts, edits or drops each rule, and an edit shows its new counts before it is accepted. Accepted rules are what is stored and what every read applies, so rows added later are covered without a new search. A location no accepted rule covers is listed as a gap, there and in Context Health, and its rows are not linked. (Amended 2026-12-24, maintainer: "meaning - its not always possible - if the keys are hashes you need to know how the hash was created and then create a dynamic mapping from that. correct."; supersedes that a hashed key is never proposed) A HASHED KEY IS MATCHED BY HASHING THE REAL KEYS THE SAME WAY. A hash is not read back: the mapping rule states how it was made (which columns, in what order and form, the separator, the hash function), Provisa computes it for each row of the registered table, and equal results are the match. The rule is applied at read time, so new rows are covered. The person states the recipe in the rule''s editor and sees the counts before accepting. Discovery suggests one only where a plain common recipe (MD5, SHA-1 or SHA-256 of the key, alone or with its location parts) finds nearly all the values. A recipe with a secret needs that secret, held as a secret (REQ-2457) and never shown. A random token is not a hash: it needs the table that translates it, and without one its location stays a listed gap. (Amended 2026-12-24, maintainer: "perhaps we have canonical mdm table - and the entire exercise it to map the external MDM into that"; supersedes A JUNCTION CAN SAY TWO ROWS ARE THE SAME THING and refines THE MAPPING IS A VIEW) DISCOVERY SUGGESTS THE VIEW INTO THE CANONICAL MDM TABLE. A cross-reference table is not proposed as a relationship per pair of tables. Discovery finds a table that looks like an MDM''s by the registered keys in it, works out how each location''s keys read as stated above, and writes one view that maps it into the canonical shape of REQ-2281, shown with its counts, sample rows and uncovered locations for the person to edit and accept. The three checks of KEY OVERLAP ONLY MAKES A CANDIDATE decide whether it is suggested at all. (Amended 2026-12-24, maintainer: "but the mapping needs to be able to account for this - OR - you could require them to create a view to product what''s required."; the lead chose the view; supersedes the stored mapping rules, their editor and the hash recipe of the four amendments before; how a match is found, its evidence and what is never proposed stand) THE MAPPING IS A VIEW. A cross-reference relationship joins through a table or view that holds the registered tables'' own keys, in columns of their own. A cross-reference table that already holds them is used as it is. For any other, the mapping is an ordinary Provisa view over it, and nothing else decodes a key: no separate rule language, editor or stored reading. Where discovery works out how the keys read, it writes that view''s SQL as a suggestion, one branch per location, shown with its counts, sample rows and uncovered locations; the person edits the SQL and accepts, which creates the view with the right creating any view needs, and proposes the relationship through it. Where discovery cannot work it out, such as a hash whose recipe is not known to it, the person writes the view, joining the hashed real keys to the table, and discovery then finds the relationship through it like any other. A hash made with a secret is computed where the secret is kept, in the source or the MDM, since a view''s SQL is readable by those who may read its definition. The counts and uncovered locations are read again for Context Health.'
+  description: 'Maintainer 2026-12-01. Every registered relationship has a kind, identity or association.
+    An identity relationship says its referencing column names the same thing as the column it references
+    (a crosswalk, an is_equal or is_synonymous mapping, or a key such as billing.customer_id naming the
+    customer that crm.customers.id names, where the billing row itself is not that customer). An association
+    relationship relates two different things (customers.sub to customers.id, two different customers, or
+    an order row that is itself an entity instance to its customer). The kind is suggested from whether
+    the referencing row is itself an instance of an entity grounded on the referenced side, and a steward
+    confirms or changes it with the same right as the relationship. Discovered key matches default to identity.
+    Consumers read the kind, entity resolution (REQ-2281) using identity relationships to resolve and offering
+    association relationships as entity edges, the ontology and SPARQL serving identity as equivalence and
+    association as an object property, and query planning and NL treating an identity join as one subject.
+    (Amended 2026-12-01, maintainer) Relationship discovery always proposes identity, on every path (key
+    matches, junction and shared-dimension proposals, SQL-modeling candidates). Every shipped demo states
+    each relationship''s kind in its config, confirmed. An existing control plane gives each relationship
+    with no kind its suggested kind, unconfirmed, at startup. (Amended 2026-12-01, maintainer, supersedes
+    discovery always proposing identity) Discovery proposes a relationship''s kind by cardinality. A referencing
+    column that is unique (one to one) proposes identity, since the rows are the same thing in two places.
+    A referencing column that repeats (many to one), a relationship to its own table, and every junction
+    or shared-dimension proposal (a shared dimension is never identity) propose association. The same rule
+    gives an existing relationship with no kind its suggested kind at startup, and a steward confirms every
+    kind. (Amended 2026-12-02, maintainer) Entity edges are derived from association relationships, never
+    declared. When exactly one entity relationship type connects the two resolved entities the edges follow
+    by rule with the relationship as origin; several, none, or a type relating an entity to itself go to
+    review, where the model guesses the type and direction. A hybrid score (model confidence, domain fit,
+    shape fit, resolution, agreement) applies a guess automatically at or above the org''s auto threshold
+    (default 0.9), logged and undoable, and hides it below the floor (default 0.3); org admins set the thresholds
+    and stewards of the Entities domain decide types. Relationships through a junction table and composite
+    keys yield no edges for now. (Amended 2026-12-02, maintainer) Entity relationship type names follow
+    the Cypher convention, an upper snake case verb phrase read from the from entity to the to entity (PARENT_OF,
+    SUBSIDIARY_OF, EMPLOYS), and each type carries one inverse name (CHILD_OF, HAS_SUBSIDIARY, EMPLOYED_BY).
+    A type and its inverse are one type read in two directions, never two types, so a walk follows either
+    name and the two cannot drift apart. The name is the Cypher relationship type served for its edges.
+    When an association is classified, the model proposes the type name and inverse from the relationship
+    name and its two entities, and a steward confirms them. (Amended 2026-12-02, maintainer, supersedes
+    classifying every association into a closed type list) An association relationship whose two ends ground
+    entities is the entity edge, with nothing to classify or review. Its type is the relationship''s name
+    in the Cypher convention with an inverse, and its edges join the hub rows its rows resolve to, aggregated
+    over every association stating them. The closed list of relationship types is optional, used by a steward
+    only to unify several associations under one meaning (orders and invoices both as BUYS_FROM) or to mark
+    a type hierarchical or transitive. The model''s guess and the hybrid score are used only to propose
+    such a unification as a review item, never as a gate on an association''s edges. (Amended 2026-12-03,
+    maintainer, A THIRD KIND, LOOKUP:) A relationship''s kind is identity, association or lookup. A lookup
+    relationship is many-to-one onto the referenced table''s key, and the referenced row describes a value
+    of the referencing row rather than a separate thing (a status code to its label, a country code to its
+    country). Its cardinality is checked against the data as a one-to-one is (REQ-2281); a key on the referencing
+    side with no single referenced row is listed as suspicious. It is suggested for a small referenced table
+    holding a code and a label that many tables reference, and a steward confirms or changes it as with
+    the other kinds. Consumers read it: entity resolution takes the referenced row''s columns as attributes
+    of the referencing entity, named by table and column, never an edge; the ontology and SPARQL serve the
+    referenced label as a datatype property of the referencing class; query planning and NL treat it as
+    a join that never multiplies rows; and the relationship consistency checks never count it as uncovered.
+    (Amended 2026-12-03, maintainer, FOUR KINDS FOR INFERENCE:) Association splits into hierarchical and
+    related, so a relationship''s kind is identity, lookup, hierarchical or related; each kind standardizes
+    what may be inferred from it. Identity: the two rows name the same thing (equivalence, symmetric and
+    transitive, so a chain of identity relationships is one thing). Lookup: functional, many-to-one, the
+    referenced row a value of the referencing row. Hierarchical: the referenced row is the parent or container
+    of the referencing row; [SUPERSEDED by REQ-2371, 2026-12-03 -- cardinality, not the declared direction,
+    says which end is the parent. Kept here for history; do not implement against it.] the relationship''s
+    direction says which end is the child (a foreign key points from child to parent; a junction-backed
+    one''s via source column is the child and its via target column the parent); it is transitive (ancestors
+    and descendants at any depth), acyclic and single-parent, and the build checks the data for cycles and
+    for a child with two parents, listing each as suspicious; [END SUPERSEDED BLOCK] Cypher may walk it
+    to any depth and metrics may roll up along it. Related: two different things, with nothing inferred
+    beyond the edge. There are no separate parent-to-child and child-to-parent kinds: reading a hierarchy
+    from either end is its edge name and that name''s inverse. (Amended 2026-12-03, maintainer, CARDINALITY
+    GIVES THE HIERARCHY''S DIRECTION:) In a hierarchical relationship the one side is the parent and the
+    many side the child, whichever way the relationship is declared, so a child-to-parent many-to-one and
+    a parent-to-children one-to-many are the same hierarchy. A one-to-one relationship cannot be hierarchical
+    (neither end is the one side) and is refused by name as hierarchical. A many-to-many hierarchy is junction-backed:
+    its via target column is the parent and its via source column the child, and a child may have several
+    parents (a directed acyclic graph, as a bill of materials). Every hierarchy is transitive and acyclic;
+    a many-to-one hierarchy is also single-parent. The build checks the data for cycles in every hierarchy,
+    and for a child with two parents in a many-to-one one, listing each as suspicious. (Amended 2026-12-03,
+    maintainer, RELATIONSHIPS SHARING A NAME AGREE ON KIND:) The kind stays on each table relationship.
+    Table relationships served under one Cypher relationship name must have the same kind; two that disagree
+    are listed as suspicious, so a query or inference over that name never has two meanings. A relationship
+    registered under a name already in use starts with that name''s kind, and a steward confirms it, so
+    a kind is decided once per name in practice. Cardinality, the hierarchy''s direction and the data checks
+    stay per relationship. (Amended 2026-12-03, maintainer, KIND CHECKS RUN ON DEMAND AND ON A SCHEDULE:)
+    The kind data checks (names disagreeing on kind, lookup keys repeated or missing, hierarchy cycles,
+    a child with two parents in a many-to-one hierarchy) run when Context Health is read and on a schedule,
+    each through the governed pipeline under the reader''s role, never inside every schema build. The entity
+    build''s own check of the one-to-one relationships that feed attributes (REQ-2281) is unchanged. (Amended
+    2026-12-05, maintainer, KIND ON THE RELATIONSHIPS LIST:) The Relationships page lists each relationship''s
+    kind (identity, lookup, hierarchical, related) in its own Kind column, sortable and filterable like
+    the other columns; a suggested kind not yet confirmed by a steward is shown as suggested, distinct from
+    a confirmed one. (Amended 2026-12-10 by the maintainer, CONTAINMENT IS HIERARCHICAL: a relationship
+    whose one side contains the many side (an order and its items, a sonnet and its lines, a county and
+    its farms) is hierarchical, not related; every shipped config declares it so, and the kind suggestion
+    proposes hierarchical for it. An ownership hierarchy through a junction table is declared child to parent,
+    so its via target column is the parent: GLEIF parent links are SUBSIDIARY_OF (via_source child_lei,
+    via_target parent_lei), hierarchical. A closure such as ULTIMATE_PARENT_OF is not walkable and stays
+    related.) (Amended 2026-12-10 by the maintainer, LOOKUP DRAWS DOTTED: in the 2D graph a lookup relationship
+    (a reference to a code or lookup table) is drawn with a dotted line, and the legend says so; identity,
+    hierarchical and related stay solid. Dashed keeps its existing meanings.) (Amended 2026-12-10 by the
+    maintainer, SUGGESTED CONTAINMENT AND GEOGRAPHY: the kind suggestion proposes hierarchical when the
+    referencing column is one column of the child tables composite primary key. A record located in a geography
+    (a policy, allocation or farm in a county) is contained by it, so those relationships are hierarchical
+    in every demo.) (Amended 2026-12-23, maintainer) The kind related proposes no term edge between the
+    terms of its tables (REQ-2281, THE GLOSSARY SAYS WHAT THINGS MEAN, THE TABLES SAY HOW THEY CONNECT).
+    Hierarchical and lookup propose as before. (Amended 2026-12-24, maintainer: "so it has to look for an
+    IS_EQUALS relationship."; supersedes, for this case only, that every junction proposal is an association)
+    A JUNCTION CAN SAY TWO ROWS ARE THE SAME THING. Discovery proposes identity (shown as IS_EQUAL) for
+    a junction-backed relationship when both ends feed the same entity, each end''s key appears about once
+    in the junction, and the names and identifiers of a sample of the pairs agree by that entity''s matching
+    rules. Any other junction stays an association. A table with one row per system, whose rows share a
+    master id, gives one such proposal for each pair of systems, its rows paired on that id. The proposal
+    shows the junction table, the count of pairs, the share that agree and sample pairs. A confirmed one
+    is checked for disagreeing names as a direct identity relationship is. (Amended 2026-12-24, maintainer:
+    "MDM crosswalk tables usuall have some sort of encoded column for mixed types and keys - right?"; supersedes
+    that a cross-reference whose keys are stored changed is not found) THE KEY''S ENCODING IS WORKED OUT
+    FROM THE REAL KEYS. A cross-reference''s key column holds every system''s key as text: numbers cast,
+    composite keys joined by a separator, padded or prefixed. For each system value on its own, discovery
+    reads a sample as the target table''s key in each usual form (a cast, leading zeros dropped, a fixed
+    prefix dropped, a split on one separator into the key''s columns, in any order their types and values
+    allow) and takes a form only when nearly all of that system''s values become keys that exist, preferring
+    the simplest. When two forms fit equally, it proposes neither and shows both to choose from. The proposal
+    shows one stored value beside how it is read, and how many were found. The accepted reading is stored
+    with the relationship and applied by every read of it. A key that cannot be read back, such as a hash,
+    is never proposed. (Amended 2026-12-24, maintainer: "so a encoded key from mdm might include - db identifier,
+    schema, table, column(s), key(s). Something like that?"; refines THE KEY''S ENCODING IS WORKED OUT FROM
+    THE REAL KEYS) AN ENCODED KEY MAY CARRY ITS LOCATION. One text may hold any of database or system, schema,
+    table, key column names and key values, as in CRM.sales.accounts.id=1007 or ERP|vendors|US|V-88. Discovery
+    splits the text into parts, takes the parts that repeat across many rows as the location and the rest
+    as the key, and reads each location''s rows on their own. Schema, table and column parts are compared
+    with the registered tables'' source names, which only orders the tables to try; the key values found
+    in a table decide. A database or system part is the MDM''s own label, so it is matched to a source by
+    the keys found and never by its name alone. Location parts held in columns of their own are read the
+    same way. The proposal lists each location with the registered table it was matched to, one line each,
+    and a location matched to none says its rows will not be linked. (Amended 2026-12-24, maintainer: "if
+    you can find the match, then you probably ought to be able to write the mapping rules (as suggestions)
+    - correct"; refines AN ENCODED KEY MAY CARRY ITS LOCATION) THE MATCH IS WRITTEN AS MAPPING RULES THE
+    PERSON REVIEWS. The proposal carries one suggested rule per location: which rows it covers (SYS_04,
+    sales, accounts), the registered table they map to, and how the key text becomes that table''s key columns.
+    Each rule is shown in words with a stored value beside the key it reads to, the count of rows it covers,
+    the count found, and sample rows not found. The person accepts, edits or drops each rule, and an edit
+    shows its new counts before it is accepted. Accepted rules are what is stored and what every read applies,
+    so rows added later are covered without a new search. A location no accepted rule covers is listed as
+    a gap, there and in Context Health, and its rows are not linked. (Amended 2026-12-24, maintainer: "meaning
+    - its not always possible - if the keys are hashes you need to know how the hash was created and then
+    create a dynamic mapping from that. correct."; supersedes that a hashed key is never proposed) A HASHED
+    KEY IS MATCHED BY HASHING THE REAL KEYS THE SAME WAY. A hash is not read back: the mapping rule states
+    how it was made (which columns, in what order and form, the separator, the hash function), Provisa computes
+    it for each row of the registered table, and equal results are the match. The rule is applied at read
+    time, so new rows are covered. The person states the recipe in the rule''s editor and sees the counts
+    before accepting. Discovery suggests one only where a plain common recipe (MD5, SHA-1 or SHA-256 of
+    the key, alone or with its location parts) finds nearly all the values. A recipe with a secret needs
+    that secret, held as a secret (REQ-2457) and never shown. A random token is not a hash: it needs the
+    table that translates it, and without one its location stays a listed gap. (Amended 2026-12-24, maintainer:
+    "perhaps we have canonical mdm table - and the entire exercise it to map the external MDM into that";
+    supersedes A JUNCTION CAN SAY TWO ROWS ARE THE SAME THING and refines THE MAPPING IS A VIEW) DISCOVERY
+    SUGGESTS THE VIEW INTO THE CANONICAL MDM TABLE. A cross-reference table is not proposed as a relationship
+    per pair of tables. Discovery finds a table that looks like an MDM''s by the registered keys in it,
+    works out how each location''s keys read as stated above, and writes one view that maps it into the
+    canonical shape of REQ-2281, shown with its counts, sample rows and uncovered locations for the person
+    to edit and accept. The three checks of KEY OVERLAP ONLY MAKES A CANDIDATE decide whether it is suggested
+    at all. (Amended 2026-12-24, maintainer: "but the mapping needs to be able to account for this - OR
+    - you could require them to create a view to product what''s required."; the lead chose the view; supersedes
+    the stored mapping rules, their editor and the hash recipe of the four amendments before; how a match
+    is found, its evidence and what is never proposed stand) THE MAPPING IS A VIEW. A cross-reference relationship
+    joins through a table or view that holds the registered tables'' own keys, in columns of their own.
+    A cross-reference table that already holds them is used as it is. For any other, the mapping is an ordinary
+    Provisa view over it, and nothing else decodes a key: no separate rule language, editor or stored reading.
+    Where discovery works out how the keys read, it writes that view''s SQL as a suggestion, one branch
+    per location, shown with its counts, sample rows and uncovered locations; the person edits the SQL and
+    accepts, which creates the view with the right creating any view needs, and proposes the relationship
+    through it. Where discovery cannot work it out, such as a hash whose recipe is not known to it, the
+    person writes the view, joining the hashed real keys to the table, and discovery then finds the relationship
+    through it like any other. A hash made with a secret is computed where the secret is kept, in the source
+    or the MDM, since a view''s SQL is readable by those who may read its definition. The counts and uncovered
+    locations are read again for Context Health. (Amended 2027-01-01, as built): the check one_side_repeats
+    covers many-to-one, one-to-many and both ends of one-to-one relationships; the relationship''s panel
+    names the side, the count and the correction to someone who may edit it. A column read masked, a table
+    that needs an argument and a source that cannot answer count as not checked and never stop the other
+    checks. Composite keys are not checked.'
   scenario: 'Given billing.customer_id referencing crm.customers.id, where billing rows are invoices, and
     customers.sub referencing customers.id, where both rows are customers
 
@@ -103535,16 +103997,32 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: behavioral
   value: 'MongoDB and Redis sources are read live, in place, on every engine instead of through a refreshed copy where the engine has no connector for them.'
-  description: 'Maintainer 2026-12-26: do for MongoDB and Redis what REQ-2486 and REQ-2487 do for Trino and Elasticsearch. (Lead, the detail:) MONGODB AND REDIS ARE READ LIVE THROUGH BUILT-IN RUST CODE SOURCES WHERE AN ENGINE HAS NO NATIVE CONNECTOR. (1) Each is served by a built-in Rust code source (REQ-2227, REQ-2267), reached over pgwire as code sources are. (2) An engine''s own native in-place connector wins (REQ-2486 amendment 2026-12-26): MongoDB stays on DuckDB''s mongo extension and on Trino''s connector, and Redis on Trino''s connector; the code source is the reach for MongoDB on the PostgreSQL engine and for Redis on the DuckDB and PostgreSQL engines. (3) Pushed filters, columns and limits reach the source in its own query form (a MongoDB find or aggregation, Redis key patterns and scans); nothing the engine can push is read whole and filtered after. (4) Tables and columns, defined tables (REQ-2234), credentials and TLS are as today; the source types, forms and settings are unchanged for the person registering them.'
+  description: 'Maintainer 2026-12-26: do for MongoDB and Redis what REQ-2486 and REQ-2487 do for Trino
+    and Elasticsearch. (Lead, the detail:) MONGODB AND REDIS ARE READ LIVE THROUGH BUILT-IN RUST CODE SOURCES
+    WHERE AN ENGINE HAS NO NATIVE CONNECTOR. (1) Each is served by a built-in Rust code source (REQ-2227,
+    REQ-2267), reached over pgwire as code sources are. (2) An engine''s own native in-place connector wins
+    (REQ-2486 amendment 2026-12-26): MongoDB stays on DuckDB''s mongo extension and on Trino''s connector,
+    and Redis on Trino''s connector; the code source is the reach for MongoDB on the PostgreSQL engine and
+    for Redis on the DuckDB and PostgreSQL engines. (3) Pushed filters, columns and limits reach the source
+    in its own query form (a MongoDB find or aggregation, Redis key patterns and scans); nothing the engine
+    can push is read whole and filtered after. (4) Tables and columns, defined tables (REQ-2234), credentials
+    and TLS are as today; the source types, forms and settings are unchanged for the person registering
+    them. (Amended 2027-01-01, lead, a fact that changed): DUCKDB 2.0.1 HAS NO mongo EXTENSION, so clause
+    (2) no longer holds for it: DuckDB is an engine without a native connector for MongoDB, and the built-in
+    Rust code source is its reach too, until an extension is built for the DuckDB in use. The last scenario
+    reads: a MongoDB source on the DuckDB engine is read live through the code source while DuckDB has no
+    mongo extension.'
   scenario: 'Given a Redis source and a PostgreSQL source on the DuckDB engine
 
     When a role joins a Redis table with a PostgreSQL table
 
     Then the Redis rows are read live, with no copy made
 
-    Given a MongoDB source on the DuckDB engine
+    Given a MongoDB source on the DuckDB engine, and no mongo extension for the DuckDB in use
 
-    Then it is still read by DuckDB''s mongo extension'
+    When a role joins a MongoDB table with a PostgreSQL table and filters it on a field that is not its key
+
+    Then the MongoDB rows are read live through the code source, and the filter reaches MongoDB'
   related_reqs:
   - REQ-2486
   - REQ-2487

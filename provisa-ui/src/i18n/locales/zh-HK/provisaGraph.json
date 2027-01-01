@@ -4,6 +4,7 @@
     "expandBox": "將 {{name}} 展開為其資料表",
     "collapseBox": "摺疊 {{name}}",
     "hint": "拖曳以平移 · 捲動以移動 · Ctrl/⌘ + 捲動以縮放",
+    "keys": "方向鍵在術語之間移動；按 Enter 進入術語卡片，按 Escape 關閉。",
     "layingOut": "正在佈局…",
     "type": {
       "product": "數據產品",

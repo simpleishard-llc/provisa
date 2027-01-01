@@ -31,6 +31,7 @@ import hashlib
 
 from collections.abc import Callable, Sequence
 from datetime import date, datetime
+from itertools import combinations
 
 import sqlglot.expressions as exp
 
@@ -56,13 +57,8 @@ _DIALECT = "clickhouse"
 #: and, for an ordered comparison, the least and the greatest.
 _COUNTS = "(SELECT (COUNT(), COUNT(_e)) FROM _rows AS _q(_e))"
 _EXTREMES = "(SELECT (COUNT(), COUNT(_e), MIN(_e), MAX(_e)) FROM _rows AS _q(_e))"
-#: The rows of the query a row of values is compared with: how many, and how many hold a null.
-_ROW_COUNTS = "(SELECT (COUNT(), countIf(__null)) FROM _rows AS _q)"
-#: What a row of values is refused with where a null leaves it unknown, as it is read.
-_ROW_NULLS = (
-    "a row of values compared by IN with the rows of a query has no answer here where a value of "
-    "either is null: leave out the nulls, or compare each value by itself"
-)
+#: The meta of an IN of bound values that tells a null from false.
+_OF_BOUND = "in_of_bound_values"
 #: Whether a row is equal to a value, of a query IN does not take: one that reads the row around it.
 _EQUAL_ROW = "EXISTS(SELECT 1 FROM _rows AS _q(_e) WHERE _e = __value)"
 
@@ -263,22 +259,23 @@ def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
 
 def _membership(node: exp.In) -> exp.Expr | None:
     """``node``, an IN, where a null answer is told from a false one: that of a query is as
-    ``= ANY`` is; of a list, or of rows, it is made with each element. None where it stands: a
-    filter's, one of a list of values the statement writes, none null, and one of a query that
-    reads the row around it, which ClickHouse has no IN of and refuses."""
+    ``= ANY`` is; of a list it is the engine's own IN of the values written or bound
+    (:func:`_among`), and each other element is compared by itself. None where it stands: a
+    filter's; one of values the statement writes, none null; one of a query or of a VALUES that
+    reads the row around it; and a row compared with a query."""
     if _is_a_condition(node) or filters(node):
         return None
     value = _row(node.this)
     rows = node.args.get("query")
     if rows is not None:
         query = rows.this if isinstance(rows, exp.Subquery) and rows.is_wrapper else rows
-        if _reads_the_row_around(query):
+        if isinstance(value, exp.Tuple) or _reads_the_row_around(query):
             return None
-        if isinstance(value, exp.Tuple):
-            return _row_in_rows(value, query)
         return _with_rows(node, False, True, query)
     elements = node.expressions
     if len(elements) == 1 and isinstance(elements[0], exp.Values):
+        if _reads_past_its_query(node, elements[0]):
+            return None
         written = [row.expressions for row in elements[0].expressions]
         elements = [r[0] if len(r) == 1 else exp.Tuple(expressions=r) for r in written]
     if isinstance(value, exp.Tuple):
@@ -286,11 +283,158 @@ def _membership(node: exp.In) -> exp.Expr | None:
         rows_of = [_row(e) for e in elements]
         if not all(isinstance(r, exp.Tuple) and len(r.expressions) == width for r in rows_of):
             return None  # no row, or one of another width: the engine's to refuse, as PostgreSQL
-        return exp.Paren(this=exp.or_(*(_equal_rows(value, r) for r in rows_of), copy=False))
+        return _row_among(value, rows_of)
     if all(map(_is_said, elements)):
         return None
-    said = exp.EQ(this=node.this.copy(), expression=exp.null())
-    return _of_written(said, False, True, [e.copy() for e in elements])
+    return _among(node.this, elements)
+
+
+def _reads_past_its_query(node: exp.In, listed: exp.Values) -> bool:
+    """Whether ``listed``, the VALUES of ``node``, reads a row of a query around the one ``node``
+    is in: that IN stays as it is said, which ClickHouse refuses. A column of no table may be that
+    row's where ``node`` is in a subquery of a condition or of a value."""
+    select = node.find_ancestor(exp.Select)
+    if select is None:
+        return False
+    own = _sources(select)
+    # What a subquery of the VALUES reads of its own.
+    own |= {t.alias_or_name.lower() for t in listed.find_all(exp.Table, exp.Subquery, exp.CTE)}
+    within = _is_within_an_expression(select)
+    return any(
+        c.table.lower() not in own if c.table else within for c in listed.find_all(exp.Column)
+    )
+
+
+def _sources(select: exp.Select) -> set[str]:
+    """The names ``select``'s own FROM, joins and laterals give, those joined in parentheses too."""
+    kinds = (exp.Table, exp.Subquery, exp.Lateral, exp.Unnest)
+
+    def of_its_own(held: exp.Expr) -> bool:
+        return isinstance(held, exp.Select) or (isinstance(held, kinds[1:]) and bool(held.alias))
+
+    parts = [select.args.get("from_")]
+    parts += [*(select.args.get("joins") or ()), *(select.args.get("laterals") or ())]
+    return {
+        held.alias_or_name.lower()
+        for part in parts
+        if part is not None
+        for held in part.walk(prune=of_its_own)
+        if isinstance(held, kinds)
+    }
+
+
+def _is_within_an_expression(query: exp.Expr) -> bool:
+    """Whether ``query`` is, at any depth, of a subquery that stands where a value does."""
+    inner = query
+    while inner.parent is not None:
+        outer = inner.parent
+        passes = (exp.Subquery, exp.From, exp.Join, exp.CTE, exp.With, exp.Query)
+        if not isinstance(outer, (*passes, exp.DML, exp.DDL)):
+            return True
+        if isinstance(outer, exp.Select) and inner.arg_key not in ("from_", "joins", "with_"):
+            return True
+        inner = outer
+    return False
+
+
+def _bound_number(element: exp.Expr) -> str | None:
+    """The number of the parameter ``element`` is, cast or not; None of any other element."""
+    held = uncast(element)
+    return held.name if isinstance(held, exp.Parameter) else None
+
+
+def _is_listed(element: exp.Expr) -> bool:
+    """Whether ``element`` is a value the statement writes or binds, which an IN takes."""
+    return _is_said(element) or _bound_number(element) is not None
+
+
+def _with_binds(form: exp.Expr, listed: Sequence[exp.Expr]) -> exp.Expr:
+    """``form``, marked where it is an IN of bound values among ``listed``: one that is null
+    changes it (:func:`_null_bound`)."""
+    bound = [uncast(e) for e in listed if _bound_number(e) is not None]
+    for parameter in bound:
+        mark(parameter, parameter, False)
+    if bound:
+        form.meta[_OF_BOUND] = True
+    return form
+
+
+def _among(value: exp.Expr, elements: Sequence[exp.Expr]) -> exp.Expr:
+    """Whether ``value`` is one of ``elements``: by ClickHouse's own IN, null where the value is,
+    of those written or bound, which passes over a null among them."""
+    listed = [e.copy() for e in elements if _is_listed(e)]
+    others = [e for e in elements if not _is_listed(e)]
+    parts: list[exp.Expr] = []
+    if listed:
+        parts.append(_with_binds(exp.In(this=value.copy(), expressions=listed), listed))
+    compared = [e for e in others if not isinstance(uncast(e), exp.Null)]
+    parts += [exp.EQ(this=value.copy(), expression=e.copy()) for e in compared]
+    if len(compared) < len(others):
+        parts.append(unknown())
+    return exp.Paren(this=exp.or_(*parts, copy=False))
+
+
+def _row_among(value: exp.Tuple, rows: Sequence[exp.Expr]) -> exp.Expr:
+    """Whether the row ``value`` is one of ``rows``: each that is not of values written or bound
+    alone is compared by itself, and so are all where that is the shorter."""
+    if len(value.expressions) == 1:
+        return _among(value.expressions[0], [row.expressions[0] for row in rows])
+    listed = [row for row in rows if all(map(_is_listed, row.expressions))]
+    if len(listed) <= 2 ** len(value.expressions):
+        listed = []
+    kept = set(map(id, listed))
+    parts = [_row_in_list(value, listed)] if listed else []
+    parts += [_equal_rows(value, row) for row in rows if id(row) not in kept]
+    return exp.Paren(this=exp.or_(*parts, copy=False))
+
+
+def _row_in_list(value: exp.Tuple, rows: Sequence[exp.Expr]) -> exp.Expr:
+    """Whether the row ``value`` is one of ``rows``, which hold no null. ClickHouse's IN answers
+    false of a row that holds a null; it is unknown where the rest of it is the rest of a row's."""
+    cells = [cell for row in rows for cell in row.expressions]
+    written = all(isinstance(c.this if isinstance(c, exp.Neg) else c, exp.Literal) for c in cells)
+    places = range(len(value.expressions))
+    if written:  # one literal to ClickHouse, however long
+        name = ""
+        among = exp.In(this=value.copy(), expressions=[row.copy() for row in rows])
+    else:
+        # Named, so that it is written once: ClickHouse bounds how many parts a statement has.
+        held = exp.Array(expressions=[row.copy() for row in rows])
+        name = f"_list_{hashlib.sha256(held.sql('clickhouse').encode()).hexdigest()[:16]}"
+        among = exp.In(this=value.copy(), expressions=[exp.alias_(held, name, copy=False)])
+        _with_binds(among, [cell for row in held.expressions for cell in row.expressions])
+
+    def rest_of_a_row(at: Sequence[int]) -> exp.Expr:
+        """Whether what ``value`` holds at ``at`` is what a row holds there."""
+        these = [value.expressions[i].copy() for i in at]
+        one = these[0] if len(at) == 1 else exp.Tuple(expressions=these)
+        if written:
+            of = [[row.expressions[i].copy() for i in at] for row in rows]
+            listed = [r[0] if len(at) == 1 else exp.Tuple(expressions=r) for r in of]
+        else:
+            columns = [
+                _form(
+                    "tupleElement(__list, __at)",
+                    list=exp.column(name),
+                    at=exp.Literal.number(i + 1),
+                )
+                for i in at
+            ]
+            listed = [
+                columns[0] if len(at) == 1 else exp.Anonymous(this="arrayZip", expressions=columns)
+            ]
+        return exp.In(this=one, expressions=listed)
+
+    nullable = [i for i in places if not _is_said(value.expressions[i])]
+    unknown_where: list[exp.Expr] = []
+    for count in range(1, len(nullable) + 1):
+        for nulls in combinations(nullable, count):
+            null = [exp.Is(this=value.expressions[i].copy(), expression=exp.null()) for i in nulls]
+            rest = [i for i in places if i not in nulls]
+            unknown_where.append(exp.and_(*null, *([rest_of_a_row(rest)] if rest else ())))
+    if not unknown_where:
+        return among
+    return _answered(False, among, exp.or_(*unknown_where, copy=False))
 
 
 def _is_a_condition(node: exp.Expr) -> bool:
@@ -318,38 +462,46 @@ def _equal_rows(one: exp.Expr, other: exp.Expr) -> exp.Expr:
     return exp.and_(*(exp.EQ(this=a.copy(), expression=b.copy()) for a, b in pairs), copy=False)
 
 
-def _any_null(values: Sequence[exp.Expr]) -> exp.Expr:
-    each = (exp.Is(this=value.copy(), expression=exp.null()) for value in values)
-    return exp.or_(*each, copy=False)
-
-
-def _row_in_rows(value: exp.Tuple, rows: exp.Expr) -> exp.Expr:
-    """Whether the row ``value`` is among the rows of the query ``rows``: true and false as ClickHouse
-    tells them where neither holds a null, and refused as it is read where one does."""
-    names = [f"_e{at}" for at in range(len(value.expressions))]
-    told = _of_rows(_ROW_COUNTS, rows, null=_any_null([exp.column(name) for name in names]))
-    counted = next(alias for alias in told.find_all(exp.TableAlias) if alias.name == "_q")
-    counted.set("columns", [exp.to_identifier(name) for name in names])
-    null = _form(
-        "throwIf(__here OR tupleElement(__told, 2) > 0, __why)",
-        here=exp.Paren(this=_any_null(value.expressions)),
-        told=told,
-        why=exp.Literal.string(_ROW_NULLS),
-    )
-    among = exp.In(this=value.copy(), query=exp.Subquery(this=rows.copy()))
-    form = _answered(False, among, null)
-    none = _form("tupleElement(__told, 1) = 0", told=told)
-    form.set("ifs", [exp.If(this=none, true=exp.Boolean(this=False)), *form.args["ifs"]])
-    return form
-
-
 def _holds_a_null(value: object) -> bool:  # object-ok: any bound value
     return holds_none(value) or (
         isinstance(value, (list, tuple)) and any(element is None for element in value)
     )
 
 
+def _null_bound(form: exp.In, null: set[str]) -> None:
+    """``form``, an IN of bound values (:func:`_with_binds`), where those numbered ``null`` are
+    null: it is of the others, and each null is compared apart, in place."""
+    (held, *_) = form.expressions
+    if not isinstance(held, exp.Alias):
+        kept = [e for e in form.expressions if _bound_number(e) not in null]
+        if len(kept) == len(form.expressions):
+            return
+        alone = exp.In(this=form.this.copy(), expressions=kept)
+        form.replace(exp.Paren(this=exp.or_(alone, unknown())) if kept else unknown())
+        return
+    rows = held.this.expressions
+    apart = [row for row in rows if any(_bound_number(c) in null for c in row.expressions)]
+    if not apart:
+        return
+    for row in apart:
+        for cell in row.expressions:
+            if _bound_number(cell) in null:
+                cell.replace(exp.null())
+    # Its CASE, where the row compared may hold a null (_row_in_list).
+    asked = form.parent
+    answered = asked.parent if isinstance(asked, exp.If) and form.arg_key == "this" else None
+    answered = answered or form
+    each = [_equal_rows(form.this, row) for row in apart]
+    gone = set(map(id, apart))
+    held.this.set("expressions", [row for row in rows if id(row) not in gone])
+    if held.this.expressions:
+        each.insert(0, answered.copy())
+    answered.replace(exp.Paren(this=exp.or_(*each, copy=False)))
+
+
 def _told(form: exp.Expr, value: object, every: bool) -> exp.Expr | None:  # object-ok: bound
+    if isinstance(form, exp.Parameter):
+        return None  # of an IN: one null among its values, not a list (_null_bound)
     if holds_none(value):
         return holding_none(form, value, every)
     # Every other form asks for a null itself.
@@ -384,6 +536,10 @@ def without_values(
 
     def wrap(tree: exp.Expr) -> exp.Expr:
         tree = tree if told is None else told(tree)
+        # The innermost first: an answer copies the value it compares, as that is written.
+        for node in reversed(list(tree.find_all(exp.In))) if null else ():
+            if node.meta_get(_OF_BOUND):
+                _null_bound(node, null)
         for parameter in list(tree.find_all(exp.Parameter)):
             number = parameter.name
             cast = parameter.parent

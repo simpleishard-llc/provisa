@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""What a strict question sends the model on the weblogs demo (REQ-603, REQ-2465).
+"""What a question of the API choice sends the model on the weblogs demo (REQ-603, REQ-2465).
 
 The question's tables are selected before the query is generated, so the schema the generation
 reads is of those tables. It was the role's whole schema, Provisa's own tables among them: about
@@ -163,10 +163,10 @@ def server(stack, model, tmp_path_factory):
 
 
 def _ask(server: Any, question: str) -> dict[str, dict[str, Any]]:
-    """Each language's branch of a strict question."""
+    """Each language's branch of a question of the API choice."""
     asked = httpx.post(
         f"{server.base_url}/query/nl",
-        json={"q": question, "strict": True},
+        json={"q": question, "strict": "api"},
         headers=_HEADERS,
         timeout=60,
     )

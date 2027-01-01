@@ -103,8 +103,9 @@ function ImportItems({
         </Table.Tr>
       </Table.Thead>
       <Table.Tbody>
-        {items.map((item) => (
-          <Table.Tr key={`${item.kind}:${item.object}`}>
+        {items.map((item, at) => (
+          // Two new terms of a catalog may have one name, so the place tells them apart.
+          <Table.Tr key={`${item.kind}:${item.object}:${at}`}>
             <Table.Td>{t(`syncingTab.kind_${item.kind}`)}</Table.Td>
             <Table.Td>{item.object}</Table.Td>
             {withReason && (

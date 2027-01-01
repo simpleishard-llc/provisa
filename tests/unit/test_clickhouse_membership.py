@@ -16,14 +16,17 @@ beside the suite's PostgreSQL): in a statement, and in a row rule."""
 from __future__ import annotations
 
 import asyncio
+import re
 
 import psycopg
 import pytest
+import sqlglot
 
 import provisa.api.app as app_mod
 from provisa.compiler.sql_rewrite import lowered_to_physical
+from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS
 from provisa.pgwire import _pipeline
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import lowered_statement, transpile
 from tests.unit import test_governed_relation_source_name as source
 from tests.unit.test_clickhouse_outer_joins import engine as engine  # noqa: F401 -- the fixture
 
@@ -69,6 +72,67 @@ _ASKED = [
     "CASE false WHEN id IN (1, NULL) THEN true ELSE false END",
     "CASE WHEN id IN (fare, 3) THEN false ELSE true END",
     "NOT (id = ANY (SELECT t.fare FROM s.trips t))",
+    "id NOT IN (VALUES (fare), (3))",
+    "(id, fare) NOT IN (SELECT t.id, t.fare FROM s.trips t WHERE t.fare > 5)",
+    "(id, 1) NOT IN (SELECT t.fare, 2 FROM s.trips t)",
+    "(id, fare) NOT IN ((1, 10), (7, 3), (8, 3), (9, 3), (11, 3))",
+    "(id, fare) NOT IN ((1, 10), (7, 3), (8, 3), (9, 3), (5, 3))",
+    "((fare, id) IN ((10, 1), (7, 3), (8, 3), (9, 3), (3, 5))) IS NULL",
+    "(id, fare) NOT IN ((1, 10), (7, 3), (8, 3), (9, 3), (11, 3), (5, NULL), (fare, 5))",
+    "(id, fare, 1) NOT IN ((1, 10, 1), (2, 20, 2), (3, 3, 3), (4, 4, 4), (6, 6, 6), (7, 7, 7),"
+    " (8, 8, 8), (9, 9, 9), (5, 8, 1))",
+    "(id, fare, fare) NOT IN ((1, 10, 10), (2, 20, 2), (3, 3, 3), (4, 4, 4), (6, 6, 6),"
+    " (7, 7, 7), (8, 8, 8), (9, 9, 9), (5, 8, 1))",
+    "(id, fare, fare) NOT IN ((1, 10, 10), (2, 20, 2), (3, 3, 3), (4, 4, 4), (6, 6, 6),"
+    " (7, 7, 7), (8, 8, 8), (9, 9, 9), (10, 8, 1))",
+]
+
+#: What is asked of each trip of bound values, $1 first.
+_BOUND = [
+    ("id NOT IN ($1, $2)", (1, 2)),
+    ("id NOT IN ($1, $2)", (1, None)),
+    ("id NOT IN ($1)", (None,)),
+    ("(id IN ($1, 3)) IS NULL", (None,)),
+    ("fare NOT IN ($1, $2)", (10, 20)),
+    ("id NOT IN ($1, fare, NULLIF(1, 2))", (2,)),
+    ("id NOT IN ($1::int, $2::int)", (1, None)),
+    ("id NOT IN (VALUES ($1::int), ($2::int))", (1, None)),
+    ("(id, fare) NOT IN (($1, $2), ($3, $4))", (1, 10, 5, 3)),
+    ("(id, fare) NOT IN (($1, $2), ($3, $4))", (1, 10, 2, None)),
+    (
+        "(id, fare) NOT IN (($1, $2), ($3, 3), ($4, 3), ($5, 3), ($6, 3))",
+        (1, 10, 5, 7, 8, 9),
+    ),
+    (
+        "(id, fare) NOT IN (($1, $2), ($3, 3), ($4, 3), ($5, 3), ($6, 3))",
+        (1, 10, 6, 7, 8, 9),
+    ),
+    (
+        "(id, fare) NOT IN (($1, $2), ($3, 3), ($4, 3), ($5, 3), ($6, 3))",
+        (2, None, 6, 7, 8, 9),
+    ),
+    (
+        "(id, fare) NOT IN (($1, 20), ($2, 3), ($3, 3), ($4, 3), ($5, 3))",
+        (None, None, None, None, None),
+    ),
+    (
+        "(id, fare, fare) NOT IN (" + ", ".join(f"(${i}, 8, 1)" for i in range(1, 10)) + ")",
+        (1, 2, 3, 4, 5, 6, 7, 8, 9),
+    ),
+    (
+        "(id, fare, fare) NOT IN (" + ", ".join(f"(${i}, 8, 1)" for i in range(1, 10)) + ")",
+        (1, 2, 3, 4, None, 6, 7, 8, 9),
+    ),
+]
+
+_OUTER = "NOT EXISTS (SELECT 1 FROM s.zones z WHERE z.id = 1 AND {})"
+#: Asked in a subquery of the row around it, by a VALUES.
+_OF_THE_ROW_AROUND = [
+    _OUTER.format("(trips.id IN (VALUES (trips.fare), (3))) IS NOT FALSE"),
+    _OUTER.format("COALESCE(trips.id IN (VALUES (trips.fare), (3)), true)"),
+    _OUTER.format("COALESCE(trips.fare NOT IN (VALUES (trips.fare), (3)), true)"),
+    _OUTER.format("(trips.id NOT IN (VALUES (trips.fare), (3))) IS NULL"),
+    _OUTER.format("((trips.id, 1) IN (VALUES (trips.fare, 1), (3, 1))) IS NOT FALSE"),
 ]
 
 
@@ -127,10 +191,60 @@ def test_a_row_rule_admits_postgresqls_rows(monkeypatch, embedded_postgres, null
     assert _in_clickhouse(nulls, text) == expected
 
 
-def test_a_row_beside_a_null_is_refused_by_name(monkeypatch, nulls):
-    rule = "(id, fare) NOT IN (SELECT t.id, t.fare FROM s.trips t WHERE t.fare > 5)"
-    with pytest.raises(Exception, match="has no answer here where a value of either is null"):
+def _bound(engine, sql: str, values: tuple) -> list[tuple]:  # noqa: F811
+    """What ClickHouse answers of ``sql`` with ``values`` bound."""
+    lowered = lowered_statement(
+        sqlglot.parse_one(sql, read="postgres"), "clickhouse", generated=False
+    )
+    bound = lowered.bound(TYPED_PARAMETERS, values)
+    params = {f"p{n}": value for n, value in enumerate(bound.values, start=1)}
+    return [tuple(row) for row in engine._backend.query(bound.text, params)[0]]
+
+
+@pytest.mark.parametrize(("asked", "values"), _BOUND)
+def test_bound_values_answer_postgresqls_rows(embedded_postgres, nulls, asked, values):
+    sql = f"SELECT id FROM s.trips WHERE {asked} ORDER BY id"
+    written = re.sub(
+        r"\$(\d+)", lambda n: str("NULL" if (v := values[int(n[1]) - 1]) is None else v), sql
+    )
+    assert _bound(nulls, sql, values) == _in_postgresql(embedded_postgres, written)
+
+
+@pytest.mark.parametrize("rule", _OF_THE_ROW_AROUND)
+def test_values_of_the_row_around_are_refused_by_the_engine(monkeypatch, nulls, rule):
+    with pytest.raises(Exception, match="UNKNOWN_IDENTIFIER"):
         _in_clickhouse(nulls, _written(monkeypatch, rule, "SELECT id FROM s.trips"))
+
+
+def test_values_of_the_subquerys_own_row_are_compared(monkeypatch, embedded_postgres, nulls):
+    asked = "EXISTS (SELECT 1 FROM s.trips t WHERE t.id = 2 AND t.id NOT IN (VALUES (t.fare), (3)))"
+    sql = f"SELECT id FROM s.trips WHERE {asked} ORDER BY id"
+    expected = _in_postgresql(embedded_postgres, sql)
+    assert _in_clickhouse(nulls, _written(monkeypatch, None, sql)) == expected
+
+
+_COUNT = "SELECT COUNT(*) FROM s.trips WHERE {} NOT IN ({})"
+
+
+@pytest.mark.parametrize(("last", "count"), [(3, 5), (None, 0)])
+def test_a_list_of_12000_bound_values_is_answered(nulls, last, count):
+    listed = ", ".join(f"${n}" for n in range(1, 12001))
+    values = (*range(100, 12099), last)
+    assert _bound(nulls, _COUNT.format("id", listed), values) == [(count,)]
+
+
+def test_a_list_of_8000_written_rows_is_answered(nulls):
+    listed = ", ".join(f"({n}, 10)" for n in range(1, 8001))
+    # Those of 2, 3, 10 and 20; of the null fare it is unknown.
+    assert _bound(nulls, _COUNT.format("(id, fare)", listed), ()) == [(4,)]
+
+
+@pytest.mark.parametrize(("last", "count"), [(10, 4), (None, 3)])
+def test_a_list_of_4000_bound_rows_is_answered(nulls, last, count):
+    listed = ", ".join(f"(${n}, ${n + 1})" for n in range(1, 8001, 2))
+    values = tuple(v for n in range(4000) for v in (n + 4 if n else 1, 10))
+    values = (*values[:-2], 3, last)
+    assert _bound(nulls, _COUNT.format("(id, fare)", listed), values) == [(count,)]
 
 
 @pytest.mark.parametrize(
