@@ -380,7 +380,8 @@ async def _guard_within(
 ) -> str | None:
     """An act INSIDE one environment. Held either by a holder of environment_management in that
     environment (:func:`_guard`), or by whoever created the environment — who holds org_admin's
-    model-editing rights within it and nowhere else (REQ-1528).
+    model-editing rights within it and nowhere else (REQ-1528), while they act as every role they
+    hold: acting as fewer, they have exactly those roles' rights.
 
     The owner's authority is derived from ``environments.created_by`` at this moment rather than
     read from a grant table, so it cannot describe an environment that no longer exists.
@@ -397,6 +398,8 @@ async def _guard_within(
     user_id = _caller_user_id(request)
     if user_id is not None and await owns_environment(_admin_pool(), org_id, name, user_id):
         await _owner_standing(request, org_id, name, user_id)
+        if not request.state.identity.acts_as_all:
+            return await _guard(request, org_id, name, token_of=token_of)
         _issued_for(request, org_id, name, token_of)
         await _org_ready_on_this_node(org_id)
         return user_id

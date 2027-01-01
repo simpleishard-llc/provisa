@@ -43,7 +43,8 @@ def _state(meta: bool = True) -> Any:
 
     (refresh,) = (f for f in declared() if f["name"] == "provisa.refresh_mv")
     refresh["visible_to"] = ["analyst", "viewer"]
-    reads = {"capabilities": ["catalog_read"], "domain_access": ["*"]}
+    # A system command is reached by its grant and the meta domain (REQ-1008).
+    reads = {"capabilities": ["catalog_read"], "domain_access": ["meta", "sales"]}
     roles = {r: {"id": r, "description": r, **reads} for r in ("analyst", "viewer")}
     # The surfaces are the held roles': a role with none (a control-plane role, or one reaching no
     # domain) is no member of what a sign-in naming none acts as.

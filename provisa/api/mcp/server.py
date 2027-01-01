@@ -33,6 +33,7 @@ import dataclasses
 import functools
 import logging
 import os
+from collections.abc import Iterable
 from contextvars import ContextVar
 from typing import Any, Literal
 
@@ -318,24 +319,53 @@ def call_may_name(state: Any, acting: str) -> set[str]:  # REQ-2082
     return switchable_roles(state)
 
 
-def session_owned_rights() -> frozenset[str]:  # REQ-1528, REQ-2082
-    """The rights owning the environment served confers on an MCP session's principal, settled on
-    its identity where the environment was bound; none on a surface that carries no identity here."""
+def _acts_as_all(state: Any, identity: Any, acting: Iterable[str]) -> bool:  # REQ-1528
+    """Whether a remote call of ``identity`` acting as the roles ``acting`` acts as every role it
+    holds."""
+    from provisa.auth.held_assignments import acts_as_all, roles_held
+
+    return acts_as_all(state, acting, roles_held(state, identity, _may_name()))
+
+
+def session_owned_rights(state: Any, acting: Iterable[str]) -> frozenset[str]:  # REQ-1528, REQ-2082
+    """The rights owning the environment served adds to an MCP call acting as ``acting``, settled on
+    its principal's identity where the environment was bound; none when it acts as fewer roles than
+    it holds, and none on a surface that carries no identity here."""
     identity = _request_identity.get()
-    return frozenset() if identity is None else identity.env_capabilities
+    if (
+        identity is None
+        or not identity.env_capabilities
+        or not _acts_as_all(state, identity, acting)
+    ):
+        return frozenset()
+    return identity.env_capabilities
 
 
 def principal_rights(state: Any) -> set[str]:  # REQ-2246
     """The rights the roles a tool call may name carry (:func:`switchable_roles`), and what owning
-    the environment the session is served by confers on its principal (REQ-1528), as every HTTP
-    gate reads them (``provisa.api.admin.capabilities``): what decides which built-in tools the
-    session's principal is offered, and may call."""
+    the environment the session is served by confers on its principal (REQ-1528): what decides which
+    built-in tools the session's principal is offered. It is every role held, together, so the
+    owner's rights are among them; a call is judged by the role it acts as (:func:`call_rights`)."""
     held = capabilities_for_claims(sorted(switchable_roles(state)), state.roles)
     identity = _request_identity.get()
     if identity is not None:
         # Settled on the identity where its environment was bound (env_routing.serve_session_env).
         held |= identity.env_capabilities
     return held
+
+
+def call_rights(state: Any, named: str | None) -> set[str]:  # REQ-1528, REQ-2246
+    """The rights that admit a built-in tool's call naming ``named`` (None, or blank: the role its
+    session acts as): :func:`principal_rights`, with the owner's rights only when the call acts as
+    every role its principal holds."""
+    from provisa._encoders.token import role_names
+    from provisa.security.rights import members_of
+
+    # Whether the principal holds what the call names is the call's to refuse, and to record
+    # (REQ-2076): here a role it does not hold only adds nothing.
+    acting = role_names(str(named or "")) or members_of(_request_role.get() or "")
+    held = capabilities_for_claims(sorted(switchable_roles(state)), state.roles)
+    return held | session_owned_rights(state, acting)
 
 
 def _may_name() -> set[str]:
@@ -452,10 +482,16 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
     else:
         # A remote call's identity is the transport's, never bound by the HTTP middleware:
         # it acts as the role the call resolved to (a set's meta-role is a role too), and its
-        # rights are read from that role alone, as an HTTP request's are -- plus what owning
-        # the environment it is served by confers, settled there (REQ-1528).
+        # rights are read from that role alone, as an HTTP request's are -- plus, when that is
+        # every role it holds, what owning the environment it is served by confers, settled there
+        # (REQ-1528). A set is carried as the roles it is: a claim is one role (REQ-2060).
+        from provisa.api.app import state
+
         identity = dataclasses.replace(
-            identity, roles=list(identity.roles), acting_roles=[resolved_role]
+            identity,
+            roles=list(identity.roles),
+            acting_roles=list(members_of(resolved_role)),
+            acts_as_all=_acts_as_all(state, identity, members_of(resolved_role)),
         )
     # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
     # is that role's (REQ-2152, catalog_scope).
@@ -1682,11 +1718,11 @@ def build_mcp_server(state: Any):
         result = await _governed(name, _run)
         return result_templates.answer(result) if templated else result
 
-    async def _rights() -> set[str]:
-        return await run_on_request_thread(_principal_rights_now)
+    async def _rights(named: str | None) -> set[str]:
+        async def _now() -> set[str]:
+            return call_rights(state, named)
 
-    async def _principal_rights_now() -> set[str]:
-        return principal_rights(state)
+        return await run_on_request_thread(_now)
 
     # REQ-2246: sip mode and the tools a session's principal is offered; before the titles go, so
     # the catalog tool loses its own.
@@ -1870,7 +1906,7 @@ def _install_tool_groups(
 
     async def _answered(name: str, arguments: dict[str, Any]) -> Any:
         if mcp._tool_manager.get_tool(name) is not None:
-            if not tool_groups.offered(name, await rights()):
+            if not tool_groups.offered(name, await rights(arguments.get("role"))):
                 raise ToolError(f"Tool {name} is not offered to your roles")
             return await mcp.call_tool(name, arguments)
         if _is_skill_tool(name):

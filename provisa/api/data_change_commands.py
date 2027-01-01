@@ -102,10 +102,27 @@ def _signed_in(user_id: str) -> Any:
     return signed_in
 
 
+async def _acts_as_all(state: Any, acting: tuple[str, ...], signed_in: Any, org_id: str) -> bool:
+    """Whether a call acting as ``acting`` acts as every role its caller holds (REQ-1528). An HTTP
+    request settled it at its sign-in; any other surface's caller has its roles read now, in the
+    environment bound for the call."""
+    if signed_in is None:
+        # Bound again from what a call captured, with no credential (EntitlementRequest): which
+        # roles its person holds is not known, so the call has its role's rights and no more.
+        return False
+    if signed_in.acts_as_all is not None:
+        return signed_in.acts_as_all
+    from provisa.auth.held_assignments import acts_as_all, held_assignments
+
+    held = await held_assignments(state, signed_in, org_id)
+    return acts_as_all(state, acting, [a.role_id for a in held])
+
+
 async def caller_request(state: Any, role: str) -> Any:
     """The request the admin route is handed: the caller acting as ``role``, in the org bound for
-    the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and what
-    owning the environment the call is bound to confers (REQ-1528, env_routing) -- narrowed, for a
+    the call. Its rights are the caller's, as over HTTP: those of the role it acts as, and, acting
+    as every role it holds, what owning the environment the call is bound to confers (REQ-1528,
+    env_routing) -- narrowed, for a
     personal access token, to what its scopes reach (REQ-1263, amended 2026-12-15): the identity
     carries the credential the surface authenticated: its kind, its scopes, the environment it was
     issued for (REQ-1503) and the roles its owner holds by their sign-in. Several roles acting
@@ -133,6 +150,8 @@ async def caller_request(state: Any, role: str) -> Any:
         owner_roles=None if signed_in is None else signed_in.owner_roles,
     )
     await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
+    if identity.env_capabilities:
+        identity.acts_as_all = await _acts_as_all(state, acting, signed_in, org_id)
     # The one header names the role, as a page's does: a change to another environment than the
     # one serving the call asks what that role holds there (admin/env_rights). A command call
     # carries no Idempotency-Key, so a decision applies as it always did (REQ-2216).

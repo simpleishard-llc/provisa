@@ -131,10 +131,11 @@ def _resolved_capabilities(identity, state) -> set[str]:
     # the rights a role carries, and the seed (schema.sql + apply_tenancy_role_grants) is the single
     # place that decides which role carries which right.
     held = capabilities_for_claims(acting_claims(identity), getattr(state, "roles", {}))
-    # REQ-1528: plus what owning the environment this request is bound to confers. Only a real
-    # identity carries it -- it is settled where the environment is bound, from ``created_by``.
+    # REQ-1528: plus what owning the environment this request is bound to confers, when the request
+    # acts as every role held. Only a real identity carries it -- it is settled where the
+    # environment is bound, from ``created_by``.
     if isinstance(identity, AuthIdentity):
-        held |= identity.env_capabilities
+        held |= identity.owner_rights
     return held
 
 

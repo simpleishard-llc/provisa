@@ -338,13 +338,31 @@ def default_request(
     its scopes its owner still holds (REQ-1263)."""
     if token_scopes(identity) is not None:
         return acts_as
+    held = roles_held(state, identity, may_name)
+    return ",".join(held) if len(held) > 1 else acts_as
+
+
+def roles_held(state: Any, identity: AuthIdentity, may_name: Iterable[str]) -> list[str]:
+    """The roles a sign-in holds, of those it may name (:func:`sign_in_roles`): all but a role its
+    claims are mapped to that they do not name, as the HTTP API counts them. A personal access
+    token's are its live scopes, which are all it may name."""
     held = list(dict.fromkeys(may_name))
-    if (state.auth_config or {}).get("assignments_source", CLAIMS) != PROVISA:
+    if (
+        token_scopes(identity) is None
+        and (state.auth_config or {}).get("assignments_source", CLAIMS) != PROVISA
+    ):
         from provisa.auth.role_mapping import resolve_assignments
 
         claimed = {a.role_id for a in resolve_assignments(identity)}
         held = [r for r in held if r in claimed]
-    return ",".join(held) if len(held) > 1 else acts_as
+    return held
+
+
+def acts_as_all(state: Any, acting: Iterable[str], held: Iterable[str]) -> bool:  # REQ-1528
+    """Whether a call acting as the roles ``acting`` acts as every role its principal holds
+    (``held``), which is when owning its environment adds rights. Only a role with a data surface is counted: the
+    others are no member of the role a sign-in naming none acts as (meta_role.ensure_meta_role)."""
+    return {r for r in held if r in state.surfaces} <= set(acting)
 
 
 async def may_act_cross_org(state: Any, identity: AuthIdentity) -> bool:  # REQ-1337, REQ-802

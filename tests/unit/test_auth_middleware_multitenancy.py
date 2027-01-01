@@ -1557,10 +1557,7 @@ def test_the_owner_of_an_environment_acting_as_one_role_has_that_role_alone(
             "user_role_assignments": [{"role_id": r, "domain_id": "*"} for r in held],
         }
     )
-    admin = _Pool(rows_by_table={"user_org_memberships": [{"org_id": "default"}]})
-    app = _make_app(
-        assignments_source="provisa", db_pool=db, admin_pool=admin, default_org_id="default"
-    )
+    app = _make_app(assignments_source="provisa", db_pool=db, default_org_id="default")
     roles = {"analyst": {"capabilities": ["usage"]}, "developer": {"capabilities": []}}
 
     @app.get("/rights")

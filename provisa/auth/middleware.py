@@ -986,6 +986,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             raw_claims={},
             active_org_id=org_id,
             acting_roles=[PUBLIC_ROLE],
+            acts_as_all=True,
             # A visitor is no member, so the org records nothing of it.
             org_attributes={},
             derived_roles={},
@@ -1148,6 +1149,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 # platform_admin is the special case: break-glass acts as both of its roles, on
                 # both planes, whatever a request names.
                 su_identity.acting_roles = list(su_identity.roles)
+                su_identity.acts_as_all = True
                 # Break-glass is no org's member, so no org records anything of it.
                 su_identity.org_attributes = {}
                 su_identity.derived_roles = {}
@@ -1820,6 +1822,13 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         acting_ids = (set(acting_set) if acting_set else {role}) | named_control_plane
         identity.acting_roles = _assignments_to_claims(
             [a for a in assignments if a.role_id in acting_ids]
+        )
+        # REQ-1528: judged by the roles the request NAMED, so a control-plane role picked alone is
+        # not every role held. Counted as the UI counts them: the data-plane roles the environment
+        # serving the request defines.
+        served_roles = self._in_org(_org_binding, _loaded_roles)
+        identity.acts_as_all = {r for r in _data_plane_roles if r in served_roles} <= (
+            set(requested_roles) if requested_roles else acting_ids
         )
 
         request.state.identity = identity
