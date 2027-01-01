@@ -119,6 +119,29 @@ Le origini aziendali raramente supportano il tempo reale. I dati arrivano con ca
 
 Una sonda che non ha nulla da confrontare (nessun watermark, sentinel o query di sonda) degrada al TTL.
 
+### Un comando di freschezza {: #a-freshness-command }
+
+Un [comando](commands.md) registrato può rispondere per una tabella quando un altro sistema sa che i suoi dati sono cambiati, come un'esecuzione dbt, un manifest di file o una stored procedure. Provisa chiama il comando con il nome della tabella, `source_id.schema.table`, e conserva l'unico valore che restituisce accanto alla copia della tabella. Quel valore è una versione: va bene un timestamp, un ID di esecuzione o un hash. Quando una chiamata successiva ne restituisce uno diverso, la copia è obsoleta.
+
+Il comando deve essere di sola lettura, accettare un argomento di testo e restituire una riga con un solo valore. Nel suo modulo, seleziona **Indica se una tabella è aggiornata** e compila le tre impostazioni. In un file di configurazione sono il `freshness_contract` del comando:
+
+```yaml
+    freshness_contract:
+      min_interval: 60      # seconds between two calls about one table
+      time_limit: 5         # seconds one call may take
+      role: data_steward    # the role it is called as, whoever's query needs the answer
+```
+
+Poi scegli il comando sulla tabella, con un segnale di modifica `probe` o `ttl_probe`:
+
+```yaml
+    change_signal: probe
+    probe_type: command
+    freshness_command: orders_version
+```
+
+Finché non è trascorso `min_interval`, vale l'ultima risposta. Una chiamata che fallisce, o che supera `time_limit`, lascia sconosciuta la freschezza della tabella. La pagina della tabella mostra allora l'errore, e una query che attende la freschezza della tabella viene rifiutata con quell'errore. Le viste seguono i loro input e non possono indicare un comando di freschezza.
+
 ### Quasi tempo reale da un feed di modifiche {: #near-real-time-from-a-change-feed }
 
 Quando un'origine non può sostenere carico di query dal vivo ma pubblica già le proprie modifiche, un feed di modifiche dà dati quasi in tempo reale senza toccare l'origine al momento della query. Le query leggono la replica locale, che è veloce e non carica l'origine, mentre il ciclo di eventi applica le modifiche man mano che arrivano. I dati ritardano solo del feed, in genere secondi.
