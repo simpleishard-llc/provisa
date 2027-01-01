@@ -229,7 +229,9 @@ def _permits(name: str, composite: bool = False, **entry) -> dict:
     return _keyed_table(name, code, _column("region", "varchar"), seq, **entry)
 
 
-# Views of permits, every column shown and none masked: its rows are read as permits' are.
+# Views of permits, given no rule of their own. A plain one's rows are read as permits' are. One
+# declared materialized starts with permits' masks and hidden columns as its own, and with none of
+# its row rules (REQ-1922).
 _PLAIN_VIEWS: dict[str, dict] = {"plain_view": {}, "stored_view": {"materialize": True}}
 _KEYED = {"permits": False, "slots": True, "permit_view": False}  # name -> has a composite key
 
@@ -845,18 +847,35 @@ def test_a_key_masked_on_some_rows_answers_the_rows_read_in_clear(
     assert rows() == own  # and an ordinary read is none of that
 
 
+def _wait_until_built(provisa, headers: dict, view: str) -> None:
+    """Wait for the first build of ``view``, which refuses a read until it has finished."""
+    deadline = time.monotonic() + 120
+    while True:
+        resp = _graphql(provisa, headers, f"{{ {view} {{ code }} }}")
+        if resp.status_code == 200 and resp.json()["data"][view]:
+            return
+        assert resp.status_code == 200 or resp.json()["code"] == "data.view_not_built", resp.text
+        assert time.monotonic() < deadline, f"{view} was not built"
+        time.sleep(1)
+
+
 @pytest.mark.parametrize("user", [_PUBLISHER, _CLERK, _AGENT, f"{_CLERK}-{_AGENT}"])
 @pytest.mark.parametrize("view", list(_PLAIN_VIEWS))
 def test_a_views_entities_are_read_as_what_it_reads(provisa, tokens, provisa_sdl, view, user):
     type_name, _ = _entity_named(provisa_sdl, view, "code")
+    _wait_until_built(provisa, tokens[_PUBLISHER], view)
     codes = ["U-1", "E-1", "XX", "none"]
     reps = [{"code": code} for code in codes]
     found = _entities(provisa, tokens[user], type_name, "code seq", reps)
+    every = {"U-1": 1, "E-1": 3, "XX": 4}
+    eu = {"E-1": 3, "XX": 4}
+    # The agent's row rule on permits is not the materialized view's.
+    agents = every if "materialize" in _PLAIN_VIEWS[view] else eu
     clear = {
-        _PUBLISHER: {"U-1": 1, "E-1": 3, "XX": 4},
+        _PUBLISHER: every,
         _CLERK: {},
-        _AGENT: {"E-1": 3, "XX": 4},
-        f"{_CLERK}-{_AGENT}": {"E-1": 3, "XX": 4},
+        _AGENT: agents,
+        f"{_CLERK}-{_AGENT}": agents,
     }[user]
     assert [row and (row["code"], row["seq"]) for row in found] == [
         (code, clear[code]) if code in clear else None for code in codes
