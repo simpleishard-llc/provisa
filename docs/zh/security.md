@@ -86,7 +86,7 @@ SQL 中的连接必须沿着已注册并已批准的关系进行，其他任何�
 第二种需要两个条件同时满足：
 
 1. **角色标志**：角色定义中的 `relationship_guard: false`（默认是 `true`）。
-2. **按查询退出**：SQL 中的注释 `--relationship-guard=false`。
+2. **按查询退出**：SQL 中的注释 `--relationship-guard=false`，或 Cypher 中的注释 `// relationship-guard=false`。
 
 只有其中一个时什么也不会发生。
 

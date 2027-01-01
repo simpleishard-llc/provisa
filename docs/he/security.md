@@ -86,7 +86,7 @@ Provisa לעולם אינה מאשרת אדם. ספק הזהויות שלכם מ
 השנייה דורשת שני דברים בבת אחת:
 
 1. **דגל בתפקיד**: `relationship_guard: false` בהגדרת התפקיד (ברירת המחדל היא `true`).
-2. **ויתור ברמת השאילתה**: ההערה `--relationship-guard=false` ב-SQL.
+2. **ויתור ברמת השאילתה**: ההערה `--relationship-guard=false` ב-SQL, או `// relationship-guard=false` ב-Cypher.
 
 כל אחד לבדו לא עושה דבר.
 

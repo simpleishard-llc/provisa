@@ -405,7 +405,7 @@ def _http_sql(srv: IsolatedServer, role: str, sql: str) -> tuple[bool, str]:
 def _http_cypher(srv: IsolatedServer, role: str, query: str) -> tuple[bool, str]:
     req = urllib.request.Request(
         f"{srv.base_url}/data/cypher",
-        data=json.dumps({"query": query, "params": {}}).encode(),
+        data=json.dumps({"query": query, "variables": {}}).encode(),
         headers={"Content-Type": "application/json", "x-provisa-role": role},
         method="POST",
     )

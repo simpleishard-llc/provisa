@@ -42,7 +42,7 @@ L'hook di richiesta dell'organizzazione è un URL e un segreto, impostati con `P
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 Un annullamento porta i termini del bid, `"kind": "cancel"` e l'id della richiesta che annulla in `cancels`.
@@ -96,7 +96,7 @@ L'export ODPS scrive un output port per offerta e dataset, versionato dal contra
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Le offerte, ciascuna con i suoi contratti e il riepilogo di estensione del chiamante |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` nel dominio | I ruoli che il chiamante può mettere in un'offerta |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` nel dominio, e le regole di riga del prodotto | Aggiungere, cambiare o rimuovere un'offerta. Rimuoverne una rifiuta i suoi bid in sospeso |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un richiedente autenticato | Fare un bid, indicando `reason`; fa scattare l'hook di richiesta. Rifiutato per un'offerta aperta (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un richiedente autenticato | Fare un bid, indicando `purpose`; fa scattare l'hook di richiesta. Rifiutato per un'offerta aperta (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | il ruolo proprietario vede ogni bid, chiunque altro i propri | I bid, dal più recente |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (con `reason`) | `data_product_read` e il ruolo proprietario del prodotto | Decidere un bid nella coda locale, attraverso l'hook di decisione |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (con `reason`) | `data_product_read`, come richiedente | Annullare un bid in sospeso o accettato |

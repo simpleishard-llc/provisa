@@ -1426,7 +1426,10 @@ async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
     """``replace``: a demo rebuild (REQ-1919, DEMO ORGANISATIONS ARE THEIR CONFIG): a declared
     table takes its columns as declared. Otherwise an apply removes nothing, a column included."""
 
+    from provisa.entities.adopted import with_own_record
+
     async def declared(tbl: Table) -> Table:
+        tbl = await with_own_record(conn, tbl)  # REQ-2281
         return tbl if replace else await _keep_unlisted_columns(conn, tbl)
 
     _expand_view_metrics(config)

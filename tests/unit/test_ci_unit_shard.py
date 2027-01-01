@@ -262,7 +262,7 @@ def test_the_shards_split_by_the_times_of_the_newest_finished_runs():
     ):
         runs = [s.get("run") for s in _jobs(name)[job]["steps"]]
         assert "scripts/ci/unit_seconds.sh unit-seconds.json" in runs, name
-    assert jobs["shard"]["needs"] == "plan"
+    assert jobs["shard"]["needs"] == ["plan", "rust-toolchain"]
     steps = jobs["shard"]["steps"]
     names = [s.get("name") or s.get("uses") for s in steps]
     assert names.index("actions/download-artifact@v4") < names.index("Run unit tests")

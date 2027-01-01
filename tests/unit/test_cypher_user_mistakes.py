@@ -43,7 +43,7 @@ def refused(graph, monkeypatch):  # noqa: F811
         request.state.role = "analyst"
         request.headers = {}
         response = await cypher_query(
-            CypherRequest(query=query, params={}), request, query_id=None, x_provisa_stats=None
+            CypherRequest(query=query, variables={}), request, query_id=None, x_provisa_stats=None
         )
         assert response.status_code == 400, response.body
         assert graph.state.federation_engine.statements == []

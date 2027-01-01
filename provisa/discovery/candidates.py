@@ -29,10 +29,30 @@ async def store_candidates(
     conn: "Connection",
     candidates: list[RelationshipCandidate],
     scope: str,
+    *,
+    keep_rejected: bool = False,
 ) -> list[int]:  # REQ-018, REQ-167, REQ-612
-    """Store candidates with dedup via ON CONFLICT. Returns list of IDs."""
+    """Store candidates with dedup via ON CONFLICT. Returns list of IDs.
+
+    A pair already stored is suggested again, whatever was decided on it. ``keep_rejected``: one a
+    person rejected is left as it is, until :func:`clear_rejections`; its id is still returned."""
     ids: list[int] = []
     for c in candidates:
+        if keep_rejected:
+            rejected = (
+                await conn.execute_core(
+                    select(relationship_candidates.c.id).where(
+                        relationship_candidates.c.source_table_id == c.source_table_id,
+                        relationship_candidates.c.source_column == c.source_column,
+                        relationship_candidates.c.target_table_id == c.target_table_id,
+                        relationship_candidates.c.target_column == c.target_column,
+                        relationship_candidates.c.status == "rejected",
+                    )
+                )
+            ).scalar_one_or_none()
+            if rejected is not None:
+                ids.append(int(rejected))
+                continue
         row_id = await conn.upsert_returning(
             relationship_candidates,
             {

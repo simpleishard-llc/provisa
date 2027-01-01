@@ -5,8 +5,6 @@
     "newTab": "Nova aba de consulta",
     "detachedBadge": "desanexada",
     "nlPlaceholder": "Pergunte em linguagem natural para gerar SQL…",
-    "nlStrict": "Estrito",
-    "nlStrictHint": "Estrito: geração pelo compilador GraphQL validado contra o esquema (apenas joins/agregações aprovados). Desativado: geração direta de SQL (mais expressiva, validada apenas por verificações de nova tentativa).",
     "nlCypherBadge": "Cypher disponível. Clique para copiar.",
     "clear": "Limpar",
     "generate": "Gerar SQL",

@@ -300,7 +300,7 @@ class Source:
         if self.surface == "bolt":
             return self._bolt(statement, role, params)
         status, headers, answer = self._call(
-            "POST", "/data/cypher", role, {"query": statement, "params": params}
+            "POST", "/data/cypher", role, {"query": statement, "variables": params}
         )
         if status != 200:
             raise AssertionError(json.dumps(answer))

@@ -34,6 +34,7 @@ const spec = (d: ReturnType<typeof diagram>) =>
     d,
     (n) => `+${n}`,
     (k) => k,
+    (r) => r,
   );
 
 const canvas: CyCanvas = {
