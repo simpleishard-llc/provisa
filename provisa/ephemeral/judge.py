@@ -29,14 +29,11 @@ own constraint -- is not known here.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Awaitable, Callable, Collection, Generator
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from provisa.core.statement_warnings import collecting_apart
-from provisa.cypher.counters import counting_apart
+from provisa.cypher.counters import judging, only_judged
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import store
 from provisa.ephemeral.classify import classify_create, matched_end, model_pairs
@@ -60,13 +57,6 @@ if TYPE_CHECKING:
     from provisa.ephemeral.pattern import CreatePattern
     from provisa.ephemeral.write import Read, RowIds, Write
 
-_judging: ContextVar[bool] = ContextVar("provisa_cypher_judging", default=False)
-
-
-def judging() -> bool:
-    """Whether the statement now made is only judged: a write is admitted and not done."""
-    return _judging.get()
-
 
 class NotJudged(Exception):
     """A judged statement would call a command, which does its work as it is called."""
@@ -74,16 +64,6 @@ class NotJudged(Exception):
 
 class _Unknown(Exception):
     """What a later clause reads is not known before the write: it is judged no further."""
-
-
-@contextmanager
-def _only_judged() -> Generator[None]:
-    token = _judging.set(True)
-    try:
-        with counting_apart(), collecting_apart():
-            yield
-    finally:
-        _judging.reset(token)
 
 
 def _denied(exc: Exception) -> bool:
@@ -182,7 +162,7 @@ class Judge:
         done. One alone is admitted as it is done."""
         if self.done or len(every) < 2:
             return
-        with _only_judged():
+        with only_judged():
             for write in every:
                 await write()
 
@@ -196,7 +176,7 @@ class Judge:
         held = self.session.extensions.get(_FLAG)
         self.session.extensions[_FLAG] = True
         try:
-            with _only_judged():
+            with only_judged():
                 await self._rest(self.split, rows, self.params)
         except _Unknown:
             return
@@ -387,8 +367,11 @@ class Judge:
 
         m, scope = merge.scoped(text, keep)
         kind = classify_create(m.pattern, m.bound, self.label_map, self.graph)
-        if await self._judged(merge.governed(text, params, self.label_map, self.graph, self.read)):
-            merge.refuse_renamed(m)
+        governed = await self._judged(
+            merge.governed(text, params, self.label_map, self.graph, self.read)
+        )
+        if governed:
+            merge.refuse_renamed(m, [])
         matchable = merge.matchable(m, kind, self.label_map, self.graph)
         if matchable and merge.by_rows(m, params, self.label_map, self.graph):
             reading = read_rows(
@@ -398,15 +381,21 @@ class Judge:
             reading = self.read(m.read if matchable else m.read_unmatched, params)
         await self._judged(reading)
         if not m.pattern.rels and kind.created[0].governed:
-            await self._merge_row(m, kind.created[0].labels.models[0], rows, keep)
+            await self._merge_row(m, kind.created[0].labels.models[0], rows, keep, bool(governed))
         if any(labels for _, labels in (*m.on_create, *m.on_match)):
             self._own = True
         return [as_made(m.pattern, kind, r, scope, self.label_map, self.graph) for r in rows]
 
     async def _merge_row(
-        self, m: MergeOf, type_name: str, rows: BoundRows, keep: tuple[str, ...]
+        self,
+        m: MergeOf,
+        type_name: str,
+        rows: BoundRows,
+        keep: tuple[str, ...],
+        governed: bool,
     ) -> None:
-        """Judge a MERGE of one model row by what it matches now, where its values are known."""
+        """Judge a MERGE of one model row by what it matches now, where its values are known.
+        ``governed``: whether it is the governed path's."""
         from provisa.ephemeral import merge
         from provisa.ephemeral.write import _model_identity, bound_as, node_value
 
@@ -421,6 +410,8 @@ class Judge:
         found = await merge.matched_rows(
             m, given, self.params, self.label_map, self.graph, self.read
         )
+        if governed:
+            merge.refuse_renamed(m, found)
         for row in found:
             if row[bound_as(node.variable)] is not None:
                 continue
@@ -494,4 +485,4 @@ def _unfound(row: dict[str, Any], bindings: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-__all__ = ["Judge", "NotJudged", "as_made", "judging"]
+__all__ = ["Judge", "NotJudged", "as_made", "judging", "only_judged"]

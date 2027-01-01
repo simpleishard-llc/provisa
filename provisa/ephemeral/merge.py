@@ -453,6 +453,7 @@ async def merge_bound(
     if await governed(statement, params, label_map, graph, read):
         if keep is None:
             return None
+        assert judge is not None, "a MERGE before others is judged with them"
         return await _governed_head(
             statement, params, label_map, graph, read, governed_write, keep, judge
         )
@@ -654,14 +655,21 @@ _RENAMED = (
 )
 
 
-def refuse_renamed(m: MergeOf) -> None:
-    """Refuse, before it writes, a governed MERGE whose ON CREATE or ON MATCH SET writes a property
-    its pattern states: a clause after it would find its node by the value it had."""
+def refuse_renamed(m: MergeOf, rows: list[dict[str, Any]]) -> None:
+    """Refuse, before it writes, a governed MERGE that writes a property its pattern states by the
+    SET one of ``rows`` (the reads of what it matches now) takes: a clause after it would find its
+    node by the value it had. A SET of a map is refused whatever they are: the governed MERGE
+    names each column it writes."""
     stated = {(n.variable, k) for n in m.pattern.nodes for k, _ in n.properties}
     stated |= {(r.variable, k) for r in m.pattern.rels for k, _ in r.properties}
-    for item in (*m.on_create_props, *m.on_match_props):
-        if item.property is None or (item.variable, item.property) in stated:
-            raise CypherParseError(_RENAMED)
+    making = [row for row in rows if any(row[bound_as(v)] is None for v in m.own)]
+    # Of rows that make one node, the first makes it and the others match it.
+    made = {repr([(k, v) for k, v in row.items() if k.startswith("_n")]) for row in making}
+    matching = len(rows) > len(made)
+    for items, taken in ((m.on_create_props, bool(making)), (m.on_match_props, matching)):
+        for item in items:
+            if item.property is None or taken and (item.variable, item.property) in stated:
+                raise CypherParseError(_RENAMED)
 
 
 def scoped(statement: str, keep: tuple[str, ...]) -> tuple[MergeOf, tuple[str, ...]]:
@@ -686,7 +694,7 @@ async def _governed_head(
     read: Read,
     governed_write: Write,
     keep: tuple[str, ...],
-    judge: Judge | None,
+    judge: Judge,
 ) -> tuple[Created, list[dict[str, Any]]]:
     """A MERGE that is the governed path's, of a statement done a MERGE at a time: written there,
     then each row's bindings of ``keep`` read, the pattern matching what it made."""
@@ -695,15 +703,14 @@ async def _governed_head(
 
     m = merge_of(statement, keep)
     assert m is not None, "a governed MERGE merges"
-    refuse_renamed(m)
-    if judge is not None:
-        kind = classify_create(m.pattern, m.bound, label_map, graph)
-        found = await read(m.read, params)
-        held = [
-            {v: bound_value(row[bound_as(v)], label_map, graph) for v in keep if v in m.bound}
-            for row in found
-        ]
-        await judge.rest([as_made(m.pattern, kind, r, keep, label_map, graph) for r in held])
+    kind = classify_create(m.pattern, m.bound, label_map, graph)
+    found = await read(m.read, params)
+    refuse_renamed(m, found)
+    held = [
+        {v: bound_value(row[bound_as(v)], label_map, graph) for v in keep if v in m.bound}
+        for row in found
+    ]
+    await judge.rest([as_made(m.pattern, kind, r, keep, label_map, graph) for r in held])
     await governed_write(statement, params)
     rows = await read(m.read, params)
     if any(row[bound_as(v)] is None for row in rows for v in m.own):

@@ -327,6 +327,10 @@ async def create(
         columns = holder.key_columns or (holder.id_column,)
         unnamed = [p for p in map(holder.property_of, columns) if p not in ast.props]
         if unnamed:
+            with (
+                counters.only_judged()
+            ):  # a row the role may not make is refused as that, named or not
+                await write(*bind_write_params(translator.statement(ast), provided))
             # Kept in the session, a relationship names the row it is of by its key.
             raise CypherWriteParseError(
                 f"a relationship of the {holder.label} this creates is kept in the session "

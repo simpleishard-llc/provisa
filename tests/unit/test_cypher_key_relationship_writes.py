@@ -725,6 +725,17 @@ def test_a_merge_whose_set_changes_what_it_is_found_by_is_refused_before_a_write
     )
 
 
+@pytest.mark.parametrize(
+    ("pet", "set_"), [(1, "ON CREATE SET a.id = 23"), (22, "ON MATCH SET a.id = 23")]
+)
+def test_a_set_no_row_of_a_merge_takes_refuses_nothing(s, pet, set_):
+    done = Run(
+        s,
+        f"MERGE (a:Pet {{id: {pet}}}) {set_} MERGE (b:Person {{id: 1}}) MERGE (a)-[:OWNED_BY]->(b)",
+    )
+    assert (_owner(s, pet), done.said) == (1, [])
+
+
 def test_a_merge_that_finds_no_row_and_states_no_key_is_refused_before_a_write(s):
     _refused_whole(
         s,
@@ -757,6 +768,15 @@ def test_a_second_row_the_role_may_not_write_is_refused_before_the_first(s, stat
             raise WriteNotAdmitted("no write right")
 
     s.admit = admit
+    _refused_whole(s, statement, "no write right")
+
+
+def test_a_row_the_role_may_not_make_is_refused_as_that_though_it_states_no_key(s):
+    def admit(sql: str) -> None:
+        raise WriteNotAdmitted("no write right")
+
+    s.admit = admit
+    statement = "MATCH (o:Person {id: 2}) CREATE (:Pet {name: 'z'})-[:OWNED_BY]->(o)"
     _refused_whole(s, statement, "no write right")
 
 
@@ -794,13 +814,15 @@ def test_a_bulk_upsert_of_both_rows_and_it(s, merges, rows):
 @pytest.mark.parametrize(
     "carried",
     [
-        "MATCH (p:Pet) WITH p.id AS x MERGE (a:Pet {id: 5}) MERGE (b:Crate {id: x})",
-        "MATCH (p:Pet) UNWIND [p.id] AS x MERGE (a:Pet {id: 5}) MERGE (b:Crate {id: x})",
-        "MATCH (p:Pet) MERGE (a:Crate {id: 5}) MERGE (b:Crate {id: p.id})",
+        "MATCH (p:Pet) WITH p.id AS x MERGE (a:Pet {id: 50}) MERGE (b:Person {id: x})",
+        "MATCH (p:Pet) UNWIND [p.id] AS x MERGE (a:Pet {id: 50}) MERGE (b:Person {id: x})",
+        "MATCH (p:Pet {id: 1}) UNWIND [50] AS x MERGE (a:Pet {id: x}) MERGE (b:Person {id: p.id})",
     ],
 )
 def test_a_merge_by_a_value_of_a_column_is_still_a_join(s, carried):
-    _refused_whole(s, carried + " MERGE (a)-[:LIKES]->(b) RETURN a.id AS a, b.id AS b")
+    """By where the value is of alone: the relationship is one a key gives, and the same MERGEs by
+    a value of the client's are done."""
+    _refused_whole(s, carried + " MERGE (a)-[:OWNED_BY]->(b)")
 
 
 def test_a_clients_own_parameter_is_never_the_rows_a_write_gave(s):

@@ -30,7 +30,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, fields, replace
 from typing import Any, Awaitable, Callable
 
-from provisa.core.statement_warnings import ServerWarning
+from provisa.core.statement_warnings import ServerWarning, collecting_apart
 
 #: Each counter, as the Bolt summary's ``stats`` names it.
 STATS_KEYS = {
@@ -108,6 +108,25 @@ def counting_apart() -> Generator[Counters]:
         yield found
     finally:
         _open.reset(token)
+
+
+_judging: ContextVar[bool] = ContextVar("provisa_cypher_judging", default=False)
+
+
+def judging() -> bool:
+    """Whether the statement now made is only judged: a write is admitted and not done."""
+    return _judging.get()
+
+
+@contextmanager
+def only_judged() -> Generator[None]:
+    """What is run in it is judged (:func:`judging`), and counts and warns of nothing."""
+    token = _judging.set(True)
+    try:
+        with counting_apart(), collecting_apart():
+            yield
+    finally:
+        _judging.reset(token)
 
 
 def count(**by: int) -> None:
