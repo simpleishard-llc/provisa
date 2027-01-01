@@ -10,7 +10,9 @@
 
 """A MySQL CHAR(n) column is read back whole (REQ-1961): a table of a real MySQL, registered
 through the admin API with the types its source states, is read over HTTP and pgwire, which
-describes each column as character(n)."""
+describes each column as character(n). The table has a sized decimal: pgwire describes a result by
+its registered types where one of them needs it, and a CHAR registered with no length was then
+character(1), its value cut to one character."""
 
 # Requirements: REQ-1961
 
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from decimal import Decimal
 
 import httpx
 import psycopg
@@ -32,7 +35,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.requires_mysql]
 _ROLE = "org_admin"
 _TABLE = "char_orders"
 _UUID = "0f8fad5b-d9cb-469f-a165-70867728950e"
-_SQL = f"SELECT id, currency FROM shop.{_TABLE}"
+_SQL = f"SELECT id, currency, price FROM shop.{_TABLE}"
 _CONFIG = {
     "federation_engine": "duckdb",
     "auth": {
@@ -70,8 +73,13 @@ def server(tmp_path) -> Iterator[IsolatedServer]:
     )
     with source.connect() as conn:
         conn.execute(sa.text(f"DROP TABLE IF EXISTS {_TABLE}"))
-        conn.execute(sa.text(f"CREATE TABLE {_TABLE} (id CHAR(36) PRIMARY KEY, currency CHAR(3))"))
-        conn.execute(sa.text(f"INSERT INTO {_TABLE} VALUES ('{_UUID}', 'USD')"))
+        conn.execute(
+            sa.text(
+                f"CREATE TABLE {_TABLE} "
+                "(id CHAR(36) PRIMARY KEY, currency CHAR(3), price DECIMAL(10,2))"
+            )
+        )
+        conn.execute(sa.text(f"INSERT INTO {_TABLE} VALUES ('{_UUID}', 'USD', 12.50)"))
     source.dispose()
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(_CONFIG))
@@ -98,7 +106,8 @@ def server(tmp_path) -> Iterator[IsolatedServer]:
             'registerTable(input: {sourceId: "src", domainId: "shop", schemaName: "provisa", '
             f'tableName: "{_TABLE}", columns: ['
             f'{{name: "id", visibleTo: ["{_ROLE}"], isPrimaryKey: true}}, '
-            f'{{name: "currency", visibleTo: ["{_ROLE}"]}}]}})',
+            f'{{name: "currency", visibleTo: ["{_ROLE}"]}}, '
+            f'{{name: "price", visibleTo: ["{_ROLE}"]}}]}})',
         )
         yield srv
     finally:
@@ -124,10 +133,9 @@ def test_a_char_column_is_read_back_whole(server: IsolatedServer) -> None:
         described = [(c.name, c.type_code) for c in cursor.description or []]
         modifiers = [cursor.pgresult.fmod(i) for i in range(2)] if cursor.pgresult else []
         over_pgwire = cursor.fetchall()
-    assert {"http": over_http.json()["data"]["sql"], "pgwire": over_pgwire} == {
-        "http": [{"id": _UUID, "currency": "USD"}],
-        "pgwire": [(_UUID, "USD")],
-    }
+    (http_row,) = over_http.json()["data"]["sql"]
+    assert (http_row["id"], http_row["currency"]) == (_UUID, "USD")
+    assert over_pgwire == [(_UUID, "USD", Decimal("12.50"))]
     # Registered with its length: character(36) and character(3).
-    assert described == [("id", 1042), ("currency", 1042)]
+    assert described[:2] == [("id", 1042), ("currency", 1042)]
     assert modifiers == [40, 7]
