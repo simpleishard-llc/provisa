@@ -1613,7 +1613,18 @@
     key. (Amended 2026-12-31, maintainer: "yes" to the fix as described, issue 466, relates to REQ-1586:)
     A RELATIONSHIP THROUGH A JUNCTION TABLE approves the joins of its two ends to the junction, on the junction''s
     foreign keys, and nothing else. A statement that joins the two ends to each other is refused like any
-    join without a relationship, in a saved query or a view as in typed SQL.'
+    join without a relationship, in a saved query or a view as in typed SQL. (Amended 2026-12-31, THREE
+    CHOICES IN PLACE OF STRICT: maintainer 2026-12-31, "yes" to three choices in place of Strict, after
+    "strict means it cannot do anything that can''t be expressed in the API languages" and "SQL / Cypher
+    still has one more restriction "approved relationships"".) Wherever Strict was chosen, a person or an
+    agent''s settings choose what the answer uses. API, the default: what the API languages can express,
+    approved relationships only; for everyone. SQL / Cypher: all of SQL and Cypher, approved relationships
+    only; for everyone. SQL / Cypher, any join: all of SQL and Cypher, with any join; only for a role whose
+    flag allows the bypass of approved relationships. Only the third carries the opt-out comment. When a
+    choice cannot answer, no nearest query is written in its place: the answer says why, and names the next
+    choice that can, if the role may use it; the choice is never changed for the person. An agent saved
+    with Strict on becomes API; one with it off becomes SQL / Cypher, any join. This replaces what is said
+    above of strict and non-strict, the closest expressible query included; every other control still applies.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -78644,7 +78655,7 @@
     provisa/api/rest/openapi_spec.py:390-420 builds command paths; provisa/api/rest/generator.py:766 rest_command_endpoint;
     tests/unit/test_openapi_spec.py:136 TestCommandPaths. Sibling REQ-1156 covers all protocol surfaces.'
 - id: REQ-1400
-  status: complete
+  status: in-progress
   group: 5. Query Languages, Compilation & Operations
   category: Natural Language Queries
   feature: natural-language-query-strict-mode
@@ -78652,11 +78663,18 @@
   type: behavioral
   since: 2026-08
   description: 'Natural-language jobs and /nl-to-sql take a strict flag. Strict mode runs one NL to GraphQL
-    to SQL to Cypher chain, schema-validated, shared by the graphql, sql and cypher branches, so join
-    reachability and aggregate shape come from the schema''s relationships. [SUPERSEDED by REQ-603, 2026-10-24
-    -- non-strict generates Cypher on its own, not from the SQL. Kept here for history; do not implement
-    against it.] Non-strict generates SQL and GraphQL directly and independently from the LLM and derives
-    Cypher from the SQL result. [END SUPERSEDED BLOCK] grpc, jsonapi and openapi are unaffected. Defaults: /nl-to-sql True, NL job and nl_router False.'
+    to SQL to Cypher chain, schema-validated, shared by the graphql, sql and cypher branches, so join reachability
+    and aggregate shape come from the schema''s relationships. [SUPERSEDED by REQ-603, 2026-10-24 -- non-strict
+    generates Cypher on its own, not from the SQL. Kept here for history; do not implement against it.]
+    Non-strict generates SQL and GraphQL directly and independently from the LLM and derives Cypher from
+    the SQL result. [END SUPERSEDED BLOCK] grpc, jsonapi and openapi are unaffected. Defaults: /nl-to-sql
+    True, NL job and nl_router False. (Amended 2026-12-31, THREE CHOICES IN PLACE OF STRICT: maintainer
+    2026-12-31: "strict means it cannot do anything that can''t be expressed in the API languages", then
+    "yes" to three choices in its place, REQ-603.) The strict chain above serves the API choice. An API
+    answer is a query the API languages can express, and nothing is added on top of it to finish what they
+    cannot: no SQL over its rows, no Python, no arithmetic by the model or the agent. The SQL / Cypher choice
+    and the SQL / Cypher, any join choice generate SQL and Cypher on their own, as REQ-603 says. The stored
+    setting keeps its name.'
   code:
   - provisa/nl/runner.py
   - provisa/nl/job.py
