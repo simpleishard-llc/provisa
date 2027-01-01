@@ -120,12 +120,14 @@ def server() -> Iterator[WorkerBoot]:
             {"id": "bird-file", "type": "sqlite", "path": str(birds)},
             {"id": "price-list", "type": "csv", "path": str(prices)},
         ],
-        "domains": [{"id": d, "description": "Test domain."} for d in ("sales", "zoo", "prices")],
+        "domains": [{"id": d, "description": "Test domain."} for d in ("sales", "zoo", "pricing")],
         "tables": [
             _table("sales-pg", "sales", "public", "orders", {"id": "integer", "region": "varchar"}),
             customers,
             _table("bird-file", "zoo", "main", "birds", {"order_id": "integer", "name": "varchar"}),
-            _table("price-list", "prices", "main", "prices", {"id": "integer", "price": "integer"}),
+            _table(
+                "price-list", "pricing", "main", "prices", {"id": "integer", "price": "integer"}
+            ),
         ],
         "roles": _ROLES,
         "rls_rules": [
@@ -235,7 +237,9 @@ def _at_source(boot: WorkerBoot, table: str) -> list[tuple] | None:
 def _registered(boot: WorkerBoot, table: str) -> list[dict]:
     resp = httpx.post(
         f"http://127.0.0.1:{boot.ports['http']}/admin/graphql",
-        json={"query": "{ tables { tableName domainId sourceId columns { columnName } } }"},
+        json={
+            "query": "{ tables { tableName domainId sourceId columns { columnName dataType } } }"
+        },
         headers={"X-Provisa-Role": "org_admin"},
         timeout=120,
     )
@@ -356,7 +360,7 @@ def test_a_failure_halfway_leaves_neither_table_nor_registration(server, surface
     assert _at_source(server, made) == [(1, "owl"), (2, "wren")]
 
 
-@pytest.mark.parametrize("domain,source", [("prices", "price-list"), ("zoo", "bird-file")])
+@pytest.mark.parametrize("domain,source", [("pricing", "price-list"), ("zoo", "bird-file")])
 def test_a_source_that_takes_no_new_table_is_refused_by_name(server, surface, domain, source):
     _name, ask = surface
     with pytest.raises(Refused, match=source):
@@ -454,6 +458,9 @@ def typed(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, str, str
                 "type": kind,
                 "host": "127.0.0.1",
                 "port": int(os.environ[port]),
+                # A table of an engine that lands the source is read again when this has passed;
+                # registered by hand or by the statement, a table of it takes the source's.
+                "cache_ttl": 300,
                 **signs_in,
             }
         )
@@ -508,10 +515,12 @@ def test_a_column_of_every_type_holds_what_the_query_read(typed):
     read = _pgwire(boot, "maker", f"SELECT {listed} FROM sales.kinds ORDER BY id")
     copied = _pgwire(boot, "maker", f"SELECT {listed} FROM {domain}.ctas_copied ORDER BY id")
     assert len(read) == 2
+    [held] = _registered(boot, "ctas_copied")
+    types = {c["columnName"]: c["dataType"] for c in held["columns"]}
     for original, copy in zip(read, copied, strict=True):
         assert {n: _plain(v) for n, v in zip(_KINDS, copy, strict=True)} == {
             n: _plain(v) for n, v in zip(_KINDS, original, strict=True)
-        }
+        }, types
     spans = f"CREATE TABLE {domain}.ctas_spans AS SELECT id, span FROM sales.spans"
     if kind == "postgresql":
         _pgwire(boot, "maker", spans)

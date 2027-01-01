@@ -22,6 +22,7 @@ is cancelled at the request deadline via ``cursor.cancel()``.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime, time, timezone
 from typing import TYPE_CHECKING, Any
 
 import pyodbc
@@ -58,6 +59,21 @@ def _left_open(conn: Any) -> bool:  # noqa: ANN401 -- a pyodbc connection
         cur.close()
 
 
+def _whole(value: object) -> object:
+    """A loaded value as pyodbc sends it whole: it binds a time with no fraction of a second, and a
+    zoned timestamp as its wall time with its zone dropped, which the server reads as UTC."""
+    if isinstance(value, time) and value.microsecond:
+        return value.isoformat()
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _whole_args(statement: BoundStatement) -> tuple[object, ...]:
+    text, *bound = statement.args(QMARK)
+    return (text, *([_whole(v) for v in values] for values in bound))
+
+
 def load_on_odbc(conn: Any, statements: Iterable[BoundStatement]) -> None:  # noqa: ANN401
     """Run ``statements`` on ``conn``, an autocommit pyodbc connection, in one transaction: all
     commit or, on any failure, none does."""
@@ -66,7 +82,7 @@ def load_on_odbc(conn: Any, statements: Iterable[BoundStatement]) -> None:  # no
     try:
         with request_deadline.cancel_on_deadline(cur.cancel):
             for statement in statements:
-                cur.execute(*statement.args(QMARK))
+                cur.execute(*_whole_args(statement))
         conn.commit()
     except BaseException as failure:
         # A connection that is lost, or was cut mid-statement, is closed by the pool, and the

@@ -34,6 +34,7 @@ from provisa.executor.new_table import (
 )
 from provisa.executor.result import QueryResult
 from provisa.pgwire import table_from_query as making
+from provisa.transpiler.bind_style import QMARK
 from provisa.transpiler.transpile import lowered_statement
 
 # --- the statement ------------------------------------------------------------------------------
@@ -216,6 +217,31 @@ def test_the_table_is_created_in_the_sources_own_words(kind, dialect, expected):
     )
     named = dropped.text().removeprefix("DROP TABLE ")
     assert named in text and "made" in named  # the one table it created, and nothing beside it
+
+
+def test_sql_server_is_sent_a_time_and_an_instant_whole():
+    """pyodbc drops a time's fraction of a second, and a timestamp's zone."""
+    from datetime import datetime, time, timedelta, timezone
+
+    from provisa.executor.drivers.sqlserver import load_on_odbc
+    from provisa.executor.drivers.row_load import BatchLimits, RowLoad
+
+    sent = []
+    cursor = SimpleNamespace(
+        execute=lambda _sql, values: sent.extend(values), cancel=None, close=lambda: None
+    )
+    connection = SimpleNamespace(cursor=lambda: cursor, commit=lambda: None, autocommit=True)
+    at = datetime(2026, 2, 28, 1, 2, 3, 4, timezone(timedelta(hours=-5)))
+    load = RowLoad(
+        "dbo",
+        "made",
+        ["t", "at", "s"],
+        [[time(23, 59, 58, 123456), at, "x"]],
+        lower=lambda tree: lowered_statement(tree, "tsql", generated=False, engine_kind=None),
+        style=QMARK,
+    )
+    load_on_odbc(connection, load.statements(BatchLimits(rows=10, values=100)))
+    assert sent == ["23:59:58.123456", datetime(2026, 2, 28, 6, 2, 3, 4), "x"]
 
 
 # --- who and where ------------------------------------------------------------------------------
