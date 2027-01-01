@@ -16,11 +16,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from provisa.agents.contract import ANY_JOIN, API, SQL_CYPHER
 from provisa.nl.job import InMemoryJobStore, NlJob, RedisJobStore, make_job_store, new_job_id
 from provisa.nl.loop import LLMClient
-from provisa.nl.runner import run_nl_job
+from provisa.nl.runner import CYPHER_GUARD_OPT_OUT, run_nl_job
 from tests.role_state import with_surfaces
-
 
 _SDL = "type Query { persons: [Person] }\ntype Person { id: ID! }"
 
@@ -104,7 +104,9 @@ async def test_three_branches_launched():
     state = _make_app_state()
 
     with patch("provisa.nl.executor.execute", side_effect=_fake_execute):
-        await run_nl_job(job_id, "test", "default", state, store, _ValidLLM(), deliver=None)
+        await run_nl_job(
+            job_id, "test", "default", state, store, _ValidLLM(), SQL_CYPHER, deliver=None
+        )
 
     job = await store.get(job_id)
     assert job.state == "complete"
@@ -156,7 +158,9 @@ async def test_all_valid_all_executed():
         return {"columns": ["x"], "rows": [{"x": 1}]}
 
     with patch("provisa.nl.executor.execute", side_effect=_fake_execute):
-        await run_nl_job(job_id, "test", "default", state, store, _ValidLLM(), deliver=None)
+        await run_nl_job(
+            job_id, "test", "default", state, store, _ValidLLM(), SQL_CYPHER, deliver=None
+        )
 
     job = await store.get(job_id)
     assert job.state == "complete"
@@ -164,8 +168,8 @@ async def test_all_valid_all_executed():
 
 
 @pytest.mark.asyncio
-async def test_non_strict_cypher_is_generated_on_its_own():
-    """Non-strict (REQ-603): Cypher is the model's own best effort from the question, not derived
+async def test_sql_and_cypher_are_written_on_their_own():
+    """SQL / Cypher (REQ-603): Cypher is written from the question, not derived
     from the SQL branch -- the SQL failing (no schema context for the role) leaves it standing."""
     store = InMemoryJobStore()
     job_id = new_job_id()
@@ -178,7 +182,7 @@ async def test_non_strict_cypher_is_generated_on_its_own():
 
     with patch("provisa.nl.executor.execute", side_effect=_fake_execute):
         await run_nl_job(
-            job_id, "test", "default", state, store, _ValidLLM(), strict=False, deliver=None
+            job_id, "test", "default", state, store, _ValidLLM(), choice=SQL_CYPHER, deliver=None
         )
 
     job = await store.get(job_id)
@@ -189,8 +193,8 @@ async def test_non_strict_cypher_is_generated_on_its_own():
 
 
 @pytest.mark.asyncio
-async def test_strict_mode_shares_one_chain_across_graphql_sql_cypher():
-    """Strict mode (REQ-1400): graphql/sql/cypher all come from one NL -> GraphQL -> SQL ->
+async def test_the_api_choice_shares_one_chain_across_graphql_sql_cypher():
+    """The API choice (REQ-1400): graphql/sql/cypher all come from one NL -> GraphQL -> SQL ->
     Cypher chain, so they share the same failure (no GraphQL schema for the role) rather than
     generating independently."""
     store = InMemoryJobStore()
@@ -204,7 +208,7 @@ async def test_strict_mode_shares_one_chain_across_graphql_sql_cypher():
 
     with patch("provisa.nl.executor.execute", side_effect=_fake_execute):
         await run_nl_job(
-            job_id, "test", "default", state, store, _ValidLLM(), strict=True, deliver=None
+            job_id, "test", "default", state, store, _ValidLLM(), choice=API, deliver=None
         )
 
     job = await store.get(job_id)
@@ -241,7 +245,9 @@ async def test_job_store_updated_with_partial_results():
         return {"columns": [], "rows": []}
 
     with patch("provisa.nl.executor.execute", side_effect=_fake_execute):
-        await run_nl_job(job_id, "test", "default", state, store, _ValidLLM(), deliver=None)
+        await run_nl_job(
+            job_id, "test", "default", state, store, _ValidLLM(), SQL_CYPHER, deliver=None
+        )
 
     assert len(update_calls) == 6
 
@@ -280,7 +286,7 @@ async def test_a_refused_cypher_is_fixed_on_retry_and_never_shown():
             _make_app_state(),
             store,
             _Model(),
-            strict=False,
+            choice=SQL_CYPHER,
             deliver=None,
         )
 
@@ -321,7 +327,7 @@ async def test_a_query_that_never_runs_is_not_shown_only_its_reason_is(generated
             _make_app_state(),
             store,
             _Model(),
-            strict=False,
+            choice=SQL_CYPHER,
             deliver=None,
         )
 
@@ -335,35 +341,60 @@ async def test_a_query_that_never_runs_is_not_shown_only_its_reason_is(generated
 
 
 @pytest.mark.asyncio
-async def test_a_role_that_may_not_bypass_the_guard_runs_strict_when_it_asks_non_strict():
+@pytest.mark.parametrize("guarded", [True, False])
+async def test_any_join_opts_out_and_only_for_a_role_that_may_bypass(guarded):
+    """REQ-603: the third choice's Cypher carries the opt-out as it is run and shown; asked of a
+    role that may not bypass, it is answered as SQL / Cypher, which carries none."""
     store = InMemoryJobStore()
     job_id = new_job_id()
     await store.put(NlJob(job_id=job_id, nl_query="test", role="default"))
     state = _make_app_state()
-    state.roles["default"]["relationship_guard"] = True
-    chains: list[str] = []
+    state.roles["default"]["relationship_guard"] = guarded
+    ran: list[str] = []
 
-    async def _chain(
-        nl_query, role, app_state, check=None, *, scope=None, paths="", context=None, tables=None
-    ):
-        chains.append(role)
-        return None, None, None, "no GraphQL schema"
+    async def _execute(q, target, role, app_state, *, deliver):
+        ran.append(q)
+        return {"columns": ["x"], "rows": [{"x": 1}]}
 
-    with patch("provisa.nl.runner._generate_graphql_sql_from_nl", side_effect=_chain):
+    with patch("provisa.nl.executor.execute", side_effect=_execute):
         await run_nl_job(
-            job_id, "test", "default", state, store, _ValidLLM(), strict=False, deliver=None
+            job_id, "test", "default", state, store, _ValidLLM(), ANY_JOIN, deliver=None
         )
 
-    assert chains == ["default"], "a non-strict request from a guarded role did not run strict"
+    plain = "MATCH (n:Sales:Orders) RETURN n LIMIT 1"
+    expected = plain if guarded else f"{CYPHER_GUARD_OPT_OUT}\n{plain}"
+    assert (await store.get(job_id)).branches["cypher"].query == expected
+    assert expected in ran
 
 
-def test_a_best_effort_retry_falls_back_only_when_the_language_cannot_express_it():
-    from provisa.nl.prompt import BEST_EFFORT_RETRY, build_prompt
+class _Declines(LLMClient):
+    """Says it cannot be answered, each time it is asked."""
 
-    best = build_prompt("q", "cypher", "", "unknown label Pet", best_effort=True)
-    exact = build_prompt("q", "cypher", "", "unknown label Pet", best_effort=False)
-    assert "Correct the query to fix this error." in best and BEST_EFFORT_RETRY in best
-    assert "Correct the query to fix this error." in exact and BEST_EFFORT_RETRY not in exact
+    def __init__(self, obstacle: str) -> None:
+        self.obstacle, self.prompts = obstacle, []
+
+    async def complete(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return f"CANNOT ANSWER ({self.obstacle}): No relationship joins pets and orders."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("guarded", "named"), [(False, True), (True, False)])
+async def test_a_question_declined_says_why_and_names_the_next_choice(guarded, named):
+    store = InMemoryJobStore()
+    job_id = new_job_id()
+    await store.put(NlJob(job_id=job_id, nl_query="test", role="default"))
+    state = _make_app_state()
+    state.roles["default"]["relationship_guard"] = guarded
+    model = _Declines("RELATIONSHIP")
+
+    await run_nl_job(job_id, "test", "default", state, store, model, SQL_CYPHER, deliver=None)
+
+    cypher = (await store.get(job_id)).branches["cypher"]
+    assert cypher.query is None
+    assert "No relationship joins pets and orders" in cypher.error
+    assert ("SQL / Cypher, any join can join them." in cypher.error) is named
+    assert len([p for p in model.prompts if "Cypher" in p]) == 2  # asked once more, then believed
 
 
 @pytest.mark.asyncio
@@ -402,7 +433,14 @@ async def test_a_branch_says_how_long_its_query_ran_and_its_route(cached, route,
     await store.put(NlJob(job_id=job_id, nl_query="test", role="default"))
     with patch("provisa.nl.runner._generate_sql_from_nl", side_effect=_sql):
         await run_nl_job(
-            job_id, "test", "default", _make_app_state(), store, _ValidLLM(), deliver=None
+            job_id,
+            "test",
+            "default",
+            _make_app_state(),
+            store,
+            _ValidLLM(),
+            SQL_CYPHER,
+            deliver=None,
         )
 
     job = await store.get(job_id)

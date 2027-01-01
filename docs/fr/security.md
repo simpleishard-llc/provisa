@@ -86,7 +86,7 @@ Il y a deux façons de passer V002. La première est une capacité : un rôle qu
 La seconde exige deux choses à la fois :
 
 1. **Drapeau du rôle** : `relationship_guard: false` dans la définition du rôle (la valeur par défaut est `true`).
-2. **Désactivation par requête** : le commentaire `--relationship-guard=false` dans le SQL.
+2. **Désactivation par requête** : le commentaire `--relationship-guard=false` dans le SQL, ou `// relationship-guard=false` dans le Cypher.
 
 L'une sans l'autre ne fait rien.
 

@@ -5,8 +5,6 @@
     "newTab": "Nieuw querytabblad",
     "detachedBadge": "losgekoppeld",
     "nlPlaceholder": "Vraag in gewone taal om SQL te genereren…",
-    "nlStrict": "Strikt",
-    "nlStrictHint": "Strikt: generatie via de schemagevalideerde GraphQL-compiler (alleen goedgekeurde joins/aggregaties). Uit: directe SQL-generatie (expressiever, alleen gevalideerd door hercontroles).",
     "nlCypherBadge": "Cypher beschikbaar. Klik om te kopiëren.",
     "clear": "Wissen",
     "generate": "SQL genereren",

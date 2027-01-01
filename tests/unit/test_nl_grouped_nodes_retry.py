@@ -27,6 +27,7 @@ from graphql import parse
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.nl import runner
+from provisa.nl.declined import CannotAnswer
 from tests.unit.test_group_by import _build_schema_and_ctx_with_rel
 
 _RECORDED = (
@@ -52,9 +53,12 @@ class _Recorded:
         return self.generation
 
 
-async def _ask(monkeypatch, generation: str, semantic_tree=None):
+async def _ask(monkeypatch, generation: str, semantic_tree=None, asked=None):
+    """``asked``: where the model is put, for a question that ends in no answer."""
     schema, ctx = _build_schema_and_ctx_with_rel()
     model = _Recorded(generation)
+    if asked is not None:
+        asked.append(model)
 
     async def _compile_query(role, query, variables):
         [compiled] = compile_query(parse(query), ctx)
@@ -96,8 +100,10 @@ async def test_a_refused_compiled_statement_is_told_back_in_graphql_terms(monkey
     refused = sqlglot.parse_one(
         "SELECT region, status, COUNT(*) FROM orders GROUP BY region", read="postgres"
     )
-    (graphql, _sql, _cypher, error), model = await _ask(monkeypatch, _RECORDED, refused)
-    assert graphql is None and error is not None
+    asked: list[_Recorded] = []
+    with pytest.raises(CannotAnswer) as said_no:
+        await _ask(monkeypatch, _RECORDED, refused, asked)
+    (model,), error = asked, said_no.value.reason
     # Each retry was given the GraphQL to change, not only SQL the model never wrote.
     retry = model.prompts[1]
     for said in (error, retry):

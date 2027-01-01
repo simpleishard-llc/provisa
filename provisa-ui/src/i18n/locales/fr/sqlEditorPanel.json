@@ -5,8 +5,6 @@
     "newTab": "Nouvel onglet de requête",
     "detachedBadge": "détaché",
     "nlPlaceholder": "Posez votre question en langage naturel pour générer du SQL…",
-    "nlStrict": "Strict",
-    "nlStrictHint": "Strict : génération via le compilateur GraphQL validé contre le schéma (jointures et agrégats approuvés uniquement). Désactivé : génération SQL directe (plus expressive, validée uniquement par des contrôles de reprise).",
     "nlCypherBadge": "Cypher disponible. Cliquez pour copier.",
     "clear": "Effacer",
     "generate": "Générer le SQL",
