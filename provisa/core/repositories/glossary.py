@@ -2949,7 +2949,11 @@ async def retire_term(
                 successor_role=successor_role,
             )
         if role != "concept":
+            # REQ-1591: read before the move, which takes what its domains derive from. Without
+            # them the retired term, still published (REQ-1387), would be read by everyone.
+            held = (await term_domains(conn)).get(term_id, set())
             await _move_to_successor(conn, term_id, successor, role)
+            await set_declared_domains(conn, term_id, held)
     await _mark_retired(conn, term_id, reason=text, successor=successor, by=by)
 
 

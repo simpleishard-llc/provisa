@@ -22,9 +22,9 @@ The terms an import applied, each by its IRI, as the glossary holds them now:
   individual's ``rdf:type``. An edge of another type is no RDF an import reads, and is counted;
 - its definition as ``skos:definition`` when no kept statement says it already, and a term that
   keeps no declaration is an ``owl:Class`` labelled with its name;
-- REQ-1387 (ENDINGS ARE PUBLISHED): a retired term is ``owl:deprecated`` true, whatever the
-  ontology said of it, and ``dcterms:isReplacedBy`` the successor a person named (the ``REPLACES``
-  edge its retirement wrote). None is inferred; one with no IRI is counted, and one the caller may
+- REQ-1387 (ENDINGS ARE PUBLISHED): a retired term is ``owl:deprecated`` true and
+  ``dcterms:isReplacedBy`` the successor a person named (the ``REPLACES`` edge its retirement
+  wrote), whatever the ontology said of its ending. None is inferred; one with no IRI is counted, and one the caller may
   not read is not named;
 - REQ-2243: its calculation method as ``provisa:calculationMethod``, a plain literal.
 
@@ -144,6 +144,7 @@ def graph_of(
             graph.add((subject, _CALCULATION_METHOD, Literal(method)))
         if term["id"] in retired:
             graph.set((subject, OWL.deprecated, Literal(True)))
+            graph.remove((subject, DCTERMS.isReplacedBy, None))
     for source, target, rel_type in edges:
         if rel_type == "REPLACES" and target in retired:
             if target in iris and source in successors:
