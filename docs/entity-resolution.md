@@ -80,6 +80,8 @@ Some evidence is too weak to merge on. Set a fuzzy-match threshold and similar n
 
 Different identifiers keep records apart. When two records of one domain hold different values of the same identifier kind, they stay separate whatever else they share, a master id included. **Context Health** lists each pair under **Identifier conflicts**.
 
+Two kinds of merge wait for a steward. One would make a record of more rows than the entity's **Merge size limit**, which is 1,000 rows unless you change it. The other would gather different identifiers of one kind from one domain, more than any single row there holds. The rows stay apart, and **Context Health** lists the merge under **Merges held for review**. **Release** merges the rows at the next refresh, and **Keep apart** leaves them separate. The choice holds at every refresh, and you can change it. A release never joins two rows listed under **Identifier conflicts**.
+
 Each link keeps the evidence that placed it, in its `rung` column:
 
 | `rung` | The link was placed by |
@@ -102,6 +104,7 @@ Provisa's governance of entities is limited. It covers the rules that decide a m
 | Rank [canonical sources](ontology.md#closed-entities-and-canonical-sources) | The highest-ranked source linked to a record gives its name |
 | Close an entity | Only canonical sources create records. Other rows link to one or stay unmatched |
 | Add [aliases](ontology.md#alias-columns), and names that never match | The next refresh applies them |
+| Release a held merge, or keep its rows apart | The next refresh applies it, and so does every one after |
 | Exclude a link or a whole record | It stays out on every refresh until the exclusion is reversed |
 
 The entity's **Matching** tab lists its exclusions and reverses them. You create one through the admin API, or by approving a request an AI client made over MCP.
