@@ -2023,7 +2023,6 @@ expected:
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[s-max~-12-23:59:59.999999-12:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[s-min~+12-00:00+12:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[s-min~-10-00:00-10:00]: psycopg-errors-invalidparametervalue-invalid-val
-  tests.types.test_datetime.TestTimeTz::test_dump_timetz[t-10,20,30,40~0-10:20:30.000040Z]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[t-min~+12-00:00+12:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[t-min~-10-00:00-10:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_load_timetz[0-3,4,5,6~7:8-03:04:05.000006--07:08]: psycopg-errors-invalidparametervalue-invalid-val
