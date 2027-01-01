@@ -14,7 +14,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Group, Loader, Text, Title } from "@mantine/core";
+import { Group, Loader, Title } from "@mantine/core";
 import type { MissingRelationship } from "../../api/admin";
 import type { ColumnTagChange, TagLossResolution } from "../../api/glossary";
 import { TagLossSummary } from "../../components/admin/TagLossSummary";
@@ -25,7 +25,10 @@ import {
   tableRef,
   type RelForm,
 } from "../../components/relationships/relationship-types";
-import { useAddRelationship } from "../../components/relationships/useAddRelationship";
+import {
+  useAddRelationship,
+  type AddOutcome,
+} from "../../components/relationships/useAddRelationship";
 import { useTables } from "../../hooks/useAdminQueries";
 import { domainToSqlName } from "../../naming";
 import type { ListedTable } from "../../types/admin";
@@ -94,8 +97,12 @@ export function CreateMissingRelationships({
     setSaving(true);
     setProblem("");
     setLoses(null);
-    const added = await add(form, tables, resolve);
-    setSaving(false);
+    let added: AddOutcome;
+    try {
+      added = await add(form, tables, resolve);
+    } finally {
+      setSaving(false);
+    }
     if (added.kind === "loses") return setLoses(added.columns);
     if (added.kind === "refused") return setProblem(added.said);
     const next: Created =
@@ -129,11 +136,11 @@ export function CreateMissingRelationships({
   }
   return (
     <>
-      {missing.length > 1 && (
-        <Text size="sm" mb="sm" data-testid="sql-convert-create-step">
-          {t("sqlConvert.createStep", { step: step + 1, total: missing.length })}
-        </Text>
-      )}
+      <Title order={5} mb="sm" data-testid="sql-convert-create-step">
+        {missing.length > 1
+          ? t("sqlConvert.createStep", { step: step + 1, total: missing.length })
+          : t("sqlConvert.createRelationship", { count: 1 })}
+      </Title>
       <AddRelationshipForm
         form={form}
         setForm={setEdited}

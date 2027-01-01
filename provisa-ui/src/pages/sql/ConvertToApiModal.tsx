@@ -118,6 +118,13 @@ export function ConvertToApiModal({
   };
   const inView =
     answer.kind === "done" ? answer.converted.find((c) => c.surface === tab) : undefined;
+  // Where the tab in view says what a relationship would answer.
+  const lacking =
+    answer.kind === "done" &&
+    offered.length > 0 &&
+    inView !== undefined &&
+    "reason" in inView &&
+    inView.reason === answer.refused;
   const shown = inView !== undefined && "text" in inView ? inView : undefined;
 
   return (
@@ -126,9 +133,7 @@ export function ConvertToApiModal({
       onClose={onClose}
       title={
         <Title order={4} component="span">
-          {creating
-            ? t("sqlConvert.createRelationship", { count: offered.length })
-            : t("sqlConvert.title")}
+          {t("sqlConvert.title")}
         </Title>
       }
       size="xl"
@@ -201,16 +206,6 @@ export function ConvertToApiModal({
                   <Text size="sm" mt="xs">
                     {c.reason}
                   </Text>
-                  {answer.kind === "done" && offered.length > 0 && c.reason === answer.refused && (
-                    <Button
-                      size="xs"
-                      mt="sm"
-                      data-testid={`sql-convert-create-${c.surface}`}
-                      onClick={() => setCreating(true)}
-                    >
-                      {t("sqlConvert.createRelationship", { count: offered.length })}
-                    </Button>
-                  )}
                 </Alert>
               )}
             </Tabs.Panel>
@@ -218,7 +213,19 @@ export function ConvertToApiModal({
         </Tabs>
       )}
       {/* REQ-1968: the dialog's action row, at the start of its button bar: the open link of the
-          tab in view, when that surface has an equivalent. */}
+          tab in view, when that surface has an equivalent, or what gives it one. */}
+      {lacking && !creating && (
+        <FormFooter
+          action={
+            <Button
+              data-testid={`sql-convert-create-${inView.surface}`}
+              onClick={() => setCreating(true)}
+            >
+              {t("sqlConvert.createRelationship", { count: offered.length })}
+            </Button>
+          }
+        />
+      )}
       {shown !== undefined && !creating && (
         <FormFooter
           action={

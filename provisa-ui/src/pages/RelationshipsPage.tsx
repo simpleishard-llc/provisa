@@ -47,7 +47,10 @@ import {
 import { useCodeResolverForm } from "../components/relationships/useCodeResolverForm";
 import { givenSizes, useSaveKeySizes } from "../components/relationships/keySizes";
 import { relationshipInput } from "../components/relationships/relationshipInput";
-import { useAddRelationship } from "../components/relationships/useAddRelationship";
+import {
+  useAddRelationship,
+  type AddOutcome,
+} from "../components/relationships/useAddRelationship";
 import { tagLossInput, tagLossOf } from "../components/relationships/tagLoss";
 import { fetchActions } from "../api/actions";
 import type { TrackedFunction } from "../api/actions";
@@ -285,8 +288,12 @@ export function RelationshipsPage() {
       if (form.targetType === "function" && !form.targetFunctionName) return;
       setSaving("new");
       setSaveProblem("");
-      const added = await addRelationship(form, tables, resolve);
-      setSaving(null);
+      let added: AddOutcome;
+      try {
+        added = await addRelationship(form, tables, resolve);
+      } finally {
+        setSaving(null);
+      }
       if (added.kind === "loses") {
         setTagLoss({ columns: added.columns, retry: { kind: "add" } });
         return;
