@@ -487,6 +487,55 @@ def _as_statement(body: FunctionInput) -> None:  # REQ-2001
     body.functionName = body.functionName or body.name
 
 
+async def _as_stored_procedure(body: FunctionInput) -> None:  # REQ-205
+    """A command naming a stored procedure of its source is one: a mutation whose arguments are the
+    procedure's that take a value, and whose binding holds its parameters as the source's catalog
+    lists them. A function of the source is left as it was sent, as is a routine of a source that
+    lists none."""
+    from provisa.api.admin.introspect import native_routines
+    from provisa.api.app import state
+    from provisa.core.procedure import BINDING_KEY, procedure_binding
+
+    source_type = (getattr(state, "source_types", None) or {}).get(body.sourceId)
+    if body.implKind != "source_procedure" or source_type is None:
+        return
+    routines = await native_routines(
+        body.sourceId,
+        source_type,
+        body.schemaName,
+        state.source_pools.now("registration reads a procedure's parameters"),
+    )
+    if routines is None:
+        return
+    named = [r for r in routines if r.routine_name == body.functionName]
+    if not any(r.procedure is not None for r in named):
+        body.binding = {k: v for k, v in body.binding.items() if k != BINDING_KEY}
+        return
+    sent = {a["name"]: a for a in body.arguments}
+    if len(named) > 1:
+        named = [r for r in named if {a.name for a in r.arguments} == set(sent)]
+    if len(named) != 1:
+        raise ApiError(
+            422,
+            "actions.procedure_ambiguous",
+            f"command {body.name!r}: source {body.sourceId!r} has more than one routine named "
+            f"{body.functionName!r}; give the argument names of the one it calls",
+            name=body.name,
+            function=body.functionName,
+        )
+    (found,) = named
+    if found.procedure is None:
+        return
+    body.kind = "mutation"
+    body.binding = procedure_binding(found.procedure)
+    body.arguments = [
+        {**sent.get(a.name, {}), "name": a.name, "type": a.type} for a in found.arguments
+    ]
+    # None declared is not none returned: an empty list would make it VOID (REQ-2001), and its OUT
+    # parameters would be dropped.
+    body.outputColumns = body.outputColumns or None
+
+
 def _check_native_sql(body: FunctionInput) -> None:  # REQ-1988
     """A source_query command holding native SQL is on a relational source that runs it, and its
     text, split in that source's dialect, names exactly its arguments. Refused naming what is
@@ -795,6 +844,7 @@ async def register_function(
     await _as_code_command(body)  # REQ-2226
     await _as_column_transform(body)  # REQ-2131
     _as_statement(body)  # REQ-2001
+    await _as_stored_procedure(body)  # REQ-205
     _check_native_sql(body)  # REQ-1988
     _check_command_bindings(body)  # REQ-2168
     _check_written_table(body)
@@ -869,6 +919,7 @@ async def update_function(
     await _as_code_command(body)  # REQ-2226
     await _as_column_transform(body)  # REQ-2131
     _as_statement(body)  # REQ-2001
+    await _as_stored_procedure(body)  # REQ-205
     _check_native_sql(body)  # REQ-1988
     _check_command_bindings(body)  # REQ-2168
     _check_written_table(body)

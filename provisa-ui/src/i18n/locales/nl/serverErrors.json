@@ -19,7 +19,8 @@
       "system_command_read_only": "'{{name}}' is een systeemopdracht: de definitie kan niet worden bewerkt",
       "system_command_not_found": "'{{name}}' is geen systeemopdracht",
       "agent_exists": "Een agent, ook een commando, heet '{{name}}'",
-      "template_column_not_returned": "Opdracht {{name}}: het sjabloon {{template}} heeft de kolom {{column}} nodig, die de opdracht niet teruggeeft"
+      "template_column_not_returned": "Opdracht {{name}}: het sjabloon {{template}} heeft de kolom {{column}} nodig, die de opdracht niet teruggeeft",
+      "procedure_ambiguous": "Opdracht '{{name}}': de bron heeft meer dan één routine met de naam '{{function}}'. Geef de argumentnamen op van de routine die wordt aangeroepen."
     },
     "ai_models": {
       "vector_model_fields_required": "elk vector_models-item vereist id, provider en dimensions",

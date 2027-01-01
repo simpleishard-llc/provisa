@@ -19,7 +19,8 @@
       "system_command_read_only": "'{{name}}' — системная команда: её определение нельзя изменить",
       "system_command_not_found": "'{{name}}' не является системной командой",
       "agent_exists": "Агент, который тоже является командой, уже называется '{{name}}'",
-      "template_column_not_returned": "Команда {{name}}: её шаблону {{template}} нужен столбец {{column}}, который команда не возвращает"
+      "template_column_not_returned": "Команда {{name}}: её шаблону {{template}} нужен столбец {{column}}, который команда не возвращает",
+      "procedure_ambiguous": "Команда '{{name}}': в источнике несколько подпрограмм с именем '{{function}}'. Укажите имена аргументов той, которую она вызывает."
     },
     "ai_models": {
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",

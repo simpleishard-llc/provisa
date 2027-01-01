@@ -70,6 +70,11 @@ _AS_IT_STANDS = {
         "record_source_definition",
         "registration reads the table's definition",
     ),
+    (
+        "api/admin/actions_router.py",
+        "_as_stored_procedure",
+        "registration reads a procedure's parameters",
+    ),
     ("api/admin/introspect.py", "spark_table_format", "registration reads the table's format"),
     ("api/admin/schema_common.py", "_fire_catalog_indexing", "the catalog index"),
     ("api/admin/schema_mutation.py", "_reindex", "the catalog index"),

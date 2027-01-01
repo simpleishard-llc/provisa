@@ -88,6 +88,7 @@ if TYPE_CHECKING:
 
     from provisa._encoders import pgexec
     from provisa.pgwire.pg_passthrough import BorrowedPgConnection
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 log = logging.getLogger(__name__)
 
@@ -1472,6 +1473,11 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         if raw is not None:
             result.libpq_columns = list(zip(oids, raw.kinds, strict=True))
         return result
+
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """CALL answers the OUT parameters as its one row, and runs in no transaction block, so a
+        procedure may COMMIT."""
+        return await self.execute(call.statement(self.bind_style))
 
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
         from provisa.executor.drivers.base import GeneratedColumn

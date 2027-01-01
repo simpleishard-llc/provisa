@@ -29,7 +29,7 @@ import contextlib
 import logging
 import struct
 from collections.abc import Iterator, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pymysql
 import pymysql.converters
@@ -47,6 +47,9 @@ from provisa.executor.drivers.mysql import (
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import FORMAT, BoundStatement
+
+if TYPE_CHECKING:
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 log = logging.getLogger(__name__)
 
@@ -292,6 +295,25 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
     async def execute(self, statement: BoundStatement) -> QueryResult:
         with self._borrow() as lent:
             answer = self._run(lent, statement_text(statement, lent.no_backslash_escapes))
+        return self._result(answer)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """The call and the read of its OUT variables, on the one connection that holds them. The
+        procedure's later result sets are read and dropped by the connection."""
+        with self._borrow() as lent:
+
+            def run(statement: BoundStatement) -> Any:  # noqa: ANN401 — a RawResult or a Done
+                return self._run(lent, statement_text(statement, lent.no_backslash_escapes))
+
+            for statement in call.first(self.bind_style):
+                run(statement)
+            answer = run(call.statement(self.bind_style))
+            if isinstance(answer, _mysqlexec().Done):
+                last = call.last(self.bind_style)
+                if last is None:
+                    return QueryResult(rows=[], column_names=[])
+                answer = run(last)
         return self._result(answer)
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.

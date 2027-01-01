@@ -19,7 +19,8 @@
       "system_command_read_only": "'{{name}}' é um comando do sistema: a definição não pode ser editada",
       "system_command_not_found": "'{{name}}' não é um comando do sistema",
       "agent_exists": "Um agente, que também é um comando, se chama '{{name}}'",
-      "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna"
+      "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna",
+      "procedure_ambiguous": "Comando '{{name}}': a origem tem mais de uma rotina chamada '{{function}}'. Informe os nomes dos argumentos da que ele chama."
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",

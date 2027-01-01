@@ -24,16 +24,20 @@ import asyncio
 import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectResultStream
+from provisa.executor.drivers.procedures import run_on_cursor
 from provisa.executor.drivers.row_load import RowLoad, RowsMayRemain
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
 from provisa.jdbc_source.settings import JdbcSourceSettings, parse
 from provisa.transpiler.bind_style import QMARK, BoundStatement
+
+if TYPE_CHECKING:
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 
 class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
@@ -131,6 +135,25 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             loop = asyncio.get_running_loop()
             return await loop.run_in_executor(None, self._jdbc_run, statement)
         return await super().execute(statement)
+
+    def _jdbc_call(self, call: ProcedureCall) -> QueryResult:
+        with self._jdbc_lock:
+            cursor = self._jdbc.cursor()
+            # JPype's callproc registers an OUT parameter on its cursor, which has no such method;
+            # JDBC's is the statement's.
+            cursor.registerOutParameter = lambda at, code: cursor._statement.registerOutParameter(
+                at, code
+            )
+            try:
+                with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
+                    return run_on_cursor(cursor, call, self.bind_style, advance=_jdbc_next)
+            finally:
+                cursor.close()
+
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        if self._jdbc is None:
+            return await super().call_procedure(call)
+        return await asyncio.to_thread(self._jdbc_call, call)
 
     def one_transaction(
         self,
@@ -243,6 +266,12 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
 
         return await self._inspected(read)
 
+    async def procedure_parameters(self, schema: str) -> list[tuple]:  # REQ-205
+        """Each parameter of each stored procedure of ``schema``, as the JDBC driver's metadata
+        lists them: the procedure's specific name, name and comment, and the parameter's name,
+        mode, type, length, precision and scale (None for a procedure with no parameter)."""
+        return await self._metadata(lambda md: _jdbc_procedures(md, schema))
+
     async def column_types(self, schema: str, table: str) -> list[tuple[str, str]]:
         """``[(column, type)]`` of ``schema.table``, each type as the dialect spells it."""
         if self._jdbc is not None:
@@ -264,6 +293,16 @@ def _statement_cancel(cursor: Any) -> Callable[[], None]:
             cursor._statement.cancel()
 
     return cancel
+
+
+def _jdbc_next(cursor: Any) -> bool:
+    """The next of a call's results, a result set or a count of changed rows; False past the last.
+    JPype's ``nextset`` closes a result set there may not be, and ends at the first count."""
+    statement = cursor._statement
+    if statement.getMoreResults():
+        cursor._onResultSet(statement.getResultSet())
+        return True
+    return int(statement.getUpdateCount()) != -1
 
 
 def _jdbc_schema(schema: str) -> str | None:
@@ -292,6 +331,53 @@ def _jdbc_tables(md: Any, schema: str) -> list[tuple[str, str | None]]:
         while rs.next():
             remarks = rs.getString("REMARKS")
             out.append((str(rs.getString("TABLE_NAME")), str(remarks) if remarks else None))
+    finally:
+        rs.close()
+    return out
+
+
+#: DatabaseMetaData.procedureColumnIn, InOut and Out; its others are of a result.
+_JDBC_MODES = {1: "IN", 2: "INOUT", 4: "OUT"}
+
+
+def _jdbc_procedures(md: Any, schema: str) -> list[tuple]:
+    listed: list[tuple[str, str | None]] = []
+    rs = md.getProcedures(None, schema, "%")
+    try:
+        while rs.next():
+            remarks = rs.getString("REMARKS")
+            listed.append((str(rs.getString("PROCEDURE_NAME")), str(remarks) if remarks else None))
+    finally:
+        rs.close()
+    out: list[tuple] = []
+    for listed_name, comment in listed:
+        # A T-SQL driver writes the procedure's number after its name ("close_order;1").
+        name = listed_name.partition(";")[0]
+        parameters = _jdbc_parameters(md, schema, listed_name)
+        for parameter in parameters or [(None,) * 6]:
+            out.append((listed_name, name, comment, *parameter))
+    return out
+
+
+def _jdbc_parameters(md: Any, schema: str, procedure: str) -> list[tuple]:
+    rs = md.getProcedureColumns(None, schema, procedure.partition(";")[0], "%")
+    out: list[tuple] = []
+    try:
+        while rs.next():
+            mode = _JDBC_MODES.get(int(rs.getInt("COLUMN_TYPE")))
+            if mode is None:
+                continue
+            precision = int(rs.getInt("PRECISION"))
+            out.append(
+                (
+                    str(rs.getString("COLUMN_NAME")),
+                    mode,
+                    str(rs.getString("TYPE_NAME")),
+                    precision,
+                    precision,
+                    int(rs.getInt("SCALE")),
+                )
+            )
     finally:
         rs.close()
     return out

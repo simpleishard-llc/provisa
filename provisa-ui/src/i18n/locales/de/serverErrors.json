@@ -19,7 +19,8 @@
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
       "system_command_not_found": "'{{name}}' ist kein Systembefehl",
       "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
-      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt"
+      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt",
+      "procedure_ambiguous": "Befehl '{{name}}': Die Quelle hat mehr als eine Routine namens '{{function}}'. Geben Sie die Argumentnamen derjenigen an, die er aufruft."
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
