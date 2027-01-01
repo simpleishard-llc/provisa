@@ -98,10 +98,10 @@ def _joined(before: Any, after: Any) -> Any:
     return exp.ArrayConcat(null_propagation=False, this=before, expressions=[after])
 
 
-def _union(queries: list[exp.Select], distinct: bool = False) -> Any:
+def _union(queries: list[exp.Select]) -> Any:
     result: Any = queries[0]
     for query in queries[1:]:
-        result = exp.Union(this=result, expression=query, distinct=distinct)
+        result = exp.Union(this=result, expression=query, distinct=False)
     return result
 
 
@@ -277,17 +277,14 @@ class _Search:
                 rows = exp.select(*keep).from_(_derived(_union(ways), "_r"))
             self.ctes.append((name, rows))
             return
-        if not any(e.alias_or_name == "nodes" for e in keep):
-            # Rows of one value of ``by`` are the same row: no way is chosen of them.
-            for way in ways:
-                way.set("expressions", [e for e in way.expressions if e.alias != "_by"])
-            only = ways[0].distinct(copy=False) if len(ways) == 1 else _union(ways, distinct=True)
-            self.ctes.append((name, only))
-            return
         if len(ways) == 1:
             held = {e.alias_or_name: e.unalias() for e in ways[0].expressions}
             rows = [e for e in ways[0].expressions if e.alias != "_by"]
             numbered = ways[0].select(*rows, append=False, copy=False)
+            if not any(e.alias_or_name == "nodes" for e in keep):
+                # Rows of one value of ``by`` are the same row: no way is chosen of them.
+                self.ctes.append((name, numbered.distinct(copy=False)))
+                return
         else:
             held = {c: _col(c, "_w") for c in (*by, "_by")}
             numbered = exp.select(exp.Star()).from_(_derived(_union(ways), "_w"))
