@@ -186,31 +186,40 @@ def test_the_generated_cypher_answers_the_selected_fields_of_each_item(place, he
 
 
 @pytest.mark.parametrize("held,read", VALUES)
-@pytest.mark.parametrize("place", READS)
-def test_the_generated_cypher_answers_each_item_on_clickhouse(place, held, read):
+def test_the_generated_cypher_answers_each_item_on_clickhouse(held, read):
     from chdb import session
 
     found = surface()
-    sql, variables = cypher_sql(found, generated_cypher(found, READS[place]))
-    server = session.Session()
-    server.query("CREATE DATABASE IF NOT EXISTS public")
-    server.query(
-        "CREATE TABLE public.employees (id Int32, department String, contact Nullable(String))"
-        " ENGINE = Memory"
-    )
-    server.query(
-        "CREATE TABLE public.pets (id Int32, species String, employee_id Int32) ENGINE = Memory"
-    )
+    sql, variables = cypher_sql(found, generated_cypher(found, READS["rows"]))
     text = said(held)
     value = "NULL" if text is None else exp.Literal.string(text).sql("clickhouse")
-    server.query(f"INSERT INTO public.employees VALUES (1, 'care', {value})")
-    server.query("INSERT INTO public.pets VALUES (7, 'cat', 1)")
-    answer = json.loads(
-        str(server.query(transpile(sql, "clickhouse", generated=True), "JSONCompact"))
-    )
-    server.close()
+    server = session.Session()
+    try:
+        server.query("CREATE DATABASE IF NOT EXISTS public")
+        server.query("DROP TABLE IF EXISTS public.employees")
+        server.query(
+            "CREATE TABLE public.employees (id Int32, department String, contact Nullable(String))"
+            " ENGINE = Memory"
+        )
+        server.query(f"INSERT INTO public.employees VALUES (1, 'care', {value})")
+        answer = json.loads(
+            str(server.query(transpile(sql, "clickhouse", generated=True), "JSONCompact"))
+        )
+        server.query("DROP TABLE public.employees")
+    finally:
+        server.close()
     (row,) = answer["data"]
     assert contact_of([c["name"] for c in answer["meta"]], tuple(row), variables) == read
+
+
+@pytest.mark.parametrize("place", ["a relationship", "a group's nodes"])
+def test_a_map_of_columns_is_refused_on_clickhouse_with_an_object_column_or_without(place):
+    """ClickHouse has no form of the map Cypher answers there, whatever the map holds."""
+    found = surface()
+    for graphql in (READS[place], READS[place].replace(_INSIDE, "")):
+        sql, _variables = cypher_sql(found, generated_cypher(found, graphql))
+        with pytest.raises(ValueError, match="to_json.* has no form on clickhouse"):
+            transpile(sql, "clickhouse", generated=True)
 
 
 # -- a dialect with no form of a list -----------------------------------------------------------------

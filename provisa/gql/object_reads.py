@@ -40,9 +40,10 @@ if TYPE_CHECKING:
     from provisa.transpiler.object_lists import Fields
 
 
-@dataclass(frozen=True)
-class SelectedFields:
-    """The fields read of ``column``; ``whole``: the role is served every field it declares."""
+@dataclass
+class SelectedFields(CypherExpr):
+    """The fields read of ``column``; ``whole``: the role is served every field it declares. Read
+    where its JSON is an answer's or a map's value, never written in a statement."""
 
     column: Property
     fields: Fields
@@ -50,11 +51,11 @@ class SelectedFields:
 
 
 def selected_fields(
-    node: Case, served_object: Callable[[str, str], ServedObject | None]
+    node: CypherExpr, served_object: Callable[[str, str], ServedObject | None]
 ) -> SelectedFields | None:
     """What ``node`` reads of an object column, None where it is no such read. ``served_object``:
     what the role is served of a variable's property, None where it is no object column."""
-    if node.subject is not None or len(node.whens) != 1:
+    if not isinstance(node, Case) or node.subject is not None or len(node.whens) != 1:
         return None
     ((condition, absent),) = node.whens
     absent, chosen = _bare(absent), _bare(node.default)

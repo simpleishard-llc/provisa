@@ -2082,13 +2082,6 @@ class ExprLowering:
         return self._ctx.resolve_function(node.name, args, distinct=node.distinct)
 
     def _lower_Case(self, node: Case) -> exp.Expression:
-        read = object_reads.selected_fields(node, self._ctx.served_object)
-        if read is not None:
-            # REQ-1929: an object column's selected fields, of each item where it holds a list;
-            # json on every engine, as a key of the column is.
-            column = self.lower(read.column)
-            value = object_or_items(column, read.fields, column.copy() if read.whole else None)
-            return exp.Paren(this=exp.Cast(this=value, to=exp.DataType.build("json")))
         whens = node.whens
         if node.subject is not None:
             # A WHEN of another kind than the subject ('0' and 0) never matches (openCypher): never
@@ -2173,7 +2166,17 @@ class ExprLowering:
         untyped null cannot tell the type of."""
         if isinstance(value, Literal) and value.kind == "null":
             return exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON"))
-        return _anon("to_json", self.lower(value))
+        read = object_reads.selected_fields(value, self._ctx.served_object)
+        return _anon("to_json", self.lower(value if read is None else read))
+
+    def _lower_SelectedFields(self, node: object_reads.SelectedFields) -> exp.Expression:
+        """An object column's selected fields, of each item where it holds a list (REQ-1929): json
+        on every engine, as a key of the column is."""
+        column = self.lower(node.column)
+        value = object_or_items(
+            node.column.name, column, node.fields, column.copy() if node.whole else None
+        )
+        return exp.Cast(this=value, to=exp.DataType.build("json"))
 
     def _lower_MapLiteral(self, node: MapLiteral) -> exp.Expression:
         deep = _deep_written(node, self.lower)

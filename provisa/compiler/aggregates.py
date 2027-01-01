@@ -313,6 +313,7 @@ def _nodes_column(
             held = _col(ctx.written(table.table_id, phys), root_alias)
             served = ctx.served_objects.get((table.table_id, sel_name))
             inside = object_or_items(
+                sel_name,
                 held,
                 object_fields(node_sel.selection_set.selections),
                 json_member(ctx, table, phys, held.copy())

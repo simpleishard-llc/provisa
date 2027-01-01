@@ -101,12 +101,12 @@ def object_pairs(fields: Fields, base: exp.Expr) -> list[exp.JSONKeyValue]:
 
 
 def object_or_items(
-    column: exp.Expr, fields: Fields, whole: exp.Expr | None = None
+    name: str, column: exp.Expr, fields: Fields, whole: exp.Expr | None
 ) -> exp.Anonymous:
-    """The marker the compiler writes for ``column``, read by ``fields`` in an object and in each
-    item of a list. ``whole``: the column as it is answered whole, given where the role is served
-    every field of it, for a dialect with no form of the two."""
-    said = exp.Literal.string(json.dumps(fields))
+    """The marker the compiler writes for ``column``, which the statement calls ``name``, read by
+    ``fields`` in an object and in each item of a list. ``whole``: the column as it is answered
+    whole, for a dialect with no form of the two; None where the role is not served all of it."""
+    said = exp.Literal.string(json.dumps([name, fields]))
     return exp.Anonymous(
         this=MARKER, expressions=[column, said] if whole is None else [column, said, whole]
     )
@@ -119,15 +119,23 @@ def resolve_object_lists(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
     return tree.transform(lambda node: _resolved(node, dialect), copy=False)
 
 
+def _marked(node: exp.Expr) -> bool:
+    return isinstance(node, exp.Anonymous) and str(node.this).lower() == MARKER
+
+
 def _resolved(node: exp.Expr, dialect: str) -> exp.Expr:
-    if not isinstance(node, exp.Anonymous) or str(node.this).lower() != MARKER:
+    if isinstance(node, exp.Cast) and dialect not in _LISTED and _marked(node.this):
+        # Cypher's marker is cast to the JSON its form is; the whole column is answered as it is.
+        return _resolved(node.this, dialect)
+    if not _marked(node):
         return node
-    column, fields, *whole = node.expressions
+    column, said, *whole = node.expressions
+    name, fields = json.loads(said.name)
     if dialect in _LISTED:
-        return _read(column, json.loads(fields.name), dialect, 0)
+        return _read(column, fields, dialect, 0)
     if whole:
         return whole[0]
-    raise ObjectListRefused(column.name, dialect)
+    raise ObjectListRefused(name, dialect)
 
 
 def _read(value: exp.Expr, fields: Fields, dialect: str, depth: int) -> exp.Expr:
