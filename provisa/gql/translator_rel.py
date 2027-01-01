@@ -1172,12 +1172,15 @@ class _RelJoinMixin:  # mixin for _Translator
             src_alias = self._var_table[src_node.variable][0]
         tgt_alias = self._node_alias(tgt_node, tgt_nm, as_source=False)
 
+        from provisa.gql.path_functions import _as_keys
         from provisa.gql.select_builder import node_key
 
         def is_end(alias: str, nm: "NodeMapping", at: tuple) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if alias == at[0]:
                 return None
-            return exp.EQ(this=node_key(alias, nm), expression=node_key(at[0], at[1]))
+            # By the key's real value, which a role may read masked (walk_checks.as_key).
+            ends = (node_key(alias, nm), node_key(at[0], at[1]))
+            return exp.EQ(this=_as_keys(ends[0]), expression=_as_keys(ends[1]))
 
         kinds: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if rel.types:

@@ -117,7 +117,6 @@ _RETURNED = {
     "the relationship": "r",
     "the path": "p",
     "its nodes": "nodes(p) AS n",
-    "their ids": "id(z) AS i, id(c) AS j",
 }
 
 
