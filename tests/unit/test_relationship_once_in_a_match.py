@@ -15,12 +15,16 @@ it too, each statement held to a search of generated graphs in memory."""
 
 from __future__ import annotations
 
+import dataclasses
+import re
 from collections import Counter
 from collections.abc import Iterator
 from typing import NamedTuple
 
 import pytest
 
+from provisa.gql.label_map import CypherLabelMap
+from tests.unit import shortest_path_graphs
 from tests.unit.shortest_path_graphs import COMPANIES, PEOPLE, Graph, Link, generated, sql_of
 
 pytestmark = pytest.mark.unit
@@ -286,3 +290,42 @@ def test_two_shortest_paths_take_one_relationship():
         graph = generated(seed)
         rows = graph.tables().execute(sql, values).fetchall()
         assert any(b == c and hops == 1 for _, b, c, hops in rows) or not rows, seed
+
+
+@pytest.mark.parametrize("target", ["postgres", "trino", "duckdb"])
+@pytest.mark.parametrize("match", ["walk, hop from its start", "two walks", "hop of no type"])
+def test_no_engine_is_given_a_function_of_another(match, target):
+    """What holds a walk apart is written in functions every engine has: no list is split."""
+    patterns = _MATCHES[match]
+    sql, _ = sql_of(f"MATCH {_text(patterns)} RETURN {_names(patterns)}", target=target)
+    assert not {"STRING_SPLIT", "LIST_FILTER", "UNNEST"} & set(re.findall(r"[A-Z_]+", sql))
+    assert ("SPLIT_PART" in sql) == (match == "two walks")
+
+
+def test_a_key_that_holds_the_trails_own_bar_names_one_relationship(monkeypatch):
+    """Two walks are told apart name by name: a key's ``|`` parts no name from the next."""
+    people = shortest_path_graphs.label_map()
+    nodes = {
+        label: dataclasses.replace(nm, property_types=(("id", "varchar"),))
+        for label, nm in people.nodes.items()
+    }
+    lettered = CypherLabelMap(
+        nodes=nodes, relationships=people.relationships, aliases=people.aliases
+    )
+    monkeypatch.setattr(shortest_path_graphs, "label_map", lambda: lettered)
+    patterns = _MATCHES["two walks"]
+    sql, values = sql_of(f"MATCH {_text(patterns)} RETURN {_names(patterns)}")
+    for seed in _SEEDS:
+        graph = generated(seed)
+        con = graph.tables()
+        for table, columns in (("people", ["id"]), ("links", ["from_id", "to_id"])):
+            read = ", ".join(f"'p|~' || {c} || '|' AS {c}" for c in columns)
+            con.execute(
+                f"CREATE OR REPLACE TABLE cat.public.{table} AS "
+                f"SELECT * REPLACE ({read}) FROM cat.public.{table}"
+            )
+        got = Counter(
+            tuple(int(key.strip("p|~")) for key in row)
+            for row in con.execute(sql, values).fetchall()
+        )
+        assert got == _matches(graph, patterns), seed

@@ -213,6 +213,15 @@ def _trails(
     """Each path from a node of ``start`` to one of ``end`` that takes no relationship twice, as
     the names of its nodes and the types of its relationships."""
     names = _names(role)
+    for nodes, taken in _paths(model, role, start, end, least, most, either_way):
+        yield [names[n] for n in nodes], [edge[0] for edge in taken]
+
+
+def _paths(
+    model: Model, role: str, start: int, end: int | None, least: int, most: int, either_way: bool
+) -> Iterator[tuple[list[_Node], list[_Edge]]]:
+    """Those paths (:func:`_trails`) as their nodes and their relationships."""
+    names = _names(role)
     edges: list[_Edge] = []
     for row in _HELD["public.people"]:
         for kind, column, table in model.links:
@@ -222,7 +231,7 @@ def _trails(
 
     def onward(at: _Node, nodes: list[_Node], taken: list[_Edge]):
         if len(taken) >= least and end in (None, at[0]):
-            yield [names[n] for n in nodes], [edge[0] for edge in taken]
+            yield nodes, taken
         for edge in edges if len(taken) < most else ():
             _, _, source, target = edge
             if edge in taken:
@@ -342,6 +351,79 @@ async def test_a_walk_joins_on_the_key_the_role_reads_masked(governed, pg, role,
             role,
             [[*end, None, None] for end in ends],
         )
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("walk", ["(z:People)-[*1..2]-(g:Pets)", "(z:People)-[*0..2]-(g:People)"])
+async def test_a_walk_taken_from_its_narrower_end_joins_on_the_masked_key(governed, pg, role, walk):
+    """The walk starts from the end the statement names, and is joined to its start by the key."""
+    name = "Rex" if "Pets" in walk else "Bo"
+    trails = [(n, t) for n, t in _trails(_APART, role, *_WALKS[walk]) if n[-1] == name]
+    assert trails
+    await _holds(
+        governed,
+        pg,
+        f"MATCH p = {walk} WHERE g.name = '{name}' RETURN z.name AS z, [n IN nodes(p) | n.name] AS n",
+        _APART,
+        role,
+        [[nodes[0], nodes] for nodes, _ in trails],
+    )
+
+
+#: A walk, and the pattern beside it from the walk's start ``z`` or its end ``g``: each a pattern
+#: as it is written and as _paths reads it.
+_BESIDE = {
+    "a hop read as a join": ("z", "(z)-[:BOSS]->(c:People)", (PEOPLE, PEOPLE, 1, 1, False)),
+    "a hop of any type": ("z", "(z)-[]->(c:People)", (PEOPLE, PEOPLE, 1, 1, False)),
+    "a hop to any node": ("z", "(z)-[]->(c)", (PEOPLE, None, 1, 1, False)),
+    "another walk": ("z", "(z)-[*1..2]-(c:Pets)", (PEOPLE, PETS, 1, 2, True)),
+    "a walk to any node": ("z", "(z)-[*1..2]->(c)", (PEOPLE, None, 1, 2, False)),
+    "a walk of one route": ("z", "(z)-[:OWNS*1..1]->(c:Pets)", (PEOPLE, PETS, 1, 1, False)),
+    "a hop from its end": ("g", "(g)<-[:OWNS]-(c:People)", (PETS, PEOPLE, 1, 1, True)),
+}
+
+
+@pytest.mark.parametrize("walk", ["(z:People)-[*1..2]-(g:Pets)", "(z:People)-[*1..2]->(g)"])
+@pytest.mark.parametrize(
+    ("beside", "role"),
+    # A hop to any node from a node already held finds no row by a masked key, walk or none.
+    [
+        (beside, role)
+        for beside in _BESIDE
+        for role in _ROLES
+        if (beside, role) != ("a hop to any node", "keys masked")
+    ],
+)
+async def test_a_walk_and_a_pattern_beside_it_take_no_relationship_twice(
+    governed, pg, role, walk, beside
+):
+    """Told apart by their keys, which the role may read masked and the statement never shows."""
+    at, other, read_as = _BESIDE[beside]
+    if at == "g" and "(g:Pets)" not in walk:
+        other, read_as = "(z)<-[:BOSS]-(c:People)", (PEOPLE, PEOPLE, 1, 1, True)
+        at = "z"
+    names = _names(role)
+    kinds = {"OWNS", "BOSS"} if "OWNS" in other or "BOSS" in other else {"OWNS", "BOSS", "DRIVES"}
+    kinds = {k for k in kinds if ":" + k in other} or kinds
+    expected = []
+    dropped = 0
+    for nodes, taken in _paths(_APART, role, *_WALKS[walk]):
+        for more, also in _paths(_APART, role, *read_as):
+            if (
+                more[0] != (nodes[0] if at == "z" else nodes[-1])
+                or not {e[0] for e in also} <= kinds
+            ):
+                continue
+            if "<-" in other and also[0][3] != more[0]:
+                continue
+            if any(edge in taken for edge in also):
+                dropped += 1
+                continue
+            expected.append([names[nodes[0]], names[nodes[-1]], names[more[-1]]])
+    # Ann's boss Bo leads on to Mia alone, whom the role that reads part of the rows does not see.
+    assert dropped or role == "part of the rows"
+    asked = "RETURN z.name AS z, g.name AS g, c.name AS c"
+    await _holds(governed, pg, f"MATCH {walk}, {other} {asked}", _APART, role, expected)
 
 
 @pytest.mark.parametrize("role", _ROLES)

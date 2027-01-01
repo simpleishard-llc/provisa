@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler import walk_checks
 from provisa.gql.ir import PathFunction, PathPattern
 from provisa.gql.translator_helpers import _and_all, _both, via_column
 
@@ -128,6 +129,11 @@ def _untaken_by(walk: WalkTaken, name: Any) -> Any:
     return _untaken(walk.trail.copy(), name.copy())
 
 
+def _either(short: Any, untaken: Any) -> Any:
+    """``short``, or ``untaken``: one trail check, which the relationship guard reads whole."""
+    return exp.paren(walk_checks.record(exp.Or(this=short, expression=untaken)), copy=False)
+
+
 def _no_name_shared(walk: WalkTaken, other: WalkTaken) -> list[Any]:
     """That two walks took no relationship in common: none of the shorter's is on the other's
     trail."""
@@ -145,7 +151,7 @@ def _no_name_shared(walk: WalkTaken, other: WalkTaken) -> list[Any]:
             part_index=exp.Literal.number(n + 1),
         )
         short = exp.LT(this=few.hops.copy(), expression=exp.Literal.number(n))
-        apart.append(exp.paren(exp.or_(short, _untaken_by(many, name), copy=False)))
+        apart.append(_either(short, _untaken_by(many, name)))
     return apart
 
 
@@ -282,7 +288,7 @@ class WalksApartMixin:
         for when, (source, target) in edge.ways():
             untaken = _untaken_by(walk, edge_name(rm, rel_type, source, target))
             if when is not None:
-                untaken = exp.paren(exp.or_(exp.not_(when.copy()), untaken, copy=False))
+                untaken = _either(exp.not_(when.copy()), untaken)
             apart.append(untaken)
         return apart
 

@@ -85,7 +85,11 @@ _NARROWED = {
         lambda a, b: b in (1, 3),
         "_seed.id IN (1, 3)",
     ),
-    "a column": ("MATCH p = {walk} WHERE b.name = 'p3'", lambda a, b: b == 3, "_seed.name = 'p3'"),
+    "a column": (
+        "MATCH p = {walk} WHERE b.name = '{named}3'",
+        lambda a, b: b == 3,
+        "_seed.name = '{named}3'",
+    ),
     "start less": (
         "MATCH p = {walk} WHERE a.id > 2 AND b.id = 3",
         lambda a, b: a > 2 and b == 3,
@@ -152,6 +156,11 @@ def _walk(kinds: str, direction: str, hops: str, ends: tuple[str, str]) -> str:
     return f"(a:{ends[0]}){left}[{typed}*{hops}]{right}(b:{ends[1]})"
 
 
+def _written(text: str, walk: str, ends: tuple[str, str]) -> str:
+    """``text`` of ``walk`` between ``ends``: a person is named p1, a company c1."""
+    return text.format(walk=walk, start=ends[0], end=ends[1], named=ends[1][0].lower())
+
+
 @pytest.mark.parametrize("narrowed", _NARROWED)
 @pytest.mark.parametrize("direction", _ARROWS)
 @pytest.mark.parametrize(
@@ -170,11 +179,38 @@ def _walk(kinds: str, direction: str, hops: str, ends: tuple[str, str]) -> str:
 def test_it_answers_every_walk_the_graph_holds(narrowed, direction, kinds, hops, ends):
     text, keeps, _ = _NARROWED[narrowed]
     walk = _walk(kinds, direction, f"{hops[0]}..{hops[1]}", ends)
-    sql, values = sql_of(f"{text.format(walk=walk, start=ends[0], end=ends[1])} {_PAIR}")
+    sql, values = sql_of(f"{_written(text, walk, ends)} {_PAIR}")
     for seed in _SEEDS:
         graph = generated(seed)
         got = answered(graph.tables(), "", sql, values)
         assert got == _searched(graph, kinds, direction, hops, ends, keeps), (seed, walk)
+
+
+@pytest.mark.parametrize("narrowed", _NARROWED)
+@pytest.mark.parametrize("direction", _ARROWS)
+@pytest.mark.parametrize(
+    ("kinds", "ends"),
+    [
+        ("KNOWS", ("Person", "Person")),
+        ("WORKS_AT", ("Person", "Company")),
+        ("WORKS_AT|RUN_BY", ("Company", "Person")),
+    ],
+)
+def test_a_walk_of_no_bound_is_every_walk_or_says_it_was_cut(
+    monkeypatch, narrowed, direction, kinds, ends
+):
+    """Taken from either end, one that goes on past the depth limit is never answered in part."""
+    monkeypatch.setenv("PROVISA_GRAPH_DEPTH_LIMIT", "4")
+    text, keeps, _ = _NARROWED[narrowed]
+    walk = _walk(kinds, direction, "", ends)
+    sql, values = sql_of(f"{_written(text, walk, ends)} {_PAIR}")
+    for seed in _SEEDS:
+        graph = generated(seed)
+        con = graph.tables()
+        if any(any(row[4:]) for row in con.execute(sql, values).fetchall()):
+            continue
+        got = answered(con, "", sql, values)
+        assert got == _searched(graph, kinds, direction, (1, 5), ends, keeps), (seed, walk)
 
 
 @pytest.mark.parametrize("narrowed", _NARROWED)
@@ -187,8 +223,8 @@ def test_it_answers_every_walk_the_graph_holds(narrowed, direction, kinds, hops,
 def test_it_starts_from_the_end_the_statement_narrows_most(narrowed, direction, kinds, ends):
     text, _, seeded_by = _NARROWED[narrowed]
     walk = _walk(kinds, direction, "1..3", ends)
-    sql, _ = sql_of(f"{text.format(walk=walk, start=ends[0], end=ends[1])} {_PAIR}")
-    assert _seeded_by(sql) == {seeded_by}
+    sql, _ = sql_of(f"{_written(text, walk, ends)} {_PAIR}")
+    assert _seeded_by(sql) == {_written(seeded_by, walk, ends)}
 
 
 @pytest.mark.parametrize(
