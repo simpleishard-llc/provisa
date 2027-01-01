@@ -129,6 +129,10 @@ _BOUND = [
         "(id, fare) NOT IN (" + ", ".join(f"(${i}, ${i + 1})" for i in range(1, 21, 2)) + ")",
         (1, 10, 2, 20.5, 3, 5.5, 10, 2, 11, 3, 12, 3, 13, 3, 5, 3.5, 8, 3.5, 9, 3.5),
     ),
+    (  # a number and the text of one
+        "(id, fare) NOT IN (" + ", ".join(f"(${i}, ${i + 1})" for i in range(1, 23, 2)) + ")",
+        (1, "10", 2, 20, 3, "5", 10, 3, 11, 3, 12, "3", 13, 3, 5, "3", 8, 3, 9, "3", 7, "3"),
+    ),
 ]
 
 _OUTER = "NOT EXISTS (SELECT 1 FROM s.zones z WHERE z.id = 1 AND {})"

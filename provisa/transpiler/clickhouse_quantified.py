@@ -388,7 +388,7 @@ def _among(value: exp.Expr, elements: Sequence[exp.Expr]) -> exp.Expr:
 
 def _kind(cell: exp.Expr, bound: Mapping[str, str]) -> str:
     """What one array holds ``cell`` beside: ClickHouse has no array of whole numbers of 64 bits
-    and floats. ``bound`` names the kind of each bound value, by its number, once they are told."""
+    and floats, nor of numbers and texts. ``bound`` names the kind of each bound value, by its number, once they are told."""
     if isinstance(cell, exp.Cast):
         return cell.to.sql(_DIALECT)
     held = uncast(cell)
@@ -564,12 +564,12 @@ def without_values(
     one that holds a null is of a value that is not. A null cast to a list, which ClickHouse has
     none of, is the null it is. A list of dates is cast to one: a driver that writes its values
     into the statement writes each as text, which has() compares with no date. An IN of bound
-    values is told of those that are null and, of rows, of numbers of several kinds."""
+    values is told of those that are null and, of rows, of values of several kinds."""
     told = with_lists_told(values, _holds_a_null, _told)
     null = {str(n) for n, value in enumerate(values, start=1) if value is None}
     typed = {str(n): kind for n, value in enumerate(values, start=1) if (kind := _moments(value))}
     bound = {str(n): type(value).__name__ for n, value in enumerate(values, start=1)}
-    mixed = len({"int", "float", "Decimal"} & set(bound.values())) > 1
+    mixed = len(set(bound.values()) - {"NoneType", "list", "tuple"}) > 1
     if told is None and not typed and not mixed:
         return None
 
