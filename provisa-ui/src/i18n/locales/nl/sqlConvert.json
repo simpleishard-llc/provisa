@@ -8,6 +8,9 @@
     "firstPage": "Dit verzoek leest de eerste {{rows}} rijen. Volg voor de rest links.next in elk antwoord.",
     "firstPageOfLimit": "Dit verzoek leest de eerste {{rows}} rijen. Volg voor de rest links.next in elk antwoord en stop bij {{limit}} rijen, de LIMIT van de instructie.",
     "firstGroups": "Dit verzoek leest de eerste {{rows}} rijen. Verhoog page[number] met één voor elke volgende pagina.",
-    "firstGroupsOfLimit": "Dit verzoek leest de eerste {{rows}} rijen. Verhoog page[number] met één voor elke volgende pagina en stop bij {{limit}} rijen, de LIMIT van de instructie."
+    "firstGroupsOfLimit": "Dit verzoek leest de eerste {{rows}} rijen. Verhoog page[number] met één voor elke volgende pagina en stop bij {{limit}} rijen, de LIMIT van de instructie.",
+    "createRelationship_one": "Relatie maken",
+    "createRelationship_other": "{{count}} relaties maken",
+    "createStep": "Relatie {{step}} van {{total}}"
   }
 }

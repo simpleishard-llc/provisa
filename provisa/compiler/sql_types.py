@@ -375,6 +375,9 @@ class CompilationContext:
     postgraphile_tables: frozenset[int] = frozenset()
     # table_id → user-designated PK column names (informational; empty = heuristic only)
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
+    # REQ-2377: the tables with a PK column the role is not served, so their pk_columns is part of
+    # the key and says nothing of what is unique.
+    partial_keys: set[int] = field(default_factory=set)
     # REQ-1093: table_id → declared UNIQUE constraints [(name, [col, ...]), ...] (source-introspected)
     unique_constraints: dict[int, list[tuple[str, list[str]]]] = field(default_factory=dict)
     # (table_id, gql_field_name) → physical_column_name (only when they differ)

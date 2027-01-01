@@ -279,6 +279,9 @@ def _register_table_in_ctx(
     ctx.pk_columns[t.table_id] = [
         col["column_name"] for col in t.visible_columns if col.get("is_primary_key")
     ]
+    key = {col["column_name"] for col in raw["columns"] if col.get("is_primary_key")}
+    if not key <= set(ctx.pk_columns[t.table_id]):
+        ctx.partial_keys.add(t.table_id)
     ctx.write_ops[t.table_id] = t.write_ops
     if t.write_limit is not None:
         ctx.write_limits[t.table_id] = t.write_limit  # REQ-2272

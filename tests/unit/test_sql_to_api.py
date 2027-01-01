@@ -1657,6 +1657,7 @@ async def test_endpoint_answers_every_surface(convert):
         "{ id region } }",
         "clause": None,
         "reason": None,
+        "missing": [],
     }
     assert body["rest"]["query"].startswith("GET /data/rest/sales/orders?")
     assert body["jsonapi"]["query"].startswith("/data/jsonapi/sales/orders?")
@@ -1688,6 +1689,7 @@ async def test_endpoint_names_the_clause_with_no_equivalent(convert):
         "query": None,
         "clause": "DISTINCT",
         "reason": "a root field reads every row",
+        "missing": [],
     }
     assert body["rest"]["clause"] == "DISTINCT"
 
