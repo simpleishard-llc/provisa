@@ -482,23 +482,35 @@ class _Log:
         finally:
             engine.dispose()
 
-    def only(self) -> tuple[str, str, int, Any, str]:
-        """The one record made since: its surface, role, status, write and text. The writer has a
-        thread of its own: read until there is one and no more came for a second."""
-        ends = clock.monotonic() + 30
-        while not (rows := self._rows(self._since)) and clock.monotonic() < ends:
-            clock.sleep(0.1)
-        clock.sleep(1)
-        rows = self._rows(self._since)
-        assert len(rows) == 1, rows
-        [(row_id, *said)] = rows
+    def _text(self, row_id: int) -> str:
         text = httpx.get(
             f"http://127.0.0.1:{self._boot.ports['http']}/admin/audit/queries/{row_id}/text",
             headers=_headers(self._boot, "org_admin"),
             timeout=60,
         )
         assert text.status_code == 200, text.text
-        return (*said, text.json()["query_text"])
+        return text.json()["query_text"]
+
+    def of(self, sql: str) -> tuple[str, str, int, Any]:
+        """The one record of the CREATE TABLE ... AS SELECT ``sql``: its surface, role, status and
+        write. Its query alone, recorded as a statement of its own, would be a second. The writer
+        has a thread of its own, and may still be writing an earlier statement's: read until the
+        statement's own is there and no more came for a second."""
+        told = (sql, sql.split(" AS ", 1)[1])
+        found: dict[int, tuple[str, tuple]] = {}
+        ends = clock.monotonic() + 30
+        still = clock.monotonic()
+        while clock.monotonic() < ends:
+            for row_id, *said in self._rows(self._since):
+                if row_id not in found:
+                    found[row_id] = (self._text(row_id), tuple(said))
+                    still = clock.monotonic()
+            if any(text in told for text, _ in found.values()) and clock.monotonic() - still > 1:
+                break
+            clock.sleep(0.1)
+        records = [(text, said) for text, said in found.values() if text in told]
+        assert [text for text, _ in records] == [sql], found
+        return records[0][1]
 
 
 def _write_of(table: str, *columns: str) -> dict:
@@ -513,7 +525,7 @@ def test_a_made_table_is_recorded_as_a_write_of_it(server, surface, reads):
     sql = f"CREATE TABLE sales.{made} AS {query}"
     log = _Log(server)
     ask(server, "maker", sql)
-    assert log.only() == (name, "maker", 200, _write_of(made, "id"), sql)
+    assert log.of(sql) == (name, "maker", 200, _write_of(made, "id"))
 
 
 @pytest.mark.parametrize(
@@ -532,7 +544,7 @@ def test_a_table_that_was_not_made_is_not_recorded_as_made(
     log = _Log(server)
     with pytest.raises(Refused):
         ask(server, "maker", sql)
-    assert log.only() == (name, "maker", 500, _write_of(table, *columns), sql), fails_at
+    assert log.of(sql) == (name, "maker", 500, _write_of(table, *columns)), fails_at
 
 
 def test_a_table_left_behind_is_recorded_as_the_failure_it_is(server, surface):
@@ -543,7 +555,7 @@ def test_a_table_left_behind_is_recorded_as_the_failure_it_is(server, surface):
         server,
         "CREATE OR REPLACE FUNCTION public.keep_stuck() RETURNS event_trigger LANGUAGE plpgsql AS "
         "$$ BEGIN IF EXISTS (SELECT FROM pg_event_trigger_dropped_objects() "
-        "WHERE object_type = 'table' AND object_name LIKE 'stuck%') "
+        "WHERE object_type = 'table' AND left(object_name, 5) = 'stuck') "
         "THEN RAISE EXCEPTION 'it is kept'; END IF; END $$",
         "CREATE EVENT TRIGGER keep_stuck ON sql_drop EXECUTE FUNCTION public.keep_stuck()",
     )
@@ -554,7 +566,7 @@ def test_a_table_left_behind_is_recorded_as_the_failure_it_is(server, surface):
             ask(server, "maker", sql)
     finally:
         _run_on_source(server, "DROP EVENT TRIGGER keep_stuck")
-    assert log.only() == (name, "maker", 500, _write_of(stuck, "name", "order_id"), sql)
+    assert log.of(sql) == (name, "maker", 500, _write_of(stuck, "name", "order_id"))
     assert (_at_source(server, stuck), _registered(server, stuck)) == ([], [])
 
 
@@ -564,7 +576,7 @@ def test_a_query_refused_is_recorded_as_the_statement_that_asked_it(server, surf
     log = _Log(server)
     with pytest.raises(Refused):  # the filter reads what the role is masked
         ask(server, "east", sql)
-    assert log.only() == (name, "east", 403, None, sql)
+    assert log.of(sql) == (name, "east", 403, None)
 
 
 def test_a_domain_there_is_none_of_is_answered_as_one_not_reached(server, surface):
@@ -654,7 +666,7 @@ def test_a_hook_that_denies_mutations_refuses_it_whatever_it_reads(
 ):
     boot, asked = watched
     name, ask = surface
-    assert len(ask(boot, "maker", "SELECT id FROM sales.orders")) == 2  # a read it allows
+    assert len(ask(boot, "maker", "SELECT region FROM sales.orders")) == 2  # a read it allows
     asked.clear()
     sql = f"CREATE TABLE sales.stopped AS {query}"
     log = _Log(boot)
@@ -664,7 +676,7 @@ def test_a_hook_that_denies_mutations_refuses_it_whatever_it_reads(
     assert question["operation"] == "mutation"
     assert "sales-pg.public.stopped" in question["tables"]
     assert len(question["tables"]) == tables_read + 1
-    assert log.only() == (name, "maker", 403, None, sql)
+    assert log.of(sql) == (name, "maker", 403, None)
     _nothing_left(boot, "stopped")
 
 
