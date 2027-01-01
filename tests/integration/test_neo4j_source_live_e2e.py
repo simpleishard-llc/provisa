@@ -18,13 +18,16 @@ Neo4j (``requires_neo4j``), each with a table of the same Cypher over this run's
 - the one asking to be read in place (``reach: scan``, no landing TTL) is joined with the orders
   and read live: a person added to Neo4j afterwards is in the very next answer;
 - the one left as it is stays a refreshed copy, read through the Python client: the person
-  added after its first read is not in its answer until its copy is refreshed."""
+  added after its first read is not in its answer until its copy is refreshed, whatever change
+  of the model that no build reads is recorded meanwhile (REQ-318, REQ-1914)."""
 
-# Requirements: REQ-2491
+# Requirements: REQ-2491, REQ-318, REQ-1914
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
 import uuid
 
 import httpx
@@ -227,6 +230,25 @@ def _fetched_by_the_api_client(srv, table: str) -> int:
     return srv.dump_stderr_debug().count(f"[MAT] REST fallback for {table}:")
 
 
+def _stamps(srv) -> dict[str, int]:
+    """The server's stored config stamps, by kind (provisa/core/config_stamp.py)."""
+    from provisa.core import config_stamp
+
+    return asyncio.run(config_stamp.read(srv.plane.org(srv.org_id)))
+
+
+def _record_a_change_no_build_reads(srv) -> None:
+    """Advance the server's ``model`` stamp alone, as recording the types a source first gives its
+    columns does a moment after a first start (``record_first_listed``, REQ-2320)."""
+    from provisa.core import config_stamp
+
+    async def _advance() -> None:
+        async with srv.plane.org(srv.org_id).acquire() as conn:
+            await config_stamp.advance(conn, config_stamp.MODEL)
+
+    asyncio.run(_advance())
+
+
 def test_a_source_asking_to_be_read_live_is_read_live(server, ann_and_bob):
     assert _sql(server, _JOIN.format(city="Oslo")) == [{"id": 1, "city": "Oslo"}]
     assert _sql(server, _JOIN.format(city="Lima")) == []
@@ -238,6 +260,7 @@ def test_a_source_asking_to_be_read_live_is_read_live(server, ann_and_bob):
 
 
 def test_a_source_left_as_it_is_is_a_refreshed_copy(server, ann_and_bob):
+    stamps = _stamps(server)
     before = _fetched_by_the_api_client(server, "buyers_copy")
     first = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
     assert first == [{"name": "ann"}, {"name": "bob"}]
@@ -247,4 +270,28 @@ def test_a_source_left_as_it_is_is_a_refreshed_copy(server, ann_and_bob):
     # Its copy is kept for its TTL: the person added since is not in the next answer.
     again = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
     log = [line for line in server.dump_stderr_debug().splitlines() if "buyers_copy" in line]
-    assert again == first, log
+    assert again == first, "\n".join([*log, f"stamps {stamps} -> {_stamps(server)}"])
+
+
+def test_a_copy_outlives_a_change_no_build_reads(server, ann_and_bob):
+    """The copy is the answer to a call, which such a change leaves as it was: within the TTL the
+    next read is served from it with no call to the source (REQ-318)."""
+    first = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
+    assert first == [{"name": "ann"}, {"name": "bob"}]
+    fetched = _fetched_by_the_api_client(server, "buyers_copy")
+    served = "[MAT] the engine cache hit for buyers_copy"
+    hits = server.dump_stderr_debug().count(served)
+    _neo4j(f"CREATE (:{_LABEL} {{name: 'dee', city: 'Kyiv'}})")
+    before = _stamps(server)
+    _record_a_change_no_build_reads(server)
+    after = _stamps(server)
+    assert after["model"] > before["model"] and after["build"] == before["build"]
+    # The worker takes the stamp on its next look (config.reload_interval), which empties its hot
+    # rows: the read after that is the first answered from the copy in the store.
+    deadline = time.monotonic() + 60
+    while server.dump_stderr_debug().count(served) == hits:
+        assert time.monotonic() < deadline, "the worker never took the new model stamp"
+        again = _sql(server, "SELECT name FROM buyers_copy ORDER BY name")
+        assert again == first, f"stamps {before} -> {_stamps(server)}"
+        time.sleep(0.2)
+    assert _fetched_by_the_api_client(server, "buyers_copy") == fetched

@@ -854,7 +854,7 @@ def masking_config_loaded(shared_data: dict) -> None:
     shared_data["valid_accepted"] = True
 
 
-@then("validation rejects the rule (e.g., regex on integer, truncate on varchar, NULL on NOT NULL)")
+@then("validation rejects the rule (e.g., regex on integer, truncate on varchar)")
 def validation_rejects_incompatible(shared_data: dict) -> None:
     errors = shared_data["validation_errors"]
     assert all(isinstance(e, MaskingValidationError) for e in errors), errors

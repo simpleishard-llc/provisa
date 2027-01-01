@@ -13,10 +13,9 @@
 version, into a self-hostable repo layout -- and prove each LOADs.
 
 Family A (contrast Family B, the PG extensions). The standalone DuckDB engine (build_duckdb_engine)
-reaches its sources by LOADing DuckDB extensions, staged offline from PyPI. For DuckDB 2.0 the core
-extensions come from third-party per-extension PyPI wheels (REQ-1142 amendment, TEMPORARY EXTENSION
-SOURCES FOR DUCKDB 2.0; provisa.federation.duckdb_extensions.CORE_EXTENSION_WHEELS), so this mirrors
-only what those wheels lack: the community extensions the connector definitions declare (single
+reaches its sources by LOADing DuckDB extensions, staged offline from PyPI. This mirrors every one of
+them: DuckDB's own (provisa.federation.duckdb_extensions.CORE_EXTENSIONS) from its core repository,
+as it signs them, the community extensions the connector definitions declare (single
 source of truth) and the extensions DuckDB's own repositories do not carry
 (provisa.federation.duckdb_extensions.EXTENSION_REPOSITORIES: crypto and airport, from Query.Farm's repository),
 installed from the named repository their publisher documents, and the extensions Provisa builds
@@ -28,10 +27,10 @@ Output (into $OUT, default dist/duckdb-ext/<platform>):
   <duckdb_version>/<platform>/<name>.duckdb_extension    the mirrored, signed extension binaries
   <duckdb_version>/<platform>/repositories/<repo>/<name>.duckdb_extension(.info)
                    a named repository's extension, in DuckDB's own layout (LOAD <name> FROM <repo>)
-  manifest.json    {duckdb_version, platform, extensions:[{name,repo:community|<repo>,file,
+  manifest.json    {duckdb_version, platform, extensions:[{name,repo:core|community|<repo>,file,
                                                             sha256,loaded,required}]}
 
-Required members (crypto, airport, the patched ones) must load; community members are best-effort (availability varies per version/
+Required members (the core ones, crypto, airport, the patched ones) must load; community members are best-effort (availability varies per version/
 platform) and recorded but non-fatal. Usage: python mirror_duckdb_extensions.py [out-dir]
 """
 
@@ -157,8 +156,7 @@ def _prove_driver(installs: Path, repositories: Path, beside: list[str]) -> None
 
 def _extension_list() -> list[str]:
     """Every community extension the DuckDB engine's own connectors declare (the engine is built
-    as the runtime builds it, so a connector moved between modules is still found). Core ones come
-    from the third-party wheels, not from this mirror."""
+    as the runtime builds it, so a connector moved between modules is still found)."""
     from provisa.federation.engine import build_duckdb_engine
 
     return sorted(
@@ -172,11 +170,12 @@ def _extension_list() -> list[str]:
 
 
 def _sources() -> dict[str, str]:
-    """name -> the repository it is installed from: community, or the named repository
-    (EXTENSION_REPOSITORIES) its publisher documents."""
-    from provisa.federation.duckdb_extensions import EXTENSION_REPOSITORIES
+    """name -> the repository it is installed from: DuckDB's own (core), community, or the named
+    repository (EXTENSION_REPOSITORIES) its publisher documents."""
+    from provisa.federation.duckdb_extensions import CORE_EXTENSIONS, EXTENSION_REPOSITORIES
 
     sources = dict.fromkeys(_extension_list(), "community")
+    sources.update(dict.fromkeys(CORE_EXTENSIONS, "core"))
     sources.update({name: repo for name, (repo, _prefix) in EXTENSION_REPOSITORIES.items()})
     return sources
 
@@ -245,20 +244,20 @@ def main(out: Path) -> int:
     records.append(_mirror_driver(out, scratch, raw_version, platform))
     for name in sorted(sources):
         repo = sources[name]
-        required = name in _REQUIRED
-        named = repo != "community"
+        required = name in _REQUIRED or repo == "core"
+        named = repo not in ("core", "community")
         real_name = name  # the INSTALL alias may differ from the real extension name (sqlite->sqlite_scanner)
         try:
             con.execute(f"INSTALL {name} FROM {repo}")
             con.execute(f"LOAD {name}" + (f" FROM {repo}" if named else ""))
             row = con.execute(
-                "SELECT extension_name, loaded FROM duckdb_extensions() "
-                "WHERE extension_name = ? OR list_contains(aliases, ?)",
+                "SELECT extension_name FROM duckdb_extensions() "
+                "WHERE loaded AND (extension_name = ? OR list_contains(aliases, ?))",
                 [name, name],
             ).fetchone()
             if row:
                 real_name = row[0]
-            ok = bool(row and row[1])
+            ok = row is not None
         except Exception as e:  # noqa: BLE001
             ok = False
             if required:
