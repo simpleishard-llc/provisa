@@ -84,35 +84,51 @@ def _deciding_column() -> exp.Expr:
     )
 
 
-def _alias_names(values: exp.Table) -> tuple[exp.Select, exp.Select]:
-    """Of the names records were matched by through an alias: each record's, and the columns it
-    was an alias of one that was read from."""
+def _alias_names(values: exp.Table) -> exp.Select:
+    """The names records were matched by through an alias, each with the column its alias was read
+    from."""
     ref = exp.column("source_ref")
     own = exp.SplitPart(
         this=ref.copy(), delimiter=_text(_MATCHED_BY), part_index=exp.Literal.number(1)
     )
-    matched = exp.and_(
-        _is("role", "name"), exp.Like(this=ref, expression=_text(f"%{_MATCHED_BY}%"))
+    return (
+        exp.select(exp.column("hub_key"), exp.column("value"), exp.alias_(own, "own"))
+        .from_(values)
+        .where(_is("role", "name"))
+        .where(exp.Like(this=ref, expression=_text(f"%{_MATCHED_BY}%")))
     )
 
-    def told(column: exp.Expr) -> exp.Select:
-        names = exp.select(exp.column("hub_key"), column).distinct().from_(values.copy())
-        return names.where(matched.copy())
 
-    return told(exp.column("value")), told(exp.alias_(own, "own"))
+def _aliased() -> exp.Expr:
+    """Whether an alias matched a row of ``l``, over its record's names in ``v``: its record was
+    matched by one the row's column holds, and its own name is none an alias stands for."""
+
+    def some(test: exp.Expr) -> exp.Expr:
+        one, none = exp.Literal.number(1), exp.Literal.number(0)
+        return exp.Max(this=exp.Case(ifs=[exp.If(this=test, true=one)], default=none))
+
+    its_name = _eq(exp.column("value", "v"), exp.column("norm_value", "l"))
+    its_column = _eq(exp.column("own", "v"), exp.column("source_ref", "l"))
+    matched = exp.and_(
+        _eq(exp.column("rung", "l"), _text(RUNGS[RUNG_NAME])),
+        _eq(some(its_column), exp.Literal.number(1)),
+        _eq(some(its_name), exp.Literal.number(0)),
+    )
+    return exp.Case(ifs=[exp.If(this=matched, true=exp.true())], default=exp.false())
 
 
 def rules_sql(
     links: exp.Table,
-    values: exp.Table | None,
+    names: tuple[exp.Table, exp.Table] | None,
     entity: str,
     columns: Mapping[str, Collection[str]],
 ) -> str:
     """The governed count of ``entity``'s member rows of one domain by source table, the column
     whose value their rule compared (NULL for a rule that compares no linked value), rung, key
     space and whether an alias matched them (:data:`RULES_READ`). ``columns``: those the reader is
-    served, by table. ``values``: the entity's values table, None for a reader not served it, who
-    is told no alias.
+    served, by table. ``names``: the entity's hub and values table, None for a reader not served
+    both, who is told no alias. The links reach the values through the hub, each join an approved
+    relationship, as the governed pipeline holds any read to (V002).
 
     A row is matched by an alias when its record was, by one its column holds, and the row's own
     name is not the one an alias stands for. So a row whose column matched its record both by an
@@ -126,47 +142,26 @@ def rules_sql(
         .from_(links)
         .where(exp.and_(_members(entity), _served(columns)))
     )
-    aliased: exp.Expr = exp.false()
-    if values is not None:
-        aliased = exp.Case(
-            ifs=[
-                exp.If(
-                    this=exp.and_(
-                        _eq(exp.column("rung", "l"), _text(RUNGS[RUNG_NAME])),
-                        exp.column("own", "a").is_(exp.null()).not_(),
-                        exp.column("value", "n").is_(exp.null()),
-                    ),
-                    true=exp.true(),
-                )
-            ],
-            default=exp.false(),
-        )
     keys = ("source_table", "decided_by", "rung", "rung_key_space")
+    grouped = [exp.column(c, "l") for c in (*keys, "row_key")]
     rows = exp.select(
-        *(exp.column(c, "l") for c in (*keys, "row_key")),
-        exp.alias_(aliased, "aliased"),
+        *(c.copy() for c in grouped),
+        exp.alias_(exp.false() if names is None else _aliased(), "aliased"),
         exp.alias_(exp.Max(this=exp.column("score", "l")), "score"),
     ).from_(linked.subquery("l"))
-    if values is not None:
-        named, by_alias = _alias_names(values)
+    if names is not None:
+        hub, values = names
+        on_hub = exp.column("hub_key", "h")
         rows = rows.join(
-            named.subquery("n"),
-            on=exp.and_(
-                _eq(exp.column("hub_key", "n"), exp.column("hub_key", "l")),
-                _eq(exp.column("value", "n"), exp.column("norm_value", "l")),
-            ),
+            exp.alias_(hub, "h", table=True),
+            on=_eq(on_hub, exp.column("hub_key", "l")),
             join_type="left",
         ).join(
-            by_alias.subquery("a"),
-            on=exp.and_(
-                _eq(exp.column("hub_key", "a"), exp.column("hub_key", "l")),
-                _eq(exp.column("own", "a"), exp.column("source_ref", "l")),
-            ),
+            _alias_names(values).subquery("v"),
+            on=_eq(exp.column("hub_key", "v"), on_hub.copy()),
             join_type="left",
         )
-        rows = rows.group_by(*(exp.column(c, "l") for c in (*keys, "row_key")), aliased.copy())
-    else:
-        rows = rows.group_by(*(exp.column(c, "l") for c in (*keys, "row_key")))
+    rows = rows.group_by(*grouped)
     compared = [_text(RUNGS[r]) for r in (RUNG_IDENTIFIER, RUNG_NAME, RUNG_KEY)]
     score = exp.column("score", "r")
     by = [exp.column(c, "r") for c in (*keys, "aliased")]

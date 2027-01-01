@@ -946,13 +946,13 @@ async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
 
 async def _rules(joined, role: str, columns: dict, domain: str, *, values: bool = True) -> dict:
     """What a catalog published as ``role`` is told of ``domain``'s rows, by rule and column."""
-    from provisa.api.mcp.entity_tools import _domain_table, _governed, _values
+    from provisa.api.mcp.entity_tools import _domain_table, _governed, _hub, _values
     from provisa.entities import record_rules
     from provisa.entities.served import link_table
 
     sql = record_rules.rules_sql(
         _domain_table(link_table(domain)),
-        _values("customer") if values else None,
+        (_hub("customer"), _values("customer")) if values else None,
         "customer",
         columns,
     )

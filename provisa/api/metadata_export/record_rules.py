@@ -104,9 +104,9 @@ async def _entity_rules(
 ) -> tuple[MatchRule, ...] | None:
     """``entity``'s rules as ``role`` reads them, over the domains whose link table it is served;
     None for none."""
-    from provisa.api.mcp.entity_tools import _built, _domain_table, _governed, _values
+    from provisa.api.mcp.entity_tools import _built, _domain_table, _governed, _hub, _values
     from provisa.entities import record_rules
-    from provisa.entities.served import LINKS, VALUES, link_table, served_ids
+    from provisa.entities.served import HUB, LINKS, VALUES, link_table, served_ids
 
     views = served_ids(state.tables)
     built = await _built(state, LINKS)
@@ -117,7 +117,8 @@ async def _entity_rules(
     }
     if not domains:
         return None
-    values = _values(entity) if views.get((VALUES, entity)) in served else None
+    named = all(views.get((kind, entity)) in served for kind in (HUB, VALUES))
+    names = (_hub(entity), _values(entity)) if named else None
     rules: list[MatchRule] = []
     for domain_id in sorted(domains):
         columns: dict[str, set[str]] = {}
@@ -128,7 +129,7 @@ async def _entity_rules(
                 placed.setdefault(s["table_name"], set()).add(s["table_id"])
         if not columns:
             continue
-        sql = record_rules.rules_sql(_domain_table(link_table(domain_id)), values, entity, columns)
+        sql = record_rules.rules_sql(_domain_table(link_table(domain_id)), names, entity, columns)
         rules += [
             _match_rule(dict(zip(record_rules.RULES_READ, row, strict=True)), placed, sent)
             for row in await _governed(sql, role)

@@ -264,7 +264,11 @@ async def _entry(
     monkeypatch.setattr(entity_tools, "_governed", _governed)
     monkeypatch.setattr(entity_tools, "_built", _built)
     monkeypatch.setattr(catalog, "role_visibility", lambda _s, _r: served)
-    views = {(entity_served.LINKS, "sales"): 50, (entity_served.VALUES, "customer"): 51}
+    views = {
+        (entity_served.LINKS, "sales"): 50,
+        (entity_served.VALUES, "customer"): 51,
+        (entity_served.HUB, "customer"): 52,
+    }
     monkeypatch.setattr(entity_served, "served_ids", lambda _tables: views)
     snapshot = _snapshot()
     snapshot.tables = [t for t in snapshot.tables if t.ref.parts[-1] in sent]
@@ -273,7 +277,7 @@ async def _entry(
 
 @pytest.mark.asyncio
 async def test_the_rules_are_read_as_the_role_the_catalog_is_published_as(monkeypatch):
-    told, reads = await _entry(monkeypatch, {2: {"email"}, 50: set(), 51: set()})
+    told, reads = await _entry(monkeypatch, {2: {"email"}, 50: set(), 51: set(), 52: set()})
     [(sql, role)] = reads
     assert role == "analyst"
     assert "'email'" in sql and "'id'" not in sql  # only the columns it is served
@@ -281,6 +285,8 @@ async def test_the_rules_are_read_as_the_role_the_catalog_is_published_as(monkey
         ("customer", "golden_customer", None)
     ]
     assert [(r.rule, r.rows) for r in told[0].rules] == [("identifier", 3)]
+    # The names are read through the hub: links and values have no relationship of their own.
+    assert "ON h.hub_key = l.hub_key" in sql and "ON v.hub_key = h.hub_key" in sql
 
 
 @pytest.mark.asyncio
@@ -295,7 +301,7 @@ async def test_a_catalog_sent_no_golden_record_makes_no_read(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_golden_record_published_without_its_sources_still_says_its_rules(monkeypatch):
-    served = {2: {"email"}, 50: set(), 51: set()}
+    served = {2: {"email"}, 50: set(), 51: set(), 52: set()}
     [told], _reads = await _entry(monkeypatch, served, sent=("golden_customer",))
     assert told.as_document() == {
         "entity": "customer",
@@ -315,6 +321,57 @@ async def test_a_golden_record_published_without_its_sources_still_says_its_rule
 
 @pytest.mark.asyncio
 async def test_a_refused_read_is_the_views_outcome_and_not_the_publishs(monkeypatch):
-    served = {2: {"email"}, 50: set(), 51: set()}
+    served = {2: {"email"}, 50: set(), 51: set(), 52: set()}
     [told], _reads = await _entry(monkeypatch, served, refused="not approved")
     assert told.as_document() == {"entity": "customer", "unreadable": "not approved", "rules": []}
+
+
+@pytest.mark.parametrize(("related", "refused"), [(True, []), (False, ["V002", "V002"])])
+def test_the_read_joins_only_as_the_registered_relationships_do(related, refused):
+    """The validator holds the read to approved relationships as any statement (V002): a link table
+    and a values table each reach the hub, and have none to each other."""
+    from sqlglot import exp
+
+    from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
+    from provisa.compiler.stage2 import GovernanceContext
+    from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS
+    from provisa.entities.record_rules import rules_sql
+    from tests.sql_text import validate_sql
+
+    ctx, gov = CompilationContext(), GovernanceContext()
+    columns = {
+        "customer": [c for c, _ in HUB_COLUMNS],
+        "customer__values": ["hub_key", "role", "key_space", "value", "source_ref", "reason"],
+        "links": [c for c, _ in LINK_COLUMNS],
+    }
+    for i, (name, named) in enumerate(columns.items(), 1):
+        ctx.tables[name] = TableMeta(
+            table_id=i,
+            field_name=name,
+            type_name=name,
+            source_id="s",
+            catalog_name="s",
+            schema_name="d",
+            table_name=name,
+            domain_id="d",
+            source_type="postgresql",
+        )
+        gov.table_map[f"d.{name}"] = i
+        gov.all_columns[i] = [(c, "varchar") for c in named]
+        gov.visible_columns[i] = None
+    if related:
+        ctx.joins = {
+            (name, "customer"): JoinMeta(
+                source_column="hub_key",
+                target_column="hub_key",
+                source_column_type="varchar",
+                target_column_type="varchar",
+                target=ctx.tables["customer"],
+                cardinality="many-to-one",
+            )
+            for name in ("links", "customer__values")
+        }
+    links, hub, values = (exp.table_(n, db="d") for n in ("links", "customer", "customer__values"))
+    sql = rules_sql(links, (hub, values), "customer", {"users": {"email"}})
+    role = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
+    assert [v.code for v in validate_sql(sql, ctx, gov, role, [])] == refused
