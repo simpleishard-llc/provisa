@@ -246,6 +246,12 @@ def test_nothing_is_named_where_something_else_is_in_the_way(sql):
     assert _lacks(_model(), sql) == []
 
 
+def test_a_value_not_of_its_columns_type_is_said_to_be():
+    graphql = _graphql(_model(), "SELECT name FROM shelter.pets WHERE id = 'Rex'")
+    assert graphql.query is None
+    assert "not of the field's type" in graphql.reason
+
+
 @pytest.mark.parametrize(
     "hidden",
     [

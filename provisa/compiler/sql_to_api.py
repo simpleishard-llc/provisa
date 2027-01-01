@@ -77,6 +77,7 @@ from urllib.parse import urlencode
 
 import sqlglot
 from graphql import (
+    GraphQLError,
     BooleanValueNode,
     EnumValueNode,
     FloatValueNode,
@@ -2614,7 +2615,7 @@ def _value(value: Any, type_: GraphQLInputType, clause: str) -> str:  # object-o
     """``value`` printed as a literal of ``type_``, or refused naming ``clause``."""
     try:
         node = ast_from_value(value, type_)
-    except (TypeError, ValueError) as exc:
+    except (GraphQLError, TypeError, ValueError) as exc:
         raise NoEquivalent(clause, f"its value is not of the field's type ({exc})") from exc
     if node is None:
         raise NoEquivalent(clause, "its value is not of the field's type")
