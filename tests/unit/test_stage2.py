@@ -217,7 +217,7 @@ class TestStarExpansion:
             {},
             ctx,
             [{"id": 1, "source_id": "pet-store", "domain_id": "d", "columns": columns}],
-            role={"domain_access": ["*"]},
+            role={"id": "analyst", "domain_access": ["*"]},
         )
         assert [name for name, _ in gov.all_columns[1]] == ["id", "status"]
 

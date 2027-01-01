@@ -38,7 +38,8 @@ if TYPE_CHECKING:
 async def generated_relationships(conn: "Connection") -> list[dict[str, Any]]:  # REQ-2281
     """Every relationship the entities generate between the tables the build serves: each entity's
     values table to its hub, each source table to the hub and back through its domain's link
-    table, and hub to hub through each domain's edge table."""
+    table, hub to hub through each domain's edge table, and two domains' source tables to each
+    other through their key map."""
     from provisa.api._entity_tables import entity_relationships
     from provisa.api.admin.db_queries import fetch_relationships
     from provisa.api.app import state

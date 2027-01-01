@@ -40,6 +40,7 @@ from provisa.entities import groundings, store
 from provisa.entities.reading import in_one_reading
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
+    DEFAULT_HUB_SIZE_LIMIT,
     ENTITIES_DOMAIN_ID,
     KEY_ROLE,
     SUPERSEDED_ROLES,
@@ -207,7 +208,7 @@ async def _canonical(
 def _settings(decl: "EntityBlockConfig") -> dict[str, Any]:
     """What :func:`store.update_entity` sets from the declaration: every setting, an unset one
     reset to the design's (no fuzzy matching, every equal name merging, the roles' blocking keys,
-    the design's block size limit)."""
+    the design's block and hub size limits)."""
     return {
         "normalization": decl.normalization or {},
         "disclosure": decl.disclosure,
@@ -222,6 +223,10 @@ def _settings(decl: "EntityBlockConfig") -> dict[str, Any]:
         # admin API's create does.
         "block_size_limit": (
             DEFAULT_BLOCK_SIZE_LIMIT if decl.block_size_limit is None else decl.block_size_limit
+        ),
+        # REQ-2375: as the block size limit.
+        "hub_size_limit": (
+            DEFAULT_HUB_SIZE_LIMIT if decl.hub_size_limit is None else decl.hub_size_limit
         ),
         "attribute_survivorship": decl.attribute_survivorship,
     }
@@ -265,6 +270,7 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
                 name_frequency_threshold=decl.name_frequency_threshold,
                 blocking_keys=decl.blocking_keys,
                 block_size_limit=settings["block_size_limit"],
+                hub_size_limit=settings["hub_size_limit"],
                 kind=decl.kind,
                 text_type=decl.text_type,
                 text_term=decl.text_term,
@@ -428,6 +434,7 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                 name_frequency_threshold=entity["name_frequency_threshold"],
                 blocking_keys=entity["blocking_keys"],
                 block_size_limit=entity["block_size_limit"],
+                hub_size_limit=entity["hub_size_limit"],
                 closed=bool(entity["closed"]),
                 attribute_survivorship=entity["attribute_survivorship"],
                 alias_lists=await _alias_lists(conn, entity),

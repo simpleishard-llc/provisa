@@ -242,14 +242,14 @@ async def test_a_favorite_copied_from_a_browser_twice_is_kept_once(model):
     """Two tabs, or a visit after a lost answer, send the same browser favorite again."""
     reader = model.reads.reader()
 
-    async def copy(conn, person: str, label: str, copied_from: str):
+    async def copy(conn, person: str, label: str, copied_from: str, of: str = "Orders"):
         return await favorite_repo.create(
             conn,
             person,
             "query",
             label,
             language="cypher",
-            text="MATCH (n:Orders) RETURN n",
+            text=f"MATCH (n:{of}) RETURN n",
             copied_from=copied_from,
             reader=reader,
         )
@@ -259,10 +259,58 @@ async def test_a_favorite_copied_from_a_browser_twice_is_kept_once(model):
         await favorite_repo.rename(conn, "ada", first.id, "Renamed since")
         again = await copy(conn, "ada", "Orders", "1-a")
         assert (again.id, again.label) == (first.id, "Renamed since")
-        other = await copy(conn, "ada", "Other", "2-b")
+        # The same query under another browser id is the same item.
+        assert (await copy(conn, "ada", "Orders again", "3-c")).id == first.id
+        other = await copy(conn, "ada", "Other", "2-b", of="Customers")
         bobs = await copy(conn, "bob", "Orders", "1-a")
         assert [f.id for f in await favorite_repo.mine(conn, "ada")] == [first.id, other.id]
         assert [f.id for f in await favorite_repo.mine(conn, "bob")] == [bobs.id]
+
+
+async def test_an_item_already_kept_answers_its_favorite(model):
+    """REQ-2425: the same item is never kept twice."""
+    reader = model.reads.reader()
+    view = {"kind": "view", "object_id": str(model.view)}
+    metric = {"kind": "metric", "object_id": "revenue"}
+    query = {"kind": "query", "language": "sql", "text": _SQL}
+    async with model.db.acquire() as conn:
+
+        async def keep(person: str = "ada", label: str = "Mine", **item):
+            return (await favorite_repo.create(conn, person, label=label, reader=reader, **item)).id
+
+        kept = [await keep(**item) for item in (view, metric, query)]
+        assert len(set(kept)) == 3
+        await favorite_repo.rename(conn, "ada", kept[0], "Renamed since")
+        assert [await keep(label="Again", **item) for item in (view, metric, query)] == kept
+        assert await keep(**{**query, "text": f"\n{_SQL}  "}) == kept[2]
+        held = await favorite_repo.mine(conn, "ada")
+        assert [f.label for f in held] == ["Renamed since", "Mine", "Mine"]
+        # Another text, another language and another person's are other items.
+        assert await keep(**{**query, "text": f"{_SQL} LIMIT 5"}) not in kept
+        assert await keep(**{**query, "language": "graphql"}) not in kept
+        assert await keep("bob", **view) not in kept
+        # Removed, it can be kept again.
+        await favorite_repo.remove(conn, "ada", kept[0])
+        assert await keep(**view) not in kept
+
+
+async def test_two_presses_at_once_keep_one(model, monkeypatch):
+    """Both find the item not held; the store keeps one."""
+
+    async def none_held(*_args):
+        return None
+
+    monkeypatch.setattr(favorite_repo, "_kept_already", none_held)
+    reader = model.reads.reader()
+    async with model.db.acquire() as conn:
+        first, second = [
+            await favorite_repo.create(
+                conn, "ada", "view", "CTRs", object_id=str(model.view), reader=reader
+            )
+            for _ in range(2)
+        ]
+        assert first.id == second.id
+        assert len(await favorite_repo.mine(conn, "ada")) == 1
 
 
 # --- the router -----------------------------------------------------------------------------
@@ -824,6 +872,34 @@ async def test_a_graph_favorite_opens_with_the_state_it_was_kept_with(graphs, gr
     opened = await _opened(graphs, made.json()["id"])
     assert (opened["kind"], opened["objectId"], opened["available"]) == ("diagram", graph, True)
     assert opened["state"] == _graph()
+
+
+async def test_a_diagram_that_shows_the_same_is_kept_once(graphs):
+    """REQ-2425: put back, a diagram stands within a pixel, and its lists come in any order."""
+    view, secret = graphs.model.view, graphs.model.secret
+    place = {"selected": True, "x": 10.4, "y": 19.8}
+    kept = (await _keep(graphs, _state(graphs))).json()["id"]
+    same = {
+        "tables": [{"tableId": secret, **place}, {"tableId": view, **place}],
+        "tickedDomains": ["hr", "sales"],
+        # A table added since, and not drawn.
+        "notDrawn": [{"tableId": view, "selected": False}],
+    }
+    assert (await _keep(graphs, _state(graphs, **same))).json()["id"] == kept
+    for changed in (
+        {"tables": [{"tableId": view, **place, "x": 40.0}, {"tableId": secret, **place}]},
+        {"filter": "orders"},
+        {"panel": None},
+        {"tickedDomains": ["hr"]},
+    ):
+        assert (await _keep(graphs, _state(graphs, **changed))).json()["id"] != kept, changed
+    assert (await _keep(graphs, _state(graphs), "views")).json()["id"] != kept
+
+    graph = (await _keep(graphs, _graph(), "ontology")).json()["id"]
+    again = _graph(focus=["p:c360", "term:5"], settings={"layers": ["columns", "ontology"]})
+    assert (await _keep(graphs, again, "ontology")).json()["id"] == graph
+    other = _graph(settings={"attraction": 1.0})
+    assert (await _keep(graphs, other, "ontology")).json()["id"] != graph
 
 
 async def test_an_erd_and_a_graph_are_listed_together(graphs):

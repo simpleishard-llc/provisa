@@ -58,7 +58,7 @@ const explorer = (flat: boolean) => (
     scope={ONTOLOGY_SCOPE}
     preset="ontology"
     depth={2}
-    settingsKey={{ kind: `shown-${flat ? "2d" : "3d"}`, subject: null }}
+    settingsKey={{ kind: `shown-${flat ? "2d" : "3d"}`, subject: "term:1" }}
     exportName="ontology"
     testId="x"
     opensFlat={flat}

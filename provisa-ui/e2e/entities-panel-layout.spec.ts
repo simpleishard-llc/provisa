@@ -56,6 +56,7 @@ const PARTY = {
   // REQ-2374: the route always sends both; null blocks by the roles' defaults.
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
@@ -341,6 +342,8 @@ for (const width of [1280, 1900]) {
     await expect(threshold).toBeVisible();
     await expect(threshold).toHaveValue("0.02");
     await expect(page.getByTestId("entity-fuzzy-threshold")).toBeVisible();
+    // REQ-2375: the merge size limit stands beside the block size limit.
+    await expect(page.getByTestId("entity-hub-size-limit")).toHaveValue("1000");
     await expect(page.getByTestId("entity-edit-attribute-survivorship-tier")).toBeVisible();
     await testInfo.attach(`entities-edit-form-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
