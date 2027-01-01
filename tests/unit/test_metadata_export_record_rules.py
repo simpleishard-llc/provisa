@@ -1,0 +1,266 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 91c7e0a5-3b28-4d6f-a1e4-58f2b6d09c37
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A catalog is told by which rules the source rows of an entity's records belong to them, on the
+published view holding those records (REQ-2375): counts and scores alone, no row's value, and no
+table or column the catalog is not sent."""
+
+# Requirements: REQ-2375, REQ-2152, REQ-1385
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from provisa.api.metadata_export import record_rules
+from provisa.api.metadata_export.atlas import GOVERNANCE_ATTRIBUTE, to_native_entities
+from provisa.api.metadata_export.builder import build_snapshot
+from provisa.api.metadata_export.collibra import RECORD_RULES_ATTRIBUTE, to_rows
+from provisa.api.metadata_export.datahub import to_proposals
+from provisa.api.metadata_export.model import MatchRule, MetadataSnapshot, RecordRules
+from provisa.api.metadata_export.openlineage import to_events
+from provisa.api.metadata_export.openmetadata import RECORD_RULES_PROPERTY, to_entities
+from provisa.core.models import (
+    Column,
+    DataProduct,
+    Domain,
+    ProvisaConfig,
+    Source,
+    SourceType,
+    Table,
+)
+
+
+WHEN = datetime(2026, 12, 31, tzinfo=UTC)
+
+
+def _table(name: str, *columns: str) -> Table:
+    return Table(
+        source_id="wh",
+        domain_id="sales",
+        schema_name="public",
+        table_name=name,
+        columns=[Column(name=c, data_type="varchar", visible_to=["analyst"]) for c in columns],
+    )
+
+
+def _snapshot() -> MetadataSnapshot:
+    config = ProvisaConfig(
+        sources=[Source(id="wh", type=SourceType.postgresql, description="Warehouse")],
+        domains=[Domain(id="sales", description="Sales")],
+        tables=[_table("golden_customer", "hub_key", "name"), _table("users", "id", "email")],
+        data_products=[
+            DataProduct(
+                id="customer_360",
+                domain_id="sales",
+                name="Customer 360",
+                purpose="Unified customer view",
+                tables=["wh.public.golden_customer", "wh.public.users"],
+            )
+        ],
+        roles=[],
+    )
+    return build_snapshot(config, org_id="acme", dialect="postgres", contexts={})
+
+
+def _explained() -> MetadataSnapshot:
+    snapshot = _snapshot()
+    golden, users = (
+        next(t for t in snapshot.tables if t.ref.parts[-1] == n)
+        for n in ("golden_customer", "users")
+    )
+    email = next(c.ref for c in users.columns if c.name == "email")
+    rule = MatchRule(users.ref, email, "identifier", "email", 12, 0.9, 1.0)
+    told = RecordRules(view=golden.ref, entity="customer", rules=(rule,), complete=False)
+    return dataclasses.replace(snapshot, record_rules=[told])
+
+
+DOCUMENT = {
+    "entity": "customer",
+    "complete": False,
+    "rules": [
+        {
+            "rule": "identifier",
+            "table": "wh.public.users",
+            "column": "wh.public.users.email",
+            "keySpace": "email",
+            "rows": 12,
+            "minScore": 0.9,
+            "maxScore": 1.0,
+        }
+    ],
+}
+
+
+def test_atlas_carries_the_rules_in_its_governance_document():
+    documents = {
+        e.attributes["qualifiedName"]: json.loads(e.attributes[GOVERNANCE_ATTRIBUTE])
+        for e in to_native_entities(_explained())
+        if e.kind == "table"
+    }
+    [golden] = [d for name, d in documents.items() if "golden_customer" in name]
+    [users] = [d for name, d in documents.items() if "users" in name]
+    assert golden["recordRules"] == DOCUMENT
+    assert "recordRules" not in users
+
+
+def test_collibra_carries_them_as_an_attribute():
+    held = [
+        r["attributes"][RECORD_RULES_ATTRIBUTE]
+        for r in to_rows(_explained(), "c", "d")
+        if RECORD_RULES_ATTRIBUTE in r.get("attributes", {})
+    ]
+    assert [json.loads(h[0]["value"]) for h in held] == [DOCUMENT]
+
+
+def test_openlineage_carries_them_as_a_facet():
+    text = json.dumps(to_events(_explained(), event_time=WHEN), default=str)
+    assert text.count("provisa_record_rules") == 1
+    assert "provisa_record_rules" not in json.dumps(
+        to_events(_snapshot(), event_time=WHEN), default=str
+    )
+
+
+def test_datahub_carries_them_as_a_custom_property():
+    held = [
+        p.aspect["customProperties"]["provisaRecordRules"]
+        for p in to_proposals(_explained())
+        if "provisaRecordRules" in p.aspect.get("customProperties", {})
+    ]
+    assert [json.loads(h) for h in held] == [DOCUMENT]
+
+
+def test_openmetadata_carries_them_as_a_declared_property():
+    held = [
+        e.body["extension"][RECORD_RULES_PROPERTY]
+        for e in to_entities(_explained())
+        if RECORD_RULES_PROPERTY in e.body.get("extension", {})
+    ]
+    assert [json.loads(h) for h in held] == [DOCUMENT]
+
+
+ROW = {
+    "source_table": "users",
+    "decided_by": "email",
+    "rung": "identifier",
+    "rung_key_space": "email",
+    "aliased": False,
+    "matched_rows": 3,
+    "least": 1.0,
+    "greatest": 1.0,
+}
+
+
+@pytest.mark.parametrize(
+    ("row", "placed"),
+    [
+        ({"decided_by": "phone"}, {"users": {2}}),  # a column the catalog is not sent
+        ({}, {"users": {3}}),  # a table it is not sent
+        ({}, {"users": {2, 3}}),  # a name two tables have
+    ],
+)
+def test_what_the_catalog_is_not_sent_is_named_to_it_nowhere(row, placed):
+    sent = {2: next(t for t in _snapshot().tables if t.ref.parts[-1] == "users")}
+    assert record_rules._match_rule({**ROW, **row}, placed, sent) is None
+
+
+def test_a_rule_names_its_column_and_an_identifiers_kind_alone():
+    sent = {2: next(t for t in _snapshot().tables if t.ref.parts[-1] == "users")}
+    told = record_rules._match_rule(ROW, {"users": {2}}, sent)
+    assert told is not None and told.column is not None
+    assert (told.rule, told.column.fqn(), told.key_space) == (
+        "identifier",
+        "wh.public.users.email",
+        "email",
+    )
+    joined = {**ROW, "rung": "locator", "decided_by": None, "rung_key_space": "secret.user_ref"}
+    told = record_rules._match_rule(joined, {"users": {2}}, sent)
+    assert told is not None
+    assert (told.rule, told.column, told.key_space) == ("identity_relationship", None, None)
+
+
+class _Conn:
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def execute_core(self, _stmt):
+        rows = self._rows
+        return type("R", (), {"fetchall": lambda self: rows})()
+
+
+class _Db:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def acquire(self):
+        rows = self._rows
+
+        class _Held:
+            async def __aenter__(self):
+                return _Conn(rows)
+
+            async def __aexit__(self, *_):
+                return None
+
+        return _Held()
+
+
+async def _entry(monkeypatch, served: dict[int, set[str]]) -> tuple[list[RecordRules], list]:
+    """The rules told a catalog whose role is served ``served``, and the reads made as it."""
+    import types
+
+    from provisa.api.flight import catalog
+    from provisa.api.mcp import entity_tools
+    from provisa.entities import groundings, served as entity_served
+
+    golden = types.SimpleNamespace(id=1, golden_record={"entity": "customer"})
+    state = types.SimpleNamespace(model_db=_Db([golden]), tables=[])
+    reads: list[tuple[str, str]] = []
+
+    async def _sources(_conn, entity):
+        assert entity == "customer"
+        place = {"domain_id": "sales", "table_id": 2, "table_name": "users"}
+        return [{**place, "column_name": c} for c in ("id", "email")]
+
+    async def _governed(sql, role):
+        reads.append((sql, role))
+        return [tuple(ROW.values())]
+
+    async def _built(_state, _kind):
+        return {"sales"}
+
+    monkeypatch.setattr(groundings, "entity_sources", _sources)
+    monkeypatch.setattr(entity_tools, "_governed", _governed)
+    monkeypatch.setattr(entity_tools, "_built", _built)
+    monkeypatch.setattr(catalog, "role_visibility", lambda _s, _r: served)
+    views = {(entity_served.LINKS, "sales"): 50, (entity_served.VALUES, "customer"): 51}
+    monkeypatch.setattr(entity_served, "served_ids", lambda _tables: views)
+    ids = {("wh", "public", "golden_customer"): 1, ("wh", "public", "users"): 2}
+    return await record_rules.entry_record_rules(state, _snapshot(), "analyst", ids), reads
+
+
+@pytest.mark.asyncio
+async def test_the_rules_are_read_as_the_role_the_catalog_is_published_as(monkeypatch):
+    told, reads = await _entry(monkeypatch, {2: {"email"}, 50: set(), 51: set()})
+    [(sql, role)] = reads
+    assert role == "analyst"
+    assert "'email'" in sql and "'id'" not in sql  # only the columns it is served
+    assert [(r.entity, r.view.parts[-1], r.complete) for r in told] == [
+        ("customer", "golden_customer", True)
+    ]
+    assert [(r.rule, r.rows) for r in told[0].rules] == [("identifier", 3)]
+
+
+@pytest.mark.asyncio
+async def test_a_role_served_no_link_table_is_told_nothing_and_reads_nothing(monkeypatch):
+    assert await _entry(monkeypatch, {2: {"email"}}) == ([], [])
