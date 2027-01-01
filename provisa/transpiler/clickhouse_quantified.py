@@ -232,8 +232,9 @@ def _of_a_value(comparison: exp.Expr) -> exp.Expr:
 
 
 def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
-    """A comparison with ANY or ALL by has, IN or the least and greatest element; and an IN where
-    a null is told from false (:func:`_membership`).
+    """A comparison with ANY or ALL by has, IN or the least and greatest element.
+
+    An IN is written too where a null is told from false (:func:`_membership`).
 
     Of elements the statement writes it is made with each; it is null where PostgreSQL's is.
 
