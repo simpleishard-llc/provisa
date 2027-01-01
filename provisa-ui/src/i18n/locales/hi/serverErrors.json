@@ -186,7 +186,9 @@
       "view_being_rebuilt": "व्यू {{view}} फिर से बनाया जा रहा है: इसकी पंक्तियाँ बनने के बाद इसे, या किसी ऐसे व्यू को जिसे यह पढ़ता है, फिर से परिभाषित किया गया। वह बिल्ड पूरा होने पर इसे पढ़ा जा सकता है।",
       "view_not_built": "व्यू {{view}} अभी तक नहीं बनाया गया है। इसका पहला बिल्ड पूरा होने पर इसे पढ़ा जा सकता है।",
       "statement_not_served": "यह स्टेटमेंट समर्थित नहीं है: केवल क्वेरी, डेटा लेखन (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) और सत्र की अपनी अस्थायी टेबल समर्थित हैं।",
-      "question_not_answered": "उत्तर नहीं दिया गया: {{reason}}"
+      "question_not_answered": "उत्तर नहीं दिया गया: {{reason}}",
+      "invalid_field_args": "अमान्य फ़ील्ड आर्ग्युमेंट: {{error}}",
+      "not_an_object": "{{name}} एक ऑब्जेक्ट होना चाहिए"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' का अडैप्टर discover_schema लागू नहीं करता",

@@ -186,7 +186,9 @@
       "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים.",
       "view_not_built": "התצוגה {{view}} עדיין לא נבנתה. ניתן יהיה לקרוא אותה לאחר שהבנייה הראשונה שלה תסתיים.",
       "statement_not_served": "הצהרה זו אינה נתמכת: נתמכות רק שאילתה, כתיבת נתונים (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) והטבלאות הזמניות של ההפעלה עצמה.",
-      "question_not_answered": "לא נענה: {{reason}}"
+      "question_not_answered": "לא נענה: {{reason}}",
+      "invalid_field_args": "ארגומנטים לא תקינים של שדות: {{error}}",
+      "not_an_object": "{{name}} חייב להיות אובייקט"
     },
     "discovery": {
       "adapter_missing_discover_schema": "המתאם עבור '{{source_type}}' אינו מממש discover_schema",

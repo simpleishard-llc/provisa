@@ -186,7 +186,9 @@
       "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is.",
       "view_not_built": "De view {{view}} is nog niet opgebouwd. Hij kan worden gelezen zodra de eerste build klaar is.",
       "statement_not_served": "Deze instructie wordt niet ondersteund: alleen een query, een gegevensschrijfbewerking (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) en de eigen tijdelijke tabellen van een sessie worden ondersteund.",
-      "question_not_answered": "Niet beantwoord: {{reason}}"
+      "question_not_answered": "Niet beantwoord: {{reason}}",
+      "invalid_field_args": "ongeldige veldargumenten: {{error}}",
+      "not_an_object": "{{name}} moet een object zijn"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter voor '{{source_type}}' implementeert discover_schema niet",

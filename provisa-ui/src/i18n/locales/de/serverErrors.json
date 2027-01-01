@@ -186,7 +186,9 @@
       "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
       "view_not_built": "Die Ansicht {{view}} wurde noch nicht erstellt. Sie kann gelesen werden, sobald ihr erster Build abgeschlossen ist.",
       "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt.",
-      "question_not_answered": "Nicht beantwortet: {{reason}}"
+      "question_not_answered": "Nicht beantwortet: {{reason}}",
+      "invalid_field_args": "ungültige Feldargumente: {{error}}",
+      "not_an_object": "{{name}} muss ein Objekt sein"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",

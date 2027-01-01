@@ -186,7 +186,9 @@
       "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
       "view_not_built": "The view {{view}} has not been built yet. It can be read once its first build has finished.",
       "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are.",
-      "question_not_answered": "Not answered: {{reason}}"
+      "question_not_answered": "Not answered: {{reason}}",
+      "invalid_field_args": "invalid field arguments: {{error}}",
+      "not_an_object": "{{name}} must be an object"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",

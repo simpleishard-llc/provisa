@@ -35,6 +35,7 @@ from graphql import (
 )
 from graphql.utilities import coerce_input_value
 
+from provisa.compiler.request_names import order_entry
 from provisa.compiler.type_map import BigInt
 from provisa.core.parameters import PARAMETER_EXTENSION
 
@@ -208,6 +209,42 @@ def parse_params(raw: str | None) -> dict[str, Any]:  # REQ-1986
     return params
 
 
+def parse_where(raw: str | None, parameter: str) -> dict[str, Any]:  # REQ-1929
+    """The query parameter ``parameter`` holding a whole condition: a JSON object shaped as the
+    GraphQL ``where`` is, ``_and``, ``_or``, ``_not``, every operator and a relationship's condition
+    included. Empty where none is given."""
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        where = json.loads(raw)
+    except json.JSONDecodeError as err:
+        raise RequestRefused(f"{parameter} is not JSON: {err.msg}") from err
+    if not isinstance(where, dict):
+        raise RequestRefused(f"{parameter} must be a JSON object, a condition as GraphQL's where")
+    return where
+
+
+def parse_field_args(raw: str | None) -> dict[str, Any]:  # REQ-1929
+    """The ``fieldArgs`` query parameter: a JSON object of the arguments of the fields read, by
+    dot-path (``compiler.request_names.with_field_args``)."""
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        field_args = json.loads(raw)
+    except json.JSONDecodeError as err:
+        raise RequestRefused(f"fieldArgs is not JSON: {err.msg}") from err
+    if not isinstance(field_args, dict):
+        raise RequestRefused("fieldArgs must be a JSON object of arguments by field path")
+    return field_args
+
+
+def group_order_entry(field_path: str, direction: str) -> str:  # REQ-2007
+    """One entry of a group-by's ``order_by``: ``aggregate.count`` or ``aggregate.sum.amount``
+    orders by that aggregate, any other field by that group key."""
+    path = field_path if field_path.startswith("aggregate.") else f"groupKey.{field_path}"
+    return order_entry(path, direction)
+
+
 def build_graphql_query(  # REQ-256, REQ-1986
     table: str,
     fields: list[str],
@@ -227,7 +264,11 @@ def build_graphql_query(  # REQ-256, REQ-1986
 
     args_parts.extend(variables.arguments)
 
-    if order_by:
+    if any("." in o["field"] for o in order_by):
+        # REQ-202: a dot-path orders by a to-one relationship's field.
+        entries = [order_entry(o["field"], o["dir"]) for o in order_by]
+        args_parts.append("order_by: [" + ", ".join(entries) + "]")
+    elif order_by:
         ob_parts = [f"{o['field']}: {o['dir']}" for o in order_by]
         args_parts.append("order_by: {" + ", ".join(ob_parts) + "}")
 
