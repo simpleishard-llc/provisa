@@ -41,6 +41,7 @@ import pyarrow as pa
 import pytest
 import sqlalchemy as sa
 
+from tests.integration.engine_psycopg2_reads import once_up
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 
 pytestmark = [pytest.mark.integration]
@@ -483,20 +484,54 @@ _TARGETS: dict[str, tuple[str, str, dict[str, str]]] = {
         "dbo",
         {"database": "master", "username": "sa", "password": "Provisa_2026!"},
     ),
+    "tidb": ("TIDB_PORT", "test", {"database": "test", "username": "root", "password": ""}),
+    "cockroachdb": (
+        "COCKROACHDB_PORT",
+        "public",
+        {"database": "defaultdb", "username": "root", "password": ""},
+    ),
+    "yugabytedb": (
+        "YUGABYTEDB_PORT",
+        "public",
+        {"database": "yugabyte", "username": "yugabyte", "password": "yugabyte"},
+    ),
+    "greenplum": (
+        "GREENPLUM_PORT",
+        "public",
+        {"database": "postgres", "username": "gpadmin", "password": ""},
+    ),
 }
+_POSTGRES_KIN = {"postgresql", "cockroachdb", "yugabytedb", "greenplum"}
+#: What keeps a boolean as a small integer, having no boolean of its own.
+_MYSQL_KIN = {"mysql", "mariadb", "tidb"}
 
 
-def _target_url(kind: str) -> sa.URL:
+def _run_on_target(kind: str, *statements: str) -> None:
+    """Statements the test's own setup runs at the source the new table goes to."""
     port, _schema, signs_in = _TARGETS[kind]
-    driver = "mssql+pyodbc" if kind == "sqlserver" else "mysql+pymysql"
-    query = (
-        {"driver": "ODBC Driver 18 for SQL Server", "TrustServerCertificate": "yes"}
+    at = {"host": "127.0.0.1", "port": int(os.environ[port])}
+    if kind in _POSTGRES_KIN:
+        login = {"dbname": signs_in["database"], "user": signs_in["username"]}
+        connect = lambda: psycopg.connect(  # noqa: E731 -- asked again while the server starts
+            **at, **login, password=signs_in["password"], autocommit=True
+        )
+        with once_up(connect) as conn:
+            for statement in statements:
+                conn.execute(statement)
+        return
+    url = sa.URL.create(
+        "mssql+pyodbc" if kind == "sqlserver" else "mysql+pymysql",
+        query={"driver": "ODBC Driver 18 for SQL Server", "TrustServerCertificate": "yes"}
         if kind == "sqlserver"
-        else {}
+        else {},
+        **at,
+        **signs_in,
     )
-    return sa.URL.create(
-        driver, host="127.0.0.1", port=int(os.environ[port]), query=query, **signs_in
-    )
+    target = sa.create_engine(url, isolation_level="AUTOCOMMIT")
+    with target.connect() as conn:
+        for statement in statements:
+            conn.exec_driver_sql(statement)
+    target.dispose()
 
 
 @pytest.fixture(
@@ -505,6 +540,10 @@ def _target_url(kind: str) -> sa.URL:
         pytest.param("mysql", marks=pytest.mark.requires_mysql),
         pytest.param("mariadb", marks=pytest.mark.requires_mariadb),
         pytest.param("sqlserver", marks=pytest.mark.requires_sqlserver),
+        pytest.param("tidb", marks=pytest.mark.requires_tidb),
+        pytest.param("cockroachdb", marks=pytest.mark.requires_cockroachdb),
+        pytest.param("yugabytedb", marks=pytest.mark.requires_yugabytedb),
+        pytest.param("greenplum", marks=pytest.mark.requires_greenplum),
     ]
 )
 def typed(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, str, str]]:
@@ -534,12 +573,13 @@ def typed(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, str, str
             }
         )
         tables.append(_table("shop-db", domain, schema, "ctas_seed", {"id": "integer"}))
-        target = sa.create_engine(_target_url(kind), isolation_level="AUTOCOMMIT")
-        with target.connect() as conn:
-            conn.exec_driver_sql("DROP TABLE IF EXISTS ctas_copied")
-            conn.exec_driver_sql("DROP TABLE IF EXISTS ctas_seed")
-            conn.exec_driver_sql("CREATE TABLE ctas_seed (id INTEGER)")
-        target.dispose()
+        _run_on_target(
+            kind,
+            "DROP TABLE IF EXISTS ctas_copied",
+            "DROP TABLE IF EXISTS ctas_spans",
+            "DROP TABLE IF EXISTS ctas_seed",
+            "CREATE TABLE ctas_seed (id INTEGER)",
+        )
     boot._extra_config = {  # noqa: SLF001 -- names the launch's own database
         "sources": sources,
         "domains": [
@@ -569,7 +609,7 @@ def typed(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, str, str
 
 def _plain(value: Any) -> Any:
     """A value less what only the client's type of its column says: a document held as text is its
-    document, a UUID its text. A TIME of MySQL, which also holds durations, is read as its text."""
+    document, a UUID its text, and a time its text, which is what a TIME of MySQL is sent as."""
     if isinstance(value, UUID):
         return str(value).lower()
     if isinstance(value, time):
@@ -592,10 +632,12 @@ def test_a_column_of_every_type_holds_what_the_query_read(typed):
         assert {n: _plain(v) for n, v in zip(_KINDS, copy, strict=True)} == {
             n: _plain(v) for n, v in zip(_KINDS, original, strict=True)
         }, types
+    kept_as = int if kind in _MYSQL_KIN else bool
+    assert type(copied[0][list(_KINDS).index("yes")]) is kept_as, types
     spans = f"CREATE TABLE {domain}.ctas_spans AS SELECT id, span FROM sales.spans"
-    if kind == "postgresql":
+    if kind in _POSTGRES_KIN:
         _pgwire(boot, "maker", spans)
-        assert _pgwire(boot, "maker", "SELECT * FROM sales.ctas_spans") == _pgwire(
+        assert _pgwire(boot, "maker", f"SELECT * FROM {domain}.ctas_spans") == _pgwire(
             boot, "maker", "SELECT * FROM sales.spans"
         )
     else:

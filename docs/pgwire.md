@@ -141,7 +141,7 @@ FROM sales.orders o JOIN zoo.birds b ON b.order_id = o.id;
 - **Rights.** The role needs `table_registration` in the domain and `write`. Both are asked before the query runs.
 - **Who sees it.** The table is governed as one registered by hand with no grants named: the role that made it and the organization's default read roles see its columns. The row rules and masks of the tables it was read from do not follow it. Add its own if it needs them.
 - **Where.** In the source the domain's tables sit in. If the domain has tables in several sources that can take it, name one: `"sales-pg".sales.sightings`. The source must be PostgreSQL, CockroachDB, YugabyteDB, Greenplum, MySQL, MariaDB, TiDB or SQL Server. Any other is refused by name.
-- **Columns.** Each takes the type of the query's column. One of a type the source cannot hold is refused by name: `CAST` it in the query.
+- **Columns.** Each takes the source's own type for the query's column. MySQL, MariaDB and TiDB have no boolean or UUID, so a boolean is kept there as 0 or 1 and a UUID as text. A column of a type the source cannot hold, such as an interval there or in SQL Server, is refused by name: `CAST` it in the query.
 - **Failure.** If a step fails, no table and no registration is left.
 - **Environments.** In an environment other than production, it needs Direct mutation handling and a source bound to a connection of the environment's own.
 
