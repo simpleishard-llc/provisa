@@ -80,22 +80,24 @@ from graphql import (
     BooleanValueNode,
     EnumValueNode,
     FloatValueNode,
-    IntValueNode,
-    ListValueNode,
-    StringValueNode,
+    GraphQLField,
     GraphQLInputObjectType,
     GraphQLInputType,
     GraphQLList,
     GraphQLNonNull,
     GraphQLObjectType,
     GraphQLSchema,
+    IntValueNode,
+    ListValueNode,
+    StringValueNode,
     ast_from_value,
     print_ast,
 )
 from sqlglot import expressions as exp
 from sqlglot.errors import ParseError
 
-from provisa.compiler.join_guard import _cast_column, _conjuncts as _anded
+from provisa.compiler.join_guard import _cast_column
+from provisa.compiler.join_guard import _conjuncts as _anded
 from provisa.compiler.naming import (
     _to_snake_case,
     active_gql_convention,
@@ -209,6 +211,15 @@ class HavingTest:
 
 
 @dataclass(frozen=True)
+class AssumedJoin(JoinMeta):
+    """A relationship no one registered, read as if it were (:func:`missing_relationships`).
+    ``served`` is the field it would be: one reading its target's rows, as the target's root field
+    does, with that field's arguments."""
+
+    served: GraphQLField | None = None
+
+
+@dataclass(frozen=True)
 class JoinedRead:
     """A joined table's read: the field of the approved relationship it is joined along, nested
     under the table that relationship is a field of."""
@@ -232,6 +243,8 @@ class JoinedRead:
     joins: tuple["JoinedRead", ...] = ()
     #: The name the field is answered under where it is not the relationship's.
     alias: str | None = None
+    #: The field of a relationship that is only assumed, which the schema has none for.
+    assumed: GraphQLField | None = None
     #: A list's page and its distinct_on (the target's physical columns), as its field's
     #: arguments: read from the statement Provisa writes for the field (:class:`_ShapedReader`).
     limit: int | None = None
@@ -620,10 +633,20 @@ def read_tree(
 ) -> SqlRead:
     """:func:`read_sql` of a parsed statement."""
     select = _refuse_shape(tree)
+    joined = _join_reader(select, ctx, path_map)
+    if joined is not None:
+        return joined.read()
+    return _read_rows(select, _Reader(select, ctx), ctx, path_map)
+
+
+def _join_reader(
+    select: exp.Select, ctx: CompilationContext, path_map: Mapping[str, Mapping[str, Any]]
+) -> "_JoinReader | None":
+    """The reader of ``select``'s joined tables, None where it reads one table."""
     table = _from_table(select)
     if select.args.get("joins") or table.args.get("joins") or isinstance(table, exp.Subquery):
-        return _JoinReader(select, ctx, path_map).read()
-    return _read_rows(select, _Reader(select, ctx), ctx, path_map)
+        return _JoinReader(select, ctx, path_map)
+    return None
 
 
 def _read_rows(
@@ -1286,19 +1309,39 @@ class _JoinReader:
         order = self._read_order(self._read_columns())
         for i, key in order:
             self.tables[i].order.append(key)
-        every = frozenset(range(len(self.tables)))
-        # An outer join answers rows with no row of these, so none is the root.
-        dropped = {table for _, nulls in self._outer(every) for table in nulls}
+        roots = self.roots()
         refused: NoEquivalent | None = None
         for joins in self._ways():
             refused = None  # joined through its junctions, it is refused as that way is
-            for root in sorted(every - dropped - {join.via for join in joins}):
+            for root in sorted(roots - {join.via for join in joins}):
                 try:
                     return _Nesting(self, joins, order).rooted_at(root)
                 except NoEquivalent as exc:
                     refused = refused or exc
         assert refused is not None  # a statement has a way and a root
         raise self._junction_refusal() or refused
+
+    def roots(self) -> frozenset[int]:
+        """The tables a read may be rooted at: an outer join answers rows with no row of the
+        others."""
+        every = frozenset(range(len(self.tables)))
+        return every - {table for _, nulls in self._outer(every) for table in nulls}
+
+    def unrelated(self, root: int) -> list[tuple[int, _Join]]:
+        """The joins as written that no approved relationship is, read from ``root``: each with
+        the table of it nearer the root, which the relationship would be a field of."""
+        out: list[tuple[int, _Join]] = []
+        reached, waiting = {root}, [root]
+        while waiting:
+            table = waiting.pop(0)
+            for join in self.joins:
+                if table not in (join.left, join.right) or join.other(table) in reached:
+                    continue
+                if next(self.relationships(table, join), None) is None:
+                    out.append((table, join))
+                reached.add(join.other(table))
+                waiting.append(join.other(table))
+        return out
 
     def _read_aggregate(self, clause: exp.Expr) -> SqlRead:
         """The read of an aggregate or a GROUP BY over joined rows: that of the one table it reads,
@@ -1650,6 +1693,7 @@ class _Nesting:
             to_many=above.to_many,
             required=True,
             sql=above.join.sql,
+            assumed=above.meta.served if isinstance(above.meta, AssumedJoin) else None,
             on=tuple(self.reader.tables[table].on),
             joins=tuple(self._matched(c) for c in self._below(table) if self.above[c].required),
         )
@@ -2622,6 +2666,8 @@ def _where_object(
 def _related_type(join: JoinedRead, where_type: GraphQLInputObjectType) -> GraphQLInputObjectType:
     """The ``where`` of the rows ``join`` relates, as a condition of its parent's."""
     related = where_type.fields.get(join.field)
+    if join.assumed is not None:
+        related = join.assumed.args.get("where")
     related_type = _unwrap(related.type) if related is not None else None
     if not isinstance(related_type, GraphQLInputObjectType):
         raise NoEquivalent(join.sql, "the table's where has no condition on the relationship")
@@ -2797,7 +2843,7 @@ def _row_selection(
         keys.add(alias or gql)
         out.append((alias or gql, f"{alias}: {gql}" if alias and alias != gql else gql))
     for join in read.joins:
-        field_def = row_type.fields.get(join.field)
+        field_def = join.assumed or row_type.fields.get(join.field)
         if field_def is None:
             raise NoEquivalent(join.sql, "the role is served no field for the relationship")
         selection = _row_selection(join, _unwrap(field_def.type), ctx)
@@ -3374,6 +3420,101 @@ def grpc_request(read: SqlRead, schema: GraphQLSchema, ctx: CompilationContext) 
 
 
 @dataclass(frozen=True)
+class MissingRelationship:
+    """A relationship a statement joins along that no one registered: a field of ``source``, on
+    its columns (physical) and ``target``'s, in pairs. ``cardinality`` is None where the tables'
+    keys do not settle it."""
+
+    source: TableMeta
+    source_columns: tuple[str, ...]
+    target: TableMeta
+    target_columns: tuple[str, ...]
+    cardinality: str | None
+
+
+def _one_row_each(ctx: CompilationContext, table: TableMeta, columns: Sequence[str]) -> bool:
+    """Whether a key of ``table`` is within ``columns``, so their values are of one row."""
+    keys = [names for _, names in ctx.unique_constraints.get(table.table_id, [])]
+    if table.table_id not in ctx.partial_keys:
+        keys.append(ctx.pk_columns.get(table.table_id, []))
+    return any(key and set(key) <= set(columns) for key in keys)
+
+
+def _missing(ctx: CompilationContext, reader: _JoinReader, root: int) -> list[MissingRelationship]:
+    """The relationships the statement lacks to be read from ``root``."""
+    out: list[MissingRelationship] = []
+    for table, join in reader.unrelated(root):
+        pairs = sorted(join.pairs_from(table))
+        source, target = reader.tables[table].meta, reader.tables[join.other(table)].meta
+        sources, targets = tuple(a for a, _ in pairs), tuple(b for _, b in pairs)
+        to_one, of_one = _one_row_each(ctx, target, targets), _one_row_each(ctx, source, sources)
+        cardinality = None
+        if to_one or of_one:
+            cardinality = "one-to-many" if not to_one else "one-to-one" if of_one else "many-to-one"
+        lacks = MissingRelationship(source, sources, target, targets, cardinality)
+        if lacks not in out:
+            out.append(lacks)
+    return out
+
+
+def _assuming(
+    ctx: CompilationContext,
+    schema: GraphQLSchema,
+    missing: Sequence[MissingRelationship],
+    unsettled: str,
+) -> CompilationContext:
+    """``ctx`` as if the ``missing`` relationships were registered, each of ``unsettled``
+    cardinality where its own is not known."""
+    served = _query_fields(schema)
+    joins = dict(ctx.joins)
+    for m in missing:
+        name = f"{m.target.field_name}_{len(joins)}"
+        joins[(m.source.type_name, name)] = AssumedJoin(
+            source_column=",".join(m.source_columns),
+            target_column=",".join(m.target_columns),
+            source_column_type="",
+            target_column_type="",
+            target=m.target,
+            cardinality=m.cardinality or unsettled,
+            registered=True,
+            served=served.get(m.target.field_name),
+        )
+    return replace(ctx, joins=joins)
+
+
+def missing_relationships(
+    tree: exp.Expr,
+    schema: GraphQLSchema,
+    ctx: CompilationContext,
+    path_map: Mapping[str, Mapping[str, Any]],
+) -> tuple[MissingRelationship, ...]:
+    """The relationships that would give ``tree``, which has no GraphQL equivalent, one (REQ-2377):
+    the fewest it can be read with, those to one row before those to many. Empty where something
+    else is in its way too."""
+    try:
+        reader = _join_reader(_refuse_shape(tree), ctx, path_map)
+    except NoEquivalent:
+        return ()  # no relationship gives it one: the caller has said why it has none
+    if reader is None:
+        return ()
+    found: list[tuple[MissingRelationship, ...]] = []
+    for root in sorted(reader.roots()):
+        missing = tuple(_missing(ctx, reader, root))
+        if not missing:
+            continue
+        for unsettled in ("many-to-one", "one-to-many"):
+            try:
+                _read_as_written(tree, schema, _assuming(ctx, schema, missing, unsettled), path_map)
+            except NoEquivalent:
+                continue  # the statement has no form with these either
+            found.append(missing)
+            break
+    lists = ("one-to-many", None)
+    found.sort(key=lambda each: (len(each), sum(m.cardinality in lists for m in each)))
+    return found[0] if found else ()
+
+
+@dataclass(frozen=True)
 class Equivalent:
     """A surface's equivalent of the statement, or why it has none, with the clause to blame where
     there is one (:class:`NoEquivalent`)."""
@@ -3384,12 +3525,15 @@ class Equivalent:
     #: Of the GraphQL equivalent: the form of Provisa's own statement it was read from ("shaped"
     #: or "plain", :func:`_shaped_read`, :func:`_plain_read`); None for a statement read as written.
     form: str | None = None
+    #: Of the GraphQL equivalent, where there is none: the relationships it lacks, where nothing
+    #: else is in its way (:func:`missing_relationships`).
+    missing: tuple[MissingRelationship, ...] = ()
     #: Of the JSON:API equivalent: the first page it is, where the statement reads more.
     first_page: FirstPage | None = None
 
     @staticmethod
-    def refused(exc: NoEquivalent) -> "Equivalent":
-        return Equivalent(None, exc.clause, exc.reason)
+    def refused(exc: NoEquivalent, missing: tuple[MissingRelationship, ...] = ()) -> "Equivalent":
+        return Equivalent(None, exc.clause, exc.reason, missing=missing)
 
 
 def _read_as_written(
@@ -3433,7 +3577,8 @@ def graphql_equivalents(
             form = "plain" if own is not None else None
         read, graphql = own or _read_as_written(tree, schema, ctx, path_map)
     except NoEquivalent as exc:
-        return {s: Equivalent.refused(exc) for s in GRAPHQL_SURFACES}
+        missing = missing_relationships(tree, schema, ctx, path_map)
+        return {s: Equivalent.refused(exc, missing) for s in GRAPHQL_SURFACES}
     out: dict[str, Equivalent] = {"graphql": Equivalent(graphql, form=form)}
     for surface, build in (("rest", rest_request), ("jsonapi", jsonapi_request)):
         try:

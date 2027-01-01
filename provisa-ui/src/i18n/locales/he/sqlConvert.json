@@ -8,6 +8,10 @@
     "firstPage": "בקשה זו קוראת את {{rows}} השורות הראשונות. לשאר השורות, יש לעקוב אחר links.next בכל תשובה.",
     "firstPageOfLimit": "בקשה זו קוראת את {{rows}} השורות הראשונות. לשאר השורות, יש לעקוב אחר links.next בכל תשובה ולעצור ב-{{limit}} שורות, ה-LIMIT של המשפט.",
     "firstGroups": "בקשה זו קוראת את {{rows}} השורות הראשונות. יש להגדיל את page[number] באחד לכל עמוד נוסף.",
-    "firstGroupsOfLimit": "בקשה זו קוראת את {{rows}} השורות הראשונות. יש להגדיל את page[number] באחד לכל עמוד נוסף ולעצור ב-{{limit}} שורות, ה-LIMIT של המשפט."
+    "firstGroupsOfLimit": "בקשה זו קוראת את {{rows}} השורות הראשונות. יש להגדיל את page[number] באחד לכל עמוד נוסף ולעצור ב-{{limit}} שורות, ה-LIMIT של המשפט.",
+    "createRelationship_one": "יצירת קשר",
+    "createRelationship_two": "יצירת {{count}} קשרים",
+    "createRelationship_other": "יצירת {{count}} קשרים",
+    "createStep": "קשר {{step}} מתוך {{total}}"
   }
 }

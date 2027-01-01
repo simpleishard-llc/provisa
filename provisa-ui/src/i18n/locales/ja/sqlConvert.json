@@ -8,6 +8,9 @@
     "firstPage": "このリクエストは最初の {{rows}} 行を読み取ります。残りは各応答の links.next をたどって読み取ってください。",
     "firstPageOfLimit": "このリクエストは最初の {{rows}} 行を読み取ります。残りは各応答の links.next をたどり、ステートメントの LIMIT である {{limit}} 行で止めてください。",
     "firstGroups": "このリクエストは最初の {{rows}} 行を読み取ります。次のページごとに page[number] を 1 ずつ増やしてください。",
-    "firstGroupsOfLimit": "このリクエストは最初の {{rows}} 行を読み取ります。次のページごとに page[number] を 1 ずつ増やし、ステートメントの LIMIT である {{limit}} 行で止めてください。"
+    "firstGroupsOfLimit": "このリクエストは最初の {{rows}} 行を読み取ります。次のページごとに page[number] を 1 ずつ増やし、ステートメントの LIMIT である {{limit}} 行で止めてください。",
+    "createRelationship_one": "リレーションシップを作成",
+    "createRelationship_other": "{{count}} 件のリレーションシップを作成",
+    "createStep": "リレーションシップ {{step}} / {{total}}"
   }
 }

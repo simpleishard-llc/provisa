@@ -12,8 +12,10 @@
 // and shows each surface's equivalent, at 1280 and 1900 wide, with a link that opens it in that
 // explorer; a surface with none names the clause.
 
-import { test, expect } from "./coverage";
+import { test, expect, BACKEND_URL } from "./coverage";
 import { typeSql } from "./source-to-query-helpers";
+
+const ADMIN_GQL = `${BACKEND_URL}/admin/graphql`;
 
 const SQL =
   "select species, count(*) from pet_store.pets group by species order by species limit 10";
@@ -86,4 +88,37 @@ test("Convert to API gives JSON:API's first page of a statement with no LIMIT", 
   await expect(page.getByTestId("sql-convert-first-page-jsonapi")).toContainText("links.next");
   await page.getByTestId("sql-convert-open-jsonapi").click();
   await expect(page).toHaveURL(/\/jsonapi$/);
+});
+
+test("Convert to API creates the relationship a join lacks, then converts it", async ({
+  page,
+  request,
+}) => {
+  const id = `convert-e2e-${Date.now().toString(36)}`;
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/sql");
+  await page.waitForSelector(".cm-content", { timeout: 30000 });
+  await typeSql(
+    page,
+    "select p.name, e.name as employee from pet_store.pets p join shelter.employees e on e.name = p.name",
+  );
+  await page.getByTestId("sql-convert-api").click();
+  await page.getByTestId("sql-convert-create-graphql").click();
+  await expect(page.getByTestId("rel-form-source-table")).toHaveValue("pets");
+  await expect(page.getByTestId("rel-form-target-table")).toHaveValue("employees");
+  // No key settles how many rows meet, so it is picked.
+  await expect(page.getByTestId("rel-form-save")).toBeDisabled();
+  await page.getByTestId("rel-form-id").fill(id);
+  await page.getByTestId("rel-form-cardinality").click();
+  await page.getByRole("option", { name: /one-to-many/i }).click();
+  try {
+    await page.getByTestId("rel-form-save").click();
+    await expect(page.getByTestId("sql-convert-query-graphql")).toContainText("employee: name", {
+      timeout: 60000,
+    });
+  } finally {
+    await request.post(ADMIN_GQL, {
+      data: { query: `mutation { deleteRelationship(id: "${id}") { success } }` },
+    });
+  }
 });
