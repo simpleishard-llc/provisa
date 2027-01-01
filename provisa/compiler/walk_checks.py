@@ -37,7 +37,9 @@ from provisa.core.domain_policy import trusted_mark
 _KEY = trusted_mark("provisa_walk_key")  # REQ-039: keyed, as every trusted mark is
 _CHECK = trusted_mark("provisa_walk_check")  # REQ-039: keyed
 
-#: How many distinct checks are kept: one per walk shape a model's relationships give.
+#: How many distinct checks are kept: one per walk shape a model's relationships give, and one per
+#: pair of a walk and a pattern beside it, named as the statement names them. A translation kept
+#: past that records its own again (:func:`recall`).
 _KEPT = 4096
 _RECORDED: OrderedDict[str, None] = OrderedDict()
 
@@ -49,12 +51,15 @@ def _written(condition: exp.Expr) -> str:
 def record(condition: exp.Expr) -> exp.Expr:
     """``condition``, recorded as a walk's trail check the compiler wrote."""
     condition.meta[_CHECK] = True
-    written = _written(condition)
+    _keep(_written(condition))
+    return condition
+
+
+def _keep(written: str) -> None:
     _RECORDED[written] = None
     _RECORDED.move_to_end(written)
     while len(_RECORDED) > _KEPT:
         _RECORDED.popitem(last=False)
-    return condition
 
 
 def record_as_named(tree: exp.Expr) -> None:
@@ -62,6 +67,22 @@ def record_as_named(tree: exp.Expr) -> None:
     for condition in list(tree.find_all(exp.EQ)):
         if condition.meta.get(_CHECK):
             record(condition)
+
+
+def checks_of(tree: exp.Expr) -> tuple[str, ...]:
+    """Each check in ``tree``, as it was recorded: what a kept translation of it holds."""
+    return tuple(
+        _written(condition)
+        for condition in tree.find_all(exp.EQ, exp.Or)
+        if condition.meta.get(_CHECK)
+    )
+
+
+def recall(checks: tuple[str, ...]) -> None:
+    """Record ``checks`` again, a kept translation's (:func:`checks_of`), which is governed anew
+    without being translated anew: others recorded since may have taken their place."""
+    for written in checks:
+        _keep(written)
 
 
 def as_key(column: exp.Column) -> exp.Column:

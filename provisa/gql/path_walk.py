@@ -32,11 +32,11 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
-from provisa.gql.expr_ast import CypherExpr, FunctionCall, Variable, walk
+from provisa.gql.expr_ast import CypherExpr, FunctionCall, Variable
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, PathPattern, RelPattern
 from provisa.gql.label_map import (
     GRAPH_ID,
@@ -45,6 +45,9 @@ from provisa.gql.label_map import (
     NodeMapping,
     SessionWalk,
 )
+
+if TYPE_CHECKING:
+    from provisa.gql.walks_apart import WalkTaken
 
 UNLABELLED_ENDS = "shortestPath/allShortestPaths require labeled source and target nodes"
 
@@ -267,10 +270,11 @@ def _appended(trail: exp.Expression, item: exp.Expression) -> exp.Expression:  #
 
 
 def _expressions(value: object) -> Iterator[CypherExpr]:
-    """Every expression a statement's IR holds, at any depth."""
+    """Every expression a statement's IR holds, at any depth, those of a statement an expression
+    holds (``EXISTS { ... }``) among them."""
     if isinstance(value, CypherExpr):
-        yield from walk(value)
-    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        yield value
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
         for f in dataclasses.fields(value):
             yield from _expressions(getattr(value, f.name))
     elif isinstance(value, (list, tuple)):
@@ -347,6 +351,8 @@ class SessionWalkMixin:  # REQ-348
     _path_vars: dict
     _cut_checks: list
     _varlen_rel_vars: dict
+    _walk_read: WalkTaken | None
+    _walks_taken: list[WalkTaken]
     _graph_id_unions: set
     _ast: Any  # the statement translated (gql.ir.CypherAST)
     # path or relationship variable -> its walk's (nodes, relationships) lists, as RETURN names them
@@ -630,6 +636,7 @@ class SessionWalkMixin:  # REQ-348
         a node to itself. ``src_keys`` / ``tgt_keys``: an end's key beside it, its graph identity
         (translator_union.key_names)."""
         from provisa.gql.translator_helpers import edge_properties_column, edge_type_column
+        from provisa.gql.walks_apart import edge_name_column
 
         walk = self._lm.session_walk
         assert walk is not None
@@ -714,6 +721,11 @@ class SessionWalkMixin:  # REQ-348
                 exp.alias_(tgt_json.copy(), tgt_col),
                 exp.alias_(_col(_PROPS, p), edge_properties_column(rel_col)),
                 exp.alias_(_col("type", h), edge_type_column(rel_col)),
+                *(
+                    [exp.alias_(_col("rel_id", h), edge_name_column(rel_col))]
+                    if self._walk_beside  # type: ignore[attr-defined]
+                    else []
+                ),
             )
             .from_(exp.alias_(exp.Subquery(this=steps), h, table=True))
             .join(
@@ -809,7 +821,8 @@ class SessionWalkMixin:  # REQ-348
         # Each hop's (nodes, relationships) lists, in pattern order, and what its relationships
         # are told apart by: an edge's id, or a walk's trail.
         segments: list[tuple[exp.Expression, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        taken: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        taken: list[tuple[str, exp.Expression]] = self._session_taken()  # type: ignore[attr-defined]
+        walks: list[WalkTaken | None] = []
         for i, rel in enumerate(rels):
             src, tgt = nodes[i], nodes[i + 1]
             name = f"__c{n}_p{i}"
@@ -839,6 +852,8 @@ class SessionWalkMixin:  # REQ-348
                 )
                 self._path_vars.pop(name, None)
                 trail = self._walk_trails.pop(name)
+                walks.append(self._walk_read)
+                self._walk_read = None
                 if replaced:
                     from_expr = src_from
                 elif src.variable not in held:
@@ -889,6 +904,7 @@ class SessionWalkMixin:  # REQ-348
                 )
             taken.append(mine)
             held.update(v for v in (src.variable, tgt.variable) if v)
+        self._walks_taken += [walk for walk in walks if walk is not None]
         if clause.variable:
             # The path: each hop's nodes after the first hop's without the one it starts at, the
             # node the hop before it reached; and every hop's relationships.
@@ -1004,7 +1020,12 @@ class SessionWalkMixin:  # REQ-348
             else self._walk_end(tgt_node, tgt_alias, walk, CypherTranslateError)
         )
 
-        cte_name = f"_walk_{src_alias.lower()}" if alias == "_t" else f"_walk{alias}"
+        cte_name = f"_walk_{src_alias.lower()}"
+        before = sum(1 for name, _ in self._recursive_ctes if name.startswith("_walk"))
+        if alias == "_t" and before:
+            alias = f"_t{before + 1}"  # each walk of the statement is read under its own name
+        if alias != "_t":
+            cte_name = f"_walk{alias}"
         bound = max_hops + 1 if by_limit else max_hops
         # REQ-751: a walk whose relationships or path the statement reads carries them, in the
         # order it took them, with every node it passed.
@@ -1120,6 +1141,7 @@ class SessionWalkMixin:  # REQ-348
                 on = exp.and_(on, same_trail)
             else:
                 self._held_end_conditions.append(same_trail)  # type: ignore[attr-defined]
+        self._session_walk_took(_col("trail", alias), _col("hops", alias), max_hops)  # type: ignore[attr-defined]
         join_type = "LEFT" if clause.optional else "INNER"
         joins: list[dict[str, Any]] = [
             {
