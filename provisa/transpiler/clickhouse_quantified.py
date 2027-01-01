@@ -263,20 +263,19 @@ def quantified(node: exp.Expr, _dialect: str) -> exp.Expr | None:
 
 def _membership(node: exp.In) -> exp.Expr | None:
     """``node``, an IN, where a null answer is told from a false one: that of a query is as
-    ``= ANY`` is; of a list that writes a null, or of rows, it is made with each element. None
-    where it stands: a filter's, one of a list with neither, and one of a query that reads the row
-    around it, which ClickHouse has no IN of and refuses."""
-    condition = isinstance(node.parent, exp.If) and node.arg_key == "this"
-    if condition or filters(node):
+    ``= ANY`` is; of a list, or of rows, it is made with each element. None where it stands: a
+    filter's, one of a list of values the statement writes, none null, and one of a query that
+    reads the row around it, which ClickHouse has no IN of and refuses."""
+    if _is_a_condition(node) or filters(node):
         return None
-    value = node.this.unnest()
+    value = _row(node.this)
     rows = node.args.get("query")
     if rows is not None:
         query = rows.this if isinstance(rows, exp.Subquery) and rows.is_wrapper else rows
         if _reads_the_row_around(query):
             return None
         if isinstance(value, exp.Tuple):
-            return _row_in_rows(node, value, query)
+            return _row_in_rows(value, query)
         return _with_rows(node, False, True, query)
     elements = node.expressions
     if len(elements) == 1 and isinstance(elements[0], exp.Values):
@@ -284,14 +283,32 @@ def _membership(node: exp.In) -> exp.Expr | None:
         elements = [r[0] if len(r) == 1 else exp.Tuple(expressions=r) for r in written]
     if isinstance(value, exp.Tuple):
         width = len(value.expressions)
-        rows_of = [e.unnest() for e in elements]
+        rows_of = [_row(e) for e in elements]
         if not all(isinstance(r, exp.Tuple) and len(r.expressions) == width for r in rows_of):
             return None  # no row, or one of another width: the engine's to refuse, as PostgreSQL
         return exp.Paren(this=exp.or_(*(_equal_rows(value, r) for r in rows_of), copy=False))
-    if not any(isinstance(uncast(e), exp.Null) for e in elements):
+    if all(map(_is_said, elements)):
         return None
     said = exp.EQ(this=node.this.copy(), expression=exp.null())
     return _of_written(said, False, True, [e.copy() for e in elements])
+
+
+def _is_a_condition(node: exp.Expr) -> bool:
+    """Whether ``node`` is what a WHEN asks, which a null answer does not meet, as a false one does
+    not. A CASE of a value compares that value with it, and tells the two apart."""
+    parent = node.parent
+    if not isinstance(parent, exp.If) or node.arg_key != "this":
+        return False
+    case = parent.parent
+    return not (isinstance(case, exp.Case) and case.args.get("this") is not None)
+
+
+def _row(value: exp.Expr) -> exp.Expr:
+    """``value`` out of its parentheses; ``ROW(a, b)`` as the row ``(a, b)`` it is."""
+    value = value.unnest()
+    if isinstance(value, exp.Anonymous) and value.name.upper() == "ROW":
+        return exp.Tuple(expressions=[item.copy() for item in value.expressions])
+    return value
 
 
 def _equal_rows(one: exp.Expr, other: exp.Expr) -> exp.Expr:
@@ -306,8 +323,8 @@ def _any_null(values: Sequence[exp.Expr]) -> exp.Expr:
     return exp.or_(*each, copy=False)
 
 
-def _row_in_rows(node: exp.In, value: exp.Tuple, rows: exp.Expr) -> exp.Expr:
-    """``node``, a row of values in the rows of the query ``rows``: true and false as ClickHouse
+def _row_in_rows(value: exp.Tuple, rows: exp.Expr) -> exp.Expr:
+    """Whether the row ``value`` is among the rows of the query ``rows``: true and false as ClickHouse
     tells them where neither holds a null, and refused as it is read where one does."""
     names = [f"_e{at}" for at in range(len(value.expressions))]
     told = _of_rows(_ROW_COUNTS, rows, null=_any_null([exp.column(name) for name in names]))
@@ -319,7 +336,8 @@ def _row_in_rows(node: exp.In, value: exp.Tuple, rows: exp.Expr) -> exp.Expr:
         told=told,
         why=exp.Literal.string(_ROW_NULLS),
     )
-    form = _answered(False, node.copy(), null)
+    among = exp.In(this=value.copy(), query=exp.Subquery(this=rows.copy()))
+    form = _answered(False, among, null)
     none = _form("tupleElement(__told, 1) = 0", told=told)
     form.set("ifs", [exp.If(this=none, true=exp.Boolean(this=False)), *form.args["ifs"]])
     return form

@@ -56,6 +56,18 @@ _ASKED = [
     "id NOT IN (SELECT t.id FROM s.trips t LEFT JOIN s.zones z ON z.id = t.id"
     " WHERE z.name IS NULL)",
     "id = ANY (SELECT t.fare FROM s.trips t)",
+    "id NOT IN (fare, 3)",
+    "id NOT IN (3, fare)",
+    "id NOT IN (NULLIF(1, 1), 3)",
+    "id NOT IN ((SELECT NULL::int), 3)",
+    "id NOT IN ((SELECT t.fare FROM s.trips t WHERE t.fare > 5))",
+    "fare NOT IN (id, 3)",
+    "(id IN (fare, 3)) IS NULL",
+    "ROW(id, fare) NOT IN ((1, 10), (5, 3))",
+    "ROW(id, id) NOT IN (SELECT t.id, t.id FROM s.trips t WHERE t.id < 3)",
+    "(id, id) NOT IN (ROW(1, 1), ROW(2, 2))",
+    "CASE false WHEN id IN (1, NULL) THEN true ELSE false END",
+    "CASE WHEN id IN (fare, 3) THEN false ELSE true END",
     "NOT (id = ANY (SELECT t.fare FROM s.trips t))",
 ]
 
