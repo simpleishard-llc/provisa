@@ -105,6 +105,7 @@ async def org(control_plane, monkeypatch):
         "roles": ROLES,
         "tracked_functions": {n: _command(n, d) for n, d in COMMANDS.items()},
         "tracked_webhooks": {NOTIFY: _command(NOTIFY, "sales")},
+        "role_build_inputs": {"withdrawn_tables": []},
     }.items():
         monkeypatch.setattr(state, name, value, raising=False)
     monkeypatch.setattr("provisa.core.domain_policy.single_domain", lambda: False)
@@ -233,7 +234,9 @@ async def test_a_term_that_does_not_exist_takes_no_link(org):
             await glossary_repo.link_command(conn, 9999, REFRESH)
 
 
-async def test_a_command_deleted_takes_its_links_and_so_does_a_term(org):
+async def test_a_command_deleted_takes_its_links_and_so_does_a_term_removed(org):
+    from provisa.core.repositories.integrity import ObjectRef, remove_parts
+
     async with org.acquire() as conn:
         day, refresh = await _term(conn, "close of day"), await _term(conn, "refresh")
         for term_id in (day, refresh):
@@ -241,10 +244,20 @@ async def test_a_command_deleted_takes_its_links_and_so_does_a_term(org):
                 await glossary_repo.link_command(conn, term_id, name)
         assert await function_repo.delete_function(conn, REFRESH)
         assert await _links(conn) == [(day, NOTIFY), (refresh, NOTIFY)]
-        await glossary_repo.delete_term(conn, day)
+        await remove_parts(conn, ObjectRef("glossary_term", day))
         assert await _links(conn) == [(refresh, NOTIFY)]
         assert await function_repo.delete_webhook(conn, NOTIFY)
         assert await _links(conn) == []
+
+
+async def test_a_retired_term_keeps_its_link_and_is_not_told_with_the_command(org):
+    """Deleting a term retires it (REQ-2248): what it held is its record, its links with it."""
+    async with org.acquire() as conn:
+        term_id = await _term(conn, "close of day")
+        await glossary_repo.link_command(conn, term_id, REFRESH)
+        assert await glossary_repo.delete_term(conn, term_id)
+        assert await _links(conn) == [(term_id, REFRESH)]
+        assert await glossary_repo.terms_of_command(conn, REFRESH) == []
 
 
 async def test_a_linked_term_that_loses_its_last_column_is_kept_out_of_service(org):
@@ -395,6 +408,10 @@ async def test_an_environments_tree_carries_the_link_and_a_deploy_reads_it_back(
     assert _decompose(tree, existing, roles)["glossary_term_commands"] == [
         {"term_id": term_id, "command_name": REFRESH}
     ]
+    # A command Provisa ships has a file only while the org overrides its grant.
+    tree[path]["commands"] = [{"command_name": "provisa.search_terms"}]
+    [shipped] = _decompose(tree, existing, roles)["glossary_term_commands"]
+    assert shipped["command_name"] == "provisa.search_terms"
     tree[path]["commands"] = [{"command_name": "nothing"}]
     with pytest.raises(DeployError, match="nothing"):
         _decompose(tree, existing, roles)

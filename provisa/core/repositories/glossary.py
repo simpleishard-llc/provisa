@@ -3772,13 +3772,14 @@ async def unlink_command(conn: "Connection", term_id: int, command_name: str) ->
 
 
 async def terms_of_command(conn: "Connection", command_name: str) -> list[dict]:
-    """The terms a command carries out (REQ-2178), by name: each its id, name and domains."""
+    """The terms a command carries out (REQ-2178), by name: each its id, name and domains. A
+    retired term keeps its links as the record of what it was, and is not told of here."""
     links = glossary_term_commands
     rows = (
         await conn.execute_core(
             select(glossary_terms.c.id, glossary_terms.c.name)
             .join(links, links.c.term_id == glossary_terms.c.id)
-            .where(links.c.command_name == command_name)
+            .where(links.c.command_name == command_name, glossary_terms.c.retired.is_(False))
             .order_by(glossary_terms.c.name, glossary_terms.c.id)
         )
     ).fetchall()
