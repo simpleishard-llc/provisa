@@ -355,7 +355,7 @@ def test_a_temporary_table_filled_from_a_cut_read_is_checked_as_any_read():
 
     from provisa.pgwire import temp_exec
 
-    bound = inspect.getsource(_pipeline._execute_plan_bound)
+    bound = inspect.getsource(_pipeline._rows_put_to_use)
     assert bound.index("_execute_plan_with_secrets(") < bound.index("apply(plan.temp")
     assert "rows_capped" not in inspect.getsource(temp_exec)
 
