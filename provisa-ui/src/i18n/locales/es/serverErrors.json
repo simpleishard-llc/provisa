@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' no es un comando del sistema",
       "agent_exists": "Un agente, que también es un comando, se llama '{{name}}'",
       "template_column_not_returned": "Comando {{name}}: su plantilla {{template}} necesita la columna {{column}}, que el comando no devuelve",
+      "definition_refused": "No se puede guardar el comando '{{name}}': {{reason}}",
       "procedure_ambiguous": "Comando '{{name}}': el origen tiene más de una rutina llamada '{{function}}'. Indique los nombres de los argumentos de la que llama.",
       "procedure_not_listed": "Comando '{{name}}': la fuente '{{source}}' no incluye ningún procedimiento almacenado '{{function}}' al que un comando pueda llamar."
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "la función devolvió una carga no tabular: {{payload_type}}",
       "not_a_remote_source": "El origen '{{source_id}}' no ofrece operaciones de escritura",
       "operation_not_offered": "El origen '{{source_id}}' no ofrece la operación '{{operation}}'",
+      "procedure_not_committed": "El comando '{{name}}' no se confirmó: {{reason}}",
       "python_callable_invalid": "el invocable de python '{{spec}}' debe ser 'module:attr'",
       "remote_refused": "{{source_id}} rechazó {{operation}}: {{answer}}",
       "result_set_ref_invalid": "la referencia de result_set '{{ref}}' debe ser source.schema.table",

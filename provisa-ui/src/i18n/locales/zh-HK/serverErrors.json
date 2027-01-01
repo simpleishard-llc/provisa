@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' 不是系統命令",
       "agent_exists": "已有名為「{{name}}」的代理，代理也是命令",
       "template_column_not_returned": "指令 {{name}}：其範本 {{template}} 需要欄 {{column}}，而該指令不傳回此欄",
+      "definition_refused": "無法儲存命令 '{{name}}'：{{reason}}",
       "procedure_ambiguous": "命令 '{{name}}'：資料來源中有多個名為 '{{function}}' 的常式。請提供所呼叫常式的引數名稱。",
       "procedure_not_listed": "命令 '{{name}}'：來源 '{{source}}' 未列出可供命令呼叫的預存程序 '{{function}}'。"
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "函數傳回非表格式承載：{{payload_type}}",
       "not_a_remote_source": "資料來源 '{{source_id}}' 不提供寫入操作",
       "operation_not_offered": "資料來源 '{{source_id}}' 不提供操作 '{{operation}}'",
+      "procedure_not_committed": "命令 '{{name}}' 未提交：{{reason}}",
       "python_callable_invalid": "Python 可呼叫物件「{{spec}}」必須為「module:attr」",
       "remote_refused": "{{source_id}} 拒絕了 {{operation}}：{{answer}}",
       "result_set_ref_invalid": "result_set 參考「{{ref}}」必須為 source.schema.table",

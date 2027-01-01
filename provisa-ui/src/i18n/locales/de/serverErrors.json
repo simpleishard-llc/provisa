@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' ist kein Systembefehl",
       "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
       "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt",
+      "definition_refused": "Befehl '{{name}}' kann nicht gespeichert werden: {{reason}}",
       "procedure_ambiguous": "Befehl '{{name}}': Die Quelle hat mehr als eine Routine namens '{{function}}'. Geben Sie die Argumentnamen derjenigen an, die er aufruft.",
       "procedure_not_listed": "Befehl '{{name}}': Die Quelle '{{source}}' führt keine gespeicherte Prozedur '{{function}}' auf, die ein Befehl aufrufen darf."
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "Funktion lieferte eine nicht-tabellarische Nutzlast: {{payload_type}}",
       "not_a_remote_source": "Quelle '{{source_id}}' bietet keine Schreiboperationen an",
       "operation_not_offered": "Quelle '{{source_id}}' bietet keine Operation '{{operation}}' an",
+      "procedure_not_committed": "Befehl '{{name}}' wurde nicht festgeschrieben: {{reason}}",
       "python_callable_invalid": "Python-Callable '{{spec}}' muss dem Format 'module:attr' entsprechen",
       "remote_refused": "{{source_id}} hat {{operation}} abgelehnt: {{answer}}",
       "result_set_ref_invalid": "result_set-Referenz '{{ref}}' muss dem Format source.schema.table entsprechen",

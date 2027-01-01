@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' सिस्टम कमांड नहीं है",
       "agent_exists": "एक एजेंट, जो कमांड भी है, का नाम '{{name}}' है",
       "template_column_not_returned": "कमांड {{name}}: इसके टेम्पलेट {{template}} को कॉलम {{column}} चाहिए, जिसे कमांड नहीं लौटाती",
+      "definition_refused": "कमांड '{{name}}' सहेजा नहीं जा सकता: {{reason}}",
       "procedure_ambiguous": "कमांड '{{name}}': स्रोत में '{{function}}' नाम की एक से अधिक रूटीन हैं। जिसे यह कॉल करती है, उसके आर्ग्युमेंट के नाम दें।",
       "procedure_not_listed": "कमांड '{{name}}': स्रोत '{{source}}' ऐसी कोई संग्रहीत प्रक्रिया '{{function}}' सूचीबद्ध नहीं करता जिसे कमांड कॉल कर सके।"
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "फ़ंक्शन ने गैर-तालिका (non-tabular) पेलोड लौटाया: {{payload_type}}",
       "not_a_remote_source": "स्रोत '{{source_id}}' कोई राइट ऑपरेशन प्रदान नहीं करता",
       "operation_not_offered": "स्रोत '{{source_id}}' ऑपरेशन '{{operation}}' प्रदान नहीं करता",
+      "procedure_not_committed": "कमांड '{{name}}' कमिट नहीं हुआ: {{reason}}",
       "python_callable_invalid": "python callable '{{spec}}' 'module:attr' होना चाहिए",
       "remote_refused": "{{source_id}} ने {{operation}} अस्वीकार किया: {{answer}}",
       "result_set_ref_invalid": "result_set ref '{{ref}}' source.schema.table होना चाहिए",

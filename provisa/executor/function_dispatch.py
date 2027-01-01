@@ -685,7 +685,11 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
             return await pool.call_procedure(src_id, call)
         except ProcedureNotCommitted as exc:
             raise ApiError(
-                422, "functions.procedure_not_committed", str(exc), reason=str(exc)
+                422,
+                "functions.procedure_not_committed",
+                str(exc),
+                name=fn["name"],
+                reason=str(exc),
             ) from exc
     params = list(args.values())
     # REQ-913: the call is a tree, written for the source's driver with its values.

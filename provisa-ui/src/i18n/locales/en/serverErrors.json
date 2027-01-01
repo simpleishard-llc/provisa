@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' is not a system command",
       "agent_exists": "An agent, a command too, is named '{{name}}'",
       "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return",
+      "definition_refused": "Command '{{name}}' cannot be saved: {{reason}}",
       "procedure_ambiguous": "Command '{{name}}': the source has more than one routine named '{{function}}'. Give the argument names of the one it calls.",
       "procedure_not_listed": "Command '{{name}}': source '{{source}}' lists no stored procedure '{{function}}' that a command may call."
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "function returned non-tabular payload: {{payload_type}}",
       "not_a_remote_source": "Source '{{source_id}}' offers no write operations",
       "operation_not_offered": "Source '{{source_id}}' offers no operation '{{operation}}'",
+      "procedure_not_committed": "Command '{{name}}' was not committed: {{reason}}",
       "python_callable_invalid": "python callable '{{spec}}' must be 'module:attr'",
       "remote_refused": "{{source_id}} refused {{operation}}: {{answer}}",
       "result_set_ref_invalid": "result_set ref '{{ref}}' must be source.schema.table",

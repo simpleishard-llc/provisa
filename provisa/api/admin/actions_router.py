@@ -762,7 +762,7 @@ def _checked_function(name: str, fields: dict[str, Any]) -> "Function":
         try:
             return Function.model_validate(fields)
         except ValidationError as exc:
-            reason = str(exc.errors()[0]["msg"])
+            reason = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
     raise ApiError(422, "actions.definition_refused", reason, name=name, reason=reason)
 
 

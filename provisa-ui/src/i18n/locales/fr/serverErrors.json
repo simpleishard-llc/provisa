@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' n'est pas une commande système",
       "agent_exists": "Un agent, qui est aussi une commande, s'appelle « {{name}} »",
       "template_column_not_returned": "Commande {{name}} : son modèle {{template}} nécessite la colonne {{column}}, que la commande ne renvoie pas",
+      "definition_refused": "Impossible d'enregistrer la commande '{{name}}' : {{reason}}",
       "procedure_ambiguous": "Commande '{{name}}' : la source a plusieurs routines nommées '{{function}}'. Indiquez les noms des arguments de celle qu'elle appelle.",
       "procedure_not_listed": "Commande '{{name}}' : la source '{{source}}' ne répertorie aucune procédure stockée '{{function}}' qu'une commande puisse appeler."
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "la fonction a renvoyé une charge utile non tabulaire : {{payload_type}}",
       "not_a_remote_source": "La source '{{source_id}}' ne propose aucune opération d'écriture",
       "operation_not_offered": "La source '{{source_id}}' ne propose pas l'opération '{{operation}}'",
+      "procedure_not_committed": "La commande '{{name}}' n'a pas été validée : {{reason}}",
       "python_callable_invalid": "le callable python « {{spec}} » doit être « module:attr »",
       "remote_refused": "{{source_id}} a refusé {{operation}} : {{answer}}",
       "result_set_ref_invalid": "la référence result_set « {{ref}} » doit être source.schema.table",

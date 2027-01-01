@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' はシステムコマンドではありません",
       "agent_exists": "コマンドでもあるエージェントの名前が '{{name}}' です",
       "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません",
+      "definition_refused": "コマンド '{{name}}' を保存できません: {{reason}}",
       "procedure_ambiguous": "コマンド '{{name}}': ソースに '{{function}}' という名前のルーチンが複数あります。呼び出すルーチンの引数名を指定してください。",
       "procedure_not_listed": "コマンド '{{name}}': ソース '{{source}}' には、コマンドが呼び出せるストアドプロシージャ '{{function}}' がありません。"
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "関数が表形式ではないペイロードを返しました：{{payload_type}}",
       "not_a_remote_source": "ソース '{{source_id}}' は書き込み操作を提供していません",
       "operation_not_offered": "ソース '{{source_id}}' は操作 '{{operation}}' を提供していません",
+      "procedure_not_committed": "コマンド '{{name}}' はコミットされませんでした: {{reason}}",
       "python_callable_invalid": "python callable「{{spec}}」は「module:attr」の形式である必要があります",
       "remote_refused": "{{source_id}} が {{operation}} を拒否しました: {{answer}}",
       "result_set_ref_invalid": "result_set 参照「{{ref}}」は source.schema.table の形式である必要があります",

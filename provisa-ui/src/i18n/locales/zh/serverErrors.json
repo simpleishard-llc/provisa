@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' 不是系统命令",
       "agent_exists": "已有名为“{{name}}”的代理，代理也是命令",
       "template_column_not_returned": "命令 {{name}}：其模板 {{template}} 需要列 {{column}}，而该命令不返回此列",
+      "definition_refused": "无法保存命令 '{{name}}'：{{reason}}",
       "procedure_ambiguous": "命令 '{{name}}'：数据源中有多个名为 '{{function}}' 的例程。请提供所调用例程的参数名称。",
       "procedure_not_listed": "命令 '{{name}}'：源 '{{source}}' 未列出可供命令调用的存储过程 '{{function}}'。"
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "函数返回了非表格负载：{{payload_type}}",
       "not_a_remote_source": "数据源 '{{source_id}}' 不提供写入操作",
       "operation_not_offered": "数据源 '{{source_id}}' 不提供操作 '{{operation}}'",
+      "procedure_not_committed": "命令 '{{name}}' 未提交：{{reason}}",
       "python_callable_invalid": "python 可调用对象 '{{spec}}' 必须为 'module:attr'",
       "remote_refused": "{{source_id}} 拒绝了 {{operation}}：{{answer}}",
       "result_set_ref_invalid": "result_set 引用 '{{ref}}' 必须为 source.schema.table",

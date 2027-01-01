@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' is geen systeemopdracht",
       "agent_exists": "Een agent, ook een commando, heet '{{name}}'",
       "template_column_not_returned": "Opdracht {{name}}: het sjabloon {{template}} heeft de kolom {{column}} nodig, die de opdracht niet teruggeeft",
+      "definition_refused": "Opdracht '{{name}}' kan niet worden opgeslagen: {{reason}}",
       "procedure_ambiguous": "Opdracht '{{name}}': de bron heeft meer dan één routine met de naam '{{function}}'. Geef de argumentnamen op van de routine die wordt aangeroepen.",
       "procedure_not_listed": "Opdracht '{{name}}': bron '{{source}}' vermeldt geen opgeslagen procedure '{{function}}' die een opdracht mag aanroepen."
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "functie retourneerde een niet-tabellaire payload: {{payload_type}}",
       "not_a_remote_source": "Bron '{{source_id}}' biedt geen schrijfbewerkingen aan",
       "operation_not_offered": "Bron '{{source_id}}' biedt geen bewerking '{{operation}}' aan",
+      "procedure_not_committed": "Opdracht '{{name}}' is niet doorgevoerd: {{reason}}",
       "python_callable_invalid": "python callable '{{spec}}' moet 'module:attr' zijn",
       "remote_refused": "{{source_id}} heeft {{operation}} geweigerd: {{answer}}",
       "result_set_ref_invalid": "result_set-verwijzing '{{ref}}' moet source.schema.table zijn",

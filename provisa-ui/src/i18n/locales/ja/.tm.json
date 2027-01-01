@@ -8968,6 +8968,8 @@
   "ja/serverErrors.json::serverErrors.actions.mask_unreachable": "You have defined a mask that is not reachable: {{entries}}",
   "ja/serverErrors.json::serverErrors.actions.procedure_ambiguous": "Command '{{name}}': the source has more than one routine named '{{function}}'. Give the argument names of the one it calls.",
   "ja/serverErrors.json::serverErrors.actions.procedure_not_listed": "Command '{{name}}': source '{{source}}' lists no stored procedure '{{function}}' that a command may call.",
+  "ja/serverErrors.json::serverErrors.functions.procedure_not_committed": "Command '{{name}}' was not committed: {{reason}}",
+  "ja/serverErrors.json::serverErrors.actions.definition_refused": "Command '{{name}}' cannot be saved: {{reason}}",
   "ja/serverErrors.json::serverErrors.actions.source_not_connected": "Source '{{source}}' not connected",
   "ja/serverErrors.json::serverErrors.actions.statement_invalid": "Command {{name}}: {{reason}}",
   "ja/serverErrors.json::serverErrors.actions.system_command_not_found": "'{{name}}' is not a system command",

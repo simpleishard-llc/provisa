@@ -20,6 +20,7 @@
       "system_command_not_found": "'{{name}}' не является системной командой",
       "agent_exists": "Агент, который тоже является командой, уже называется '{{name}}'",
       "template_column_not_returned": "Команда {{name}}: её шаблону {{template}} нужен столбец {{column}}, который команда не возвращает",
+      "definition_refused": "Не удалось сохранить команду '{{name}}': {{reason}}",
       "procedure_ambiguous": "Команда '{{name}}': в источнике несколько подпрограмм с именем '{{function}}'. Укажите имена аргументов той, которую она вызывает.",
       "procedure_not_listed": "Команда '{{name}}': в источнике '{{source}}' нет хранимой процедуры '{{function}}', которую может вызвать команда."
     },
@@ -257,6 +258,7 @@
       "non_tabular_payload": "функция вернула нетабличные данные: {{payload_type}}",
       "not_a_remote_source": "Источник '{{source_id}}' не предлагает операций записи",
       "operation_not_offered": "Источник '{{source_id}}' не предлагает операцию '{{operation}}'",
+      "procedure_not_committed": "Результат команды '{{name}}' не зафиксирован: {{reason}}",
       "python_callable_invalid": "вызываемый объект python '{{spec}}' должен иметь вид 'module:attr'",
       "remote_refused": "{{source_id}} отклонил {{operation}}: {{answer}}",
       "result_set_ref_invalid": "ссылка result_set '{{ref}}' должна иметь вид source.schema.table",
