@@ -116,6 +116,7 @@
       "unknown_key": "沒有列具有這些鍵（主 ID {{master}}）",
       "several_rows": "有多列具有這些鍵（主 ID {{master}}）",
       "mdms_disagree": "各 MDM 對此記錄意見不一致（主 ID {{master}}）"
-    }
+    },
+    "relationshipsCheck_one_side_repeats": "關係的「一」側重複出現的值：{{count}}"
   }
 }

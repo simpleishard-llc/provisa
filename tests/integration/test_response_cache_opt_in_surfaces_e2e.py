@@ -100,7 +100,7 @@ def _http_cypher_first_column(srv, query: str) -> list:
 
     resp = httpx.post(
         f"{srv.base_url}/data/cypher",
-        json={"query": query, "params": {}},
+        json={"query": query, "variables": {}},
         headers={"X-Provisa-Role": _ROLE},
         timeout=60,
     )

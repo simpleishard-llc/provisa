@@ -137,3 +137,66 @@ async def test_the_fabric_and_synapse_runtime_runs_a_statement_with_its_values(w
             except Exception as exc:  # noqa: BLE001 -- compared below, never dropped
                 got[name, terminal] = f"{type(exc).__name__}: {str(exc)[:200]}"
     assert got == values.expected(kind, ("rows", "arrow", "arrow-stream"))
+
+
+_IDS = f'SELECT id FROM "{values.SCHEMA}"."{values.TABLE}" ORDER BY id'
+
+
+@pytest.mark.requires_sqlserver
+async def test_the_fabric_and_synapse_runtime_answers_a_statement_while_another_is_read(
+    warehouse, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two requests read the engine at once: a statement answered while another's rows are still
+    being read takes nothing from it. One ODBC connection serves one statement at a time
+    ("Connection is busy with results for another command"), which failed a served query whenever
+    another was in flight (integration run 52975288646)."""
+    from provisa.federation import mssql_warehouse_runtime
+
+    _kind, _backend, runtime = warehouse
+    monkeypatch.setattr(mssql_warehouse_runtime, "_ARROW_CHUNK_ROWS", 2)
+    _schema, batches = runtime.run_arrow_stream(_IDS)
+    assert runtime.run_arrow(_IDS).column(0).to_pylist() == [1, 2, 3, 4, 5]
+    assert [i for batch in batches for i in batch.column(0).to_pylist()] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.requires_sqlserver
+async def test_the_fabric_and_synapse_runtime_lands_a_table_while_another_is_read(
+    warehouse, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from provisa.federation import mssql_warehouse_runtime
+
+    _kind, _backend, runtime = warehouse
+    monkeypatch.setattr(mssql_warehouse_runtime, "_ARROW_CHUNK_ROWS", 2)
+    _schema, batches = runtime.run_arrow_stream(_IDS)
+    await runtime.land_table(
+        schema=values.SCHEMA,
+        table="beside",
+        columns=values.COLUMNS,
+        rows=values.ROWS[:1],
+        shape="replace",
+    )
+    assert [i for batch in batches for i in batch.column(0).to_pylist()] == [1, 2, 3, 4, 5]
+    beside = runtime.run_arrow(f'SELECT id FROM "{values.SCHEMA}"."beside"')
+    assert beside.column(0).to_pylist() == [1]
+
+
+@pytest.mark.requires_sqlserver
+async def test_what_the_fabric_and_synapse_cache_session_writes_is_read_by_a_statement(
+    warehouse, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The API-result cache writes through ``isolated_sync`` and a statement reads what it wrote,
+    each on a connection of its own, also while another statement is being read."""
+    from provisa.federation import mssql_warehouse_runtime
+
+    _kind, backend, runtime = warehouse
+    monkeypatch.setattr(mssql_warehouse_runtime, "_ARROW_CHUNK_ROWS", 2)
+    monkeypatch.setattr(backend, "_runtime_for", lambda _state: runtime)
+    monkeypatch.setattr(backend, "mv_store_broker", lambda _state: None)
+    _schema, batches = runtime.run_arrow_stream(_IDS)
+    with backend.isolated_sync(None) as session:
+        session.execute(f"DROP TABLE IF EXISTS [{values.SCHEMA}].[cached]")
+        session.execute(f"CREATE TABLE [{values.SCHEMA}].[cached] (id INT)")
+        session.execute(f"INSERT INTO [{values.SCHEMA}].[cached] VALUES (7)")
+    cached = runtime.run_arrow(f"SELECT id FROM [{values.SCHEMA}].[cached]")
+    assert cached.column(0).to_pylist() == [7]
+    assert [i for batch in batches for i in batch.column(0).to_pylist()] == [1, 2, 3, 4, 5]

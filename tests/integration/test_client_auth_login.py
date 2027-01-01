@@ -47,7 +47,10 @@ def login_server(monkeypatch, control_plane):
     provider, read from the app state the way a started deployment holds it."""
     import uvicorn
 
+    from fastapi.responses import JSONResponse
+
     from provisa.api.app import state
+    from provisa.api.errors import ApiError
     from provisa.auth.login_router import router as login_router
 
     monkeypatch.setattr(
@@ -74,6 +77,12 @@ def login_server(monkeypatch, control_plane):
     monkeypatch.setattr(state, "admin_db", platform_db(control_plane))
     app = FastAPI()
     app.include_router(login_router)
+
+    @app.exception_handler(ApiError)
+    async def _api_error(_request, exc: ApiError):  # the shape provisa.api.app answers one with
+        return JSONResponse(
+            {"detail": exc.detail, "code": exc.code, "params": exc.params}, exc.status_code
+        )
 
     port = _free_port()
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
@@ -119,9 +128,10 @@ def test_dbapi_connection_sends_the_bearer_header(login_server):
     assert headers["Authorization"].startswith("Bearer ")
 
 
-def test_bad_password_yields_no_token(login_server):
-    from provisa_client.dbapi import _auth_login
+@pytest.mark.parametrize("client", ["dbapi", "adbc"])
+def test_a_bad_password_raises_with_the_servers_reason(login_server, client):
+    from provisa_client import adbc, dbapi
 
-    token, _role = _auth_login(login_server, _USERNAME, "wrong-password")
-
-    assert token is None
+    login = {"dbapi": dbapi._auth_login, "adbc": adbc._auth_login}[client]
+    with pytest.raises(dbapi.OperationalError, match="HTTP 401.*Invalid"):
+        login(login_server, _USERNAME, "wrong-password")

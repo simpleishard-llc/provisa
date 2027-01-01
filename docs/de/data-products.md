@@ -42,7 +42,7 @@ Der Anfrage-Hook der Org ist eine URL und ein Secret, gesetzt unter `PUT /admin/
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 Eine Stornierung trägt die Bedingungen des Gebots, `"kind": "cancel"` und die ID der stornierten Anfrage in `cancels`.
@@ -96,7 +96,7 @@ Der ODPS-Export schreibt einen Output Port pro Angebot und Datensatz, versionier
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Die Angebote, jedes mit seinen Verträgen und der Verlängerungszusammenfassung des Aufrufers |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` in der Domäne | Die Rollen, die der Aufrufer in ein Angebot setzen darf |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` in der Domäne und die Zeilenregeln des Produkts | Ein Angebot hinzufügen, ändern oder entfernen. Das Entfernen lehnt seine ausstehenden Gebote ab |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | eine angemeldete anfragende Person | Bieten, mit Angabe von `reason`; löst den Anfrage-Hook aus. Abgelehnt für ein offenes Angebot (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | eine angemeldete anfragende Person | Bieten, mit Angabe von `purpose`; löst den Anfrage-Hook aus. Abgelehnt für ein offenes Angebot (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | die Eigentümerrolle sieht jedes Gebot, alle anderen ihre eigenen | Die Gebote, neueste zuerst |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (mit `reason`) | `data_product_read` und die Eigentümerrolle des Produkts | Ein Gebot in der lokalen Warteschlange entscheiden, über den Entscheidungs-Hook |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (mit `reason`) | `data_product_read`, als anfragende Person | Ein ausstehendes oder angenommenes Gebot stornieren |

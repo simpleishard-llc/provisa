@@ -32,6 +32,7 @@ from tests.integration.bench_features import (
     Stack,
     audit_baseline,
     audit_since,
+    check_join,
     check_single,
     described,
     registered_ids,
@@ -45,6 +46,7 @@ from tests.integration.bench_features import (
 )
 
 # The bench's own modules: bench_features puts their folder on the path.
+import contract_model as cm
 import governance
 import replication
 
@@ -83,6 +85,38 @@ def test_joins_answer_pairs_that_join(stack, transport, knob):
     weights = _CROSS if knob == "joins_cross_source" else None
     setup = variant(stack, transport, weights=weights, knobs={knob: 1, "fields": 2})
     assert run_cell(stack, transport, knob, setup) > 0
+
+
+@pytest.mark.parametrize(
+    "transport", [t for t in JOIN_TRANSPORTS if cm.TRANSPORT_LANGUAGE[t] == "sql"]
+)
+def test_a_join_from_a_row_level_table_filtered_on_its_key_answers(stack, transport):
+    """REQ-1915: order_docs is replicated row by row, so a join that starts at it is answered where
+    it filters the key. Only SQL starts a join there: GraphQL and Cypher follow the declared
+    direction, orders to order_docs."""
+
+    def only_keys(c: dict[str, Any]) -> None:
+        for source in c["sources"].values():
+            for table in source["tables"]:
+                for col in table["columns"]:
+                    if col["name"] != "order_id":
+                        col.pop("domain", None)
+
+    weights = {
+        "bench-postgresql": 0.1,
+        "bench-clickhouse": 0,
+        "bench-mongodb": 0.9,
+        "bench-neo4j": 0,
+    }
+    knobs = {"joins_cross_source": 1, "fields": 2, "filters": 1}
+    setup = variant(stack, transport, weights=weights, knobs=knobs, raw_edit=only_keys)
+    read_from = set()
+    for spec, query in specs(setup, transport, f"features/row-level-join/{transport}"):
+        assert [f[0] for f in spec.filters] == ["order_id"]
+        _, rows, _ = send(stack, setup, transport, query, spec.role, "row-level-join")
+        check_join(transport, setup, spec, rows, stack.oracle)
+        read_from.add(spec.table)
+    assert "order_docs" in read_from
 
 
 @pytest.mark.parametrize("transport", ("data_sql", "graphql", "cypher_http", "pgwire"))

@@ -99,10 +99,21 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
+  # The Rust toolchain the code source tests build with, fetched once per pin and not by each shard.
+  rust-toolchain:
+    name: the pinned Rust toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: prime
+
   # unit-tests.yml's split of the suite, on the compiled build.
   shard:
     name: compiled tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: [build, plan]
+    needs: [build, plan, rust-toolchain]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -132,6 +143,10 @@ jobs:
           set -euo pipefail
           uv run --no-sync python scripts/build_sqlglot_compiled.py --install "$RUNNER_TEMP/compiled-build"
           uv run --no-sync python scripts/ci/compiled_build_plugin.py "$RUNNER_TEMP/compiled-build"
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: restore
 
       - uses: actions/download-artifact@v4
         with:

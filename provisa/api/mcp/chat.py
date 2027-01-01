@@ -2163,8 +2163,11 @@ _ON_ITS_OWN_PAGE = (
     "in the chat, with the rows themselves or a picture of them, and never open, link to or name "
     "an Explore page, or hand them a query to run. For aggregation, a business-term filter or a "
     "question spanning more than one table, call generate_explore_queries with the question: it "
-    "writes the query, runs it and returns the rows, which are the answer. Read other data with "
-    "run_sql, whose names are the ones list_tables and describe_table give."
+    "writes the query, runs it and returns the rows, which are the answer."
+)
+# REQ-1400: not said to an agent whose answers are of the API languages alone.
+_READS_WITH_SQL = (
+    " Read other data with run_sql, whose names are the ones list_tables and describe_table give."
 )
 # REQ-2478: an agent called as a command answers a program, which reads its results alone.
 _CALLED_AS_A_COMMAND = (
@@ -2273,6 +2276,8 @@ def _system_prompt(
         guidance = _guidance_for(available.difference(chat_page.ONLY_READS))
         rules = f"{agent.who()}{guidance.removeprefix(_WHO_POLLY_IS)}"
         place = _CALLED_AS_A_COMMAND if agent.called else _ON_ITS_OWN_PAGE
+        if not agent.called and not agent.of_api_alone():
+            place += _READS_WITH_SQL
         system = agent.instructions(f"{rules}\n\n{profile(person)}\n\n{place}")
     else:
         available |= person.queries | person.mutations

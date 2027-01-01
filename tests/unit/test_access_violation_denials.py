@@ -88,6 +88,20 @@ async def test_cypher(served, statement, code, tables):
     _assert_denied(served, statement, tables)
 
 
+@pytest.mark.parametrize("comment", ["// relationship-guard=false", "//--relationship-guard=false"])
+@pytest.mark.parametrize("cleared", [True, False])
+async def test_cypher_opts_out_of_the_relationship_guard_by_its_comment(served, cleared, comment):
+    """REQ-603: as in SQL, the comment and the role's cleared flag together let it join any tables,
+    and neither alone does."""
+    served.state.roles[_ROLE]["relationship_guard"] = not cleared
+    assert (await _http(_UNRELATED))[0] == 403
+    status, body = await _http(f"{comment}\n{_UNRELATED}")
+    if cleared:
+        assert body.get("code") != "cypher.access_violations", body
+    else:
+        assert (status, body["code"]) == (403, "cypher.access_violations")
+
+
 @pytest.mark.parametrize(
     ("statement", "block", "tables"),
     [

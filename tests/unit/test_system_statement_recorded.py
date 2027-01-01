@@ -17,12 +17,14 @@ import logging
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+import duckdb
 import pyarrow as pa
 import pytest
 import sqlalchemy as sa
 
 from provisa.entities.failures import failure_text, holds_driver_text
 from provisa.entities.hub_keys import KeysNotSettled
+from provisa.executor.errors import FederationError
 from provisa.observability.system_statement import without_values
 from provisa.transpiler.bind_style import BoundStatement
 
@@ -113,6 +115,86 @@ def test_a_drivers_error_is_told_by_the_entity_and_its_kind():
     assert "one value" in str(refused)
     assert failure_text("entity 'party'", refused) == "entity 'party': IntegrityError"
     assert holds_driver_text(refused)
+
+
+def _refused_by_duckdb(sql: str) -> Exception:
+    con = duckdb.connect()
+    con.execute("CREATE TABLE held AS SELECT 'one value' AS v")
+    with pytest.raises(duckdb.Error) as refused:
+        con.execute(sql).fetchall()
+    return refused.value
+
+
+@pytest.mark.parametrize(
+    ("sql", "missing"),
+    [
+        ("SELECT 'one value' FROM dim_customer", 'table "dim_customer" does not exist'),
+        ("SELECT 'one value' FROM away.dim", 'table "away.dim" does not exist'),
+        ("SELECT unmade('one value')", 'scalar function "unmade" does not exist'),
+    ],
+)
+def test_an_engines_refusal_of_what_is_not_there_names_it_and_no_value(sql, missing):
+    """What the data vault demo's template failed of was told as ``CatalogException`` alone: no one
+    could read which table had not been built."""
+    refused = _refused_by_duckdb(sql)
+    assert "one value" in str(refused)
+    assert failure_text("entity 'party'", refused) == f"entity 'party': CatalogException: {missing}"
+    try:
+        raise RuntimeError(f"not built ({refused})") from refused
+    except RuntimeError as own:
+        assert failure_text("entity 'party'", own) == (
+            f"entity 'party': RuntimeError: CatalogException: {missing}"
+        )
+
+
+@pytest.mark.parametrize(
+    ("sql", "kind"),
+    [
+        # A name that is not one of a table's characters is not told.
+        ("""SELECT 1 FROM "one value" """, "CatalogException"),
+        ("SELECT CAST(v AS INTEGER) FROM held", "ConversionException"),
+        # A statement's own raise, in the engine's words, over what a row holds.
+        (
+            "SELECT error('Catalog Error: Table with name ' || v[:3] || ' does not exist!') FROM held",
+            "InvalidInputException",
+        ),
+    ],
+)
+def test_an_engines_other_errors_are_told_by_their_kind_alone(sql, kind):
+    assert failure_text("entity 'party'", _refused_by_duckdb(sql)) == f"entity 'party': {kind}"
+
+
+class _UndefinedTable(Exception):
+    """PostgreSQL's refusal as psycopg carries it: its fields, and a text that repeats the line."""
+
+    sqlstate = "42P01"
+
+    def __init__(self, **fields: str) -> None:
+        said = 'relation "dim" does not exist'
+        super().__init__(f"{said}\nLINE 1: SELECT 'one value' FROM dim")
+        self.diag = SimpleNamespace(sqlstate="42P01", message_primary=said, **fields)
+
+
+#: As a driver's package raises it.
+_UndefinedTable.__module__ = "psycopg.errors"
+
+
+def test_every_engines_refusal_of_a_missing_table_names_it():
+    trino = FederationError(
+        "USER_ERROR", "TABLE_NOT_FOUND", "line 1:15: Table 's.v.dim' does not exist"
+    )
+    assert failure_text("entity 'party'", trino) == (
+        "entity 'party': FederationError: table \"s.v.dim\" does not exist"
+    )
+    postgres = _UndefinedTable(statement_position="25")
+    assert failure_text("entity 'party'", postgres) == (
+        "entity 'party': _UndefinedTable (SQLSTATE 42P01): relation \"dim\" does not exist"
+    )
+    # Of a name a routine read from a value, and not of the statement it was sent.
+    of_a_value = _UndefinedTable(context="PL/pgSQL function f() line 1", internal_position="8")
+    assert failure_text("entity 'party'", of_a_value) == (
+        "entity 'party': _UndefinedTable (SQLSTATE 42P01)"
+    )
 
 
 def test_a_refusal_with_no_driver_behind_it_keeps_its_words():

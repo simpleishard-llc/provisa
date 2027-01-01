@@ -42,7 +42,7 @@ Einiges ist anders als in Neo4j. Ein Label, das das Modell nicht hat, wird abgel
 
 Cypher erreicht Ihre Daten auf drei Wegen, alle unter derselben Governance.
 
-**HTTP.** Senden Sie `POST /data/cypher` mit einem JSON-Rumpf: `{"query": "...", "params": {...}}`. Ein Lesezugriff liefert typisierte Zeilen, ein Schreibvorgang liefert `affected_rows` mit den Zahlen dessen, was er angelegt, gesetzt und gelöscht hat. Knoten, Beziehungen und Pfade in einem `RETURN` kommen als JSON zurück:
+**HTTP.** Senden Sie `POST /data/cypher` mit einem JSON-Rumpf: `{"query": "...", "variables": {...}}`. Ein Lesezugriff liefert typisierte Zeilen, ein Schreibvorgang liefert `affected_rows` mit den Zahlen dessen, was er angelegt, gesetzt und gelöscht hat. Knoten, Beziehungen und Pfade in einem `RETURN` kommen als JSON zurück:
 
 | Wert | Felder |
 |---|---|
