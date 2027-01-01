@@ -47,7 +47,7 @@ import math
 import re
 import uuid
 import weakref
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, time
 from decimal import Decimal
@@ -515,31 +515,105 @@ class EntitiesRead:
                     }
         return {"data": {self.alias: results}}
 
-    def without(self, refused: set[str]) -> EntitiesRead:
-        """This read with the groups of the aliases ``refused`` left out, answered null."""
-        if self.document is None or not refused:
-            return self
-        (operation,) = self.document.definitions
-        assert isinstance(operation, OperationDefinitionNode)  # _operation writes one query
-        kept = [f for f in operation.selection_set.selections if _answers(f) not in refused]
-        groups = [g for g in self.groups if g.alias not in refused]
-        if not kept:
+    def fields(self) -> dict[str, FieldNode]:
+        """Each group's own read, by the group's alias."""
+        if self.document is None:
+            return {}
+        return {_key(field): field for field in _plain_fields(self._operation().selection_set)}
+
+    def reading(self, fields: Mapping[str, FieldNode]) -> EntitiesRead:
+        """This read with each group read as ``fields`` has it; one it does not have is answered
+        null."""
+        groups = [g for g in self.groups if g.alias in fields]
+        if not fields:
             return dataclasses.replace(self, document=None, variables={}, groups=groups)
-        body = SelectionSetNode(selections=tuple(kept))
-        document, variables = _operation(operation, body, self.variables, [], {})
+        body = SelectionSetNode(selections=tuple(fields.values()))
+        document, variables = _operation(self._operation(), body, self.variables, [], {})
         return dataclasses.replace(self, document=document, variables=variables, groups=groups)
 
+    def _operation(self) -> OperationDefinitionNode:
+        assert self.document is not None  # asked of a read that reads
+        (operation,) = self.document.definitions
+        assert isinstance(operation, OperationDefinitionNode)  # _operation writes one query
+        return operation
 
-def _answers(selection: SelectionNode) -> str:
-    assert isinstance(selection, FieldNode)  # a read's root selections are plain fields
-    return _key(selection)
+
+def _plain_fields(selections: SelectionSetNode | None) -> list[FieldNode]:
+    """The fields of a selection :class:`_Seen` made, which are plain fields alone."""
+    return [f for f in selections.selections if isinstance(f, FieldNode)] if selections else []
+
+
+#: Whether the caller's rights refuse the one root field given.
+_Refused = Callable[[FieldNode], Awaitable[bool]]
+
+
+async def without_refused(
+    field: FieldNode,
+    hidden: Hidden,
+    of: GraphQLObjectType,
+    row_types: Collection[str],
+    refused: _Refused,
+) -> FieldNode | None:
+    """``field``, which reads rows ``of`` a type and is ``refused``, with each part of it the
+    caller's rights refuse taken out and told to ``hidden``; None where its rows themselves are
+    refused. ``row_types``: the types whose rows are the caller's to know of."""
+    inner = _plain_fields(field.selection_set)
+    values = [f for f in inner if f.selection_set is None]
+    if len(values) == len(inner):
+        return None
+    rows = values
+    if not rows:
+        if of.name not in row_types:
+            return None
+        rows = [_field("__typename")]
+    if await refused(_selecting(field, rows)):
+        return None
+    kept: list[FieldNode] = []
+    for part in inner:
+        key = _key(part)
+        if part.selection_set is None:
+            kept.append(part)
+            continue
+
+        async def below(nested: FieldNode) -> bool:
+            return await refused(_selecting(field, [*rows, nested]))
+
+        if not await below(part):
+            kept.append(part)
+            continue
+        asked = [_key(f) for f in _plain_fields(part.selection_set)]
+        unseen = hidden.within.get(key) or Hidden(asked=asked)
+        part_of = get_named_type(of.fields[part.name.value].type)
+        assert isinstance(part_of, GraphQLObjectType)  # it has a selection
+        read = await without_refused(part, unseen, part_of, row_types, below)
+        if read is None:
+            hidden.keys.append(key)
+            continue
+        hidden.within[key] = unseen
+        kept.append(read)
+    if not kept:
+        kept, hidden.emptied = rows, True
+    answered = _selecting(field, kept)
+    # Each part was judged beside the rows alone: what is refused together is not answered.
+    return None if await refused(answered) else answered
+
+
+def _selecting(field: FieldNode, selections: list[FieldNode]) -> FieldNode:
+    return FieldNode(
+        alias=field.alias,
+        name=field.name,
+        arguments=field.arguments,
+        directives=field.directives,
+        selection_set=SelectionSetNode(selections=tuple(selections)),
+    )
 
 
 async def answerable(read: EntitiesRead, state: Any, surface: RoleSurface, role_id: str):
-    """``read`` without the groups the caller's rights refuse, each judged by the pipeline's own
+    """``read`` without what the caller's rights refuse, each group judged by the pipeline's own
     governance of the statement it comes to. A view the caller is served may read what the caller
     is not, which refuses every read of it: REQ-259 answers its entities null, as those of a type
-    the caller cannot see, and the rest of the batch as asked. Judged before anything is read, and
+    the caller cannot see; a field nested in an entity that is refused so is null by itself
+    (:func:`without_refused`), and the rest of the batch is answered as asked. Judged before anything is read, and
     only where a statement reads a view: a table the caller's own schema holds is not refused.
 
     What refuses a statement for its size, or an operator's floor, refuses the request."""
@@ -554,24 +628,46 @@ async def answerable(read: EntitiesRead, state: Any, surface: RoleSurface, role_
     view_map = state.view_sql_map
     if read.document is None or not view_map:
         return read
-    try:
-        fields = compile_query(read.document, surface.context, read.variables)
-    except SampleRefused as exc:
-        raise GraphQLDocumentError([str(exc)]) from exc
     names = view_names(view_map, role_governance(state, surface, role_id).table_map)
-    refused: set[str] = set()
-    for compiled in fields:
-        statement = compiled.pipeline_statement()
-        if not views_read(statement.tree, view_map, names):
-            continue
-        view = ModelView(state, role_id, statement.text, surface)
+
+    async def refused_of(asked: EntitiesRead) -> set[str]:
+        assert asked.document is not None  # it reads a field at least
         try:
-            await _govern_compiled(statement, view, current_session_vars.get(), sdl_joins=True)
-        except (ComplexityLimitExceeded, OperatorFloorError):
-            raise
-        except PermissionError:
-            refused.add(compiled.root_field)
-    return read.without(refused)
+            fields = compile_query(asked.document, surface.context, asked.variables)
+        except SampleRefused as exc:
+            raise GraphQLDocumentError([str(exc)]) from exc
+        refused: set[str] = set()
+        for compiled in fields:
+            statement = compiled.pipeline_statement()
+            if not views_read(statement.tree, view_map, names):
+                continue
+            view = ModelView(state, role_id, statement.text, surface)
+            try:
+                await _govern_compiled(statement, view, current_session_vars.get(), sdl_joins=True)
+            except (ComplexityLimitExceeded, OperatorFloorError):
+                raise
+            except PermissionError:
+                refused.add(compiled.root_field)
+        return refused
+
+    async def refused_alone(field: FieldNode) -> bool:
+        return bool(await refused_of(read.reading({_key(field): field})))
+
+    refused = await refused_of(read)
+    if not refused:
+        return read
+    row_types = {meta.type_name for meta in surface.context.tables.values()}
+    fields: dict[str, FieldNode] = {}
+    asked = read.fields()
+    for group in read.groups:
+        kept: FieldNode | None = asked[group.alias]
+        if group.alias in refused:
+            of = surface.schema.type_map[group.type.type_name]
+            assert isinstance(of, GraphQLObjectType)
+            kept = await without_refused(kept, group.hidden, of, row_types, refused_alone)
+        if kept is not None:
+            fields[group.alias] = kept
+    return read.reading(fields)
 
 
 @dataclass

@@ -16,6 +16,7 @@ through the governed pipeline as that role; these tests hold the rewrite and the
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import gc
 import itertools
@@ -38,6 +39,7 @@ from graphql import (
     GraphQLString,
     parse,
     print_ast,
+    validate,
 )
 
 from provisa.api.data import federation as fed_mod
@@ -826,7 +828,8 @@ class TestAGroupTheCallersRightsRefuse:
     REPS = [{"__typename": "Customers", "id": 10}, {"__typename": "Orders", "id": 1}]
 
     def test_is_null_and_the_others_are_read(self):
-        read = _routed(self.QUERY, {"r": self.REPS}).without({"e0"})
+        read = _routed(self.QUERY, {"r": self.REPS})
+        read = read.reading({"e1": read.fields()["e1"]})
         assert "customers" not in print_ast(read.document)
         assert read.variables == {"e1_id": [1]}
         assert read.answer({"data": {"e1": [{"id": 1, "region": "us"}]}})["data"] == {
@@ -834,9 +837,92 @@ class TestAGroupTheCallersRightsRefuse:
         }
 
     def test_all_of_them_read_nothing(self):
-        read = _routed(self.QUERY, {"r": self.REPS}).without({"e0", "e1"})
+        read = _routed(self.QUERY, {"r": self.REPS}).reading({})
         assert read.document is None
         assert read.answer({"data": {}}) == {"data": {"_entities": [None, None]}}
+
+
+class TestAPartTheCallersRightsRefuse:
+    """A nested field whose read is refused is null by itself; what it is nested in is answered."""
+
+    SHAPE = {
+        "Orders": {
+            "id": GraphQLInt,
+            "region": GraphQLString,
+            "pay": "Pays",
+            "customer": "Customers",
+        },
+        "Customers": {"id": GraphQLInt, "name": GraphQLString, "pay": "Pays", "last": "Orders"},
+        "Pays": {"id": GraphQLInt, "total": GraphQLInt},
+    }
+
+    def _answered(self, selection: str, refused: str, row: dict, typename="Orders"):
+        """The entity 1 as answered, and what is read of it, where a read that names ``refused`` is
+        refused; ``row``: what the read gives."""
+        surface = _role_surface(self.SHAPE)
+        query = _ENTITY_READ.format(f"... on {typename} {{ {selection} }}")
+        read = _routed(
+            query,
+            {"r": [{"__typename": typename, "id": 1}]},
+            caller=surface,
+            published=self.SHAPE,
+        )
+        (group,) = read.groups
+
+        async def judge(field) -> bool:
+            assert not validate(
+                surface.schema, read.reading({"e0": field}).document
+            )  # each read judged is one the caller's schema holds
+            return refused in print_ast(field)
+
+        of = surface.schema.type_map[typename]
+        field = asyncio.run(
+            fed_mod.without_refused(read.fields()["e0"], group.hidden, of, set(self.SHAPE), judge)
+        )
+        if field is None:
+            return None, read.reading({}).answer({"data": {}})["data"]["_entities"]
+        read = read.reading({"e0": field})
+        return print_ast(read.document), read.answer({"data": {"e0": [row]}})["data"]["_entities"]
+
+    def test_one_level_down(self):
+        sent, found = self._answered(
+            "region pay { total } customer { name }",
+            "pay",
+            {"id": 1, "region": "us", "customer": {"name": "Ann"}},
+        )
+        assert "pay" not in sent
+        assert found == [
+            {
+                "__typename": "Orders",
+                "region": "us",
+                "pay": None,
+                "customer": {"name": "Ann"},
+                "id": 1,
+            }
+        ]
+
+    def test_two_levels_down(self):
+        row = {"id": 1, "customer": {"name": "Ann"}}
+        sent, found = self._answered("customer { name p: pay { total } }", "p: pay", row)
+        assert "pay" not in sent
+        assert found == [{"__typename": "Orders", "customer": {"name": "Ann", "p": None}, "id": 1}]
+
+    def test_all_that_is_asked_of_a_nested_row(self):
+        row = {"id": 1, "customer": {"__typename": "Customers"}}
+        sent, found = self._answered("customer { pay { total } }", "pay", row)
+        assert "pay" not in sent
+        assert found == [{"__typename": "Orders", "customer": {"pay": None}, "id": 1}]
+
+    def test_a_nested_row_itself(self):
+        sent, found = self._answered(
+            "region customer { name last { id } }", "customer", {"id": 1, "region": "us"}
+        )
+        assert "customer" not in sent
+        assert found == [{"__typename": "Orders", "region": "us", "customer": None, "id": 1}]
+
+    def test_the_entity_itself(self):
+        assert self._answered("region pay { total }", "region", {}) == (None, [None])
+        assert self._answered("region", "region", {}) == (None, [None])
 
 
 class TestAFragmentIsReadOncePerSelectionSet:

@@ -126,11 +126,12 @@ def _asked(
     tree: exp.Expr, gov_ctx: GovernanceContext
 ) -> Iterable[tuple[exp.EQ, exp.Table | None, int, str]]:
     """Each condition :func:`in_clear` wrote in ``tree``, with the registered table it asks of,
-    that table's id and the column's physical name; no table where none is in its scope."""
+    that table's id and the column's physical name; no table where none is in its scope, or the
+    one that is has no such column."""
     from provisa.compiler.stage2 import (
         _get_tables_from_select,
         _table_node_in_scope,
-        registered_name,
+        column_read,
     )
 
     for condition in list(tree.find_all(exp.EQ)):
@@ -146,10 +147,11 @@ def _asked(
                 ((t, i) for t, i in _get_tables_from_select(select, gov_ctx) if i is not None),
                 None,
             )
-        if read is None:
+        physical = None if read is None else column_read(gov_ctx, read[1], column.this)
+        if read is None or physical is None:
             yield condition, None, 0, column.name
         else:
-            yield condition, *read, registered_name(gov_ctx, read[1], column.name)
+            yield condition, *read, physical
 
 
 def _read_answer(condition: exp.EQ, physical: str) -> None:
@@ -271,17 +273,18 @@ def settle(
             condition.replace(exp.Boolean(this=said))
 
 
-def carried_columns(asked: Iterable[str]) -> list[Any]:
-    """The select-list items by which a view's own governed read carries the answers ``asked`` to
-    the statement it is put into."""
-    from provisa.compiler.naming import apply_sql_name
+def carried_columns(gov_ctx: GovernanceContext, tid: int, asked: Iterable[str]) -> list[Any]:
+    """The select-list items by which the governed read of a view, registered as ``tid``, carries
+    the answers ``asked`` to the statement it is put into."""
+    from provisa.compiler.stage2 import exposed_names
 
+    names = exposed_names(gov_ctx, tid)
     return [
         exp.alias_(
             exp.Case(
                 ifs=[
                     exp.If(
-                        this=in_clear(exp.column(apply_sql_name(physical), quoted=True)),
+                        this=in_clear(exp.column(names[physical], quoted=True)),
                         true=_flag(True),
                     )
                 ],

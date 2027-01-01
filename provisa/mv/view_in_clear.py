@@ -19,8 +19,14 @@ Where it depends on the row, the view's body carries a flag beside the column
 (:meth:`ThroughViews.carrying`), made of the same condition asked of each input, which governance
 answers where it applies that input's rules. Columns are followed through expressions, derived
 tables, common table expressions, unions, DISTINCT and other views; a row made of several (a
-group, a DISTINCT) reads in clear where all of them do. A column that cannot be followed is read
-in clear only where nothing the view reads is read otherwise.
+group, a DISTINCT) reads in clear where all of them do. Of a CASE or a COALESCE the row reads what
+chose its value and the value chosen; a row an outer join found nothing for reads nothing there.
+
+A column that cannot be followed so is read in clear only where every column it derives from, by
+the view's lineage (``transform_view_rules``), is read so on every row.
+
+A name is a table's column as governance reads it (``stage2.column_read``). One that is no column
+of what it is read of is not followed, and never in clear.
 
 A view answered from its stored rows is not expanded: its inputs' masks are put over its columns
 by their lineage (``transform_view_rules.reader_rows``), and the same lineage answers here."""
@@ -30,7 +36,7 @@ by their lineage (``transform_view_rules.reader_rows``), and the same lineage an
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from sqlglot import exp
@@ -43,22 +49,72 @@ if TYPE_CHECKING:
 
 #: Whether a column is read in clear on every row, on none, or by the row.
 Answer = bool | None
+#: Whether a row reads a value masked: every row, none, or those this condition holds on.
+_Masked = bool | exp.Expr
+#: The registered columns an output derives from, by table id and physical name.
+_Lineage = frozenset[tuple[int, str]]
 
 
 class _Unfollowed(Exception):
     """A column whose inputs cannot be told from the view's SQL."""
 
 
+@dataclass(frozen=True)
+class _Cte:
+    """A common table expression, and those its own query reads."""
+
+    node: exp.CTE
+    ctes: Mapping[str, _Cte]
+
+
 @dataclass
 class _Source:
-    """One relation a SELECT reads: its own name, its columns' names, how each is read (:data:`Answer`), and,
-    for a derived table, the query it is."""
+    """One relation a SELECT reads: its own name; the names a star over it gives; the column a name
+    reads, None where it has none of that name; how that column is read (:data:`Answer`); and
+    whether the relation can carry that answer for a column no row reads in clear."""
 
     named: exp.Identifier  # as the SELECT names it
     names: list[str]
-    answer: Callable[[str], Answer]
-    query: exp.Expr | None = None
+    column: Callable[[exp.Identifier], str | int | None]
+    answer: Callable[[str | int], Answer]
+    carries: Callable[[str | int], bool]
+    #: The query it is, for a derived table, and the CTE that is, where it is one.
+    query: _Query | None = None
+    cte: _Cte | None = None
     view: bool = False
+    #: On the side of an outer join that a row may find nothing on.
+    optional: bool = False
+
+    def read(self, column: str | int) -> Answer:
+        """How the SELECT's rows read ``column``: one that found no row here reads no mask."""
+        answer = self.answer(column)
+        return None if answer is False and self.optional and self.carries(column) else answer
+
+
+@dataclass
+class _Query:
+    """A query of a view's SQL as it was written: the CTEs in its sight, its outputs' names, and, of
+    a SELECT, each output's item and what it reads."""
+
+    node: exp.Expr  # held, so that no other takes its id
+    ctes: Mapping[str, _Cte]
+    names: list[str]
+    items: list[exp.Expr] = field(default_factory=list)
+    sources: dict[str, _Source] = field(default_factory=dict)
+    answers: dict[int, Answer] = field(default_factory=dict)
+    places: dict[str, list[int]] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.places = {}
+        for at, name in enumerate(self.names):
+            self.places.setdefault(name.lower(), []).append(at)
+
+    def place(self, name: str) -> int | None:
+        """The output ``name`` is, in any letter case; not followed where two are."""
+        found = self.places.get(name.lower(), []) if name else []
+        if len(found) > 1:
+            raise _Unfollowed
+        return found[0] if found else None
 
 
 def _all(answers: Iterable[Answer]) -> Answer:
@@ -69,9 +125,10 @@ def _all(answers: Iterable[Answer]) -> Answer:
 
 class ThroughViews:
     """The answers for one reader (``gov``) of the views ``definitions`` holds. ``expanded``: the
-    views whose SQL is put into the statement; ``stored``: each view read from its stored rows
-    under the reader's masks, with its columns' lineage. Any other view is read under its own rules
-    alone (another region's copy, an owned view, stored rows the reader sees whole)."""
+    views whose SQL is put into the statement. ``lineage``: what each registered column of a view
+    derives from, for one of them and for one read from its stored rows under the reader's masks;
+    None for any other view, which is read under its own rules alone (another region's copy, an
+    owned view, stored rows the reader sees whole). ``behind``: every table a view reads."""
 
     def __init__(
         self,
@@ -79,16 +136,24 @@ class ThroughViews:
         definitions: Mapping[str, str | exp.Expr],
         names: Mapping[str, str | None],
         expanded: Collection[str],
-        stored: Callable[[str], Mapping[str, frozenset[tuple[int, str]]] | None],
+        lineage: Callable[[str], Mapping[str, _Lineage] | None],
         behind: Callable[[str], set[int]],
     ) -> None:
+        from provisa.compiler.stage2 import view_table_ids
+
         self._gov = gov
         self._definitions = definitions
         self._names = names
         self._expanded = expanded
-        self._stored = stored
+        self._lineage = lineage
         self._behind = behind
+        self._views = {
+            table_id: view for view, table_id in view_table_ids(gov.table_map, definitions).items()
+        }
         self._bodies: dict[tuple[str, str], Answer] = {}
+        self._parsed: dict[str, exp.Expr] = {}
+        self._queries: dict[int, _Query] = {}  # by the id of the query's node
+        self._flagged_ctes: dict[tuple[int, tuple[int, ...]], str] = {}
 
     # -- a view's column ---------------------------------------------------------------------------
 
@@ -98,7 +163,7 @@ class ThroughViews:
 
         table_id = view_table_id(view, self._gov.table_map)
         assert table_id is not None  # asked of a registered table's column
-        return _all((own_answer(self._gov, table_id, physical), self.body(view, physical)))
+        return _all((self._column(table_id, physical), self.body(view, physical)))
 
     def body(self, view: str, physical: str) -> Answer:
         """:meth:`answer` by the rules on what ``view`` reads, its own table's left out."""
@@ -108,103 +173,116 @@ class ThroughViews:
         return self._bodies[of]
 
     def _body(self, view: str, physical: str) -> Answer:
-        from provisa.compiler.naming import apply_sql_name
+        if view in self._expanded:
+            try:
+                query = self._of(self._body_of(view), {})
+                return self._output(query, _registered_place(query, physical))
+            except _Unfollowed:
+                pass
+        lineage = self._lineage(view)
+        if lineage is None:
+            return True
+        # Every row alike: the lineage tells of columns, not of rows.
+        return self._in_clear_throughout(view, lineage.get(physical))
 
-        if view not in self._expanded:
-            lineage = self._stored(view)
-            if lineage is None:
-                return True
-            read = lineage.get(apply_sql_name(physical), lineage.get(physical, frozenset()))
-            # Its masks are put over every stored row alike.
-            return all(self._column(tid, name) is True for tid, name in read)
-        try:
-            body = parsed_view(self._definitions[view])
-            return self._query(body, {})(apply_sql_name(physical))
-        except _Unfollowed:
-            return self._whole(view)
+    def _in_clear_throughout(self, view: str, lineage: _Lineage | None) -> bool:
+        """Whether what derives from ``lineage`` is read in clear on every row of ``view``; not
+        where nothing is known of it. What is not placed may be of anything the view reads."""
+        from provisa.mv.transform_view_rules import UNPLACED
 
-    def _whole(self, view: str) -> bool:
-        """Whether everything ``view`` reads is read in clear on every row."""
+        if lineage is None:
+            return False
+        if UNPLACED not in lineage:
+            # An expanded view's lineage ends at the views its SQL reads, a stored one's at tables.
+            answer = self._named if view in self._expanded else self._column
+            return all(answer(table_id, name) is True for table_id, name in lineage)
         return all(
             self._column(table_id, name) is True
             for table_id in self._behind(view)
             for name, _type in self._gov.all_columns.get(table_id, [])
         )
 
-    def _column(self, table_id: int, name: str) -> Answer:
-        """How the reader reads the column a statement names ``name`` of table ``table_id``."""
-        from provisa.compiler.stage2 import registered_name
+    def _named(self, table_id: int, physical: str) -> Answer:
+        """How the reader reads the column ``physical`` of the table or view ``table_id``."""
+        view = self._views.get(table_id)
+        return self._column(table_id, physical) if view is None else self.answer(view, physical)
 
-        physical = registered_name(self._gov, table_id, name)
+    def _body_of(self, view: str) -> exp.Expr:
+        if view not in self._parsed:
+            self._parsed[view] = parsed_view(self._definitions[view])
+        return self._parsed[view]
+
+    def _column(self, table_id: int, physical: str) -> Answer:
+        """How the reader reads the column ``physical`` of table ``table_id`` by its own rules. One
+        it is not served is read as NULL, which is no value of it."""
         computed = dict(self._gov.computed_columns.get(table_id, ())).get(physical)
-        if computed is None:
-            return own_answer(self._gov, table_id, physical)
-        # REQ-2378: computed from the table's columns as the reader reads them.
-        return all(self._column(table_id, c.name) is True for c in computed.find_all(exp.Column))
+        if computed is not None and not self._hidden(table_id, physical):
+            # REQ-2378: computed from the table's columns as the reader reads them.
+            return all(
+                self._column(table_id, c.name) is True for c in computed.find_all(exp.Column)
+            )
+        if physical not in {name for name, _type in self._gov.all_columns.get(table_id, [])}:
+            return False
+        return False if self._hidden(table_id, physical) else self._ruled(table_id, physical)
 
-    def _columns(self, table_id: int) -> list[str]:
-        from provisa.compiler.naming import apply_sql_name
+    def _ruled(self, table_id: int, physical: str) -> Answer:
+        return own_answer(self._gov, table_id, physical)
 
-        return [
-            self._gov.published_name.get((table_id, name), apply_sql_name(name))
-            for name, _type in self._gov.all_columns.get(table_id, [])
-        ]
+    def _hidden(self, table_id: int, physical: str) -> bool:
+        if (table_id, physical) in self._gov.computed_withheld:
+            return True
+        reads = self._gov.member_reads.get(table_id)
+        if reads is not None and physical in reads.columns:
+            return False  # by its members, whose reads say so
+        served = self._gov.visible_columns.get(table_id)
+        return served is not None and physical not in served
 
     # -- a query's outputs -------------------------------------------------------------------------
 
-    def _query(self, query: exp.Expr, ctes: Mapping[str, exp.Expr]) -> Callable[[str], Answer]:
-        """How each output of ``query`` is read, by name."""
-        names = [n.lower() for n in self._outputs(query, ctes)]
+    def _of(self, query: exp.Expr, ctes: Mapping[str, _Cte]) -> _Query:
+        """``query``, which reads the CTEs ``ctes`` beside its own, read once as it was written."""
+        held = self._queries.get(id(query))
+        if held is None:
+            held = self._queries[id(query)] = self._read(query, _within(query, ctes))
+        return held
 
-        def answer(name: str) -> Answer:
-            if names.count(name.lower()) != 1:
-                raise _Unfollowed
-            return self._output(query, names.index(name.lower()), ctes)
-
-        return answer
-
-    def _outputs(self, query: exp.Expr, ctes: Mapping[str, exp.Expr]) -> list[str]:
+    def _read(self, query: exp.Expr, ctes: Mapping[str, _Cte]) -> _Query:
         if isinstance(query, exp.Subquery) and not query.args.get("joins"):
-            return self._outputs(query.this, ctes)
-        ctes = _within(query, ctes)
+            return _Query(query, ctes, self._of(query.this, ctes).names)
         if isinstance(query, exp.SetOperation):
-            return self._outputs(query.left, ctes)
+            return _Query(query, ctes, self._of(query.left, ctes).names)
         if not isinstance(query, exp.Select):
             raise _Unfollowed
-        return [name for name, _item in self._items(query, ctes)]
+        sources = self._sources(query, ctes)
+        items = self._items(query, sources)
+        return _Query(query, ctes, [n for n, _i in items], [i for _n, i in items], sources)
 
-    def _output(self, query: exp.Expr, at: int, ctes: Mapping[str, exp.Expr]) -> Answer:
-        if isinstance(query, exp.Subquery):
-            return self._output(query.this, at, ctes)
-        ctes = _within(query, ctes)
-        if isinstance(query, exp.SetOperation):
-            _require_union(query)
-            sides = {self._output(query.left, at, ctes), self._output(query.right, at, ctes)}
+    def _output(self, query: _Query, at: int) -> Answer:
+        if at not in query.answers:
+            query.answers[at] = self._answer(query, at)
+        return query.answers[at]
+
+    def _answer(self, query: _Query, at: int) -> Answer:
+        node = query.node
+        if isinstance(node, exp.Subquery):
+            return self._output(self._of(node.this, query.ctes), at)
+        if isinstance(node, exp.SetOperation):
+            _require_union(node)
+            sides = {
+                self._output(self._of(side, query.ctes), at) for side in (node.left, node.right)
+            }
             answer = sides.pop() if len(sides) == 1 else None
-            if answer is None and _merged(query):
-                self._require_rows_told_apart(query, ctes)
-            return answer
-        assert isinstance(query, exp.Select)  # _outputs refuses any other
-        items = self._items(query, ctes)
-        if at >= len(items):
-            raise _Unfollowed
-        item = items[at][1]
-        answer = _all(a for _c, _s, a in self._inputs(item, self._sources(query, ctes)))
-        if answer is None and item.find(exp.Window):
-            raise _Unfollowed  # made of other rows than its own
-        if answer is None and _merged(query):
-            self._require_rows_told_apart(query, ctes)
+        else:
+            if at >= len(query.items):
+                raise _Unfollowed
+            masked = self._masked(query.items[at], query, {})
+            answer = not masked if isinstance(masked, bool) else None
+        if answer is None and _merged(node):
+            _require_rows_told_apart(query)
         return answer
 
-    def _require_rows_told_apart(self, query: exp.Expr, ctes: Mapping[str, exp.Expr]) -> None:
-        """Follow no column by the row through rows made one that cannot be made one again beside
-        their flags: they are bounded, or two of their columns go by one name or one by none."""
-        names = self._outputs(query, ctes)
-        if _bounded(query) or "" in names or len(set(names)) != len(names):
-            raise _Unfollowed
-
     def _items(
-        self, select: exp.Select, ctes: Mapping[str, exp.Expr]
+        self, select: exp.Select, sources: Mapping[str, _Source]
     ) -> list[tuple[str, exp.Expr]]:
         """Each output of ``select`` with its item, a star as the columns it reads."""
         items: list[tuple[str, exp.Expr]] = []
@@ -213,12 +291,14 @@ class ThroughViews:
             if not star and not (isinstance(item, exp.Column) and isinstance(item.this, exp.Star)):
                 items.append((_output_name(item), item))
                 continue
-            if star and (_merges(select) or item.args.get("except_") or item.args.get("replace")):
+            options = item if star else item.this
+            if any(options.args.get(k) for k in ("except_", "replace", "rename", "ilike")):
                 raise _Unfollowed
-            sources = self._sources(select, ctes)
-            if star and (_untold(select) or len(sources) != len(_relations(select))):
+            if star and (_merges(select) or not _told(select, sources)):
                 raise _Unfollowed
             for alias in sources if star else [_alias(sources, item.table)]:
+                if "" in sources[alias].names:
+                    raise _Unfollowed
                 items += [
                     (name, exp.column(name, table=sources[alias].named.copy(), quoted=True))
                     for name in sources[alias].names
@@ -227,10 +307,10 @@ class ThroughViews:
 
     # -- a SELECT's columns ------------------------------------------------------------------------
 
-    def _sources(self, select: exp.Select, ctes: Mapping[str, exp.Expr]) -> dict[str, _Source]:
+    def _sources(self, select: exp.Select, ctes: Mapping[str, _Cte]) -> dict[str, _Source]:
         """Each relation ``select`` reads that can be told, by the name it is read under."""
         found: dict[str, _Source] = {}
-        for relation in _relations(select):
+        for relation, optional in zip(_relations(select), _optional(select), strict=True):
             alias = relation.args.get("alias")
             if alias is not None and alias.args.get("columns"):
                 continue
@@ -239,198 +319,341 @@ class ThroughViews:
                 continue
             source = self._source(relation, named, ctes)
             if source is not None:
+                source.optional = optional
                 found[relation.alias_or_name] = source
         return found
 
     def _source(
-        self, relation: exp.Expr, named: exp.Identifier, ctes: Mapping[str, exp.Expr]
+        self, relation: exp.Expr, named: exp.Identifier, ctes: Mapping[str, _Cte]
     ) -> _Source | None:
+        from provisa.compiler.cte_utils import folded_identifier
         from provisa.compiler.naming import table_id_of
-        from provisa.compiler.stage2 import registered_name, view_table_id
+        from provisa.compiler.stage2 import view_table_id
 
+        if any(relation.args.get(k) for k in ("joins", "pivots")):
+            return None
         if isinstance(relation, exp.Subquery) and isinstance(relation.this, exp.Query):
-            return self._derived(relation.this, named, ctes)
+            return self._derived(self._of(relation.this, ctes), named)
         if not isinstance(relation, exp.Table) or not isinstance(relation.this, exp.Identifier):
             return None
-        if not relation.db and relation.name in ctes:
-            return self._derived(ctes[relation.name], named, ctes)
+        if not relation.db:
+            name = folded_identifier(relation.this)
+            if name in ctes:
+                cte = ctes[name]
+                return self._derived(self._of(cte.node.this, cte.ctes), named, cte)
+            if name.lower() in (held.lower() for held in ctes):
+                return None  # a CTE to an engine that compares names without case, else a table
         view = view_of(relation, self._definitions, self._names)
         if view is None:
             table_id = table_id_of(relation, self._gov.table_map)
-            if table_id is None:
-                return None
-            computed = [name for name, _ in self._gov.computed_columns.get(table_id, ())]
-            return _Source(
-                named,
-                [*self._columns(table_id), *computed],
-                lambda name: self._column(table_id, name),
-            )
+            return None if table_id is None else self._registered(table_id, named)
         view_id = view_table_id(view, self._gov.table_map)
-        if view_id is None:
-            return None
-        served = self._gov.visible_columns.get(view_id)
-        names = [
-            name
-            for name in self._columns(view_id)
-            if served is None or registered_name(self._gov, view_id, name) in served
-        ]
+        return None if view_id is None else self._registered(view_id, named, view)
+
+    def _registered(self, table_id: int, named: exp.Identifier, view: str | None = None) -> _Source:
+        """The registered table ``table_id``, which ``view`` is stored as, if one."""
+        from provisa.compiler.stage2 import column_read, exposed_names
+
+        exposed = exposed_names(self._gov, table_id)
+        names = list(exposed.values())
+        if view is not None:
+            # A table's hidden column a star covers is NULL; a view's is none of its columns.
+            names = [n for physical, n in exposed.items() if not self._hidden(table_id, physical)]
+
+        def answer(column: str | int) -> Answer:
+            return self._named(table_id, str(column))
+
+        def carries(column: str | int) -> bool:
+            # By the column's own masks, or by the flag an expanded view's SQL carries.
+            physical = str(column)
+            if self._hidden(table_id, physical):
+                return False
+            if view is not None and self.body(view, physical) is not True:
+                return view in self._expanded
+            return self._ruled(table_id, physical) is not True
+
+        if view is not None and view in self._expanded and not self._gives(view, exposed.values()):
+            names = [""]  # its own SQL names them otherwise
         return _Source(
             named,
             names,
-            lambda name: self.answer(view, registered_name(self._gov, view_id, name)),
-            view=True,
+            lambda name: column_read(self._gov, table_id, name),
+            answer,
+            carries,
+            view=view is not None,
         )
 
-    def _derived(
-        self, query: exp.Expr, named: exp.Identifier, ctes: Mapping[str, exp.Expr]
-    ) -> _Source:
-        return _Source(named, self._outputs(query, ctes), self._query(query, ctes), query=query)
+    def _gives(self, view: str, names: Collection[str]) -> bool:
+        """Whether the SQL of ``view`` names its outputs ``names``, as its table is registered."""
+        try:
+            return set(self._of(self._body_of(view), {}).names) == set(names)
+        except _Unfollowed:
+            return False
 
-    def _inputs(
-        self, item: exp.Expr, sources: Mapping[str, _Source]
-    ) -> list[tuple[exp.Column, str, Answer]]:
-        """Each column ``item`` reads, with the relation it is of and how it is read; one two
-        relations hold (merged by USING) once for each."""
+    def _derived(self, query: _Query, named: exp.Identifier, cte: _Cte | None = None) -> _Source:
+        from provisa.compiler.cte_utils import folded_identifier
+
+        return _Source(
+            named,
+            query.names,
+            lambda name: query.place(folded_identifier(name)),
+            lambda at: self._output(query, int(at)),
+            lambda _at: True,
+            query=query,
+            cte=cte,
+        )
+
+    # -- what a value reads ------------------------------------------------------------------------
+
+    def _masked(self, item: exp.Expr, query: _Query, below: dict[str, dict[int, str]]) -> _Masked:
+        """Whether a row of the SELECT ``query`` reads ``item`` masked. ``below`` is given, by the
+        derived table it is of, each output whose flag the answer reads, with the flag's name."""
         if item.find(exp.Query):
             raise _Unfollowed
-        inputs: list[tuple[exp.Column, str, Answer]] = []
-        for column in item.find_all(exp.Column):
-            select = column.find_ancestor(exp.Select)
-            holders = [_alias(sources, column.table)] if column.table else list(sources)
-            holders = [a for a in holders if _holds(sources[a], column.name)]
-            if not holders or (not column.table and select is not None and _untold(select)):
+        whole = item.find(exp.Window) is not None
+        # A value made of several rows is made of all it names.
+        chosen = not whole and item.find(exp.AggFunc) is None
+        masked = self._masked_in(item, query, below, chosen)
+        if whole and not isinstance(masked, bool):
+            raise _Unfollowed  # made of other rows than its own
+        return masked
+
+    def _masked_in(
+        self, node: exp.Expr, query: _Query, below: dict[str, dict[int, str]], chosen: bool
+    ) -> _Masked:
+        def masked(part: exp.Expr) -> _Masked:
+            return self._masked_in(part, query, below, chosen)
+
+        if isinstance(node, exp.Column):
+            return _any(self._masked_column(node, query, below))
+        if chosen and isinstance(node, exp.Case):
+            given = [node.this] if node.this is not None else []
+            tests = given + [branch.this for branch in node.args["ifs"]]
+            if all(_repeatable(test) for test in tests):
+                # What chose the value tells of it as well.
+                choosing = _any(masked(test) for test in tests)
+                default = node.args.get("default")
+                value = _by_branch(
+                    [(b.this, masked(b.args["true"])) for b in node.args["ifs"]],
+                    False if default is None else masked(default),
+                    node.this,
+                )
+                return _any((choosing, value))
+        if chosen and isinstance(node, exp.Coalesce):
+            values = [node.this, *node.expressions]
+            if all(_repeatable(value) for value in values):
+                # A value is chosen for those before it being NULL, which a mask may read as.
+                read: list[_Masked] = []
+                for value in values:
+                    read.append(_any((*read[-1:], masked(value))))
+                held = [exp.not_(exp.Is(this=v.copy(), expression=exp.Null())) for v in values]
+                return _by_branch(list(zip(held[:-1], read[:-1])), read[-1])
+        return _any(masked(part) for part in node.iter_expressions())
+
+    def _masked_column(
+        self, column: exp.Column, query: _Query, below: dict[str, dict[int, str]]
+    ) -> list[_Masked]:
+        """:meth:`_masked` of one column, for each relation it is of: two hold one merged by
+        USING."""
+        name = column.this
+        select, sources = query.node, query.sources
+        assert isinstance(select, exp.Select)
+        if not isinstance(name, exp.Identifier) or column.args.get("db"):
+            raise _Unfollowed
+        if column.table:
+            aliases = [_alias(sources, column.table)]
+        else:
+            aliases = list(sources)
+            if not _told(select, sources) or any("" in s.names for s in sources.values()):
                 raise _Unfollowed
-            if not column.table and select is not None:
-                if len(sources) != len(_relations(select)):
-                    raise _Unfollowed
-            inputs += [(column, a, sources[a].answer(column.name)) for a in holders]
-        return inputs
+        found = [(a, c) for a in aliases if (c := sources[a].column(name)) is not None]
+        if not found:
+            raise _Unfollowed
+        masked: list[_Masked] = []
+        for alias, held in found:
+            source = sources[alias]
+            answer = source.read(held)
+            if answer is not None:
+                masked.append(not answer)
+            elif source.query is None:
+                asked = exp.Column(this=name.copy(), table=source.named.copy())
+                masked.append(exp.not_(in_clear(asked)))
+            else:
+                flag = below.setdefault(alias, {}).setdefault(int(held), _flag_name(int(held)))
+                one = exp.Literal.number(1)
+                masked.append(
+                    exp.not_(exp.EQ(this=_own_column(flag, source.named), expression=one))
+                )
+        return masked
 
     # -- the body that carries the flags -----------------------------------------------------------
 
     def carrying(self, view: str, asked: Collection[str]) -> exp.Expr:
-        """The body of ``view`` with, for each column of ``asked`` (physical names, each answered
-        by the row), a flag beside it under ``in_clear.body_name``: 1 on the rows whose inputs are
-        read in clear, 0 on the others."""
-        from provisa.compiler.naming import apply_sql_name
-
+        """The body of ``view`` with, for each column of ``asked`` (physical names), a flag beside it
+        under ``in_clear.body_name``: 1 on the rows whose inputs are read in clear, 0 on the
+        others."""
         body = parsed_view(self._definitions[view])
-        names = [n.lower() for n in self._outputs(body, {})]
-        flags = {names.index(apply_sql_name(p).lower()): body_name(p) for p in sorted(asked)}
-        return self._flagged(body, flags, {})
+        by_row = [p for p in sorted(asked) if self.body(view, p) is None]
+        never = [p for p in sorted(asked) if self.body(view, p) is False]
+        if by_row:
+            query = self._of(body, {})
+            flags = {_registered_place(query, p): body_name(p) for p in by_row}
+            body = self._flagged(query, flags)
+        if never:
+            rows = exp.TableAlias(this=exp.to_identifier("__rows", quoted=True))
+            body = exp.select(
+                "*", *(exp.alias_(exp.Literal.number(0), _own(body_name(p))) for p in never)
+            ).from_(exp.Subquery(this=body, alias=rows))
+        return body
 
-    def _flagged(
-        self, query: exp.Expr, flags: Mapping[int, str], ctes: Mapping[str, exp.Expr]
-    ) -> exp.Expr:
-        """``query``, changed in place and returned, with a flag for each output in ``flags`` (its
-        place, the flag's name)."""
-        if isinstance(query, exp.Subquery):
-            query.set("this", self._flagged(query.this, flags, ctes))
-            return query
-        if not _merged(query) or all(self._output(query, at, ctes) is not None for at in flags):
+    def _flagged(self, query: _Query, flags: Mapping[int, str]) -> exp.Expr:
+        """The node of ``query``, changed in place and returned, with a flag for each output in
+        ``flags`` (its place, the flag's name)."""
+        node = query.node
+        if isinstance(node, exp.Subquery):
+            node.set("this", self._flagged(self._of(node.this, query.ctes), flags))
+            return node
+        if not _merged(node) or all(self._output(query, at) is not None for at in flags):
             # A flag every row alike has tells no two rows apart.
-            return self._flagged_rows(query, flags, _within(query, ctes))
+            return self._flagged_rows(query, flags)
         # Rows alike are one row, in clear where each of them is.
-        names = self._outputs(query, ctes)
-        with_ = query.args.get("with_")
-        query.set("with_", None)
-        query.set("distinct", False if isinstance(query, exp.SetOperation) else None)
+        with_ = node.args.get("with_")
+        node.set("with_", None)
+        node.set("distinct", False if isinstance(node, exp.SetOperation) else None)
         rows = exp.to_identifier("__rows", quoted=True)
-        each = self._flagged_rows(query, flags, {**ctes, **_ctes(with_)})
+        each = self._flagged_rows(query, flags)
         one = exp.select(
-            *(exp.column(n, table=rows.copy(), quoted=True) for n in names),
+            *(exp.column(n, table=rows.copy(), quoted=True) for n in query.names),
             *(
                 exp.alias_(exp.Min(this=_own_column(flag, rows)), _own(flag))
                 for flag in flags.values()
             ),
-        ).from_(exp.Subquery(this=each, alias=exp.TableAlias(this=rows)))
+        ).from_(exp.Subquery(this=each, alias=exp.TableAlias(this=rows)), copy=False)
         one.set(
             "group",
-            exp.Group(expressions=[exp.Literal.number(i) for i in range(1, len(names) + 1)]),
+            exp.Group(expressions=[exp.Literal.number(i + 1) for i in range(len(query.names))]),
         )
         one.set("with_", with_)
         return one
 
-    def _flagged_rows(
-        self, query: exp.Expr, flags: Mapping[int, str], ctes: Mapping[str, exp.Expr]
-    ) -> exp.Expr:
+    def _flagged_rows(self, query: _Query, flags: Mapping[int, str]) -> exp.Expr:
         """:meth:`_flagged` of a query that keeps its rows apart."""
-        if isinstance(query, exp.SetOperation):
-            query.set("this", self._flagged(query.this, flags, ctes))
-            query.set("expression", self._flagged(query.expression, flags, ctes))
+        node = query.node
+        if isinstance(node, exp.SetOperation):
+            for side in ("this", "expression"):
+                node.set(side, self._flagged(self._of(node.args[side], query.ctes), flags))
         else:
-            assert isinstance(query, exp.Select)  # _outputs refuses any other
-            self._flag_select(query, flags, ctes)
-        return query
+            assert isinstance(node, exp.Select)  # _read refuses any other
+            self._flag_select(node, query, flags)
+        return node
 
-    def _flag_select(
-        self, select: exp.Select, flags: Mapping[int, str], ctes: Mapping[str, exp.Expr]
-    ) -> None:
-        items = self._items(select, ctes)
-        sources = self._sources(select, ctes)
+    def _flag_select(self, select: exp.Select, query: _Query, flags: Mapping[int, str]) -> None:
         # The derived tables whose own flags are read here: each with the outputs asked of it.
-        below: dict[str, dict[str, str]] = {}
-        conditions: dict[int, bool | list[exp.Expr]] = {}
-        for at in flags:
-            inputs = self._inputs(items[at][1], sources)
-            answer = _all(a for _c, _s, a in inputs)
-            if answer is not None:
-                conditions[at] = answer
-                continue
-            asked: list[exp.Expr] = []
-            for column, alias, read in inputs:
-                if read is not None:
-                    continue
-                if sources[alias].query is None:
-                    named = sources[alias].named.copy()
-                    asked.append(in_clear(exp.Column(this=column.this.copy(), table=named)))
-                    continue
-                name = below.setdefault(alias, {}).setdefault(
-                    column.name.lower(), body_name(f"{alias}.{column.name.lower()}")
-                )
-                asked.append(
-                    exp.EQ(
-                        this=_own_column(name, sources[alias].named),
-                        expression=exp.Literal.number(1),
-                    )
-                )
-            conditions[at] = asked
-        if below or any(s.view for s in sources.values()):
+        below: dict[str, dict[int, str]] = {}
+        masked = {at: self._masked(query.items[at], query, below) for at in flags}
+        if below or any(s.view for s in query.sources.values()):
             # A star would read the flags of what it covers.
-            select.set("expressions", [item.copy() for _n, item in items])
+            select.set("expressions", [item.copy() for item in query.items])
         for relation in _relations(select):
             alias = relation.alias_or_name
-            if alias in below:
-                query = sources[alias].query
-                assert query is not None
-                # A CTE read here is read as its own query, so its other reads are left as they are.
-                names = [n.lower() for n in self._outputs(query, ctes)]
-                places = {names.index(n): flag for n, flag in below[alias].items()}
-                held = exp.Subquery(
-                    this=self._flagged(query.copy(), places, ctes),
-                    alias=exp.TableAlias(this=sources[alias].named.copy()),
-                )
-                relation.replace(held)
+            if alias not in below:
+                continue
+            source = query.sources[alias]
+            assert source.query is not None
+            if source.cte is None:
+                relation.set("this", self._flagged(source.query, below[alias]))
+                continue
+            named = exp.TableAlias(this=source.named.copy())
+            relation.set("this", _own(self._flagged_cte(source.cte, below[alias])))
+            relation.set("alias", named)
         grouped = _grouped(select)
         for at, name in flags.items():
-            condition = conditions[at]
-            flag: exp.Expr = (
-                exp.Literal.number(int(condition))
-                if isinstance(condition, bool)
-                else exp.Case(
-                    # Not "where each is": a row an outer join found nothing for masks nothing.
-                    ifs=[
-                        exp.If(
-                            this=exp.or_(*(exp.not_(c) for c in condition)),
-                            true=exp.Literal.number(0),
-                        )
-                    ],
-                    default=exp.Literal.number(1),
-                )
-            )
-            if grouped and not isinstance(condition, bool):
-                flag = exp.Min(this=flag)
+            read = masked[at]
+            if isinstance(read, bool):
+                flag: exp.Expr = exp.Literal.number(int(not read))
+            else:
+                # Not "where it is in clear": a row an outer join found nothing for masks nothing.
+                unread = exp.If(this=read, true=exp.Literal.number(0))
+                flag = exp.Case(ifs=[unread], default=exp.Literal.number(1))
+                flag = exp.Min(this=flag) if grouped else flag
             select.select(exp.alias_(flag, _own(name)), copy=False)
+
+    def _flagged_cte(self, cte: _Cte, flags: Mapping[int, str]) -> str:
+        """The name of a CTE beside ``cte`` that is its query with ``flags``, one for all that read
+        them: those that do not read ``cte`` itself."""
+        of = (id(cte.node), tuple(sorted(flags)))
+        if of not in self._flagged_ctes:
+            name = self._flagged_ctes[of] = body_name(f"\0cte {len(self._flagged_ctes)}")
+            query = self._of(cte.node.this.copy(), cte.ctes)
+            made = exp.CTE(this=self._flagged(query, flags), alias=exp.TableAlias(this=_own(name)))
+            with_ = cte.node.parent
+            assert isinstance(with_, exp.With)
+            beside = list(with_.expressions)
+            at = next(i for i, held in enumerate(beside) if held is cte.node)
+            with_.set("expressions", [*beside[: at + 1], made, *beside[at + 1 :]])
+        return self._flagged_ctes[of]
+
+
+def _registered_place(query: _Query, physical: str) -> int:
+    """The output of a view's ``query`` its registered column ``physical`` is: the one of that name,
+    else of that name by the SQL convention."""
+    from provisa.compiler.naming import apply_sql_name
+
+    for name in (physical, apply_sql_name(physical)):
+        at = query.place(name)
+        if at is not None:
+            return at
+    raise _Unfollowed
+
+
+def _require_rows_told_apart(query: _Query) -> None:
+    """Follow no column by the row through rows made one that cannot be made one again beside their
+    flags: they are bounded, or two of their columns go by one name or one by none."""
+    if _bounded(query.node) or "" in query.names or len(query.places) != len(query.names):
+        raise _Unfollowed
+
+
+def _any(parts: Iterable[_Masked]) -> _Masked:
+    """The rows that read any of ``parts`` masked."""
+    held: list[exp.Expr] = []
+    for part in list(parts):
+        if part is True:
+            return True
+        if not isinstance(part, bool):
+            held.append(part)
+    return exp.or_(*held) if held else False
+
+
+def _by_branch(
+    branches: list[tuple[exp.Expr, _Masked]], rest: _Masked, given: exp.Expr | None = None
+) -> _Masked:
+    """The rows whose value is masked, ``branches`` being each test that chooses a value with whether
+    that value is, ``rest`` any other row's; ``given``, what a CASE compares its tests with."""
+    values = [masked for _test, masked in branches] + [rest]
+    if isinstance(rest, bool) and all(value is rest for value in values):
+        return rest
+
+    def written(masked: _Masked) -> exp.Expr:
+        return exp.Boolean(this=masked) if isinstance(masked, bool) else masked.copy()
+
+    return exp.Case(
+        this=None if given is None else given.copy(),
+        ifs=[exp.If(this=test.copy(), true=written(masked)) for test, masked in branches],
+        default=written(rest),
+    )
+
+
+#: What a test that is written twice may be made of: each reads the same of a row every time.
+_REPEATABLE = (
+    exp.Column, exp.Identifier, exp.Literal, exp.Boolean, exp.Null, exp.Binary, exp.Not, exp.Neg,
+    exp.Paren, exp.Tuple, exp.In, exp.Between, exp.Cast, exp.DataType, exp.DataTypeParam, exp.Case,
+    exp.If, exp.Coalesce, exp.Nullif, exp.Lower, exp.Upper, exp.Trim, exp.Length, exp.Substring,
+    exp.Abs, exp.Concat,
+)  # fmt: skip
+
+
+def _repeatable(node: exp.Expr) -> bool:
+    return all(isinstance(part, _REPEATABLE) for part in node.walk())
 
 
 def _output_name(item: exp.Expr) -> str:
@@ -441,6 +664,12 @@ def _output_name(item: exp.Expr) -> str:
     if not isinstance(item, (exp.Alias, exp.Column)) or not isinstance(named, exp.Identifier):
         return ""
     return folded_identifier(named)
+
+
+def _flag_name(at: int) -> str:
+    """The name a derived table carries the flag of its output ``at`` under, which no column a view's
+    own body answers for is called."""
+    return body_name(f"\0output {at}")
 
 
 def _own(name: str) -> exp.Identifier:
@@ -463,19 +692,27 @@ def _alias(sources: Mapping[str, _Source], name: str) -> str:
     return alike[0]
 
 
-def _holds(source: _Source, name: str) -> bool:
-    return name.lower() in (n.lower() for n in source.names)
-
-
 def _relations(select: exp.Select) -> list[exp.Expr]:
     origin = select.args.get("from_")
     found = [origin.this] if origin is not None else []
     return found + [j.this for j in select.args.get("joins") or []]
 
 
-def _untold(select: exp.Select) -> bool:
-    """Whether ``select`` reads a relation beside its FROM and joins, whose columns are not told."""
-    return bool(select.args.get("laterals"))
+def _optional(select: exp.Select) -> list[bool]:
+    """Of each of :func:`_relations`, whether a row of ``select`` may have found nothing there."""
+    found = [False] if select.args.get("from_") is not None else []
+    for join in select.args.get("joins") or []:
+        side = (join.args.get("side") or "").upper()
+        if side in ("RIGHT", "FULL"):
+            found = [True] * len(found)
+        found.append(side in ("LEFT", "FULL"))
+    return found
+
+
+def _told(select: exp.Select, sources: Mapping[str, _Source]) -> bool:
+    """Whether ``sources`` is everything ``select`` reads: every relation, and none beside its FROM
+    and joins."""
+    return not select.args.get("laterals") and len(sources) == len(_relations(select))
 
 
 def _merges(select: exp.Select) -> bool:
@@ -484,21 +721,21 @@ def _merges(select: exp.Select) -> bool:
     return bool(_merging_joins(select, _relations(select)))
 
 
-def _ctes(with_: exp.Expr | None) -> dict[str, exp.Expr]:
+def _within(query: exp.Expr, ctes: Mapping[str, _Cte]) -> Mapping[str, _Cte]:
+    """The CTEs ``query`` reads: its own beside ``ctes``, each reading those before it."""
+    from provisa.compiler.cte_utils import folded_identifier
+
+    with_ = query.args.get("with_")
     if with_ is None:
-        return {}
+        return ctes
     if with_.args.get("recursive"):
         raise _Unfollowed
-    found: dict[str, exp.Expr] = {}
     for cte in with_.expressions:
-        if cte.args["alias"].args.get("columns") or not isinstance(cte.this, exp.Query):
+        alias = cte.args["alias"]
+        if alias.args.get("columns") or not isinstance(cte.this, exp.Query):
             raise _Unfollowed
-        found[cte.alias] = cte.this
-    return found
-
-
-def _within(query: exp.Expr, ctes: Mapping[str, exp.Expr]) -> Mapping[str, exp.Expr]:
-    return {**ctes, **_ctes(query.args.get("with_"))}
+        ctes = {**ctes, folded_identifier(alias.this): _Cte(cte, ctes)}
+    return ctes
 
 
 def _require_union(query: exp.SetOperation) -> None:

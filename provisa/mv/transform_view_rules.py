@@ -571,7 +571,7 @@ class _Lineage:
 
     # --- what is read ---
 
-    def of_definition(self, definition: str) -> _Relation:
+    def of_definition(self, definition: str | exp.Expr) -> _Relation:
         """The columns of ``definition``. A column or a star no case here read, wherever it stands,
         is of every column it could mean (:meth:`_may_mean`): a form not known tells more, never
         less. An item of it that says no name, which one read from its stored rows has none of
@@ -1475,7 +1475,7 @@ def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | Non
 
 
 def output_lineage(
-    definition: str,
+    definition: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     table_map: Mapping[str, int],
     columns_of: Callable[[int], Mapping[str, str]],
     column_read: Callable[[int, exp.Column], str],
@@ -2372,13 +2372,45 @@ def read_lineage(
         return approved_join_key(column, gov)
 
     given = command_inputs(definition, gov.table_map, commands)
-    return _derived_from(
+    derived = _derived_from(
         [c for c, _ in gov.all_columns.get(view_table_id, [])],
-        output_lineage(*read_by, joined_by=joined_by, expands=expands),
-        output_lineage(*read_by, given=False, joined_by=joined_by, expands=expands),
+        # Marked: a name that is no column of what it is read of is known for one.
+        output_lineage(*read_by, joined_by=joined_by, expands=expands, marked=True),
+        output_lineage(*read_by, given=False, joined_by=joined_by, expands=expands, marked=True),
         view_keys(view_table_id, given, state.relationships) if given else {},
         gov,
     )
+    return {c: seen - {COMPUTED} for c, seen in derived.items()}
+
+
+def named_lineage(
+    view_table_id: int,
+    definition: str | exp.Expr,
+    gov: "GovernanceContext",
+    state: Any,
+    commands: Mapping[str, dict],
+) -> dict[str, Lineage]:  # REQ-259
+    """The columns each registered column of a view that is expanded derives from, of the tables and
+    the views its own SQL reads, each found as governance reads it. Of a name that is no column of
+    what it is read of it holds :data:`UNREGISTERED`."""
+    from provisa.compiler.stage2 import column_read, exposed_names  # noqa: PLC0415
+
+    def read(table_id: int, column: exp.Column) -> str:
+        found = column_read(gov, table_id, column.this)
+        return column.name if found is None else found
+
+    found = output_lineage(
+        definition,
+        gov.table_map,
+        lambda table_id: {name: c for c, name in exposed_names(gov, table_id).items()},
+        read,
+        {},
+        getattr(state, "column_transforms", None) or {},
+        commands,
+        marked=True,
+    )
+    outputs = [c for c, _ in gov.all_columns.get(view_table_id, [])]
+    return {c: seen - {COMPUTED} for c, seen in _by_column(outputs, found).items()}
 
 
 def reader_rows(

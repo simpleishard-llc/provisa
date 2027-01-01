@@ -215,7 +215,8 @@ def _with_own_rules(
     if by_body:
         with_body_columns(relation, by_body)
     own = govern_fragment(
-        exp.select("*", *carried_columns(asked.get(table_id, ()))).from_(relation), gov
+        exp.select("*", *carried_columns(gov, table_id, asked.get(table_id, ()))).from_(relation),
+        gov,
     )
     if by_stored_name:
         _give_stored_names(own, table_id, gov)
@@ -784,7 +785,11 @@ def _asked_in_clear(
     from provisa.compiler.in_clear import asked_of, read_carried, settle  # noqa: PLC0415
     from provisa.compiler.stage2 import view_table_ids  # noqa: PLC0415
     from provisa.mv.item_names import expands_items  # noqa: PLC0415
-    from provisa.mv.transform_view_rules import read_lineage, tables_read  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import (  # noqa: PLC0415
+        named_lineage,
+        read_lineage,
+        tables_read,
+    )
     from provisa.mv.view_in_clear import ThroughViews  # noqa: PLC0415
     from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
 
@@ -795,7 +800,10 @@ def _asked_in_clear(
     commands, owned = view_commands(state), _owned_reads(state) | _own_rules(state)
     under_masks = {v for v in _stored_views(state) if _home_copy(v, state) is None}
 
+    @functools.cache
     def lineage(view: str) -> "Mapping[str, frozenset[tuple[int, str]]] | None":
+        if view in bodies:
+            return named_lineage(ids[view], bodies[view], gov, state, commands)
         if view not in under_masks:
             return None
         build = build_of(view, state)
@@ -815,7 +823,8 @@ def _asked_in_clear(
         return tables_read(definitions[view], gov.table_map, definitions, commands, owned)
 
     # As the views' SQL stands now: what it is given to carry below is none of it.
-    through = ThroughViews(gov, {**definitions, **expanded}, names, set(expanded), lineage, behind)
+    bodies = dict(expanded)
+    through = ThroughViews(gov, {**definitions, **bodies}, names, set(bodies), lineage, behind)
 
     def answer(table_id: int, physical: str) -> bool | None:
         # A table that is no view is governance's to answer, where it reads it.
@@ -831,7 +840,7 @@ def _asked_in_clear(
             if view not in expanded or columns <= asked.get(table_id, set()):
                 continue
             asked.setdefault(table_id, set()).update(columns)
-            of_inputs = {c for c in asked[table_id] if through.body(view, c) is None}
+            of_inputs = {c for c in asked[table_id] if through.body(view, c) is not True}
             if of_inputs:
                 by_body[view] = of_inputs
                 body = expanded[view] = through.carrying(view, of_inputs)

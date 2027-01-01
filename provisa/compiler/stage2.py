@@ -304,6 +304,12 @@ class _Names:  # REQ-039, REQ-040
     #: stored under is never the one of a column it is not served. (An administrator's view body,
     #: and a statement a surface built, name the same column whoever reads.)
     own_reads: dict[str, str]
+    #: Each column's exposed name and its physical name, in the order a relation has them.
+    columns: list[tuple[str, str]]
+
+    @cached_property
+    def places(self) -> _Places:
+        return _Places(self.columns)
 
 
 def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
@@ -348,6 +354,7 @@ def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
         exposed,
         reads,
         {name: c for name, c in reads.items() if c in served or name not in stored},
+        [(exposed[c], c) for c in (*(c for c, _dtype in columns), *(c for c, _e in computed))],
     )
     gov_ctx.names_memo.made[tid] = made
     return made
@@ -503,6 +510,20 @@ def read_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-03
     target names is :func:`registered_name`'s, which lowering resolves."""
     found = _statement_reads(gov_ctx, tid).get(name.lower())
     return registered_name(gov_ctx, tid, name) if found is None else found
+
+
+def column_read(  # REQ-039, REQ-259
+    gov_ctx: GovernanceContext, tid: int, identifier: exp.Identifier
+) -> str | None:
+    """The physical name of the column of table ``tid`` a reference written ``identifier`` reads,
+    found as the governed relation finds it (:meth:`_Relation.exposed`), a column the reader is not
+    served among them; None where the table has no column of that name."""
+    names, name, quoted = _names(gov_ctx, tid), identifier.name, bool(identifier.quoted)
+    found = names.places.exposed(name, quoted)
+    if found is None:
+        published = name.lower() in gov_ctx.published.get(tid, {})
+        found = names.places.stored(name, quoted, read_name(gov_ctx, tid, name), published)
+    return None if found is None else names.columns[found][1]
 
 
 def key_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-039, REQ-603
