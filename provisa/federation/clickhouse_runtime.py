@@ -1158,10 +1158,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         ``{column_name: clickhouse_type_name}``. This is the ClickHouse implementation of the
         engine-introspection seam (REQ-825/840); callers reach it via EngineRuntime."""
         from provisa.compiler.naming import live_view_schema
+        from provisa.federation.pgwire_replica import asked_read_of
 
         self.attach_source(source)
         phys = ch_ident(live_view_schema(source.catalog, source.schema_name), source.table_name)
-        rows, _ = self._backend.query(f"DESCRIBE TABLE {phys}")
+        with asked_read_of(source):  # REQ-788: a file's columns are what it names
+            rows, _ = self._backend.query(f"DESCRIBE TABLE {phys}")
         # DESCRIBE columns: name, type, default_type, default_expression, ...
         return columns_from_describe(rows)
 
