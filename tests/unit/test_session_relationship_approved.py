@@ -122,9 +122,9 @@ async def test_the_rows_it_relates_are_matched_along_it(held, statement, rows):
         "MATCH (:Person)-[:LIKES]->(:Pet), (p:Person), (q:Pet) RETURN p.name, q.name",
         "MATCH (p:Person)-[:LIKES]->(:Pet), (:Person)-[:LIKES]->(q:Pet) RETURN p.name, q.name",
         "MATCH (p:Person), (q:Pet) WHERE NOT (p)-[:LIKES]->(q) RETURN p.name, q.name",
-        "MATCH (:Via)-[r:LIKES]->(:Pet), (p:Person), (q:Pet) WHERE NOT EXISTS { MATCH (v:Via) "
-        "WHERE elementId(p) = elementId(startNode(r)) AND elementId(q) = elementId(startNode(r)) "
-        "} RETURN p.name, q.name",
+        "MATCH (v:Via)-[:LIKES]->(:Pet), (p:Person), (q:Pet) WHERE NOT EXISTS { MATCH (w:Via) "
+        "WHERE elementId(p) = elementId(v) AND elementId(q) = elementId(v) } "
+        "RETURN p.name, q.name",
         "MATCH (:Via)-[:LIKES*1..2]->(:Pet), (p:Person), (q:Pet) "
         "WHERE NOT (p)-[:LIKES*1..2]->(q) RETURN p.name, q.name",
         "MATCH (p:Person)-[:LIKES]->(q:Pet) WHERE p.id = q.id RETURN p.name, q.name",
@@ -195,9 +195,13 @@ def _codes(h: Session, tree, **served) -> list[str]:
         temp_tables.unbind(token)
 
 
-async def test_the_same_words_as_plain_sql_are_refused(held):
+@pytest.mark.parametrize(
+    "statement",
+    [_LIKED, "MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(q:Pet) RETURN p.name, q.name"],
+)
+async def test_the_same_words_as_plain_sql_are_refused(held, statement):
     """What approves it is the graph compiler's mark, which the pipeline keeps and no text has."""
-    tree = _tree(held, _LIKED)
+    tree = _tree(held, statement)
     assert _codes(held, built_as_read(tree.copy())) == []
     assert _codes(held, sqlglot.parse_one(tree.sql("postgres"), read="postgres")) == ["V002"]
 

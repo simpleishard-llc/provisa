@@ -72,6 +72,11 @@ _IDENTITY_OF = trusted_mark("provisa_node_identity")  # REQ-039: keyed
 #: its identity (``id``) is: no stored column's names.
 _IDENTITY = "\0identity"
 _NODE = "\0node"
+#: The path to an object's ``id``, as the graph compiler writes it and as a parse reads it.
+_ID_PATHS = (
+    exp.Literal.string("$.id"),
+    exp.JSONPath(expressions=[exp.JSONPathRoot(), exp.JSONPathKey(this="id")]),
+)
 #: The table of the session's own rows, which is no registered one.
 _SESSION_TABLE = -1
 #: The most nodes of a statement's tree its CTEs are written out to (:func:`_session_apart`).
@@ -113,8 +118,7 @@ def _id_read_of(value: exp.Expr) -> exp.Column | None:
     else:
         return None
     of = of.unnest()
-    read = path.name if isinstance(path, exp.Literal) else path.sql(dialect="postgres").strip("'")
-    return of if isinstance(of, exp.Column) and read in ("$.id", "id") else None
+    return of if isinstance(of, exp.Column) and path in _ID_PATHS else None
 
 
 @dataclass(frozen=True)
