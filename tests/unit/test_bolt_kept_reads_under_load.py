@@ -41,6 +41,7 @@ from tests.unit.test_bolt_answer import postgres as postgres  # noqa: PLC0414 --
 from tests.unit.test_bolt_kept_reads import (
     _MANY,
     _ONE,
+    _counts,
     _keep,
     _made_kept,
     _reads_wait,
@@ -109,6 +110,17 @@ def _comes(boot: WorkerBoot, holds: Callable[[], bool], within: float = 60) -> N
             told = "\n\n".join(f"{count} connections:\n{at}" for at, count in where)
             raise AssertionError(f"not within {within:g} s; the server's are at\n{told}")
         time.sleep(0.05)
+
+
+def _kept_more_than(boot: WorkerBoot, many: int, within: float = 60) -> None:
+    """Wait until more than ``many`` RUNs were answered from a kept read since the last count,
+    however few a second the machine answers; or say how those asked were answered."""
+    counted: collections.Counter[str] = collections.Counter()
+    deadline = time.monotonic() + within
+    while counted["kept"] <= many:
+        assert time.monotonic() < deadline, (many, dict(counted), _state(boot)["why"])
+        time.sleep(0.1)
+        counted.update(_counts(boot, True))
 
 
 def _faults(boot: WorkerBoot) -> str:
@@ -224,9 +236,8 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
         assert half_read.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
         assert len(half_read.said(msg.PULL, {"n": 10})) == 11
         _keep(loaded, True)
-        time.sleep(0.5)
         # The load is on the kept read when the access goes.
-        assert _keep(loaded, True) > len(everyone), _state(loaded)["why"]
+        _kept_more_than(loaded, len(everyone))
 
         _write(loaded, gone.format(leaver))
         saved = time.monotonic()
@@ -240,7 +251,13 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
                 assert "the server closed the connection" in str(closed)  # noqa: PT017
         then = [reader.answered for reader in readers[stayer]]
         _keep(loaded, True)
-        time.sleep(1)
+        _comes(
+            loaded,
+            lambda: all(
+                reader.answered > before or reader.refused
+                for reader, before in zip(readers[stayer], then, strict=True)
+            ),
+        )
         assert _keep(loaded, False) > 0  # a colleague's reads are the kept one's still
     late = [reader.last_asked - saved for reader in readers[leaver]]
     assert max(late) < 5, sorted(late)

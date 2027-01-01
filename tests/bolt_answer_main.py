@@ -76,6 +76,8 @@ def _counted_kept(self: Any, message: bytes) -> Any:
     answered, failure = _run_kept(self, message)
     if answered:
         _counted["kept"] += 1
+    elif _keeps[0]:
+        _counted["pythons"] += 1
     return answered, failure
 
 
