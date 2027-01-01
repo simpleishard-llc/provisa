@@ -792,8 +792,10 @@ async def _session_write(
     from provisa.api import graph_session
     from provisa.api.rest import cypher_session
     from provisa.compiler import temp_tables
+    from provisa.cypher.counters import counting, standing
     from provisa.cypher.parser import CypherParseError
     from provisa.ephemeral import seam
+    from provisa.ephemeral.judge import judging
 
     temp = temp_tables.current()
     if temp is None:
@@ -826,7 +828,8 @@ async def _session_write(
 
     async def run_read(statement: str, values: dict) -> list[dict]:
         content = await run(statement, values)
-        reads.append(content)
+        if not judging():  # a read only judged answers nothing
+            reads.append(content)
         return [
             dict(zip(content["columns"], r)) if not isinstance(r, dict) else r
             for r in content["rows"]
@@ -837,10 +840,9 @@ async def _session_write(
 
     async def run_write(statement: str, values: dict) -> None:
         nonlocal model_written
+        before = standing()
         await run(statement, values)
-        model_written = True
-
-    from provisa.cypher.counters import counting
+        model_written = model_written or (not judging() and standing() != before)
 
     model_map = _build_label_map(surface.context, role_id, state, body.query)
     try:

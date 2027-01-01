@@ -20,19 +20,28 @@ deadline via ``conn.cancel()``."""
 from __future__ import annotations
 
 from collections.abc import Generator
-from typing import Any
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
 
 import oracledb  # pyright: ignore[reportMissingImports]
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
-from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS, PooledCursorStream
+from provisa.executor.drivers.cursor_stream import (
+    FETCH_CHUNK_ROWS,
+    PooledCursorStream,
+    fetch_chunked,
+)
 from provisa.executor.drivers.oracle_arrow import arrow_statement, arrow_table, oracle_rows
+from provisa.executor.drivers.procedures import output_row
 from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.drivers.zoned import oracle_connection
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.transpiler.bind_style import NUMERIC, BindStyle, BoundStatement
+
+if TYPE_CHECKING:
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 
 def _is_broken(exc: BaseException) -> bool:
@@ -53,6 +62,66 @@ def _read_arrow(conn: Any, given: BoundStatement, style: BindStyle) -> QueryResu
     text, *bound = statement.args(style)
     frame = conn.fetch_df_all(text, *bound, arraysize=FETCH_CHUNK_ROWS, fetch_decimals=True)
     return ArrowResult(arrow_table(frame, names, described), to_rows=oracle_rows).with_rows()
+
+
+#: The bind type of an OUT parameter, by its type in Oracle's catalog (ALL_ARGUMENTS.DATA_TYPE).
+_OUT_TYPES: dict[str, Any] = {
+    "NUMBER": Decimal,
+    "FLOAT": Decimal,
+    "BINARY_INTEGER": int,
+    "BINARY_FLOAT": oracledb.DB_TYPE_BINARY_FLOAT,
+    "BINARY_DOUBLE": oracledb.DB_TYPE_BINARY_DOUBLE,
+    "VARCHAR2": oracledb.DB_TYPE_VARCHAR,
+    "NVARCHAR2": oracledb.DB_TYPE_NVARCHAR,
+    "CHAR": oracledb.DB_TYPE_CHAR,
+    "NCHAR": oracledb.DB_TYPE_NCHAR,
+    "RAW": oracledb.DB_TYPE_RAW,
+    "DATE": oracledb.DB_TYPE_DATE,
+    "TIMESTAMP": oracledb.DB_TYPE_TIMESTAMP,
+    "TIMESTAMP WITH TIME ZONE": oracledb.DB_TYPE_TIMESTAMP_TZ,
+    "TIMESTAMP WITH LOCAL TIME ZONE": oracledb.DB_TYPE_TIMESTAMP_LTZ,
+    "CLOB": oracledb.DB_TYPE_CLOB,
+    "NCLOB": oracledb.DB_TYPE_NCLOB,
+    "BLOB": oracledb.DB_TYPE_BLOB,
+    "PL/SQL BOOLEAN": oracledb.DB_TYPE_BOOLEAN,
+    "REF CURSOR": oracledb.DB_TYPE_CURSOR,
+}
+#: The most a PL/SQL text or RAW variable holds.
+_OUT_SIZE = 32767
+_SIZED = frozenset({"VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "RAW"})
+
+
+def call_block(conn: Any, call: ProcedureCall) -> QueryResult:  # noqa: ANN401
+    """``call`` run on ``conn``, an oracledb connection: a procedure call in a block, each OUT
+    parameter bound to a variable. The result set a procedure returns is one it hands back
+    (DBMS_SQL.RETURN_RESULT), or a cursor it opens for an OUT parameter."""
+    statement = call.statement(NUMERIC)
+    with conn.cursor() as cur:
+        bound: list[Any] = list(statement.values)
+        for output in call.outputs:
+            kind = _OUT_TYPES.get(output.type.upper())
+            if kind is None:
+                raise ValueError(
+                    f"parameter {output.name!r} gives back a value of type {output.type}, which "
+                    "has no column type"
+                )
+            size = _OUT_SIZE if output.type.upper() in _SIZED else 0
+            variable = cur.var(kind, size)
+            if bound[output.index] is not None:
+                variable.setvalue(0, bound[output.index])
+            bound[output.index] = variable
+        if bound:
+            cur.execute(statement.text, bound)
+        else:
+            cur.execute(statement.text)
+        given = [bound[output.index].getvalue() for output in call.outputs]
+        opened = [v for v in given if isinstance(v, oracledb.Cursor)]
+        results: list[Any] = [*cur.getimplicitresults(), *opened]
+        for result in results:
+            names = [d[0].lower() for d in result.description]
+            return QueryResult(rows=fetch_chunked(result), column_names=names)
+        # A LOB is a locator, readable only while its connection is held.
+        return output_row(call, [v.read() if isinstance(v, oracledb.LOB) else v for v in given])
 
 
 class _ArrowCursor:
@@ -196,6 +265,19 @@ class OracleDriver(DirectDriver):  # REQ-052, REQ-229, REQ-550
                 with request_deadline.cancel_on_deadline(conn.cancel):
                     result = _read_arrow(conn, statement, self.bind_style)
                 # Statement-level commit, matching the other direct drivers (autocommit semantics).
+                conn.commit()
+            except BaseException as exc:
+                if not _is_broken(exc):
+                    conn.rollback()
+                raise
+        return result
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        with self._require_pool().connection(is_broken=_is_broken) as conn:
+            try:
+                with request_deadline.cancel_on_deadline(conn.cancel):
+                    result = call_block(conn, call)
                 conn.commit()
             except BaseException as exc:
                 if not _is_broken(exc):
