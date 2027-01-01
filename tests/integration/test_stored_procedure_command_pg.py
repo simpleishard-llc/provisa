@@ -108,7 +108,7 @@ def server():
         boot.cleanup()
 
 
-def _command(name: str, **over) -> dict:
+def _command(name: str, /, **over) -> dict:
     return {
         "name": name,
         "sourceId": "sales-pg",
