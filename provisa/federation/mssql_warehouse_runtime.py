@@ -22,15 +22,24 @@ ODBC driver is the Microsoft ``ODBC Driver 18 for SQL Server`` (name, or a full 
 ``$PROVISA_MSSQL_ODBC_DRIVER`` on nonstandard installs). pyodbc/azure-identity are imported lazily so
 this module loads where they are absent.
 
+Connections: an ODBC connection serves one statement at a time (it is not shared between threads,
+and a second statement on it while the first has rows unread is refused: "Connection is busy with
+results for another command"). Each statement, attach and cache session therefore runs on a
+connection of its own, borrowed from a pool and in autocommit, so each sees what the others wrote.
+The one connection the runtime holds is for the store's landings, which are transactions and are
+serialized on it (``LandGuard``).
+
 Physical naming: T-SQL is ``database.schema.table`` (a fixed warehouse database + per-source schema),
 so the governed pipeline pins each source's catalog to the database (state.source_catalogs).
 """
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import os
 import struct
-import contextlib
+from collections.abc import Iterator
 from typing import Any
 
 import sqlglot.expressions as exp
@@ -41,17 +50,26 @@ from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
 from provisa.core.ir_types import to_ir
+from provisa.core.source_pool_size import SOURCE_POOL_MAX
+from provisa.core.sync_pool import BlockingPool
 from provisa.executor.result import QueryResult, ResultStream
 from provisa.federation.replica_decimals import Size, declared_size, resized, sizes_checked
 from provisa.security.redaction import note_live_credential
 from provisa.federation.runtime_support import (
     close_cursor,
     open_cursor,
+    release_shielded,
     run_async_materialized,
     stream_rows_from_arrow,
 )
 
+_log = logging.getLogger(__name__)
+
 _SQL_COPT_SS_ACCESS_TOKEN = 1256
+
+#: How long a statement waits for one of the pool's connections when all are checked out (the
+#: direct drivers' wait, ``executor.drivers.pooled``).
+_POOL_WAIT_S = 10.0
 
 
 def driver_error() -> type[Exception]:
@@ -125,6 +143,58 @@ def _coerce(value: Any, ir_type: str, column: str) -> Any:
     return value
 
 
+def _connection_lost(exc: BaseException) -> bool:
+    """Whether ``exc`` ended the connection it was raised on: SQLSTATE 08xxx and the timeouts, as
+    pyodbc classes them."""
+    import pyodbc
+
+    return isinstance(exc, (pyodbc.OperationalError, pyodbc.InterfaceError))
+
+
+class _PooledRead:
+    """One statement's cursor on a connection borrowed from ``pool``. The connection goes back once
+    the result is read to its end; one left before that has its statement cancelled and is closed,
+    since rows of it may still be on the wire. Dropping the read gives it up too: a stream never
+    begun runs no ``finally`` of its own."""
+
+    def __init__(self, pool: BlockingPool[Any]) -> None:
+        self._pool = pool
+        self._conn: Any = None
+        shield = request_deadline.shielded()
+        with shield.lock:
+            shield.settle()
+            conn = pool.getconn()
+            try:
+                self.cursor: Any = conn.cursor()
+            except BaseException:
+                pool.discard(conn)
+                raise
+            self._conn = conn
+
+    def release(self, *, completed: bool) -> None:
+        release_shielded(lambda: self._give_back(completed))
+
+    def _give_back(self, completed: bool) -> None:
+        conn, self._conn = self._conn, None
+        if conn is None:
+            return
+        try:
+            if not completed:
+                self.cursor.cancel()
+            self.cursor.close()
+        except Exception as exc:  # allow-ble: the connection is closed whatever its cursor answered; the cause is logged
+            _log.warning("ending a warehouse statement failed; its connection is closed: %s", exc)
+            completed = False
+        if completed:
+            self._pool.putconn(conn)
+        else:
+            self._pool.discard(conn)
+
+    def __del__(self) -> None:
+        if self._conn is not None:
+            self.release(completed=False)
+
+
 class MssqlWarehouseRuntime:  # Fabric / Synapse
     def __init__(self, *, server: str, database: str, engine_name: str = "fabric") -> None:
         if not server or not database:
@@ -134,6 +204,14 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         self._engine_name = engine_name  # 'fabric' | 'synapse' — selects the connector set
         self._engine: Any = None
         self._conn = self._connect()
+        self._pool: BlockingPool[Any] = BlockingPool(
+            self._open_autocommit,
+            lambda conn: conn.close(),
+            minsize=0,
+            maxsize=SOURCE_POOL_MAX,
+            wait_s=_POOL_WAIT_S,
+            name=f"{engine_name} engine:{server}/{database}",
+        )
         # One store connection, so one write on it at a time (two lands interleaving on it was a
         # confirmed regression). A lock serializes it, and each write runs on the thread that asked
         # for it — a read-triggered land stays on its request's thread (REQ-1882), where a
@@ -152,6 +230,31 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                 fabric_capacity.ensure_capacity_resumed()
                 return fabric_capacity.await_data_plane(self._open_serving)
         return self._open()
+
+    def _open_autocommit(self) -> Any:
+        """A connection for the pool. In autocommit: these warehouses read a transaction at the
+        snapshot its first statement took, so one left open would never see a later landing."""
+        conn = self._connect()
+        conn.autocommit = True
+        return conn
+
+    def borrowed(self) -> contextlib.AbstractContextManager[Any]:
+        """One of the pool's connections, in autocommit, for the block alone."""
+        return self._pool.connection(is_broken=_connection_lost)
+
+    @contextlib.contextmanager
+    def _landing(self) -> Iterator[Any]:
+        """A cursor on the store connection, its work one transaction: committed when the block
+        ends, rolled back when it fails, so a refused statement leaves no transaction open."""
+        cur = open_cursor(self._conn)
+        try:
+            yield cur
+            self._conn.commit()
+        except BaseException:
+            release_shielded(self._conn.rollback)
+            raise
+        finally:
+            close_cursor(cur)
 
     def _open_serving(self) -> Any:
         """A connection whose warehouse has answered a statement; a refused one is closed."""
@@ -208,8 +311,8 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
 
     @property
     def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
-        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
-        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        """None: no statement and no cache session runs on ``connection``, which the landings
+        alone use, under their own guard. Each of those borrows a connection (``borrowed``)."""
         return contextlib.nullcontext()
 
     def ensure_materialize_attached(self) -> str:
@@ -281,20 +384,21 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         refuse_live_in_write_surface(schema, table)  # REQ-1912
         view = table_node(schema, table)
         bulk_path = self._resolve_bulk_path(source, location)
-        cur = open_cursor(self._conn)
-        try:
-            self._ensure_schema(cur, schema)
-            # REQ-913: writer, SQLGlot cannot write OPENROWSET(BULK ...); the view is a quoted
-            # node and the path and format literal nodes.
-            cur.execute(
-                f"CREATE OR ALTER VIEW {_tsql(view)} AS SELECT * FROM OPENROWSET(BULK "
-                f"{_tsql_lit(bulk_path)}, FORMAT = {_tsql_lit(d['format'])}) AS r"
-            )
-            # validate the external attach
-            cur.execute(_tsql(exp.select(exp.Star()).from_(view.copy()).limit(1)))
-            cur.fetchall()
-        finally:
-            close_cursor(cur)
+        with self.borrowed() as conn:
+            cur = open_cursor(conn)
+            try:
+                self._ensure_schema(cur, schema)
+                # REQ-913: writer, SQLGlot cannot write OPENROWSET(BULK ...); the view is a quoted
+                # node and the path and format literal nodes.
+                cur.execute(
+                    f"CREATE OR ALTER VIEW {_tsql(view)} AS SELECT * FROM OPENROWSET(BULK "
+                    f"{_tsql_lit(bulk_path)}, FORMAT = {_tsql_lit(d['format'])}) AS r"
+                )
+                # validate the external attach
+                cur.execute(_tsql(exp.select(exp.Star()).from_(view.copy()).limit(1)))
+                cur.fetchall()
+            finally:
+                close_cursor(cur)
         return None
 
     def _resolve_bulk_path(self, source: Any, location: str) -> str:
@@ -339,12 +443,12 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         if self._engine_for().resolve(source).mechanism not in LIVE_IN_PLACE:
             return
         _database, schema, table = self._phys_parts(source)
-        cur = open_cursor(self._conn)
-        try:
-            cur.execute(_tsql(drop_view(table_node(schema, table))))
-            self._conn.commit()
-        finally:
-            close_cursor(cur)
+        with self.borrowed() as conn:
+            cur = open_cursor(conn)
+            try:
+                cur.execute(_tsql(drop_view(table_node(schema, table))))
+            finally:
+                close_cursor(cur)
 
     def _store_parts(self, schema: str, table: str) -> tuple[str, str]:
         """(schema, table) of a store table as T-SQL addresses it: the schema name through the
@@ -373,8 +477,7 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         schema, table = self._store_parts(schema, table)
         fq = f"[{schema}].[{table}]"
         want = [name for name, _ in columns]
-        cur = open_cursor(self._conn)
-        try:
+        with self._landing() as cur:
             self._ensure_schema(cur, schema)
             have = self._existing_columns(cur, schema, table)
             if not have:
@@ -391,10 +494,7 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                 cols_ddl = ", ".join(f"[{n}] {_tsql_type(t)}" for n, t in columns)
                 cur.execute(f"CREATE TABLE {fq} ({cols_ddl})")
                 outcome = "recreated"
-            self._conn.commit()
             return outcome
-        finally:
-            close_cursor(cur)
 
     async def landed_table_exists(self, *, schema: str, table: str) -> bool:
         """Whether the table ``schema.table`` of the warehouse database exists (addressed as
@@ -403,16 +503,13 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         store_schema, store_table = self._store_parts(schema, table)
 
         def _run() -> bool:
-            cur = open_cursor(self._conn)
-            try:
+            with self._landing() as cur:
                 cur.execute(
                     "SELECT 1 FROM INFORMATION_SCHEMA.TABLES "
                     "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
                     (store_schema, store_table),
                 )
                 return cur.fetchone() is not None
-            finally:
-                close_cursor(cur)
 
         return await self._land_guard.run(_run)
 
@@ -460,8 +557,7 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         create = _tsql(
             exp.Create(this=exp.Schema(this=target.copy(), expressions=defs), kind="TABLE")
         )
-        cur = open_cursor(self._conn)
-        try:
+        with self._landing() as cur:
             self._ensure_schema(cur, schema)
             # REQ-913: writer, T-SQL's IF ... EXEC control flow, which SQLGlot cannot write; the
             # object name and the statement EXEC runs are literal nodes.
@@ -480,9 +576,6 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                     _tsql(insert),
                     [tuple(_coerce(r.get(c), col_types[c], c) for c in colnames) for r in rows],
                 )
-            self._conn.commit()
-        finally:
-            close_cursor(cur)
 
     # -- execution -------------------------------------------------------------
 
@@ -512,10 +605,12 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         ``fetchmany`` drains one chunk at a time and each chunk is converted to an Arrow batch, so the
         full result never materializes — peak memory is bounded by one chunk. The schema is locked from
         the first chunk and later chunks are coerced to it, keeping a stable schema across the stream.
-        The cursor closes when the generator drains or the consumer stops early."""
+        The statement has a connection of its own until the generator drains or the consumer stops
+        early (:class:`_PooledRead`)."""
         import pyarrow as pa
 
-        cur = open_cursor(self._conn)
+        read = _PooledRead(self._pool)
+        cur = read.cursor
         try:
             with request_deadline.cancel_on_deadline(cur.cancel):
                 # pyodbc reads an explicit None as one value, so a statement with none is sent alone.
@@ -527,11 +622,11 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                     first_rows = cur.fetchmany(_ARROW_CHUNK_ROWS)
         except BaseException:
             # A statement the deadline cut short, or one that failed: no stream will own the
-            # cursor, so it is closed here (REQ-1905).
-            close_cursor(cur)
+            # cursor, so it is given up here (REQ-1905).
+            read.release(completed=False)
             raise
         if not names:
-            close_cursor(cur)
+            read.release(completed=True)
             return pa.table({}).schema, iter(())
 
         def _chunk_to_table(rows: list, schema: Any) -> Any:
@@ -539,12 +634,17 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
             return pa.table(cols, schema=schema) if schema is not None else pa.table(cols)
 
         if not first_rows:
-            close_cursor(cur)
+            read.release(completed=True)
             return pa.table({name: [] for name in names}).schema, iter(())
-        first_tbl = _chunk_to_table(first_rows, None)
+        try:
+            first_tbl = _chunk_to_table(first_rows, None)
+        except BaseException:
+            read.release(completed=False)
+            raise
         schema = first_tbl.schema
 
         def _batches():
+            completed = False
             try:
                 yield from first_tbl.to_batches()
                 while True:
@@ -553,12 +653,14 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                     if not rows:
                         break
                     yield from _chunk_to_table(rows, schema).to_batches()
+                completed = True
             finally:
-                close_cursor(cur)
+                read.release(completed=completed)
 
         return schema, _batches()
 
     def close(self) -> None:
+        self._pool.closeall()
         self._conn.close()
 
 
