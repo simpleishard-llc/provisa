@@ -389,9 +389,10 @@ def test_a_definition_keeps_no_name_two_columns_have(serve, column):
     st = serve()
     ctx = st.contexts[ROLE]
     said = _graph(f"(l IS legacy) COLUMNS (l.{column} AS x)")
-    graph = _build_label_map(ctx, ROLE, st)
+    model = (_build_label_map(ctx, ROLE, st), ctx, st.class_tables.values())
+    declared = pgq.for_author(st, ["*"], ctx)
     if column == "cno":
-        assert "GRAPH_TABLE" not in pgq.plain_definition(said, graph, ctx, st.class_tables.values())
+        assert "GRAPH_TABLE" not in pgq.plain_definition(said, *model, declared)
     else:
         with pytest.raises(GraphTableRefused, match=f"the column {column} of legacy"):
-            pgq.plain_definition(said, graph, ctx, st.class_tables.values())
+            pgq.plain_definition(said, *model, declared)

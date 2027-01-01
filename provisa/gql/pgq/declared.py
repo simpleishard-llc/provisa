@@ -471,6 +471,10 @@ class DeclaredGraphs:
         return names, self._ctx
 
 
+#: The graphs of a model that declares none.
+NO_GRAPHS = DeclaredGraphs()
+
+
 class ReaderGraphs:
     """The declared graphs one statement may read."""
 
