@@ -486,10 +486,18 @@ def tells_a_session_setting(setting: str | None) -> bool:
 OWN_PREFIX = "provisa_"
 #: Those the product writes into a statement before it is governed, so the validator meets them:
 #: an XML value already answered (compiler.xml_mapping), a typed column in a GraphQL read's JSON
-#: (json_member), and what a catalog function's form raises with and counts transactions by
-#: (metadata_server_forms). Each answers from its arguments alone.
+#: (json_member), what a catalog function's form raises with and counts transactions by
+#: (metadata_server_forms), and SPARQL's hash functions and ENCODE_FOR_URI
+#: (transpiler.digests). Each answers from its arguments alone.
 WRITTEN_BEFORE_GOVERNANCE = frozenset(
-    {"provisa_json_member", "provisa_next_xid", "provisa_raise", "provisa_xml"}
+    {
+        "provisa_json_member",
+        "provisa_next_xid",
+        "provisa_raise",
+        "provisa_text_hash",
+        "provisa_uri_encode",
+        "provisa_xml",
+    }
 )
 
 
