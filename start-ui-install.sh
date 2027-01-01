@@ -869,7 +869,7 @@ start_backend() {
   # extensions its sources load (the demo's sqlite) are staged for the new version here, and nothing
   # once they are there. One that cannot be staged is named with the command, and ends the start only
   # when it is a core one or a source of this start's config loads it.
-  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --missing --config "$PROVISA_CONFIG" \
+  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --missing --for-start \
     || { echo "ERROR: staging the missing DuckDB extensions failed (above)."; exit 1; }
   # The Docker path's redis requires its password (scripts/dev-store-credentials.sh); a native
   # start's redis is the one it always dialled.

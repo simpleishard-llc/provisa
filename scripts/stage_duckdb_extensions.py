@@ -28,6 +28,7 @@ from pathlib import Path
 import duckdb
 
 from provisa.core.config_loader import read_config_spliced
+from provisa.core.config_location import config_path
 from provisa.core.engine_memory import motherduck_extension_limit
 from provisa.federation.connector import Connector
 from provisa.federation.connector_duckdb import DuckDBMotherDuckConnector
@@ -230,12 +231,12 @@ def install(names: Iterable[str] | None = None) -> dict[str, str]:
     return unavailable
 
 
-def install_missing(config: Path | None = None) -> int:
+def install_missing(*, for_start: bool = False) -> int:
     """INSTALL what the running DuckDB lacks (:func:`missing`), nothing once it is there, so the
     start after DuckDB moves has what its sources load. Each that could not be staged is named with
-    why and the command that stages it. Exit code 1 if a start on ``config`` loads one of them
-    (:func:`needed`); the backend refuses by name a source added later whose extension is not
-    staged, so any other leaves the start to go on. Run by hand, with no ``config``, any is a
+    why and the command that stages it. ``for_start``, exit code 1 only if a start on the config
+    file the backend loads (``PROVISA_CONFIG``) loads one of them (:func:`needed`): the backend
+    refuses by name a source added later whose extension is not staged. Run by hand, any is a
     failure."""
     lacking = missing()
     if lacking:
@@ -248,14 +249,14 @@ def install_missing(config: Path | None = None) -> int:
         write_manifest(Path(directory) / raw_version / platform, raw_version, platform)
     if not failed:
         return 0
-    fatal = set(failed) if config is None else needed(config) & set(failed)
+    fatal = needed(config_path()) & set(failed) if for_start else set(failed)
     for name, why in failed.items():
         if name in fatal:
             print(f"FAIL: DuckDB extension {name}: {why}", file=sys.stderr)
         else:
             print(
-                f"WARNING: DuckDB extension {name}: {why} (no source in {config} uses it; "
-                "the start goes on without it)",
+                f"WARNING: DuckDB extension {name}: {why} (no source of this start's "
+                "config uses it: the start goes on without it)",
                 file=sys.stderr,
             )
     print(f"To stage what is missing, run `{MISSING_STAGE_FIX}`.", file=sys.stderr)
@@ -289,8 +290,8 @@ def main(argv: list[str]) -> int:
     """``--patched`` stages only the extensions Provisa builds patched: what every start script runs
     before the backend (start-ui-install.sh, start-ui.sh), since a connection to the control plane
     loads postgres from the ``provisa`` repository. ``--missing`` stages the others the running
-    DuckDB lacks; the start scripts run it after ``--patched`` with ``--config <the config file the
-    start uses>``, and only one that start loads ends it. With no argument, every extension."""
+    DuckDB lacks; the start scripts run it after ``--patched`` with ``--for-start``, which ends
+    the start only for one that start loads. With no argument, every extension."""
     if argv == ["--patched"]:
         print(
             "Staging the patched DuckDB extensions into: "
@@ -300,11 +301,11 @@ def main(argv: list[str]) -> int:
         return 0
     if argv == ["--missing"]:
         return install_missing()
-    if len(argv) == 3 and argv[:2] == ["--missing", "--config"]:
-        return install_missing(Path(argv[2]))
+    if argv == ["--missing", "--for-start"]:
+        return install_missing(for_start=True)
     if argv:
         print(
-            "usage: stage_duckdb_extensions.py [--patched | --missing [--config <file>]]",
+            "usage: stage_duckdb_extensions.py [--patched | --missing [--for-start]]",
             file=sys.stderr,
         )
         return 2
