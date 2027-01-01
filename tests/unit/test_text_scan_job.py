@@ -30,6 +30,7 @@ class _State:
     """App state whose stores are the bound org's."""
 
     _scheduler = None
+    org_registry: dict = {}  # no runtime is built: no model names to put in a message
 
     def __init__(self, stores):
         self._stores = stores
@@ -125,13 +126,19 @@ async def test_a_worker_that_reads_the_orgs_settings_again_takes_the_new_interva
     from provisa.api import model_reload
 
     scheduler = background_scheduler()
+    scheduler.start(paused=True)  # one not started yet only lists a job to replace
     state._scheduler = scheduler
-    await text_scan.register(scheduler, "a", "prod")
-    await _set(state, "a", 30)  # saved on another worker
-    monkeypatch.setattr(model_reload, "_held", lambda _rt: True)
-    rt = SimpleNamespace(org_id="a", env="prod", model_db=state._stores["a"], settings_overrides={})
-    await model_reload.reload_org_settings(rt)  # type: ignore[arg-type]
-    assert _minutes(_job(scheduler, "a")) == 30
+    try:
+        await text_scan.register(scheduler, "a", "prod")
+        await _set(state, "a", 30)  # saved on another worker
+        monkeypatch.setattr(model_reload, "_held", lambda _rt: True)
+        rt = SimpleNamespace(
+            org_id="a", env="prod", model_db=state._stores["a"], settings_overrides={}
+        )
+        await model_reload.reload_org_settings(rt)  # type: ignore[arg-type]
+        assert _minutes(_job(scheduler, "a")) == 30
+    finally:
+        scheduler.shutdown(wait=False)
 
 
 @pytest.mark.parametrize(
