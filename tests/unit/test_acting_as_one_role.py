@@ -198,6 +198,162 @@ async def test_a_call_bound_with_no_credential_has_its_roles_rights_alone(owned)
     assert request.state.identity.owner_rights == frozenset()
 
 
+# -- what a call named, on each wire ---------------------------------------------------------------
+
+#: A held role that reaches no domain: it has no data surface, so naming the viewer alone and
+#: naming both act as the same one role.
+_IDLE = "idle"
+
+
+@pytest.fixture
+def idle(owned):
+    owned.state.roles[_IDLE] = {"id": _IDLE, "description": _IDLE, "capabilities": ["usage"]}
+    owned.state.roles[_IDLE]["domain_access"] = []
+    owned.held = ["viewer", _IDLE]
+    return owned
+
+
+async def _owns(state: Any, identity: AuthIdentity, role: str) -> bool:
+    """Whether a command run as ``role``, for the principal bound here, has the owner's rights."""
+    from provisa.api.data_change_commands import caller_request
+
+    request = await caller_request(state, role)
+    assert request.state.identity.env_capabilities
+    return _OWNED in request.state.identity.owner_rights
+
+
+async def _pgwire(state: Any, identity: AuthIdentity, named: str | None) -> tuple[bool, str]:
+    from provisa.auth.derived_roles import principal_scope
+    from provisa.auth.held_assignments import sign_in
+    from provisa.pgwire.server import _acting
+
+    holds = await sign_in(state, identity, _ORG)
+    role = _acting(state, (_ORG, _ENV), identity, holds, named)[0]
+    with principal_scope(state, identity, role):
+        return await _owns(state, identity, role), role
+
+
+async def _bearer(state: Any, identity: AuthIdentity, named: str | None) -> tuple[bool, str]:
+    """Flight SQL, gRPC and Airport: one function."""
+    import asyncio
+
+    from provisa.auth.bearer import authorize_role_or_probe
+    from provisa.auth.derived_roles import principal_scope
+    from provisa.core.request_context import serving
+
+    def _authorized() -> str:
+        with serving(_ORG, _ENV):
+            return authorize_role_or_probe(
+                state, identity, named, transport="flight", endpoint="t", run=asyncio.run
+            )
+
+    role = await asyncio.to_thread(_authorized)
+    with principal_scope(state, identity, role):
+        return await _owns(state, identity, role), role
+
+
+async def _bolt(state: Any, identity: AuthIdentity, named: str | None) -> tuple[bool, str]:
+    from provisa.auth.held_assignments import default_request
+    from provisa.bolt.session import BoltSession
+
+    session = BoltSession(None, (5, 4))  # type: ignore[arg-type]
+    holds = await session._holds(state, identity, _ORG)
+    assert holds is not None
+    signed_in = session._sign_in
+    signed_in.identity, signed_in.roles, signed_in.held = identity, holds.may_name, holds.held
+    signed_in.org_id, signed_in.env = _ORG, _ENV
+    default = default_request(state, identity, holds.may_name[0], holds.may_name)
+    role = session._meta_role(state, named or default)
+    with session._principal_scope(state, role, named):
+        return await _owns(state, identity, role), role
+
+
+async def _mcp(state: Any, identity: AuthIdentity, named: str | None) -> tuple[bool, str]:
+    from provisa.api.admin.capabilities import has_capability_request
+    from provisa.api.env_routing import _settle_owner
+    from provisa.api.mcp import server
+    from provisa.auth.derived_roles import principal_scope
+
+    await _settle_owner(state, _ORG, _ENV, identity)
+    session_role, may_name = await server._roles_for_identity(identity, state, _ORG, _ENV)
+    bound = [
+        (var, var.set(value))
+        for var, value in (
+            (server._request_identity, identity),
+            (server._request_role, session_role),
+            (server._request_may_name, may_name),
+            (server._request_org_id, _ORG),
+        )
+    ]
+    try:
+        with principal_scope(state, identity, session_role):
+            role = server._acting_role(named, state)
+            owns = await _owns(state, identity, role)
+            # The tool's own check, what admits the call and what it is told say the same.
+            assert has_capability_request(server._capability_request(role), _OWNED) is owns
+            assert (_OWNED in server.call_rights(state, named)) is owns
+            assert (_OWNED in server.session_owned_rights(state, role)) is owns
+            return owns, role
+    finally:
+        for var, token in reversed(bound):
+            var.reset(token)
+
+
+_SIGN_INS = [_pgwire, _bearer, _bolt, _mcp]
+
+
+@pytest.fixture
+def signing_in(monkeypatch):
+    from provisa.audit.context import audit_identity_scope
+    from provisa.security import role_probe
+
+    async def _not_suspended(*_a):
+        return False
+
+    monkeypatch.setattr(role_probe, "suspended", _not_suspended)
+    with audit_identity_scope(_OWNER, "wire"):
+        yield
+
+
+@pytest.mark.parametrize("sign_in", _SIGN_INS)
+@pytest.mark.parametrize(
+    ("named", "owns"), [(None, True), ("viewer", False), ("idle,viewer", True)]
+)
+async def test_a_held_role_that_reaches_no_domain_counts(idle, signing_in, sign_in, named, owns):
+    """REQ-1528: as the admin routes and the UI count it. All three act as the viewer."""
+    idle.state.auth_config["default_role"] = "viewer"
+    if sign_in is _bolt and named == "idle,viewer":
+        named = "viewer,idle"
+        with pytest.raises(PermissionError):  # it is no database of the session's
+            await sign_in(idle.state, _owner(), named)
+        return
+    assert await sign_in(idle.state, _owner(), named) == (owns, "viewer")
+
+
+@pytest.mark.parametrize("sign_in", _SIGN_INS)
+@pytest.mark.parametrize(("named", "owns"), [(None, True), ("viewer", False)])
+async def test_one_naming_none_acts_as_all_it_holds_though_mapped_to_another_role(
+    owned, signing_in, sign_in, named, owns
+):
+    """Roles from claims: the claims name the analyst alone and are mapped to the default role,
+    the viewer. Naming none has the owner's rights; picking the viewer has the viewer's."""
+    owned.held = ["analyst"]
+    owned.state.auth_config |= {"assignments_source": "claims", "default_role": "viewer"}
+    identity = _owner()
+    identity.roles = ["analyst"]
+    assert await sign_in(owned.state, identity, named) == (owns, "viewer")
+
+
+async def test_a_token_naming_none_acts_as_one_scope(owned, signing_in, monkeypatch):
+    from provisa.auth.held_assignments import settle_acting
+
+    token = _owner(credential="pat", raw_claims={"pat": True, "scopes": ["analyst", "viewer"]})
+    settle_acting(owned.state, token, "analyst", None, ["analyst", "viewer"])
+    assert (token.acts_as, token.acts_as_all) == ("analyst", False)
+    settle_acting(owned.state, token, _ALL, "analyst,viewer", ["analyst", "viewer"])
+    assert (token.acts_as, token.acts_as_all) == (_ALL, True)
+
+
 # -- MCP ------------------------------------------------------------------------------------------
 
 

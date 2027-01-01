@@ -125,7 +125,8 @@ def authorize_role_or_probe(
     IdP-signed principal whose token access to the org is suspended is refused, and a role named
     that the identity does not hold is recorded as a security event (security.role_probe) and
     refused with nothing said about the role. ``run`` runs a coroutine on the transport's own loop
-    and returns its result; the org is the one bound to the call."""
+    and returns its result; the org is the one bound to the call. Whether the call acts as every
+    role held is settled on ``identity`` (REQ-1528)."""
     from provisa.core.request_context import current_org
     from provisa.security import role_probe
     from provisa.security.meta_role import RoleNotHeld
@@ -135,16 +136,23 @@ def authorize_role_or_probe(
         org_id = state.org_id
     if run(role_probe.suspended(identity, org_id, transport)):
         raise PermissionError(role_probe.NOT_PERMITTED)
-    from provisa.auth.held_assignments import default_request, sign_in_roles
+    from provisa.auth.held_assignments import (
+        default_request,
+        roles_held,
+        settle_acting,
+        sign_in_roles,
+    )
 
     acts_as, may_name = run(sign_in_roles(state, identity, org_id))
     # REQ-2155: naming no role acts as the union of the roles held.
     named = requested or default_request(state, identity, acts_as, may_name)
     try:
-        return authorize_role(state, identity, named, acts_as, may_name)
+        role = authorize_role(state, identity, named, acts_as, may_name)
     except RoleNotHeld as refused:
         probe = role_probe.probe_of(
             identity, refused, org_id=org_id, transport=transport, endpoint=endpoint, client=client
         )
         run(role_probe.record(probe))
         raise PermissionError(role_probe.NOT_PERMITTED) from refused
+    settle_acting(state, identity, role, requested, roles_held(state, identity, may_name))
+    return role

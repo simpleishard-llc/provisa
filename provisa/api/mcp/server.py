@@ -29,11 +29,11 @@ table branches and filtered to the caller's accessible domains.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import functools
 import logging
 import os
-from collections.abc import Iterable
 from contextvars import ContextVar
 from typing import Any, Literal
 
@@ -156,7 +156,12 @@ async def _roles_for_identity(
     roles the credential itself carries, which outlive a role's removal. A personal access token's
     are its scopes its owner still holds (REQ-1263). Read in the environment the session is served
     by, as HTTP reads them (REQ-1602)."""
-    from provisa.auth.held_assignments import default_request, sign_in_roles
+    from provisa.auth.held_assignments import (
+        default_request,
+        roles_held,
+        settle_acting,
+        sign_in_roles,
+    )
     from provisa.core.request_context import serving
     from provisa.security.meta_role import resolve_requested_role
 
@@ -168,6 +173,8 @@ async def _roles_for_identity(
         acting = resolve_requested_role(
             state, set(may_name), default_request(state, identity, acts_as, may_name)
         )
+        # REQ-1528: of a call naming none; one that names a role settles its own (named_role).
+        settle_acting(state, identity, acting, None, roles_held(state, identity, may_name))
     return acting, may_name
 
 
@@ -253,9 +260,18 @@ def named_role(named: str, state: Any) -> str:  # REQ-273, REQ-1105, REQ-1620
     if identity is not None:
         held = _may_name()
         from provisa.auth.derived_roles import principal_of
+        from provisa.auth.held_assignments import roles_held, settle_acting
+        from provisa.entitlements.runtime import bind_entitlements
 
         # REQ-2057: a derived role the principal holds is named like any role.
-        return resolve_requested_role(state, held, named, lambda: principal_of(state, identity)[1])
+        role = resolve_requested_role(state, held, named, lambda: principal_of(state, identity)[1])
+        # REQ-1528: whether the roles this call names are every role held, on the call's own copy
+        # of the identity, bound in its own context as the local principal is below.
+        calling = copy.copy(identity)
+        settle_acting(state, calling, role, named, roles_held(state, identity, held))
+        _request_identity.set(calling)
+        bind_entitlements(calling)
+        return role
     held = {r.strip() for r in named.split(",") if r.strip()}
     refuse_named_meta_role(sorted(held))
     pinned = {r.strip() for r in _pinned_stdio_role().split(",") if r.strip()}
@@ -319,24 +335,23 @@ def call_may_name(state: Any, acting: str) -> set[str]:  # REQ-2082
     return switchable_roles(state)
 
 
-def _acts_as_all(state: Any, identity: Any, acting: Iterable[str]) -> bool:  # REQ-1528
-    """Whether a remote call of ``identity`` acting as the roles ``acting`` acts as every role it
-    holds."""
+def _acts_as_all(state: Any, identity: Any, role: str) -> bool:  # REQ-1528
+    """Whether a remote call of ``identity`` acting as ``role`` acts as every role it holds: as it
+    was settled for that role, by what the call named, else counted over the roles of ``role``."""
     from provisa.auth.held_assignments import acts_as_all, roles_held
+    from provisa.security.rights import members_of
 
-    return acts_as_all(state, acting, roles_held(state, identity, _may_name()))
+    if identity.acts_as == role:
+        return identity.acts_as_all
+    return acts_as_all(state, members_of(role), roles_held(state, identity, _may_name()))
 
 
-def session_owned_rights(state: Any, acting: Iterable[str]) -> frozenset[str]:  # REQ-1528, REQ-2082
-    """The rights owning the environment served adds to an MCP call acting as ``acting``, settled on
+def session_owned_rights(state: Any, role: str) -> frozenset[str]:  # REQ-1528, REQ-2082
+    """The rights owning the environment served adds to an MCP call acting as ``role``, settled on
     its principal's identity where the environment was bound; none when it acts as fewer roles than
     it holds, and none on a surface that carries no identity here."""
     identity = _request_identity.get()
-    if (
-        identity is None
-        or not identity.env_capabilities
-        or not _acts_as_all(state, identity, acting)
-    ):
+    if identity is None or not identity.env_capabilities or not _acts_as_all(state, identity, role):
         return frozenset()
     return identity.env_capabilities
 
@@ -359,13 +374,18 @@ def call_rights(state: Any, named: str | None) -> set[str]:  # REQ-1528, REQ-224
     session acts as): :func:`principal_rights`, with the owner's rights only when the call acts as
     every role its principal holds."""
     from provisa._encoders.token import role_names
-    from provisa.security.rights import members_of
+    from provisa.auth.held_assignments import acts_as_all, roles_held
 
+    held = capabilities_for_claims(sorted(switchable_roles(state)), state.roles)
+    names = role_names(str(named or ""))
+    if not names:
+        return held | session_owned_rights(state, _request_role.get() or "")
+    identity = _request_identity.get()
     # Whether the principal holds what the call names is the call's to refuse, and to record
     # (REQ-2076): here a role it does not hold only adds nothing.
-    acting = role_names(str(named or "")) or members_of(_request_role.get() or "")
-    held = capabilities_for_claims(sorted(switchable_roles(state)), state.roles)
-    return held | session_owned_rights(state, acting)
+    if identity is not None and acts_as_all(state, names, roles_held(state, identity, _may_name())):
+        held |= identity.env_capabilities
+    return held
 
 
 def _may_name() -> set[str]:
@@ -491,7 +511,8 @@ def _capability_request(resolved_role: str) -> Any:  # REQ-1857
             identity,
             roles=list(identity.roles),
             acting_roles=list(members_of(resolved_role)),
-            acts_as_all=_acts_as_all(state, identity, members_of(resolved_role)),
+            acts_as=resolved_role,
+            acts_as_all=_acts_as_all(state, identity, resolved_role),
         )
     # The acting role too, as the HTTP middleware sets it: the catalog a tool reads and edits
     # is that role's (REQ-2152, catalog_scope).

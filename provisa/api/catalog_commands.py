@@ -419,7 +419,7 @@ def describe_role(state: Any, role: str, switchable: set[str]) -> dict:  # REQ-2
     if members is not None:
         out["members"] = members
     acting = acting_roles(state, role)
-    out["can_do"] = can_do(state, acting, session_owned_rights(state, acting))
+    out["can_do"] = can_do(state, acting, session_owned_rights(state, role))
     out["can_switch_to"] = [described_role(state, r) for r in sorted(switchable)]
     return out
 

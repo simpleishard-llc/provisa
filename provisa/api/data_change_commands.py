@@ -114,9 +114,9 @@ def _held_claims(acting: tuple[str, ...], signed_in: Any) -> list[str]:
 
 
 async def _acts_as_all(state: Any, acting: tuple[str, ...], signed_in: Any, org_id: str) -> bool:
-    """Whether a call acting as ``acting`` acts as every role its caller holds (REQ-1528), read
-    now in the environment bound for the call. What an HTTP request settled at its sign-in is of
-    the roles the request named, and a route may run a command as another one it holds."""
+    """Whether a call acting as ``acting``, which is not the role its caller's sign-in was settled
+    for, acts as every role the caller holds (REQ-1528), read now in the environment bound for the
+    call: a route may run a command as another role than the one its request acts as."""
     if signed_in is None:
         # Bound again from what a call captured, with no credential (EntitlementRequest): which
         # roles its person holds is not known, so the call has its role's rights and no more.
@@ -159,8 +159,14 @@ async def caller_request(state: Any, role: str) -> Any:
         owner_roles=None if signed_in is None else signed_in.owner_roles,
     )
     await bind_owner_capabilities(state.admin_db, org_id, active_env(), identity)
-    if identity.env_capabilities:
-        identity.acts_as_all = await _acts_as_all(state, acting, signed_in, org_id)
+    if signed_in is not None and signed_in.acts_as == role:
+        # The same roles the sign-in acts as: its own answer, which knows what the caller named.
+        identity.acts_as, identity.acts_as_all = role, signed_in.acts_as_all
+    elif identity.env_capabilities:
+        identity.acts_as, identity.acts_as_all = (
+            role,
+            await _acts_as_all(state, acting, signed_in, org_id),
+        )
     # The one header names the role, as a page's does: a change to another environment than the
     # one serving the call asks what that role holds there (admin/env_rights). A command call
     # carries no Idempotency-Key, so a decision applies as it always did (REQ-2216).

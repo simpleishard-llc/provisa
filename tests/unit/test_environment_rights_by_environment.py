@@ -26,6 +26,7 @@ from typing import Any
 import bcrypt
 import httpx
 import pytest
+from fastapi import Request
 from sqlalchemy import insert, select
 
 from provisa.api import data_change_commands
@@ -413,24 +414,120 @@ async def _created(deployment, env: str, who: str) -> None:
 
 @pytest.mark.parametrize("served", [None, "dev"])
 async def test_an_owner_acts_as_the_roles_held_in_the_environment_owned(deployment, served):
-    """REQ-1528 (amended 2026-11-14): Lee's one role in prod is one of two in dev, which Lee
-    created. Named alone it is that role there, whichever environment serves the request."""
+    """REQ-1528 (amended 2026-11-14): Lee holds two roles in dev, which Lee created, and acts as
+    both by naming none. Holding both in prod too, the sign-in lets Lee name either: one named
+    alone is that role there, whichever environment serves the request."""
     await _created(deployment, "dev", "lee")
     merge = {"from_env": "dev", "message": "done"}
+    status, answer = await deployment.ask("lee", "POST", "/prod/merge", served=served, json=merge)
+    assert status == 200, answer.text
+    await _assigned(deployment, "prod", "lee", "org_admin")
     status, answer = await deployment.ask(
         "lee", "POST", "/prod/merge", served=served, role="analyst", json=merge
     )
     assert (status, _code(answer)) == REFUSED, answer.text
-    status, answer = await deployment.ask("lee", "POST", "/prod/merge", served=served, json=merge)
+
+
+async def _assigned(deployment, env: str, who: str, role: str) -> None:
+    async with deployment.stores[env].acquire() as conn:
+        await conn.execute_core(
+            insert(user_role_assignments).values(user_id=who, role_id=role, domain_id="*")
+        )
+
+
+@pytest.fixture
+def commanded(deployment, monkeypatch):
+    """A route that runs a command as the role its request acts as, and answers whether the
+    command's caller has the rights owning the environment confers."""
+    from provisa.api.app import state
+    from provisa.core import control_plane_id
+
+    monkeypatch.setattr(control_plane_id, "current", lambda: "cp")
+    for env in ENVS:
+        with serving(ORG, env):
+            for role in state.roles:
+                state.contexts[role] = object()
+
+    async def _command(request: Request) -> dict:
+        caller = (await data_change_commands.caller_request(state, request.state.role)).state
+        return {
+            "command": "create_view" in _resolved_capabilities(caller.identity, state),
+            "route": "create_view" in _resolved_capabilities(request.state.identity, state),
+        }
+
+    deployment.app.add_api_route("/admin/commanded", _command)
+    deployment.app.router.routes.insert(0, deployment.app.router.routes.pop())
+
+    async def _ask(path: str, who: str, served: str | None, role: str | None = None) -> Any:
+        headers = {} if served is None else {"x-provisa-env": served}
+        if role is not None:
+            headers["X-Provisa-Role"] = role
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=deployment.app, raise_app_exceptions=False),
+            base_url=f"http://{ORG}.provisa.org",
+        ) as client:
+            answer = await client.get(path, headers=headers, auth=(who, _PASSWORD))
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    return _ask
+
+
+@pytest.mark.parametrize("served", [None, "dev"])
+async def test_an_owner_naming_every_role_they_are_told_of_acts_as_all(
+    deployment, commanded, served
+):
+    """Lee holds the analyst in prod, and org_admin beside it in dev, which Lee created. The UI
+    names every role /auth/me tells of: the sign-in lets Lee name no other."""
+    await _created(deployment, "dev", "lee")
+    told = [a["role_id"] for a in (await commanded("/auth/me", "lee", served))["assignments"]]
+    assert told == ["analyst"]
+    status, answer = await deployment.ask(
+        "lee",
+        "POST",
+        "/prod/merge",
+        served=served,
+        role=",".join(told),
+        json={"from_env": "dev", "message": "done"},
+    )
     assert status == 200, answer.text
+    owns = served == "dev"
+    assert await commanded("/admin/commanded", "lee", served, ",".join(told)) == {
+        "command": owns,
+        "route": owns,
+    }
+
+
+@pytest.mark.parametrize(("role", "owns"), [(None, True), ("keeper", True), ("analyst", False)])
+async def test_a_request_acting_as_the_default_role_has_the_owners_rights(
+    deployment, commanded, monkeypatch, role, owns
+):
+    """Roles from claims: a caller who names none acts as the default role, which the claims do not
+    name, and as all they hold. One who picks one of several has that role's rights alone."""
+    from provisa.api.app import state
+    from provisa.auth.providers.basic import BasicAuthProvider
+
+    await _created(deployment, "dev", "ada")
+    bind_auth_config(
+        state, {"provider": "basic", "assignments_source": "claims", "default_role": "analyst"}
+    )
+    identity_of = BasicAuthProvider._identity
+
+    def _claiming(row: Any) -> AuthIdentity:
+        identity = identity_of(row)
+        identity.roles = ["keeper"] if role != "analyst" else ["keeper", "analyst"]
+        return identity
+
+    monkeypatch.setattr(BasicAuthProvider, "_identity", staticmethod(_claiming))
+    assert await commanded("/admin/commanded", "ada", "dev", role) == {
+        "command": owns,
+        "route": owns,
+    }
 
 
 async def test_an_owners_one_role_there_is_every_role_though_they_hold_more_elsewhere(deployment):
     await _created(deployment, "qa", "ada")
-    async with deployment.stores["prod"].acquire() as conn:
-        await conn.execute_core(
-            insert(user_role_assignments).values(user_id="ada", role_id="analyst", domain_id="*")
-        )
+    await _assigned(deployment, "prod", "ada", "analyst")
     status, answer = await deployment.ask(
         "ada",
         "POST",

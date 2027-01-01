@@ -84,6 +84,9 @@ class AuthIdentity:  # REQ-120
     # nothing for owning its environment (``owner_rights``). Settled with ``acting_roles``; None
     # until then.
     acts_as_all: bool | None = None
+    # REQ-1528: the role ``acts_as_all`` was settled for, as the sign-in resolved what the request
+    # named. Work run as another role the caller holds settles its own. None until then.
+    acts_as: str | None = field(default=None, compare=False)
     # REQ-1382: the attributes the org records for this user (provisa.auth.attributes), read from
     # the org the request is bound to. They overlay the provider's claims as session variables.
     # Bound by the auth middleware with the acting roles; None until then.

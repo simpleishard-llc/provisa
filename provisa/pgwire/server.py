@@ -504,9 +504,10 @@ def _acting(
     """What a session whose startup named ``named`` acts as, holding ``holds``: the role, the held
     roles it stands for and the derived roles it is qualified by (``ProvisaSession.act_as``). The
     connection may name any role, or set of roles, its identity holds; a set acts as its
-    meta-role, built in the session's org."""
+    meta-role, built in the session's org. Whether that is every role held is settled on
+    ``identity`` (REQ-1528)."""
     from provisa.auth.derived_roles import principal_of
-    from provisa.auth.held_assignments import default_request
+    from provisa.auth.held_assignments import default_request, settle_acting
     from provisa.core.request_context import reset_serving, set_serving
     from provisa.security.meta_role import acting_roles, resolve_requested_role
 
@@ -519,6 +520,7 @@ def _acting(
         role = resolve_requested_role(
             state_, set(holds.may_name), requested, lambda: principal_of(state_, identity)[1]
         )
+        settle_acting(state_, identity, role, named, holds.held)
         return role, acting_roles(state_, role), tuple(state_.meta_qualifiers.get(role, ()))
     finally:
         if org_token is not None:
