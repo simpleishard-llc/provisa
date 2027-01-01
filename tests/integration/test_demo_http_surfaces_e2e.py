@@ -334,7 +334,7 @@ def test_a_class_is_read_without_its_parameterized_table(instance):
 def test_the_graph_analytics_example_in_the_docs_answers_what_the_page_says(instance):
     """REQ-2448: the statements of docs/cypher.md's Graph Analytics section, sent as written."""
     page = (Path(__file__).resolve().parents[2] / "docs" / "cypher.md").read_text(encoding="utf-8")
-    section = page.split("\n### Graph Analytics\n", 1)[1].split("\n---\n", 1)[0]
+    section = page.split("\n## Graph Analytics\n", 1)[1].split("\n---\n", 1)[0]
     statements = re.findall(r"```cypher\n(.*?)```", section, re.DOTALL)
     try:
         project, stream, read_back, write, kept, drop = (
