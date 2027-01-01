@@ -289,13 +289,13 @@ async def _bid(
     conn,
     offer: dict,
     requester: str = "u1",
-    reason: str = "r",
+    purpose: str = "r",
     *,
     consumer_kind: str = "person",
     agreed: bool = True,
 ) -> dict:
     """``requester`` bids for ``offer`` for a consumer of ``consumer_kind``, stating its purpose
-    (``reason``) and agreeing (or not) to its terms of use; the request lands in the local queue,
+    (``purpose``) and agreeing (or not) to its terms of use; the request lands in the local queue,
     the product's owner role approving it."""
     request_id = offer_hooks.new_request_id()
     return await offers.bid(
@@ -303,7 +303,7 @@ async def _bid(
         "c360",
         offer["id"],
         requester=requester,
-        reason=reason,
+        purpose=purpose,
         consumer_kind=consumer_kind,
         agreed=agreed,
         approver="owner",
@@ -315,7 +315,7 @@ async def _bid(
             requester=requester,
             product_id="c360",
             offer_row=offer,
-            reason=reason,
+            purpose=purpose,
             consumer_kind=consumer_kind,
             published=_BUILT,
         ),
@@ -341,18 +341,19 @@ async def _provisa_held(_conn, _held: dict) -> offer_hooks.Grants:
 
 
 @pytest.mark.asyncio
-async def test_a_bid_states_why_and_one_is_pending_per_requester(control_plane):
+async def test_a_bid_states_its_purpose_and_one_is_pending_per_requester(control_plane):
     async with _store(control_plane) as db, db.acquire() as conn:
         offer = await _default(conn)
         with pytest.raises(OfferRefused) as refused:
-            await _bid(conn, offer, reason="  ")
-        assert refused.value.code == "reason_required"
-        held = await _bid(conn, offer, reason="churn study")
+            await _bid(conn, offer, purpose="  ")
+        assert refused.value.code == "purpose_required"
+        held = await _bid(conn, offer, purpose="churn study")
+        assert (held["purpose"], held["reason"]) == ("churn study", None)
         assert (held["status"], held["offer_version"], held["kind"]) == ("pending", 1, "bid")
         assert held["terms"]["role_id"] == "viewer"
         assert held["hook"] == offer_hooks.LOCAL
         with pytest.raises(OfferRefused) as again:
-            await _bid(conn, offer, reason="again")
+            await _bid(conn, offer, purpose="again")
         assert again.value.code == "bid_pending"
 
 
@@ -368,8 +369,8 @@ async def test_a_bid_carries_its_approver_consumer_kind_purpose_and_agreement(co
             by="o1",
             published=_BUILT,
         )
-        held = await _bid(conn, offer, reason="Retention dashboard", consumer_kind="team")
-        assert (held["approver"], held["consumer_kind"], held["reason"]) == (
+        held = await _bid(conn, offer, purpose="Retention dashboard", consumer_kind="team")
+        assert (held["approver"], held["consumer_kind"], held["purpose"]) == (
             "owner",
             "team",
             "Retention dashboard",
@@ -512,12 +513,12 @@ async def _with_contracts(conn) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_a_bid_carries_who_asks_the_terms_the_contract_versions_the_reason_and_an_id(
+async def test_a_bid_carries_who_asks_the_terms_the_contract_versions_its_purpose_and_an_id(
     control_plane,
 ):
     async with _store(control_plane) as db, db.acquire() as conn:
         offer = await _with_contracts(conn)
-        held = await _bid(conn, offer, reason="churn study")
+        held = await _bid(conn, offer, purpose="churn study")
         body = held["payload"]
         assert body == {
             "id": held["request_id"],
@@ -537,7 +538,7 @@ async def test_a_bid_carries_who_asks_the_terms_the_contract_versions_the_reason
                 "limitations": "",
             },
             "contracts": {"sales.orders": "1.0.0", "sales.customers": "1.0.0"},
-            "reason": "churn study",
+            "purpose": "churn study",
             "consumer_kind": "person",
         }
 
@@ -554,7 +555,7 @@ async def test_a_repeated_request_id_is_the_same_request(control_plane):
                 "c360",
                 offer["id"],
                 requester="u2",
-                reason="r",
+                purpose="r",
                 consumer_kind="person",
                 agreed=True,
                 approver="owner",
@@ -642,6 +643,24 @@ async def _cancel(conn, held: dict, hook: str = offer_hooks.LOCAL) -> dict:
         hook=hook,
         payload=offer_hooks.cancel_payload(held, request_id=request_id, reason="done"),
     )
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_states_its_reason_and_carries_the_purpose_of_the_bid_it_cancels(
+    control_plane,
+):
+    async with _store(control_plane) as db, db.acquire() as conn:
+        held = await _bid(conn, await _default(conn), purpose="churn study")
+        cancel = await _cancel(conn, held)
+        assert (cancel["purpose"], cancel["reason"]) == (None, "done")
+        assert cancel["payload"] == {
+            **held["payload"],
+            "id": cancel["request_id"],
+            "kind": "cancel",
+            "reason": "done",
+            "cancels": held["request_id"],
+        }
+        assert cancel["payload"]["purpose"] == "churn study"
 
 
 @pytest.mark.asyncio

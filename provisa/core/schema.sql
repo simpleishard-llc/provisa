@@ -3030,8 +3030,10 @@ CREATE TABLE IF NOT EXISTS data_product_bids (
     offer_version  INTEGER NOT NULL,
     terms          JSONB NOT NULL,
     requester      TEXT NOT NULL,
-    -- A bid's purpose, or a cancel's reason.
-    reason         TEXT NOT NULL,
+    -- REQ-2180 (amended 2026-11-14, A BID STATES A PURPOSE): a bid's purpose (NULL on a cancel),
+    -- and a cancel's reason (NULL on a bid).
+    purpose        TEXT,
+    reason         TEXT,
     -- REQ-2180 (amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS): a bid's
     -- kind of consumer (person, team, data_product, agent), who it named as approving it (the
     -- product's owner role, or the host its hook reaches), and when its requester agreed to the
@@ -3052,6 +3054,8 @@ CREATE TABLE IF NOT EXISTS data_product_bids (
     granted        JSONB,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE data_product_bids ADD COLUMN IF NOT EXISTS purpose TEXT;
+ALTER TABLE data_product_bids ALTER COLUMN reason DROP NOT NULL;
 ALTER TABLE data_product_bids ADD COLUMN IF NOT EXISTS consumer_kind TEXT
     CONSTRAINT data_product_bids_consumer_kind_check
     CHECK (consumer_kind IN ('person', 'team', 'data_product', 'agent'));

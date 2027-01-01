@@ -2266,7 +2266,9 @@ data_product_bids = Table(
     Column("offer_version", Integer, nullable=False),
     Column("terms", JSON, nullable=False),
     Column("requester", Text, nullable=False),
-    Column("reason", Text, nullable=False),
+    # A bid states its purpose, a cancel its reason; the other is NULL.
+    Column("purpose", Text),
+    Column("reason", Text),
     # REQ-2180 (amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS).
     Column("consumer_kind", Text),
     Column("approver", Text),

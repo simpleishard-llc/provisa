@@ -79,11 +79,11 @@ REVIEW_FAKE_GONE = "fake_gone"
 
 
 class BidBody(BaseModel):
-    """A bid: its purpose (``reason``), the kind of consumer it is for, and whether its requester
+    """A bid: its purpose, the kind of consumer it is for, and whether its requester
     agrees to the offer's terms of use (amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO
     THE TERMS)."""
 
-    reason: str
+    purpose: str
     consumer_kind: ConsumerKind
     agreed: bool
 
@@ -492,7 +492,7 @@ async def bid(product_id: str, offer_id: int, body: BidBody, request: Request) -
                 requester=requester,
                 product_id=product_id,
                 offer_row=offer_row,
-                reason=body.reason.strip(),
+                purpose=body.purpose.strip(),
                 consumer_kind=body.consumer_kind,
                 published=published(state),
             )
@@ -502,7 +502,7 @@ async def bid(product_id: str, offer_id: int, body: BidBody, request: Request) -
                     product_id,
                     offer_id,
                     requester=requester,
-                    reason=body.reason,
+                    purpose=body.purpose,
                     consumer_kind=body.consumer_kind,
                     agreed=body.agreed,
                     approver=approver_of(await owners_of(conn, product_id), target)["name"],

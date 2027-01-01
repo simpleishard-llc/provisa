@@ -42,7 +42,7 @@
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 取消请求会带有该申请的条款、`"kind": "cancel"`，以及在 `cancels` 中它所取消的请求的 id。
@@ -96,7 +96,7 @@ ODPS 导出为每个 offer 和数据集写出一个输出端口，由该 offer �
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | offer 列表，每个都带有其合约和调用者的延长摘要 |
 | `GET /admin/data-products/{id}/grantable-roles` | 该域中的 `data_product_rw` | 调用者可以放入 offer 的角色 |
 | `POST /admin/data-products/{id}/offers`、`PUT .../offers/{offer_id}`、`DELETE .../offers/{offer_id}` | 该域中的 `data_product_rw`，以及产品的行规则 | 添加、修改或移除 offer。移除某个 offer 会拒绝其待处理的申请 |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登录的申请者 | 提出申请并说明 `reason`；触发请求钩子。对开放的 offer 会被拒绝（`query_now`） |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登录的申请者 | 提出申请并说明 `purpose`；触发请求钩子。对开放的 offer 会被拒绝（`query_now`） |
 | `GET /admin/data-products/{id}/bids` | 所有者角色可看到每一个申请，其他人只能看到自己的 | 申请列表，最新的在前 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`、`.../decline`（带 `reason`） | `data_product_read` 以及产品的所有者角色 | 在本地队列中通过决定钩子对申请做出决定 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`、`.../cancel`（带 `reason`） | `data_product_read`，作为申请者 | 取消待处理或已被接受的申请 |

@@ -42,7 +42,7 @@
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 取消帶有申請的條款，即 `"kind": "cancel"`，以及它所取消的請求的 id（在 `cancels` 中）。
@@ -96,7 +96,7 @@ ODPS 匯出會為每個方案和數據集寫出一個輸出埠，由該方案的
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | 各方案，每個方案附其合約和呼叫者的延長摘要 |
 | `GET /admin/data-products/{id}/grantable-roles` | 網域中的 `data_product_rw` | 呼叫者可以放入方案的角色 |
 | `POST /admin/data-products/{id}/offers`、`PUT .../offers/{offer_id}`、`DELETE .../offers/{offer_id}` | 網域中的 `data_product_rw`，以及產品的列規則 | 新增、更改或移除方案。移除方案會拒絕其待處理的申請 |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登入的申請者 | 申請，並說明 `reason`；觸發請求掛鉤。對公開方案（`query_now`）會被拒絕 |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登入的申請者 | 申請，並說明 `purpose`；觸發請求掛鉤。對公開方案（`query_now`）會被拒絕 |
 | `GET /admin/data-products/{id}/bids` | 擁有者角色看到每個申請，其他人只看到自己的 | 申請，最新的在前 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`、`.../decline`（附 `reason`） | `data_product_read` 以及產品的擁有者角色 | 在本地佇列中決定申請，經由決定掛鉤 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`、`.../cancel`（附 `reason`） | `data_product_read`，以申請者身分 | 取消待處理或已被接受的申請 |

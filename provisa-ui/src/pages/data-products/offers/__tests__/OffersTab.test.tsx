@@ -261,7 +261,7 @@ describe("a product's offers", () => {
     fireEvent.click(send);
     await waitFor(() =>
       expect(api.bid).toHaveBeenCalledWith("c360", 1, {
-        reason: "Quarterly churn model",
+        purpose: "Quarterly churn model",
         consumer_kind: "team",
         agreed: true,
       }),
@@ -394,7 +394,8 @@ describe("the reader's own bid", () => {
     offer_version: 1,
     terms: { role_id: "viewer" },
     requester: "eve",
-    reason: "Churn model",
+    purpose: "Churn model",
+    reason: null,
     consumer_kind: "person",
     approver: "owner",
     agreed_at: "2026-11-11T00:00:00Z",

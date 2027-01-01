@@ -858,6 +858,8 @@ ALTER TABLE scheduled_triggers ADD CONSTRAINT scheduled_triggers_kind_fields CHE
 );
 ALTER TABLE scheduled_triggers ALTER COLUMN cron SET NOT NULL;
 
+ALTER TABLE data_product_bids ALTER COLUMN reason SET NOT NULL;
+
 ALTER TABLE replica_state DROP CONSTRAINT replica_state_pkey;
 ALTER TABLE replica_state ADD CONSTRAINT replica_state_pkey
     PRIMARY KEY (source_id, schema_name, table_name);
@@ -902,6 +904,7 @@ async def test_schema_sql_alone_restores_every_constraint_added_to_an_existing_t
     assert _constraints(db) == fresh
     assert [c for c in _NOT_NULL_ONCE_EMPTY if _nullable(db, *c)] == []
     assert _nullable(db, "scheduled_triggers", "cron")
+    assert _nullable(db, "data_product_bids", "reason")
 
     # A second start changes nothing.
     await _run_in_org_schema(db, _SCHEMA_SQL)

@@ -116,7 +116,7 @@ export interface Approver {
 /** What a requester sends to bid: its purpose, the kind of consumer it is for, and their
  *  agreement to the offer's terms of use. */
 export interface BidInput {
-  reason: string;
+  purpose: string;
   consumer_kind: ConsumerKind;
   agreed: boolean;
 }
@@ -153,8 +153,10 @@ export interface Bid {
   offer_version: number;
   terms: Partial<OfferInput>;
   requester: string;
-  /** A bid's purpose; a cancel's reason. */
-  reason: string;
+  /** What a bid is for; null on a cancel. */
+  purpose: string | null;
+  /** Why a cancel was made; null on a bid. */
+  reason: string | null;
   /** The kind of consumer a bid is for, who it named as approving it, and when its requester
    *  agreed to the offer's terms of use; null on a cancel. */
   consumer_kind: ConsumerKind | null;

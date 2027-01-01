@@ -42,7 +42,7 @@
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 Отмена несёт условия заявки, `"kind": "cancel"` и идентификатор отменяемого запроса в `cancels`.
@@ -96,7 +96,7 @@
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Предложения, каждое со своими контрактами и сводкой продления для вызывающего |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` в домене | Роли, которые вызывающий может поместить в предложение |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` в домене и правила строк продукта | Добавить, изменить или удалить предложение. Удаление отклоняет его ожидающие заявки |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | вошедший в систему заявитель | Подать заявку с указанием `reason`; запускает хук запросов. Отклоняется для открытого предложения (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | вошедший в систему заявитель | Подать заявку с указанием `purpose`; запускает хук запросов. Отклоняется для открытого предложения (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | роль владельца видит каждую заявку, остальные — свои | Заявки, сначала новые |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (с `reason`) | `data_product_read` и роль владельца продукта | Решить заявку в локальной очереди через хук решений |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (с `reason`) | `data_product_read`, как заявитель | Отменить ожидающую или принятую заявку |

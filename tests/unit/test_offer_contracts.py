@@ -197,3 +197,44 @@ def test_changing_the_terms_of_use_records_each_change_and_takes_the_next_minor_
         False,
     )
     assert after.version == "1.1.0"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("", "No re-identification"),
+        ("No re-identification", "Aggregates only"),
+        ("No re-identification", ""),
+    ],
+    ids=["stated", "reworded", "dropped"],
+)
+def test_changing_a_limitation_is_breaking_and_takes_the_next_major_version(before, after):
+    """REQ-2180 (amended 2026-11-14, A CHANGED LIMITATION IS BREAKING): bidders agreed to the old
+    text."""
+
+    def offer(limitations: str) -> DataProductOffer:
+        return DataProductOffer(name="o", role_id="viewer", limitations=limitations)
+
+    first = oc.recorded(None, _terms(offer(before)), at=_AT)
+    changed = oc.recorded(first, _terms(offer(after)), at=_LATER)
+    (change,) = changed.versions[-1].changes
+    assert (change.kind, change.subject, change.before, change.after, change.breaking) == (
+        "terms_of_use_changed",
+        "limitations",
+        before or None,
+        after or None,
+        True,
+    )
+    assert changed.version == "2.0.0"
+    assert oc.breaking(changed)
+
+
+@pytest.mark.parametrize("term", ["purpose", "usage"])
+def test_changing_an_offers_purpose_or_usage_is_not_breaking(term):
+    def offer(text: str) -> DataProductOffer:
+        return DataProductOffer(name="o", role_id="viewer", **{term: text})
+
+    first = oc.recorded(None, _terms(offer("Reporting")), at=_AT)
+    changed = oc.recorded(first, _terms(offer("Reporting and models")), at=_LATER)
+    assert changed.version == "1.1.0"
+    assert not oc.breaking(changed)

@@ -42,7 +42,7 @@ Le hook de demande de l'organisation est une URL et un secret, définis à `PUT 
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 Une annulation porte les termes du bid, `"kind": "cancel"` et l'id de la demande qu'elle annule dans `cancels`.
@@ -96,7 +96,7 @@ L'export ODPS écrit un port de sortie par offre et par jeu de données, version
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Les offres, chacune avec ses contrats et le résumé d'extension de l'appelant |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` dans le domaine | Les rôles que l'appelant peut mettre dans une offre |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` dans le domaine, et les règles de lignes du produit | Ajouter, modifier ou retirer une offre. En retirer une refuse ses bids en attente |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un demandeur connecté | Soumettre un bid, en indiquant `reason` ; déclenche le hook de demande. Refusé pour une offre ouverte (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un demandeur connecté | Soumettre un bid, en indiquant `purpose` ; déclenche le hook de demande. Refusé pour une offre ouverte (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | le rôle propriétaire voit chaque bid, tout autre les siens | Les bids, du plus récent au plus ancien |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (avec `reason`) | `data_product_read` et le rôle propriétaire du produit | Décider d'un bid dans la file locale, par le hook de décision |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (avec `reason`) | `data_product_read`, comme demandeur | Annuler un bid en attente ou accepté |

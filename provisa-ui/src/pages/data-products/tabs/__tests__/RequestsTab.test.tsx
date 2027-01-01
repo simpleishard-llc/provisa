@@ -44,7 +44,8 @@ const bid = (over: Partial<Bid>): Bid => ({
   offer_version: 1,
   terms: { role_id: "analyst" },
   requester: "ada@acme.example",
-  reason: "Churn model",
+  purpose: "Churn model",
+  reason: null,
   consumer_kind: "person",
   approver: "owner",
   agreed_at: "2026-11-11T00:00:00Z",
@@ -81,6 +82,18 @@ describe("a product's Requests tab", () => {
     expect(row).toHaveTextContent("Pending");
     expect(screen.getByTestId("bid-2")).toHaveTextContent("Declined: role too broad");
     expect(screen.queryByTestId("bid-2-accept")).toBeNull();
+  });
+
+  it("names a bid's purpose, and a cancel's reason as its reason", async () => {
+    api.bids.mockResolvedValue([
+      bid({}),
+      bid({ id: 2, kind: "cancel", purpose: null, reason: "Project ended" }),
+    ]);
+    tab();
+    const row = await screen.findByTestId("bid-1");
+    expect(screen.getByRole("columnheader", { name: "Purpose" })).toBeInTheDocument();
+    expect(row).toHaveTextContent("Churn model");
+    expect(screen.getByTestId("bid-2")).toHaveTextContent("Reason: Project ended");
   });
 
   it("accepts a bid as bid", async () => {

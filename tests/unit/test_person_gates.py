@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     channels,
     creation_requests,
     data_product_bids,
+    data_product_offers,
     data_products,
     domains,
     graph_projections,
@@ -68,7 +69,7 @@ _BID = {
     "product_id": "c360",
     "offer_version": 1,
     "terms": {"role_id": "analyst"},
-    "reason": "churn study",
+    "purpose": "churn study",
     "hook": "local",
     "payload": {},
 }
@@ -158,7 +159,7 @@ _REFUSED = [
     (
         "POST",
         "/admin/data-products/c360/offers/1/bids",
-        {"reason": "churn", "consumer_kind": "person", "agreed": True},
+        {"purpose": "churn", "consumer_kind": "person", "agreed": True},
         _OFFER,
     ),
     ("POST", "/admin/data-products/c360/bids/1/withdraw", _REASON, _OFFER),
@@ -229,6 +230,24 @@ async def test_two_people_read_their_own_suggestions_and_bids(served):
         assert [s["reason"] for s in mine.json()] == [person], mine.text
         bids = await served.ask("GET", "/admin/data-products/c360/bids", user=person, org="birch")
         assert [b["requester"] for b in bids.json()] == [person], bids.text
+
+
+async def test_a_bid_is_sent_and_read_back_with_its_purpose(served):
+    """REQ-2180 (amended 2026-11-14, A BID STATES A PURPOSE): ``purpose`` in the API and the
+    request as fired; ``reason`` is no name for it."""
+    async with served.stores["birch"].acquire() as conn:
+        offer_id = await conn.insert_returning(
+            data_product_offers, {"product_id": "c360", "name": "o", "role_id": "analyst"}, "id"
+        )
+    path = f"/admin/data-products/c360/offers/{offer_id}/bids"
+    form = {"consumer_kind": "person", "agreed": True}
+    refused = await served.ask("POST", path, user="ada", org="birch", json={**form, "reason": "x"})
+    assert refused.status_code == 422, refused.text
+    made = await served.ask("POST", path, user="ada", org="birch", json={**form, "purpose": "x"})
+    assert made.status_code == 200, made.text
+    bid = made.json()
+    assert (bid["purpose"], bid["reason"], bid["payload"]["purpose"]) == ("x", None, "x")
+    assert "reason" not in bid["payload"]
 
 
 async def test_a_person_is_given_no_draft_of_another_persons_request(served):
