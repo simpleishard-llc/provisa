@@ -25,6 +25,7 @@ found exact on ClickHouse for the same types are kept as they are."""
 from __future__ import annotations
 
 import datetime
+from collections.abc import Iterator
 from typing import Any, Callable
 
 import pyarrow as pa
@@ -32,6 +33,7 @@ import pytest
 from buenavista.core import BVType
 
 from provisa._encoders import pgwire as encoder
+from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS, ClickHouseFederationRuntime
 from provisa.federation.runtime_support import arrow_type_name
 from provisa.pgwire import cast_types
 from provisa.pgwire.server import (
@@ -42,6 +44,7 @@ from provisa.pgwire.server import (
     coercer_names,
 )
 from provisa.pgwire.client_statement import ClientStatement
+from provisa.transpiler.transpile import lowered_statement
 
 
 def _described(sql: str, served: str) -> tuple[Any, int, list[str]]:
@@ -295,6 +298,7 @@ _INT_LIST = pa.list_(pa.field("item", pa.int32()))
         (pa.list_(pa.string()), "VARCHAR[]"),
         (pa.list_(pa.struct([pa.field("a", pa.int32())])), "JSON"),
         (pa.dense_union([pa.field("a", pa.int32()), pa.field("b", pa.string())]), "VARCHAR"),
+        (pa.null(), "UNKNOWN"),
     ],
 )
 def test_an_arrow_type_is_named_as_the_type_it_holds(arrow, name):
@@ -341,3 +345,45 @@ def test_the_encoder_writes_an_array_of_arrays_as_one_array(fmt):
         assert written.endswith(b"{{1,2},{3,NULL}}")
     else:
         assert written.startswith(b"D")
+
+
+# --- a column of NULLs alone, as the engine itself answers it -----------------------------------
+
+
+@pytest.fixture(scope="module")
+def embedded() -> Iterator[ClickHouseFederationRuntime]:
+    runtime = ClickHouseFederationRuntime.embedded()
+    yield runtime
+    runtime.close()
+
+
+_NULL_ARRAYS = "(VALUES (NULL::integer[]), (NULL::integer[])) AS t(c1) LIMIT 1001"
+_NULL_PAIR = "(NULL::double precision, NULL::double precision)"
+
+
+@pytest.mark.parametrize(
+    ("sql", "oid"),
+    [
+        ('SELECT pg_catalog."btboolcmp"(NULL::boolean, NULL::boolean) AS v', 23),
+        (f'SELECT pg_catalog."max"(c1) AS v FROM {_NULL_ARRAYS}', 1007),
+        (f'SELECT pg_catalog."min"(c1) AS v FROM {_NULL_ARRAYS}', 1007),
+        (f'SELECT pg_catalog."regr_avgx"{_NULL_PAIR} AS v', 701),
+        (f'SELECT pg_catalog."regr_avgy"{_NULL_PAIR} AS v', 701),
+    ],
+)
+def test_a_null_the_engine_gives_no_type_is_described_as_the_call_returns(embedded, sql, oid):
+    """Run 53075890182: ClickHouse types these Nullable(Nothing), which chdb 26.11 writes as an
+    Arrow null where 26.5 wrote a binary, and each was described as text. The served type is the
+    engine's own here, whatever its version writes."""
+    statement = lowered_statement(
+        sql, "clickhouse", generated=False, engine_kind=embedded.engine_kind
+    ).bound(TYPED_PARAMETERS, ())
+    answer = embedded.run_sync(statement)
+    (served,) = answer.column_types
+    rows = [tuple(row) for row in answer.iter_rows()]
+    assert rows == [(None,)]
+    wire, described, coercers = _described(sql, served)
+    assert described == oid
+    for fmt in (0, 1):
+        sent = encoder.encode_rows(rows, [wire.name], [fmt], [coercers])
+        assert sent.endswith(b"\xff\xff\xff\xff")

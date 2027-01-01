@@ -79,7 +79,7 @@ const ROUTE_TO_SECTION: Record<string, string> = {
   "/admin/package-registries": "Package Registries", // REQ-1984: what Node installs go through
   "/admin/container-registries": "Container Registries", // REQ-2098: where built images go
   "/admin/spark-cluster": "Spark Cluster", // REQ-2225: the default cluster of a Spark source
-  "/admin/import": "Import", // REQ-1483: Hasura v2 / DDN import
+  "/admin/migrations": "Migrations", // REQ-1483: another product's project, converted once
   "/admin/tags": "Tags",
   "/admin/classification-kinds": "Classification", // REQ-2147: the profiler's classification kinds
   "/admin/reports": "Reports", // REQ-1386: ops-domain management report viewer
@@ -246,7 +246,7 @@ export function AdminPage() {
         {activeTab === "Package Registries" && <PackageRegistriesTab title={adminTitle} />}
         {activeTab === "Container Registries" && <ContainerRegistriesTab title={adminTitle} />}
         {activeTab === "Spark Cluster" && <SparkClusterTab />}
-        {activeTab === "Import" && <ImportTab />}
+        {activeTab === "Migrations" && <ImportTab />}
         {activeTab === "Tags" && <TagsTab title={adminTitle} />}
         {activeTab === "Classification" && <ClassificationKindsTab title={adminTitle} />}
         {activeTab === "Reports" && <ReportsTab title={adminTitle} />}

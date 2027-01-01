@@ -297,6 +297,8 @@ const IN_BOX: Record<string, (props: BlockProps & { inBox: boolean }) => ReactNo
 export const drawnInBox = (block: AgentBlock, layout: AgentBlock[]): boolean =>
   block.parameters.in_box === true && layout.some((b) => b.widget === "question_box");
 
+/** The question and what it takes with it. Once a conversation has started its box is the one place
+ *  to type (REQ-2465), and this keeps the values and choices alone. */
 export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlock[] }) {
   const { t } = useTranslation();
   const { question, values } = of.typed;
@@ -309,24 +311,26 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
   };
   return (
     <Paper withBorder radius="lg" className="nl-ask" data-testid="agent-question-box">
-      <Textarea
-        variant="unstyled"
-        size="md"
-        aria-label={t("agents.question")}
-        placeholder={String(block.parameters.placeholder) || t("agents.questionPlaceholder")}
-        value={question}
-        autosize
-        minRows={2}
-        maxRows={8}
-        onChange={(e) => of.onTyped({ question: e.currentTarget.value, values })}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            ask();
-          }
-        }}
-        data-testid="agent-question"
-      />
+      {!of.started && (
+        <Textarea
+          variant="unstyled"
+          size="md"
+          aria-label={t("agents.question")}
+          placeholder={String(block.parameters.placeholder) || t("agents.questionPlaceholder")}
+          value={question}
+          autosize
+          minRows={2}
+          maxRows={8}
+          onChange={(e) => of.onTyped({ question: e.currentTarget.value, values })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              ask();
+            }
+          }}
+          data-testid="agent-question"
+        />
+      )}
       {of.ask.length > 0 && (
         <Group gap="sm" align="flex-end" mb="xs">
           {of.ask.map((v) => (
@@ -345,24 +349,26 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
           const Draw = IN_BOX[b.widget];
           return <Draw key={i} block={b} of={of} inBox />;
         })}
-        <Group gap="xs" wrap="nowrap" className="nl-ask__send">
-          <Text size="xs" c="dimmed">
-            {t("nlPage.sendHint", { keys: shortcutLabel("run") })}
-          </Text>
-          <ShortcutActionIcon
-            shortcut="run"
-            label={t("agents.ask")}
-            size="xl"
-            radius="xl"
-            variant="filled"
-            disabled={!mayAsk}
-            onClick={ask}
-            data-changes="true" // the agent acts on the question at once
-            data-testid="agent-ask"
-          >
-            <ArrowUp size={20} aria-hidden />
-          </ShortcutActionIcon>
-        </Group>
+        {!of.started && (
+          <Group gap="xs" wrap="nowrap" className="nl-ask__send">
+            <Text size="xs" c="dimmed">
+              {t("nlPage.sendHint", { keys: shortcutLabel("run") })}
+            </Text>
+            <ShortcutActionIcon
+              shortcut="run"
+              label={t("agents.ask")}
+              size="xl"
+              radius="xl"
+              variant="filled"
+              disabled={!mayAsk}
+              onClick={ask}
+              data-changes="true" // the agent acts on the question at once
+              data-testid="agent-ask"
+            >
+              <ArrowUp size={20} aria-hidden />
+            </ShortcutActionIcon>
+          </Group>
+        )}
       </Group>
     </Paper>
   );

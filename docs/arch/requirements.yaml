@@ -1624,7 +1624,13 @@
     choice cannot answer, no nearest query is written in its place: the answer says why, and names the next
     choice that can, if the role may use it; the choice is never changed for the person. An agent saved
     with Strict on becomes API; one with it off becomes SQL / Cypher, any join. This replaces what is said
-    above of strict and non-strict, the closest expressible query included; every other control still applies.'
+    above of strict and non-strict, the closest expressible query included; every other control still applies.
+    (Amended 2027-01-01, recommended option applied, from fix/graph-hops-after-session-label, REPLACES THE
+    LIMIT OF 500 WAYS in WALKS OVER SEVERAL TYPES above:) A walk of more than 3,000 ways, or over more than
+    200 relationships counted at each hop, is not written out; one joined flat is limited to 500 ways. An
+    unbounded walk over several types is searched as far as it can be written out, at most 20 hops, and
+    is refused by name when rows go on past that; it is never answered in part. Where a role''s or the model''s
+    depth limit is shorter than the model''s longest path, an unbounded path that was cut by it says so.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -5578,7 +5584,10 @@
     group. (Amended 2026-11-16, AN ENDPOINT READ WITHOUT ITS REQUIRED PARAMETER IS REFUSED, NEVER SKIPPED
     OR DROPPED:) Lead 2026-11-16, following REQ-1986''s parameter binding and the requirements audit of
     this day: an endpoint whose required path parameter is not given is refused with the catalogued binding
-    refusal; it is never skipped on a miss nor dropped as unmaterializable.'
+    refusal; it is never skipped on a miss nor dropped as unmaterializable. (Amended 2027-01-01, WHAT RENAMES
+    A KEPT ANSWER: recommended option, applied 2027-01-01.) A kept answer outlives a change of the model
+    that no build reads: its copy is named by the build stamp, not the model stamp. A change to an endpoint
+    or a connection still starts a new copy.'
   use_case: '[SUPERSEDED by REQ-845, 2026-10-03 -- the API cache is held in the engine''s own store on
     every engine, not in S3/Iceberg read through Trino. Kept here for history; do not implement against
     it.] S3/Iceberg materialization of GET operation results prevents repeated upstream REST calls and
@@ -22362,13 +22371,13 @@
     status: neutral
     rationale: ''
 - id: REQ-742
-  status: in-progress
+  status: complete
   group: 1. Access Governance & Security
   category: Security
   feature: row-security-and-masking-masking
   priority: MUST
   type: behavioral
-  description: Masking respects column type constraints. NULL masks are allowed only on nullable columns;
+  description: Masking respects column type constraints. A NULL mask is allowed on any column;
     regex and truncate masks validated for applicable types (regex on text, truncate on temporal). Validation
     enforced at config load time. (Amended 2026-11-20 by the maintainer. A NULL constant mask is allowed on a NOT NULL column, since a masked column is reported nullable to the readers it masks (REQ-2131).)
   use_case: Type-aware masking validation at config time prevents runtime errors and ensures masks produce
@@ -22376,6 +22385,7 @@
   code:
   - provisa/security/masking.py
   tests:
+  - tests/integration/test_null_mask_on_key_every_surface_e2e.py
   - tests/unit/test_masking_edge_cases.py
   - tests/unit/test_masking_pipeline.py
   since: 2026-06
@@ -22383,7 +22393,7 @@
 
     When config is loaded
 
-    Then validation rejects the rule (e.g., regex on integer, truncate on varchar, NULL on NOT NULL)
+    Then validation rejects the rule (e.g., regex on integer, truncate on varchar)
 
     '
   integration_test: not_required
@@ -50462,7 +50472,7 @@
   - REQ-1306
   - REQ-1477
 - id: REQ-1483
-  status: in-progress
+  status: complete
   since: 2026-08
   group: 12. Migration & Compatibility (Hasura)
   category: Hasura Migration
@@ -50471,7 +50481,7 @@
   type: behavioral
   description: 'The Hasura v2 and DDN converters (REQ-417, REQ-183) exist only as CLIs that read a project
     DIRECTORY and write a config file someone then loads, which puts a migration behind shell access to
-    the deployment. Admin -> Import Hasura Config runs the SAME parsers and mappers over an upload, gated
+    the deployment. Admin -> Migrations runs the SAME parsers and mappers over an upload, gated
     on org_settings because an org owns its own semantic layer. One staging module turns the single artifact
     an administrator actually has -- a zip of the project directory, the consolidated document export_metadata
     returns (bare or in its {resource_version, metadata} envelope), or a lone .hml -- into the directory-or-document

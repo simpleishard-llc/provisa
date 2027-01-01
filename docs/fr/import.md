@@ -2,15 +2,16 @@
 
 Provisa peut convertir des métadonnées Hasura existantes en un `config.yaml` Provisa, en préservant les tables suivies, les relations, les autorisations et les schémas distants.
 
-## Import interactif (Admin → Import Hasura Config) {: #interactive-import-admin-import-hasura-config }
+## Migration interactive (Admin → Migrations) {: #interactive-migration-admin-migrations }
 
-La surface d'administration exécute les mêmes convertisseurs : un import ne nécessite ni accès shell ni allers-retours de fichier de configuration. Elle requiert la capacité `org_settings`, et l'import atterrit dans l'organisation dans laquelle agit la session.
+La surface d'administration exécute les mêmes convertisseurs : une migration ne nécessite ni accès shell ni allers-retours de fichier de configuration. Elle requiert la capacité `org_settings`, et la migration atterrit dans l'organisation dans laquelle agit la session.
 
-1. **Téléverser.** Choisissez un répertoire de métadonnées Hasura v2 zippé, un projet DDN zippé, un export de métadonnées consolidé (`.yaml`/`.json`, y compris l'enveloppe `{resource_version, metadata}` que retourne l'API de métadonnées), ou un unique fichier `.hml`. Laissez le format sur *Detect automatically* sauf si le téléversement est ambigu.
-2. **Associer les domaines** (optionnel). Chaque paire associe un schéma v2 ou un sous-graphe DDN à un domaine Provisa ; tout ce qui n'est pas associé conserve son nom d'origine.
-3. **Convertir et prévisualiser.** Le serveur convertit et renvoie les décomptes, le rapport de conversion (voir [Le rapport](#the-report)) et la configuration générée. Rien n'est écrit à cette étape.
-4. **Réviser et modifier.** La configuration est modifiable sur place : détails de connexion, noms de domaines, noms de rôles. Ce que vous appliquez est ce qui est affiché.
-5. **Appliquer.** *Appliquer à cette organisation* charge la configuration et reconstruit les schémas de l'organisation. Un import fusionne toujours avec ce que possède déjà l'organisation.
+1. **Choisir le type de migration.** *Hasura v2* ou *Hasura DDN*. Le bouton de fichier devient actif une fois le type choisi.
+2. **Téléverser.** Choisissez un répertoire de métadonnées Hasura v2 zippé, un projet DDN zippé, un export de métadonnées consolidé (`.yaml`/`.json`, y compris l'enveloppe `{resource_version, metadata}` que retourne l'API de métadonnées), ou un unique fichier `.hml`.
+3. **Associer les domaines** (optionnel). Chaque paire associe un schéma v2 ou un sous-graphe DDN à un domaine Provisa ; tout ce qui n'est pas associé conserve son nom d'origine.
+4. **Convertir et prévisualiser.** Le serveur convertit et renvoie les décomptes, le rapport de conversion (voir [Le rapport](#the-report)) et la configuration générée. Rien n'est écrit à cette étape.
+5. **Réviser et modifier.** La configuration est modifiable sur place : détails de connexion, noms de domaines, noms de rôles. Ce que vous appliquez est ce qui est affiché.
+6. **Appliquer.** *Appliquer à cette organisation* charge la configuration et reconstruit les schémas de l'organisation. Une migration fusionne toujours avec ce que possède déjà l'organisation.
 
 Endpoints : `POST /admin/import/hasura/preview` et `POST /admin/import/hasura/apply`.
 
@@ -51,7 +52,7 @@ curl -X POST http://localhost:8080/v1/metadata \
   > metadata.json
 ```
 
-L'objet nu comme l'enveloppe `{resource_version, metadata}` sont acceptés. L'import d'administration prend cette forme (voir [Import interactif](#interactive-import-admin-import-hasura-config)) ; le convertisseur en ligne de commande ne lit que des répertoires.
+L'objet nu comme l'enveloppe `{resource_version, metadata}` sont acceptés. L'import d'administration prend cette forme (voir [Migration interactive](#interactive-migration-admin-migrations)) ; le convertisseur en ligne de commande ne lit que des répertoires.
 
 ### Convertir {: #convert }
 
@@ -87,7 +88,7 @@ L'aperçu renvoie les trois parties sous forme de listes. Le convertisseur en li
 
 | Concept Hasura | Partie | Résultat dans Provisa |
 | --------------- | ---- | -------------- |
-| Source (`kind`, `connection_info`) | repris | `sources[]`. Une connexion écrite dans l'export est convertie en hôte, port, base de données et identifiants. Une connexion lue depuis une variable d'environnement n'est pas devinée (voir [Connexions et domaines](#connections-and-domains-on-the-import-tab)). |
+| Source (`kind`, `connection_info`) | repris | `sources[]`. Une connexion écrite dans l'export est convertie en hôte, port, base de données et identifiants. Une connexion lue depuis une variable d'environnement n'est pas devinée (voir [Connexions et domaines](#connections-and-domains-on-the-migrations-tab)). |
 | Table suivie | repris | Une table enregistrée. Son nom personnalisé (ou son champ racine `select`) devient l'alias de la table. |
 | Noms de colonnes personnalisés (`column_config`, ou l'ancien `custom_column_names`) | repris | `alias` de la colonne. |
 | Noms de champs racines au-delà de `select` (`select_by_pk`, `select_aggregate`, `insert`, ...) | transposé | Signalés par leur nom. Provisa sert une table comme un seul champ : une lecture par clé est un filtre sur lui, un agrégat son champ `_aggregate`, une écriture sa mutation. Vérifiez que les requêtes de l'app ont cette forme. |
@@ -127,7 +128,7 @@ Détails des commandes :
 
 Un document consolidé contient aussi des sections pour lesquelles le convertisseur n'a pas de cible : `query_collections`, `allowlist`, `rest_endpoints`, `network` et `opentelemetry`. Lorsqu'une est présente, le rapport la liste parmi ce qu'il faut refaire. Le lecteur de répertoire n'ouvre jamais leurs fichiers.
 
-### Connexions et domaines dans l'onglet d'import {: #connections-and-domains-on-the-import-tab }
+### Connexions et domaines dans l'onglet Migrations {: #connections-and-domains-on-the-migrations-tab }
 
 Une connexion que l'export écrit est convertie telle qu'écrite. Lorsque l'export lit une URL de base de données depuis une variable d'environnement (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), la valeur de la variable n'est pas dans l'export, donc la conversion n'en devine aucune. La source est enregistrée avec des champs de connexion vides, et le rapport demande de la refaire : saisissez l'hôte, le port, la base de données, l'utilisateur et le mot de passe de la source dans les paramètres de sources de l'import, puis convertissez à nouveau. Seuls les champs que vous modifiez voyagent, comme surcharges de source. Les lignes de domaine couvrent chaque schéma, sous-graphe et remote schema que porte le téléversement ; chacune est un sélecteur sur les domaines existants de l'organisation qui accepte aussi un nom saisi, marqué « nouveau domaine » lorsqu'il ne correspond à aucun. Appliquer fusionne avec ce que l'organisation possède déjà.
 

@@ -48,7 +48,7 @@
     "itemAuthentication": "Authentication",
     "itemAiModels": "AI Models",
     "itemPackageRegistries": "Package registries",
-    "itemImport": "Import",
+    "itemMigrations": "Migrations",
     "itemTags": "Tags",
     "itemClassificationKinds": "Classification",
     "itemDataProducts": "Products",
