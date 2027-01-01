@@ -52,14 +52,56 @@ def test_every_page_has_the_home_pages_navigation():
         assert _links(page) == home, page
 
 
+def test_every_page_menu_has_contact_between_docs_and_download():
+    """REQ-2286: the contact page is one click from the top of every page."""
+    for page in _pages():
+        links = _links(page)
+        contact = links.index(("/contact", "Contact"))
+        assert links[contact - 1] == ("/docs", "Docs"), page
+        assert links[contact + 1][1] == "Download", page
+
+
+def test_narrow_menu_keeps_contact_beside_download():
+    """REQ-2286: the rule that empties the menu on a phone leaves Contact and Download."""
+    css = (_SITE / "styles.css").read_text()
+    hidden = re.search(
+        r"@media \(max-width: 720px\) \{ \.nav-links a([^{]*)\{ display: none; \} \}", css
+    )
+    assert hidden, "styles.css has no narrow menu rule"
+    assert set(re.findall(r":not\(\.([\w-]+)\)", hidden.group(1))) == {"nav-cta", "nav-contact"}
+    for page in _pages():
+        assert '<a class="nav-contact" href="/contact">Contact</a>' in page.read_text(), page
+
+
+def test_home_hero_offers_the_founder_under_the_main_buttons():
+    """REQ-2286: the home page offers a conversation without scrolling."""
+    note = re.search(r'<p class="hero-note">(.*?)</p>', (_SITE / "index.html").read_text(), re.S)
+    assert note, "home page has no hero note"
+    assert note.group(1) == (
+        'The demo needs no login. Questions? <a href="/contact">Talk to the founder</a>.'
+    )
+
+
+def _footer_links(page: Path) -> list[tuple[str, str]]:
+    footer = re.search(
+        r'<nav class="footer-links" aria-label="Footer">(.*?)</nav>', page.read_text(), re.S
+    )
+    assert footer, f"{page} has no footer nav"
+    return re.findall(r'<a[^>]*href="([^"]+)"[^>]*>([^<]+)</a>', footer.group(1))
+
+
+def test_every_page_footer_starts_with_contact_sales():
+    """REQ-2286: Contact sales is the footer's first link, listed once."""
+    for page in _pages():
+        links = _footer_links(page)
+        assert links[0] == ("/contact", "Contact sales"), page
+        assert links.count(("/contact", "Contact sales")) == 1, page
+
+
 def test_every_page_footer_links_the_data_fabric_page():
     """REQ-2388: /why/data-fabric is reached from every page's footer, beside data mesh."""
     for page in _pages():
-        footer = re.search(
-            r'<nav class="footer-links" aria-label="Footer">(.*?)</nav>', page.read_text(), re.S
-        )
-        assert footer, f"{page} has no footer nav"
-        links = re.findall(r'<a[^>]*href="([^"]+)"[^>]*>([^<]+)</a>', footer.group(1))
+        links = _footer_links(page)
         assert links.count(("/why/data-fabric", "Data fabric")) == 1, page
         fabric = links.index(("/why/data-fabric", "Data fabric"))
         assert links[fabric + 1] == ("/why/data-mesh", "Data mesh"), page
