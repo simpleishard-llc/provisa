@@ -24,7 +24,7 @@ import is seen only by those who reach one of its domains; terms are created onl
 caller curates; a term the import would change, the caller must be allowed to change.
 """
 
-# Requirements: REQ-2237
+# Requirements: REQ-1387, REQ-2237
 
 from __future__ import annotations
 
@@ -307,11 +307,18 @@ async def export_import(import_id: int, request: Request, format: str = "turtle"
     async with _pool().acquire() as conn:
         await _held(conn, import_id, request)
         applied = {i.term_id for i in await store.items(conn, import_id) if i.term_id is not None}
-        terms = [t for t in await _readable_terms(conn, request) if t["id"] in applied]
-        ids = [t["id"] for t in terms]
-        edges = [e for e in await glossary_repo.term_edges(cast("Connection", conn)) if e[0] in ids]
-        statements = await glossary_repo.term_statements(cast("Connection", conn), ids)
-    exported = export.graph_of(terms, edges, statements)
+        readable = await _readable_terms(conn, request)
+        terms = [t for t in readable if t["id"] in applied]
+        ids = {t["id"] for t in terms}
+        # An edge into an exported term too: a retired term's successor (REQ-1387) is the edge's
+        # source, and may be no term of this import.
+        edges = [
+            e
+            for e in await glossary_repo.term_edges(cast("Connection", conn))
+            if e[0] in ids or e[1] in ids
+        ]
+        statements = await glossary_repo.term_statements(cast("Connection", conn), sorted(ids))
+    exported = export.graph_of(terms, edges, statements, {t["id"]: t["iri"] for t in readable})
     return Response(
         content=export.serialize(exported, format),
         media_type=export.MEDIA_TYPES[format],

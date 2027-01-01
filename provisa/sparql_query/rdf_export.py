@@ -22,7 +22,8 @@ time travel), and the declarations of the role's own vocabulary:
   datatype property of the referencing class): each instance's label, read through its lookup
   relationship's edge;
 - the ontology schema (REQ-2163), read from ontology._axioms: one query per RDFS/OWL/SKOS
-  predicate it states;
+  predicate it states, a retired term's owl:deprecated and dcterms:isReplacedBy among them
+  (REQ-1387);
 - each table class in scope declared an owl:Class, each column predicate and lookup label an
   owl:DatatypeProperty and each edge an owl:ObjectProperty, with their domains and ranges.
 
@@ -42,7 +43,7 @@ N-Triples streamed one query's triples at a time, or loaded into a running store
 each request the store refused.
 """
 
-# Requirements: REQ-2165, REQ-2371
+# Requirements: REQ-1387, REQ-2165, REQ-2371
 
 from __future__ import annotations
 
@@ -54,7 +55,16 @@ from typing import Any, Literal
 from rdflib import BNode, Graph, URIRef
 
 from provisa.sparql_query.results import rdf_term
-from provisa.sparql_query.vocabulary import OWL, RDF, RDF_TYPE, RDFS, SKOS, XSD, Vocabulary
+from provisa.sparql_query.vocabulary import (
+    DCTERMS,
+    OWL,
+    RDF,
+    RDF_TYPE,
+    RDFS,
+    SKOS,
+    XSD,
+    Vocabulary,
+)
 
 Scope = Literal["graph", "domain", "class"]
 Triple = tuple[Any, Any, Any]
@@ -74,6 +84,9 @@ _AXIOM_PREDICATES = (
     f"{OWL}equivalentClass",
     f"{OWL}equivalentProperty",
     f"{SKOS}exactMatch",
+    # REQ-1387: a retired term's ending, and the successor a person named.
+    f"{OWL}deprecated",
+    f"{DCTERMS}isReplacedBy",
 )
 _OWL_KINDS = (f"{OWL}Class", f"{OWL}ObjectProperty", f"{OWL}DatatypeProperty")
 

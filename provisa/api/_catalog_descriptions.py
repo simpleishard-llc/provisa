@@ -135,7 +135,7 @@ _META: dict[str, str] = {
     # REQ-2163
     "_axioms": "The ontology stated as RDFS, OWL and SKOS triples, one a row: each term's class "
     "or property kind, its super-classes and super-properties, a property's domain and range, "
-    "and each term's label and definition",
+    "each term's label and definition, and a retired term's ending and successor",
     "_closure": "Each term with every term it is a kind of, as a class or as a property, "
     "through one or more kind-of relationships, and itself",
     # REQ-1386 (ONTOLOGY QUALITY IS A STANDARD REPORT): ops reports over the glossary, so they say
@@ -971,11 +971,12 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "id": "The triple: its subject's id, predicate and object",
         "subject_term_id": "The term the triple is about",
         "subject": "That term's name; its IRI is its vocabulary IRI",
-        "predicate": "The RDF, RDFS, OWL or SKOS property stated",
+        "predicate": "The RDF, RDFS, OWL, SKOS or Dublin Core property stated",
         "object_term_id": "The term the triple points at, when its object is a term",
         "object": "That term's name",
         "object_iri": "The object when it is an IRI: an OWL class or an XML Schema datatype",
-        "object_literal": "The object when it is a literal: a label or a definition",
+        "object_literal": "The object when it is a literal: a label, a definition, or true for "
+        "a retired term's owl:deprecated",
         "object_table_id": "The registered table whose class is the object, for an rdfs:domain "
         "of a table a Property term's column binds; its class IRI is built from the table",
         "subject_domains": "Synthesized: the subject term's domains as |a|b| — what its "

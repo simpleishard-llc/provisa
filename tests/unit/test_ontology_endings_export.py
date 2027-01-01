@@ -92,7 +92,7 @@ async def test_a_retired_term_is_written_as_an_ending_and_reads_back_the_same(ap
         for n, i in enumerate(again.items)
     ]
     kept = {n: i.statements for n, i in enumerate(again.items)}
-    assert _endings(export.graph_of(rows, [], kept).graph) == endings
+    assert _endings(export.graph_of(rows, [], kept, {}).graph) == endings
 
 
 async def test_a_retirement_overrides_what_the_ontology_said_of_the_term(api):  # noqa: F811

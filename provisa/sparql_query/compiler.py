@@ -49,7 +49,7 @@ the keys. A SERVICE clause naming a command (provisa.sparql_query.service) is a 
 (ProcedureCall), each column of its rows bound to the variable of the column's name. What the front end does not lower is refused by name.
 """
 
-# Requirements: REQ-2135, REQ-2163, REQ-2402
+# Requirements: REQ-1387, REQ-2135, REQ-2163, REQ-2402
 
 from __future__ import annotations
 
@@ -132,6 +132,7 @@ from provisa.sparql_query.service import (
     put_calls,
 )
 from provisa.sparql_query.vocabulary import (
+    DCTERMS,
     OWL,
     RDF,
     RDF_TYPE,
@@ -154,8 +155,8 @@ _INPUT_PREFIX = "__a"  # ...and an aggregate's input
 
 # REQ-2163: the ontology schema as RDFS/OWL/SKOS, read from ontology._axioms. A triple is an axiom
 # when its predicate is one of these, or it is rdf:type with an OWL class; its object is a term
-# (TERM), an IRI or term (EITHER), or a literal (LITERAL).
-_TERM, _EITHER, _LITERAL = "term", "either", "literal"
+# (TERM), an IRI or term (EITHER), a string (LITERAL) or a boolean (BOOLEAN).
+_TERM, _EITHER, _LITERAL, _BOOLEAN = "term", "either", "literal", "boolean"
 _AXIOM_OBJECTS = {
     f"{RDFS}subClassOf": _TERM,
     f"{RDFS}subPropertyOf": _TERM,
@@ -170,6 +171,9 @@ _AXIOM_OBJECTS = {
     f"{OWL}equivalentClass": _EITHER,
     f"{OWL}equivalentProperty": _EITHER,
     f"{SKOS}exactMatch": _EITHER,
+    # REQ-1387: a retired term's ending, and the successor a person named.
+    f"{OWL}deprecated": _BOOLEAN,
+    f"{DCTERMS}isReplacedBy": _TERM,
 }
 _OWL_CLASSES = frozenset({f"{OWL}Class", f"{OWL}ObjectProperty", f"{OWL}DatatypeProperty"})
 
@@ -2419,6 +2423,11 @@ class _Lowering:
                 if kind == _TERM
                 else AxiomObject(var, self._table_iris() if iri == f"{RDFS}domain" else {})
                 if kind == _EITHER
+                # Compared, never cast: the column holds labels and definitions on other rows.
+                else Binary(
+                    "=", Property(Variable(var), "object_literal"), Literal("true", "string")
+                )
+                if kind == _BOOLEAN
                 else Property(Variable(var), "object_literal")
             )
             objects = (value, kind)
@@ -2470,17 +2479,22 @@ class _Lowering:
     ) -> list[CypherExpr]:
         """``x`` -- a variable, a term's IRI, another IRI or a literal -- is the ``value`` an axiom
         row holds at one position."""
+        boolean = f"{XSD}boolean"
         if _is_var(x):
             name = str(x)
             if name in self._columns:
-                return [self._joined_column(name, value, f"{XSD}string", bindings)]
+                datatype = boolean if kind == _BOOLEAN else f"{XSD}string"
+                return [self._joined_column(name, value, datatype, bindings)]
             if name in bindings:
-                return [Binary("=", value, bindings[name][0])]
-            bindings[name] = (value, None)
+                held, held_type = bindings[name]
+                if (kind == _BOOLEAN) != (held_type == boolean):
+                    return [Literal(False, "boolean")]  # a boolean is no string and no IRI
+                return [Binary("=", value, held)]
+            bindings[name] = (value, boolean if kind == _BOOLEAN else None)
             return [IsNull(value, negated=True)] if not isinstance(value, AxiomObject) else []
         if isinstance(x, URIRef):
             term = self._term_name(str(x))
-            if kind == _LITERAL or (term is None and kind == _TERM):
+            if kind in (_LITERAL, _BOOLEAN) or (term is None and kind == _TERM):
                 return [Literal(False, "boolean")]
             if term is not None:
                 return [Binary("=", value, Literal(term, "string"))]
@@ -2501,6 +2515,8 @@ class _Lowering:
             return [match]
         if isinstance(x, RdfLiteral) and kind == _LITERAL:
             return [Binary("=", value, Literal(str(x), "string"))]
+        if isinstance(x, RdfLiteral) and kind == _BOOLEAN and isinstance(x.value, bool):
+            return [Binary("=", value, _literal(x))]
         return [Literal(False, "boolean")]
 
     def _optional_bindings(

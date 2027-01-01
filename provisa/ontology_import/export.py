@@ -22,12 +22,16 @@ The terms an import applied, each by its IRI, as the glossary holds them now:
   individual's ``rdf:type``. An edge of another type is no RDF an import reads, and is counted;
 - its definition as ``skos:definition`` when no kept statement says it already, and a term that
   keeps no declaration is an ``owl:Class`` labelled with its name;
+- REQ-1387 (ENDINGS ARE PUBLISHED): a retired term is ``owl:deprecated`` true, whatever the
+  ontology said of it, and ``dcterms:isReplacedBy`` the successor a person named (the ``REPLACES``
+  edge its retirement wrote). None is inferred; one with no IRI is counted, and one the caller may
+  not read is not named;
 - REQ-2243: its calculation method as ``provisa:calculationMethod``, a plain literal.
 
 A term with no IRI is no RDF resource and is counted, never given one here.
 """
 
-# Requirements: REQ-2237, REQ-2243
+# Requirements: REQ-1387, REQ-2237, REQ-2243
 
 from __future__ import annotations
 
@@ -36,6 +40,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rdflib import OWL, RDF, RDFS, SKOS, Graph, Literal, Namespace, URIRef
+from rdflib.namespace import DCTERMS
 
 from provisa.ontology_import import kept
 from provisa.ontology_import.parse import CALCULATION_METHOD, PROVISA
@@ -90,12 +95,20 @@ def graph_of(
     terms: Sequence[Mapping[str, Any]],
     edges: Iterable[tuple[int, int, str]],
     statements: Mapping[int, list[dict[str, Any]]],
+    successors: Mapping[int, str | None],
 ) -> Exported:
-    """``terms`` (``id``, ``name``, ``iri``, ``definition``, ``calculation_method``), the ``edges``
-    between them and the
-    ``statements`` kept on each, as one RDF graph (module docstring)."""
+    """``terms`` (``id``, ``name``, ``iri``, ``status``, ``definition``, ``calculation_method``),
+    the ``edges`` between them and the ``statements`` kept on each, as one RDF graph (module
+    docstring). ``successors``: the IRI of every term the caller may read, which a retired term's
+    successor is named by, exported here or not."""
     graph = Graph()
-    for prefix, namespace in (("owl", OWL), ("rdfs", RDFS), ("skos", SKOS), ("provisa", _PROVISA)):
+    for prefix, namespace in (
+        ("owl", OWL),
+        ("rdfs", RDFS),
+        ("skos", SKOS),
+        ("dcterms", DCTERMS),
+        ("provisa", _PROVISA),
+    ):
         graph.bind(prefix, namespace)
     out = Exported(graph)
 
@@ -108,6 +121,7 @@ def graph_of(
             leave_out("term with no IRI")
             continue
         iris[term["id"]] = URIRef(term["iri"])
+    retired = {term["id"] for term in terms if term["status"] == "retired"}
     for term in terms:
         subject = iris.get(term["id"])
         if subject is None:
@@ -128,7 +142,17 @@ def graph_of(
         method = (term.get("calculation_method") or "").strip()
         if method:
             graph.add((subject, _CALCULATION_METHOD, Literal(method)))
+        if term["id"] in retired:
+            graph.set((subject, OWL.deprecated, Literal(True)))
     for source, target, rel_type in edges:
+        if rel_type == "REPLACES" and target in retired:
+            if target in iris and source in successors:
+                successor = successors[source]
+                if successor:
+                    graph.add((iris[target], DCTERMS.isReplacedBy, URIRef(successor)))
+                else:
+                    leave_out("successor with no IRI")
+            continue
         if source not in iris or target not in iris:
             continue
         predicate = _predicate(rel_type, _declared(statements.get(source, [])))
