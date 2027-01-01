@@ -39,6 +39,7 @@ import {
   argumentsText,
   isSourceRead,
   withReturnMode,
+  withoutFilled,
   withRoutine,
 } from "./types";
 import type { FormState } from "./types";
@@ -249,8 +250,9 @@ export function CommandFormFields({
                             : undefined;
                           const code = selectedSrc ? CODE_SCHEMA[selectedSrc.type] : undefined;
                           setForm({
-                            ...withRoutine(form, availableFunctions, ""),
+                            ...withoutFilled(form, availableFunctions),
                             sourceId: val ?? "",
+                            functionName: "",
                             implKind: schema
                               ? "source_operation"
                               : code
@@ -268,7 +270,12 @@ export function CommandFormFields({
                       <TextInput
                         label={t("commandFormFields.schema")}
                         value={form.schemaName}
-                        onChange={(e) => setForm({ ...form, schemaName: e.currentTarget.value })}
+                        onChange={(e) =>
+                          setForm({
+                            ...withoutFilled(form, availableFunctions),
+                            schemaName: e.currentTarget.value,
+                          })
+                        }
                         readOnly={operationSchema !== undefined}
                         data-testid="command-schema-input"
                       />

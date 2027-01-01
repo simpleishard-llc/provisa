@@ -43,7 +43,7 @@ const SOURCES = vi.hoisted(() => ({
 }));
 const HELD = vi.hoisted(() => ({ functions: [] as unknown[] }));
 // One function across renders, as the hook's useCallback keeps it. Apollo adds __typename.
-const OFFER = vi.hoisted(() => async () => [
+const ROUTINES = vi.hoisted(() => [
   {
     name: "close_order",
     comment: "mutation",
@@ -60,7 +60,13 @@ const OFFER = vi.hoisted(() => async () => [
   { name: "purge", comment: "mutation", outputs: [] },
   { name: "twice", comment: "mutation", outputs: [{ name: "a", type: "text" }] },
   { name: "twice", comment: "mutation", outputs: [{ name: "b", type: "text" }] },
+  // A cursor's columns are in no catalog.
+  { name: "open_orders", comment: "mutation", outputs: [], givesValues: true },
 ]);
+const OFFER = vi.hoisted(
+  () => async () =>
+    ROUTINES.map((r) => ({ givesValues: r.outputs.length > 0, sourceRead: false, ...r })),
+);
 
 vi.mock("../../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/actions")>()),
@@ -218,6 +224,38 @@ describe("+ Command, a source's stored procedure", () => {
   });
 });
 
+describe("+ Command, columns left from another routine", () => {
+  it("leave with the schema they were listed in", async () => {
+    await startCommand();
+    typeName("close_order");
+    fireEvent.change(screen.getByTestId("command-schema-input"), { target: { value: "other" } });
+    expect(columns()).toEqual([]);
+    typeName("purge");
+    expect((await save()).outputColumns).toEqual([]);
+  });
+
+  it("are shown while they would be saved", async () => {
+    await startCommand();
+    typeName("close_order");
+    fireEvent.change(screen.getByDisplayValue("total"), { target: { value: "amount" } });
+    typeName("purge");
+    expect(columns()).toEqual(["amount: numeric", "note: text"]);
+  });
+
+  it("a cursor's columns are typed by hand, and none says it will answer nothing", async () => {
+    await startCommand();
+    typeName("open_orders");
+    expect(columns()).toEqual([]);
+    expect(warning()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Output Column" }));
+    fireEvent.change(screen.getByPlaceholderText("column"), { target: { value: "id" } });
+    expect(warning()).toBeNull();
+    const saved = await save();
+    expect(saved.outputColumns).toEqual([{ name: "id", type: "text" }]);
+    expect(saved.returnSchema).not.toBeNull();
+  });
+});
+
 describe("a saved command of a stored procedure", () => {
   it("is left as it was saved, and says it answers nothing", async () => {
     await editCommand({ outputColumns: [] });
@@ -247,6 +285,19 @@ describe("a saved command of a stored procedure", () => {
       { name: "total", type: "numeric" },
       { name: "note", type: "text", masks },
     ]);
+  });
+
+  it("keeps the registered table it returns while its procedure's name is typed again", async () => {
+    await editCommand({ returns: "public.orders", outputColumns: null });
+    typeName("close_orde");
+    typeName("close_order");
+    expect(warning()).toBeNull();
+    fireEvent.submit(document.getElementById("commands-form") as HTMLFormElement);
+    await waitFor(() => expect(saveFunction).toHaveBeenCalled());
+    expect(vi.mocked(saveFunction).mock.calls[0][0]).toMatchObject({
+      returns: "public.orders",
+      outputColumns: null,
+    });
   });
 
   it("drops the filled-in columns when it returns a registered table instead", async () => {

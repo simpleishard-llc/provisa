@@ -625,6 +625,8 @@ export interface TableMetadata {
   sourceRead?: boolean;
   // REQ-205: the values a database routine's OUT and INOUT parameters answer, each in an IR type.
   outputs?: { name: string; type: string }[];
+  // REQ-205: whether it has any such value, listed in `outputs` or not (a cursor's columns are not).
+  givesValues?: boolean;
 }
 
 export interface ColumnMetadata {

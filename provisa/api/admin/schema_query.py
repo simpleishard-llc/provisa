@@ -2079,6 +2079,7 @@ class Query:  # REQ-021, REQ-042
                         name=r.routine_name,
                         comment=" — ".join(p for p in (r.kind, r.description) if p),
                         outputs=[RoutineOutputType(name=o.name, type=o.type) for o in r.outputs],
+                        gives_values=r.gives_values,
                     )
                     for r in routines or []
                 ),

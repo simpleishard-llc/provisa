@@ -1022,6 +1022,9 @@ class AvailableTableType:  # REQ-533
     # REQ-205: a database routine's OUT and INOUT values, which the Commands form fills in as the
     # command's output columns. Empty for a routine that lists none, and for anything else.
     outputs: list[RoutineOutputType] = strawberry.field(default_factory=list)
+    # Whether the routine has OUT or INOUT values, listed in ``outputs`` or not: a cursor's columns
+    # are in no catalog. The form warns when a save would answer none of them.
+    gives_values: bool = False
 
 
 @strawberry.type

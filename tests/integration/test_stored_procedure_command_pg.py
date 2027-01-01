@@ -166,15 +166,15 @@ def _called(boot, sql: str) -> list[dict]:
 def test_the_form_is_offered_the_sources_procedures(server):
     query = (
         '{ availableFunctions(sourceId: "sales-pg", schemaName: "public") '
-        "{ name comment outputs { name type } } }"
+        "{ name comment outputs { name type } givesValues } }"
     )
     status, body = _http(server, "org_admin", "/admin/graphql", {"query": query})
     assert status == 200 and '"errors"' not in body, body
     listed = json.loads(body)["data"]["availableFunctions"]
-    offered = {f["name"]: (f["comment"], f["outputs"]) for f in listed}
-    assert offered["add_order"] == ("mutation", [{"name": "in_region", "type": "bigint"}])
-    assert offered["drop_region"] == ("mutation", [])
-    assert offered["read_code"] == ("mutation", [{"name": "got", "type": "text"}])
+    offered = {f["name"]: (f["comment"], f["outputs"], f["givesValues"]) for f in listed}
+    assert offered["add_order"] == ("mutation", [{"name": "in_region", "type": "bigint"}], True)
+    assert offered["drop_region"] == ("mutation", [], False)
+    assert offered["read_code"] == ("mutation", [{"name": "got", "type": "text"}], True)
 
 
 def test_a_call_answers_its_out_parameter_and_keeps_its_write(server, source):

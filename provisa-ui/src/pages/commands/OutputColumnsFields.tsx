@@ -20,7 +20,7 @@ import { X } from "lucide-react";
 import type { TableMetadata } from "../../api/admin";
 import { FieldGroup, FormEntry, FormField, FormLayout } from "../../components/form/FormLayout";
 import { Select } from "../../components/Select";
-import { EMPTY_DATASET_COLUMN, IR_TYPES, dropsItsAnswer, filledColumns } from "./types";
+import { EMPTY_DATASET_COLUMN, IR_TYPES, dropsItsAnswer } from "./types";
 import type { FormState } from "./types";
 
 export function OutputColumnsFields({
@@ -29,7 +29,8 @@ export function OutputColumnsFields({
   setForm,
   offered,
 }: {
-  /** The short step that creates a command: it shows only the columns a routine filled in. */
+  /** The short step that creates a command: it shows the columns only where it would save some,
+   *  or would drop the routine's answer. */
   essential: boolean;
   form: FormState;
   setForm: React.Dispatch<React.SetStateAction<FormState>>;
@@ -37,11 +38,13 @@ export function OutputColumnsFields({
 }): React.ReactElement {
   const { t } = useTranslation();
   const setColumns = (outputColumns: FormState["outputColumns"]) =>
-    setForm({ ...form, outputColumns });
+    setForm({ ...form, returnSchemaMode: "dataset", outputColumns });
   const change = (ci: number, field: "name" | "type", value: string) =>
     setColumns(form.outputColumns.map((c, i) => (i === ci ? { ...c, [field]: value } : c)));
-  const shown =
-    form.returnSchemaMode === "dataset" && (!essential || filledColumns(form, offered).length > 0);
+  const answersNothing = dropsItsAnswer(form, offered);
+  const shown = essential
+    ? form.returns === "" && (form.outputColumns.length > 0 || answersNothing)
+    : form.returnSchemaMode === "dataset";
   return (
     <FormLayout>
       {shown && (
@@ -91,7 +94,7 @@ export function OutputColumnsFields({
           </FormField>
         </FormLayout>
       )}
-      {dropsItsAnswer(form, offered) && (
+      {answersNothing && (
         <FormField size="full">
           <Alert color="yellow" data-testid="command-answers-nothing">
             {t("commandFormFields.answersNothing", { name: form.functionName })}

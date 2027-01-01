@@ -1093,6 +1093,7 @@ query AvailableFunctions($sourceId: String!, $schemaName: String!) {
       name
       type
     }
+    givesValues
   }
 }
 

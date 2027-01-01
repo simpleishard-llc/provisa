@@ -377,19 +377,13 @@ export function isSourceRead(offered: TableMetadata[], name: string | null | und
   return name != null && offered.some((f) => f.name === name && f.sourceRead === true);
 }
 
-/** REQ-205: the OUT and INOUT values of each routine ``name`` the source lists, one list per
- *  overload. Only a database source's listing has them: any other entry gives none. */
-function listedOutputs(offered: TableMetadata[], name: string): DatasetColumn[][] {
-  return offered
-    .filter((f) => f.name === name)
-    .map((f) => (f.outputs ?? []).map((o) => ({ name: o.name, type: o.type })));
-}
-
-/** The columns the routine ``name`` fills in: its OUT and INOUT values. None for a name with
- *  overloads, which the form cannot tell apart. */
+/** REQ-205: the columns the routine ``name`` fills in: the OUT and INOUT values its source lists.
+ *  None for a name with overloads, which the form cannot tell apart. Only a database source's
+ *  listing has them: any other entry gives none. */
 function routineColumns(offered: TableMetadata[], name: string): DatasetColumn[] {
-  const listed = listedOutputs(offered, name);
-  return listed.length === 1 ? listed[0] : [];
+  const named = offered.filter((f) => f.name === name);
+  if (named.length !== 1) return [];
+  return (named[0].outputs ?? []).map((o) => ({ name: o.name, type: o.type }));
 }
 
 /** Whether ``columns`` are ``filled`` as the routine filled them in, nothing set on any since. */
@@ -409,29 +403,34 @@ function asFilled(columns: DatasetColumn[], filled: DatasetColumn[]): boolean {
   );
 }
 
-/** REQ-205: the form naming the routine ``name``. One the source lists with OUT or INOUT values
- *  fills them in as the command's columns, a column of the same name keeping its masks, grants,
- *  alias and description. Columns a routine filled in leave with it. */
-export function withRoutine(form: FormState, offered: TableMetadata[], name: string): FormState {
-  if (name === form.functionName) return form;
-  const columns = routineColumns(offered, name);
-  if (columns.length > 0) {
-    const held = new Map(form.outputColumns.map((c) => [c.name, c]));
-    return {
-      ...form,
-      functionName: name,
-      returnSchemaMode: "dataset",
-      returns: "",
-      outputColumns: columns.map((c) => ({ ...held.get(c.name), ...c })),
-    };
-  }
-  const left = asFilled(form.outputColumns, routineColumns(offered, form.functionName));
-  return { ...form, functionName: name, outputColumns: left ? [] : form.outputColumns };
+/** The columns the routine the form names fills in; none for another kind of command. */
+function filledColumns(form: FormState, offered: TableMetadata[]): DatasetColumn[] {
+  return form.implKind === "source_procedure" ? routineColumns(offered, form.functionName) : [];
 }
 
-/** The columns the routine the form names fills in; none for another kind of command. */
-export function filledColumns(form: FormState, offered: TableMetadata[]): DatasetColumn[] {
-  return form.implKind === "source_procedure" ? routineColumns(offered, form.functionName) : [];
+/** The form without the columns its routine filled in, unless they were changed since: they leave
+ *  with the routine, its source or its schema. */
+export function withoutFilled(form: FormState, offered: TableMetadata[]): FormState {
+  return asFilled(form.outputColumns, filledColumns(form, offered))
+    ? { ...form, outputColumns: [] }
+    : form;
+}
+
+/** REQ-205: the form naming the routine ``name``. One the source lists with OUT or INOUT values
+ *  fills them in as the command's columns, a column of the same name keeping its masks, grants,
+ *  alias and description. A command that returns a registered table keeps it, and fills in none. */
+export function withRoutine(form: FormState, offered: TableMetadata[], name: string): FormState {
+  if (name === form.functionName) return form;
+  if (form.returns !== "") return { ...form, functionName: name };
+  const columns = routineColumns(offered, name);
+  if (columns.length === 0) return { ...withoutFilled(form, offered), functionName: name };
+  const held = new Map(form.outputColumns.map((c) => [c.name, c]));
+  return {
+    ...form,
+    functionName: name,
+    returnSchemaMode: "dataset",
+    outputColumns: columns.map((c) => ({ ...held.get(c.name), ...c })),
+  };
 }
 
 /** The form returning a registered table, or columns of its own. REQ-205: the columns a routine
@@ -441,11 +440,11 @@ export function withReturnMode(
   offered: TableMetadata[],
   returnSchemaMode: FormState["returnSchemaMode"],
 ): FormState {
-  const filled = filledColumns(form, offered);
-  let outputColumns = form.outputColumns;
-  if (returnSchemaMode === "dataset" && outputColumns.length === 0) outputColumns = filled;
-  if (returnSchemaMode === "table" && asFilled(outputColumns, filled)) outputColumns = [];
-  return { ...form, returnSchemaMode, returns: "", outputColumns };
+  const next = { ...form, returnSchemaMode, returns: "" };
+  if (returnSchemaMode === "table") return withoutFilled(next, offered);
+  return form.outputColumns.length > 0
+    ? next
+    : { ...next, outputColumns: filledColumns(form, offered) };
 }
 
 /** REQ-205: whether the command, saved as the form is, answers nothing though the routine it calls
@@ -455,6 +454,6 @@ export function dropsItsAnswer(form: FormState, offered: TableMetadata[]): boole
     form.actionType === "function" &&
     form.implKind === "source_procedure" &&
     declaredOutput(form)?.length === 0 &&
-    listedOutputs(offered, form.functionName).some((outputs) => outputs.length > 0)
+    offered.some((f) => f.name === form.functionName && f.givesValues === true)
   );
 }

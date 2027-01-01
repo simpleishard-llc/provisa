@@ -10,7 +10,10 @@
 
 """REQ-887: stored-procedure / routine auto-discovery + classification + registration."""
 
+from datetime import datetime, timedelta
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID
 
 import pytest
 
@@ -358,6 +361,7 @@ async def test_an_oracle_procedure_that_opens_a_cursor_lists_no_outputs():
     pool.dialect_for.return_value = "oracle"
     (r,) = await native_routines("src1", "oracle", "APP", pool)
     assert r.outputs == ()
+    assert r.gives_values is True
 
 
 @pytest.mark.parametrize(
@@ -400,6 +404,7 @@ async def test_the_listing_carries_each_routines_outputs(monkeypatch):
             kind="mutation",
             returns_setof=False,
             outputs=(RoutineOutput("total", "bigint"),),
+            gives_values=True,
         ),
         DiscoveredRoutine(
             schema_name="public", routine_name="purge", kind="mutation", returns_setof=False
@@ -410,7 +415,38 @@ async def test_the_listing_carries_each_routines_outputs(monkeypatch):
         "provisa.api.admin.introspect.native_routines", new=AsyncMock(return_value=routines)
     ):
         offered = await Query().available_functions(info, source_id="src1", schema_name="public")
-    assert [(o.name, [(c.name, c.type) for c in o.outputs]) for o in offered] == [
-        ("close_order", [("total", "bigint")]),
-        ("purge", []),
+    assert [(o.name, [(c.name, c.type) for c in o.outputs], o.gives_values) for o in offered] == [
+        ("close_order", [("total", "bigint")], True),
+        ("purge", [], False),
     ]
+
+
+@pytest.mark.parametrize(
+    "dialect,source_type,value",
+    [
+        ("oracle", "FLOAT", Decimal("1.5")),
+        ("oracle", "NUMBER", Decimal("1.5")),
+        ("oracle", "BINARY_INTEGER", 3),
+        ("oracle", "PL/SQL BOOLEAN", True),
+        ("oracle", "DATE", datetime(2026, 1, 2, 3, 4)),
+        ("oracle", "RAW", b"ab"),
+        ("postgres", "uuid", UUID(int=7)),
+        ("postgres", "money", Decimal("1.5")),
+        ("postgres", "integer[]", [1]),
+        ("postgres", "interval", timedelta(days=1)),
+        ("mysql", "datetime", "2026-01-02 03:04:05"),
+        ("mysql", "bit", 1),
+        ("mysql", "longblob", b"ab"),
+        ("tsql", "uniqueidentifier", UUID(int=7)),
+        ("tsql", "bit", True),
+        ("tsql", "timestamp", b"ab"),
+        ("db2", "DECFLOAT", Decimal("1.5")),
+    ],
+)
+def test_a_value_as_its_driver_gives_it_fits_the_column_filled_in(dialect, source_type, value):
+    """A command's call refuses a value its declared column does not hold (REQ-1159)."""
+    from provisa.executor.function_dispatch import _result_rows
+
+    columns = [{"name": "x", "type": _output_type(source_type, dialect)}]
+    answer = QueryResult(rows=[(value,)], column_names=["x"])
+    assert len(_result_rows(answer, columns, where="command 'c' output")) == 1

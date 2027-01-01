@@ -2726,6 +2726,8 @@ class DiscoveredRoutine:
     procedure: tuple[ProcedureParameter, ...] | None = None
     # REQ-205: the values its OUT and INOUT parameters answer, a function's TABLE columns included.
     outputs: tuple[RoutineOutput, ...] = ()
+    # Whether it has an OUT or INOUT value at all: a cursor's columns are in no catalog.
+    gives_values: bool = False
 
 
 def classify_routine(prokind: str, provolatile: str) -> str:
@@ -2804,6 +2806,7 @@ def _row_to_routine(row) -> DiscoveredRoutine:
             RoutineOutput(p.name if named else f"column{at}", _output_type(p.type, "postgres"))
             for at, (p, named) in enumerate(gives, start=1)
         ),
+        gives_values=bool(gives),
     )
 
 
@@ -2856,6 +2859,7 @@ _VENDOR_TYPE_TO_IR = {
     ("mysql", "mediumblob"): "bytea",
     ("mysql", "longblob"): "bytea",
     ("tsql", "timestamp"): "bytea",  # a row's version, no time
+    ("oracle", "float"): "numeric",  # bound as a decimal
     ("oracle", "binary_integer"): "integer",
     ("oracle", "pls_integer"): "integer",
     ("oracle", "pl/sql boolean"): "boolean",
@@ -2983,6 +2987,7 @@ def _procedures(schema_name: str, rows, dialect: str) -> list[DiscoveredRoutine]
             description=comment,
             procedure=tuple(parameters),
             outputs=_procedure_outputs(parameters, dialect),
+            gives_values=any(p.gives_value for p in parameters),
         )
         for name, comment, parameters in found.values()
     ]
