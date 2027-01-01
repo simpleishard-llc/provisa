@@ -5348,13 +5348,23 @@ async def search_terms(
         for tid in callable_by_term
         if tid not in view.named and term_status(graph.terms[tid]) == "approved"
     }
-    if not view.named and not carried_out:
+    scope = await term_domains(conn)
+    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
+    readable = {
+        tid
+        for tid in {*view.named, *carried_out}
+        if readable_term(domains, scope.get(tid, set()))
+        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
+        and not term_excluded_from_ontology(scope.get(tid, set()), technical)
+    }
+    if not readable:
         return []
     pattern = f"%{query.lower()}%"
+    # Only the terms the caller may read are matched, so ``limit`` counts those alone.
     rows = (
         await conn.execute_core(
             select(glossary_terms.c.id)
-            .where(glossary_terms.c.id.in_(sorted({*view.named, *carried_out})))
+            .where(glossary_terms.c.id.in_(sorted(readable)))
             .where(
                 glossary_terms.c.name.ilike(pattern) | glossary_terms.c.definition.ilike(pattern)
             )
@@ -5363,8 +5373,6 @@ async def search_terms(
         )
     ).fetchall()
     grounded = term_grounding(graph.terms.values(), graph.edges, rooted)
-    scope = await term_domains(conn)
-    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
     addresses = await _binding_addresses(conn)
 
     def step(tid: int) -> dict:
@@ -5377,21 +5385,12 @@ async def search_terms(
             node["bindings"] = addresses.get(tid, [])
         return node
 
-    readable = {
-        tid
-        for tid in {*view.named, *carried_out}
-        if readable_term(domains, scope.get(tid, set()))
-        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
-        and not term_excluded_from_ontology(scope.get(tid, set()), technical)
-    }
     # REQ-2385: a link's other end is shown only where it is a term an agent may see by name, in
     # the caller's read scope.
     shown = readable & set(view.named)
     names = {tid: node["name"] for tid, node in graph.terms.items()}
     out = []
     for r in rows:
-        if r.id not in readable:
-            continue
         term = await get_term(conn, r.id)
         if term is None:
             continue
