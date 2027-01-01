@@ -654,6 +654,21 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     change_signal: str | None = None  # REQ-929: override source change signal; None = inherit
     probe_query: str | None = None  # REQ-929: source-native freshness probe
     probe_type: str | None = None  # REQ-982: input-probe method; None = resolve per source class
+    freshness_command: str | None = None  # REQ-858: the command its freshness is asked of
+
+    @strawberry.field
+    async def freshness_unknown(self) -> str | None:  # REQ-858
+        """Why the table's freshness is unknown: what its freshness command failed with when it was
+        last called. None when it answered, or when the table names no command."""
+        if self.freshness_command is None:
+            return None
+        from provisa.api.app import state
+        from provisa.federation.freshness_command import last_error
+
+        return await last_error(
+            state, (self.source_id, self.schema_name, self.table_name), self.freshness_command
+        )
+
     materialize: bool = False
     mv_refresh_interval: int = 300
     mv_debounce_quiet: float = 0.0  # REQ-963: seconds of quiet before firing; 0 = real-time
@@ -1852,6 +1867,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     probe_type: str | None = (
         _kept_when_left_out()
     )  # REQ-982: input-probe method; None = resolve per source class
+    freshness_command: str | None = (
+        _kept_when_left_out()
+    )  # REQ-858: the command its freshness is asked of, under probe_type "command"
     materialize: bool = _kept_when_left_out(False, bool | None)
     mv_refresh_interval: int = _kept_when_left_out(300, int | None)
     mv_debounce_quiet: float = _kept_when_left_out(

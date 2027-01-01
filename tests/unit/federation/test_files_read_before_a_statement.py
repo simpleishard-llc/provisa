@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,7 @@ import pytest
 import sqlglot
 
 from provisa.core.models import Column, Source, SourceType
+from provisa.executor.result import QueryResult, StreamingQueryResult
 from provisa.federation import file_reads
 from provisa.federation import pgwire_replica as pr
 from provisa.federation.engine import (
@@ -33,7 +35,14 @@ from provisa.federation.engine import (
     build_pg_engine,
     build_trino_engine,
 )
-from provisa.federation.execution_auth import GovernedPlanAuth, system_auth
+from provisa.federation.execution_auth import (
+    GovernedPlanAuth,
+    read_as_system,
+    run_as_system,
+    run_as_system_sync,
+    stream_as_system,
+    system_auth,
+)
 from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
 from provisa.federation.runtime import EngineRuntime
 from provisa.file_source.parquet_brotli import BrotliParquetRefused
@@ -231,8 +240,30 @@ def source(tmp_path, monkeypatch):
     replica.start()
     monkeypatch.setattr(pr, "_served_by", lambda sid: replica if sid == "drop" else None)
 
+    def _put_back(at: Path, out: Path) -> None:
+        at.rename(tmp_path / "was")
+        at.symlink_to(out)
+        at.unlink()
+        (tmp_path / "was").rename(at)
+
     def _replaced(what: str) -> None:
-        if what == "file":
+        if what.startswith("put back"):
+            _put_back(folder / "ld", beside)
+            if what == "put back, then added to":
+                (folder / "ld" / "new.csv").write_text(_CSV)
+        elif what == "file put back, then written":
+            _put_back(folder / "ld" / "b.csv", beside / "b.csv")
+            with (folder / "ld" / "b.csv").open("a") as more:
+                more.write("2,20\n")
+        elif what == "come and gone":
+            (folder / "ld" / "new.csv").symlink_to(beside / "b.csv")
+            (folder / "ld" / "new.csv").unlink()
+        elif what == "written in place":
+            with (folder / "ld" / "b.csv").open("a") as more:
+                more.write("2,20\n")
+        elif what == "added to":
+            (folder / "ld" / "new.csv").write_text(_CSV)
+        elif what == "file":
             (folder / "lf.csv").unlink()
             (folder / "lf.csv").symlink_to(beside / "b.csv")
         elif what == "folder":
@@ -315,11 +346,13 @@ async def test_the_systems_own_reads_are_asked_of_too(source, engine, what, run)
 
 
 @pytest.mark.parametrize(("schema", "kept"), [("drop_drop", False), ("crm_public", True)])
+@pytest.mark.parametrize(("columns", "asks"), [(("int4",), False), (None, True)])
 def test_a_read_sent_to_a_lent_connection_is_kept_only_where_it_reads_no_file(
-    monkeypatch, schema, kept
+    monkeypatch, schema, kept, columns, asks
 ):
     """A kept read on PostgreSQL is sent by the encoder on a connection the engine lent, past the
-    terminals: one that reads files is answered in Python each time (REQ-2404)."""
+    terminals: one that reads files is answered in Python each time (REQ-2404), whether the answer
+    said how its columns are read or the engine is to be asked."""
     from provisa.api import kept_reads
     from provisa.pgwire import _pipeline
     from provisa.transpiler.router import Route
@@ -335,10 +368,10 @@ def test_a_read_sent_to_a_lent_connection_is_kept_only_where_it_reads_no_file(
         physical_tree=_tree(f'SELECT "id" FROM "{schema}"."a" LIMIT 5'),
     )
     if kept:
-        kept_reads.check_route(plan, ("int4",), state)
+        kept_reads.check_route(plan, columns, state, asks=asks)
     else:
         with pytest.raises(kept_reads.Pythons, match="files it reads are asked of"):
-            kept_reads.check_route(plan, ("int4",), state)
+            kept_reads.check_route(plan, columns, state, asks=asks)
 
 
 async def _hot_table(rt: EngineRuntime, schema: str, table: str) -> None:
@@ -395,6 +428,148 @@ async def test_what_reads_a_source_for_itself_is_refused_too(source, engine, wha
     source(what)
     with pytest.raises((BrotliParquetRefused, file_reads.TableReadOutsideSource)):
         await read(rt, "drop", table)
+
+
+# -- rows that are kept, asked of again before they are ---------------------------------------------
+
+
+class _Reading(_Backend):
+    """The engine's own backend, but a statement run on it answers one row, ``as_it_reads`` having
+    been run between its sending and its last batch."""
+
+    def __init__(self, real, as_it_reads: Callable[[], None]) -> None:
+        super().__init__(real)
+        self._as_it_reads = as_it_reads
+
+    def _batches(self, batch):
+        yield batch
+        self._as_it_reads()
+
+    async def execute(self, *_a, **_k):
+        self._as_it_reads()
+        return QueryResult(rows=[(1,)], column_names=["id"])
+
+    def execute_sync(self, *_a, **_k):
+        return StreamingQueryResult(self._batches([(1,)]), ["id"])
+
+    execute_read = execute_sync
+
+    def execute_stream(self, *_a, **_k):
+        batch = pa.record_batch({"id": [1]})
+        return batch.schema, self._batches(batch)
+
+    def ctas_redirect(self, *_a, **_k):
+        self._as_it_reads()
+        return {"rows": 1}
+
+    def write_result_file(self, *_a, **_k):
+        self._as_it_reads()
+        return 1
+
+
+async def _refreshed(rt: EngineRuntime, tree) -> object:
+    return (await run_as_system(rt, tree, "upkeep")).rows
+
+
+async def _landed(rt: EngineRuntime, tree) -> object:
+    return run_as_system_sync(rt, tree, "upkeep").rows
+
+
+async def _handed_on(rt: EngineRuntime, tree) -> object:
+    return read_as_system(rt, tree, "upkeep").rows
+
+
+async def _streamed(rt: EngineRuntime, tree) -> object:
+    _schema, batches = stream_as_system(rt, tree, "upkeep")
+    return [tuple(row.values()) for batch in batches for row in batch.to_pylist()]
+
+
+async def _in_a_store(rt: EngineRuntime, tree) -> object:
+    return [(rt.ctas_redirect(tree, "parquet", (), authorization=_governed())["rows"],)]
+
+
+async def _in_a_file(rt: EngineRuntime, tree) -> object:
+    written = rt.write_result_file(
+        rt.bound(tree, ()), "parquet", "out.parquet", authorization=_governed()
+    )
+    return [(written,)]
+
+
+_KEPT = (_refreshed, _landed, _handed_on, _streamed, _in_a_store, _in_a_file)
+
+
+def _pattern(monkeypatch, file_glob: str) -> None:
+    from provisa.federation import served_tables
+
+    monkeypatch.setattr(
+        served_tables, "served_glob_tables", lambda _sid: [{"name": "pat", "file_glob": file_glob}]
+    )
+
+
+@pytest.mark.parametrize("engine", ["duckdb", "pg"])
+@pytest.mark.parametrize(
+    ("what", "table"),
+    [
+        ("file", "lf"),
+        ("folder", "ld__b"),
+        ("brotli", "bp"),
+        ("put back", "ld__b"),
+        ("put back", "pat"),
+        ("put back, then added to", "ld__b"),
+        ("put back, then added to", "pat"),
+        ("file put back, then written", "ld__b"),
+        ("file put back, then written", "pat"),
+        ("come and gone", "pat"),
+    ],
+)
+@pytest.mark.parametrize("keep", _KEPT)
+async def test_rows_read_as_a_file_was_replaced_are_not_kept(
+    source, monkeypatch, engine, what, table, keep
+):
+    _pattern(monkeypatch, "ld/*.csv")
+    rt = EngineRuntime(_ENGINES[engine](), _state())
+    rt.require = lambda _capability: None  # type: ignore[method-assign]
+    real, at = rt._backend, '"drop"."drop"' if engine == "duckdb" else '"drop_drop"'  # noqa: SLF001
+    tree = _tree(f'SELECT "id" FROM {at}."{table}"')
+    rt._backend = _Reading(real, lambda: None)  # noqa: SLF001
+    assert await keep(rt, tree) == [(1,)]
+    rt._backend = _Reading(real, lambda: source(what))  # noqa: SLF001
+    with pytest.raises((BrotliParquetRefused, file_reads.TableReadOutsideSource)):
+        await keep(rt, tree)
+
+
+@pytest.mark.parametrize("read", [read_as_system, run_as_system_sync])
+def test_rows_drained_on_a_stores_own_thread_are_asked_of_as_the_org_that_read_them(
+    source, monkeypatch, read
+):
+    """A store pulls a view's rows on a thread of its own, which no org is bound on."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from provisa.core.request_context import current_org
+
+    served, orgs = pr._served_by, []  # noqa: SLF001
+    monkeypatch.setattr(pr, "_served_by", lambda sid: orgs.append(current_org.get()) or served(sid))
+    rt = EngineRuntime(build_duckdb_engine(), _state())
+    rt.require = lambda _capability: None  # type: ignore[method-assign]
+    rt._backend = _Reading(rt._backend, lambda: source("folder"))  # noqa: SLF001
+    result = read(rt, _tree('SELECT "id" FROM "drop"."drop"."ld__b"'), "upkeep")
+    with ThreadPoolExecutor(1) as store:
+        with pytest.raises(file_reads.TableReadOutsideSource):
+            store.submit(lambda: result.rows).result()
+    assert None not in orgs and len(set(orgs)) == 1
+
+
+@pytest.mark.parametrize("what", ["written in place", "added to"])
+@pytest.mark.parametrize("table", ["ld__b", "pat"])
+@pytest.mark.parametrize("keep", _KEPT)
+async def test_rows_are_kept_of_a_folder_files_are_written_in_as_it_is_read(
+    source, monkeypatch, what, table, keep
+):
+    _pattern(monkeypatch, "ld/*.csv")
+    rt = EngineRuntime(build_duckdb_engine(), _state())
+    rt.require = lambda _capability: None  # type: ignore[method-assign]
+    rt._backend = _Reading(rt._backend, lambda: source(what))  # noqa: SLF001
+    assert await keep(rt, _tree(f'SELECT "id" FROM "drop"."drop"."{table}"')) == [(1,)]
 
 
 # -- what reads a source's server past the terminals ------------------------------------------------
@@ -464,7 +639,9 @@ _READS_NOTHING = {
     (_REPLICA, "load_through_server"),
     (_REPLICA, "make_pgwire_keyed_loader._load"),
     (_REPLICA, "make_pgwire_loader._load"),
+    (_REPLICA, "files_as_read"),
     (_REPLICA, "refuse_files"),
+    (_REPLICA, "tables_inside"),
     (_REPLICA, "serve_for_build"),
     (_REPLICA, "start_endpoint"),
     (_REPLICA, "use_catalog_of"),
@@ -641,6 +818,12 @@ def led(tmp_path, monkeypatch):
     served.replica.start()
 
     def _replaced(how: str) -> None:
+        if how == "a link, put back":
+            (folder / "led.csv").rename(tmp_path / "was")
+            (folder / "led.csv").symlink_to(beside / "led.csv")
+            (folder / "led.csv").unlink()
+            (tmp_path / "was").rename(folder / "led.csv")
+            return
         if how == "brotli":
             pq.write_table(pa.table({"id": [8]}), folder / "led.parquet", compression="brotli")
             return
@@ -707,3 +890,137 @@ async def test_a_source_of_another_type_is_asked_of_no_file(tmp_path, monkeypatc
 
     monkeypatch.setattr(pr.ConnectorReplica, "refuse_files", _asked)
     assert await _ROW_READERS[reader](served) == [{"id": 1}]
+
+
+@pytest.mark.parametrize("reader", _ROW_READERS)
+async def test_a_file_put_back_as_it_was_read_is_not_handed_on(led, reader):
+    from provisa.file_source.files_glob import FileOutsideSourceGlob
+
+    served, replaced = led
+    replaced("a link, put back")  # before the read: nothing of it is in the rows
+    assert await _ROW_READERS[reader](served) == [{"id": 1}]
+    served.as_it_reads = lambda: replaced("a link, put back")
+    with pytest.raises(FileOutsideSourceGlob, match="was moved or replaced"):
+        await _ROW_READERS[reader](served)
+
+
+# -- the names of tables and columns ----------------------------------------------------------------
+
+
+@pytest.fixture
+def listed(led, monkeypatch):
+    """``led``, whose server lists its table and one more."""
+    served, replaced = led
+    (Path(served.source.path) / "other.csv").write_text(_CSV)
+
+    async def _read(_source, _statement):
+        served.as_it_reads()
+        return [("led", "id", "integer"), ("other", "id", "integer")]
+
+    monkeypatch.setattr(pr, "_read_information_schema", _read)
+    return served, replaced
+
+
+@pytest.mark.parametrize("when", ["before", "as they are listed"])
+async def test_a_table_that_may_not_be_read_is_not_listed_by_its_server(listed, when):
+    served, replaced = listed
+    assert await pr.adapter_tables(served.source, "drop") == ["led", "other"]
+    assert set(await pr.adapter_columns(served.source, "drop")) == {"led", "other"}
+    if when == "before":
+        replaced("a link")
+    else:
+        served.as_it_reads = lambda: replaced("a link")
+    assert await pr.adapter_tables(served.source, "drop") == ["other"]
+    served.as_it_reads = lambda: None
+    assert set(await pr.adapter_columns(served.source, "drop")) == {"other"}
+    assert set(await pr.schema_columns(served.source, "drop")) == {"other"}
+
+
+@pytest.mark.parametrize("how", ["a link", "a link, put back"])
+def test_the_columns_of_a_table_that_may_not_be_read_are_not_described(led, how):
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from provisa.file_source.files_glob import FileOutsideSourceGlob
+
+    served, replaced = led
+    runtime = DuckDBFederationRuntime()
+    of = SimpleNamespace(id="drop", type=served.source.type, schema_name="s", table_name="led")
+    runtime._con.execute(  # noqa: SLF001
+        f"CREATE TABLE {runtime._phys_name(of)} AS SELECT 1 AS id"  # noqa: SLF001
+    )
+    runtime.attach_source = lambda _source: None  # type: ignore[method-assign]
+    opened = runtime._open_cursor  # noqa: SLF001
+    try:
+        assert list(runtime.introspect_columns(of)) == ["id"]
+        if how == "a link":
+            replaced(how)
+        else:
+
+            class _Cursor:
+                def __init__(self, cur) -> None:
+                    self._cur = cur
+
+                def __getattr__(self, name):
+                    return getattr(self._cur, name)
+
+                def execute(self, sql, *a):
+                    replaced(how)
+                    return self._cur.execute(sql, *a)
+
+            closed = runtime._close_cursor  # noqa: SLF001
+            runtime._open_cursor = lambda **k: _Cursor(opened(**k))  # type: ignore[method-assign]
+            runtime._close_cursor = lambda c: closed(c._cur)  # type: ignore[method-assign]
+        with pytest.raises(FileOutsideSourceGlob):
+            runtime.introspect_columns(of)
+    finally:
+        runtime.close()
+
+
+def test_a_table_that_may_not_be_read_is_not_listed_by_the_engine(led):
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+    served, replaced = led
+    runtime = DuckDBFederationRuntime()
+    runtime._require_discovery_ready = lambda _source: None  # type: ignore[method-assign]
+    runtime._attached_alias = lambda _source: "drop"  # type: ignore[method-assign]
+    runtime._tables_of = lambda *_a: ["led", "other"]  # type: ignore[method-assign]
+    try:
+        assert runtime.introspect_tables(served.source, "drop") == ["led", "other"]
+        replaced("a link")
+        assert runtime.introspect_tables(served.source, "drop") == ["other"]
+    finally:
+        runtime.close()
+
+
+# -- a remote source's folder is listed no more than its answer can differ ---------------------------
+
+
+async def test_a_landing_lists_a_remote_folder_before_its_read_and_after(tmp_path, monkeypatch):
+    from fsspec.implementations.memory import MemoryFileSystem
+
+    fs = MemoryFileSystem()
+    fs.pipe_file("/landing/led.csv", _CSV.encode())
+    listed: list[str] = []
+    find = MemoryFileSystem.find
+
+    def _find(self, path, *a, **k):
+        listed.append(path)
+        return find(self, path, *a, **k)
+
+    monkeypatch.setattr(MemoryFileSystem, "find", _find)
+    source = Source(id="drop", type=SourceType.files, path="memory://landing")
+    monkeypatch.setattr(pr, "build_model_json", lambda *_a, **_k: _remote_model(tmp_path))
+    served = _Served(source, tmp_path, monkeypatch)
+    served.replica.start()
+    listed.clear()
+    at: list[int] = []
+    served.as_it_reads = lambda: at.append(len(listed))
+    try:
+        assert await served.replica.load("led") == [{"id": 1}]
+        assert (at, len(listed)) == ([1], 2)
+    finally:
+        fs.rm("/landing", recursive=True)
+
+
+def _remote_model(tmp_path) -> dict:
+    operand = {"storageType": "memory", "directory": "/landing", "baseDirectory": str(tmp_path)}
+    return {"schemas": [{"operand": operand}]}

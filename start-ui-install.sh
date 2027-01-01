@@ -865,6 +865,11 @@ start_backend() {
   # the backend starts, and again only when its pin moves. One that cannot be staged ends the start.
   "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --patched \
     || { echo "ERROR: staging the patched DuckDB extensions failed (above)."; exit 1; }
+  # REQ-294: the runtime never fetches the others either, so when the environment's DuckDB moves, the
+  # extensions its sources load (the demo's sqlite) are staged for the new version here, and nothing
+  # once they are there. One that cannot be staged ends the start, named with the command.
+  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/stage_duckdb_extensions.py" --missing \
+    || { echo "ERROR: staging the missing DuckDB extensions failed (above)."; exit 1; }
   # The Docker path's redis requires its password (scripts/dev-store-credentials.sh); a native
   # start's redis is the one it always dialled.
   if [ "$NATIVE" = false ]; then

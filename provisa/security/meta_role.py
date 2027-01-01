@@ -48,7 +48,9 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 # A role id read without a runtime is pure and below the compiler (security/rights.py).
@@ -521,18 +523,16 @@ def with_meta_masks(
     return rules
 
 
-def _build(
-    state: Any, meta_id: str, member_ids: list[str], qualifiers: tuple[str, ...] = ()
-) -> None:
-    """Build the meta-role from its members as this model generation has them, and install it:
-    its masks, its role and its surface (one assignment — a request acting as it reads the
-    surface this replaces or this one).
+def _folded(
+    state: Any, meta_id: str, member_ids: list[str], qualifiers: tuple[str, ...]
+) -> tuple[dict, dict, Any]:
+    """The meta-role folded from its members as the model this work reads has them: its role, its
+    masks and its row filters. Its grants are written on that model's build inputs, in place.
 
     REQ-2057: ``qualifiers`` are the derived roles the request named. They have no surface, rights,
     masks or row filters of their own -- as a member, one with no masks would unmask every column,
     and one reading no table would end every OR of row filters -- so they enter only the grants:
     a grant list naming one reaches the child, as a member's does."""
-    from provisa.api.app_loaders import register_role_surface
     from provisa.security.column_rules import computed_served
     from provisa.security.inheritance import expand_grants
     from provisa.security.masking import reader_masks
@@ -589,12 +589,93 @@ def _build(
     )
     role = _role(member_roles, meta_id)
     role["acting_chain"] = chains[meta_id][1:]  # REQ-2188: its members and their ancestors
+    return role, masks, rls
+
+
+def _build(
+    state: Any, meta_id: str, member_ids: list[str], qualifiers: tuple[str, ...] = ()
+) -> None:
+    """Build the meta-role from its members as this model generation has them, and install it:
+    its masks, its role and its surface (one assignment — a request acting as it reads the
+    surface this replaces or this one)."""
+    from provisa.api.app_loaders import register_role_surface
+
+    role, masks, rls = _folded(state, meta_id, member_ids, qualifiers)
     state.masking_rules = {**state.masking_rules, **masks}
     state.roles[meta_id] = role
     register_role_surface(state, role, rls)
     state.meta_roles[meta_id] = tuple(member_ids)
     state.meta_qualifiers[meta_id] = tuple(qualifiers)
     model_epochs.moved()  # REQ-2404: the role's record and surface, set in place
+
+
+@dataclass(frozen=True)
+class SetAside:  # REQ-2211
+    """A set of roles resolved for one reader and installed nowhere (:func:`set_aside`)."""
+
+    role: dict  # its id is this set's own, in no model in force
+    named: str  # the id a request acting as the set has
+    surface: Any  # RoleSurface: its context and row filters
+    model: Any  # GovernedModel: the one in force with the set in it, read by this set alone
+
+
+def set_aside(
+    state: Any,
+    members: list[str],
+    qualifiers: tuple[str, ...],
+    as_read: Callable[[dict], dict],
+) -> SetAside:  # REQ-2211
+    """The meta-role a request naming ``members`` and the derived roles ``qualifiers`` acts as
+    (:func:`acting_set` says it is one), folded as :func:`_build` folds it, on a model of its own:
+    nothing of it is in the model requests read, and no kept answer ends for it. ``as_read``
+    gives each member's record as the fold is to read it.
+
+    It is folded under an id made here. The one a request has joins the names with ``+``, which a
+    derived role's value may hold, so it can be the id of another set, whose grants the model in
+    force already carries."""
+    from provisa.api.app_loaders import reading_parts
+
+    runtime = state._active_runtime()
+    with _LOCK:  # a first use writes its grants on the same inputs in place
+        model = runtime.model.to_build_on()
+        _own_grants(model)
+    for member in members:
+        model.roles[member] = as_read(model.roles[member])
+    own_id = META_PREFIX + uuid.uuid4().hex
+    with runtime.reading(model):
+        role, masks, rls = _folded(state, own_id, members, qualifiers)
+        # Set on the model itself: set on the runtime they would end every kept read (REQ-2404).
+        model.masking_rules = {**model.masking_rules, **masks}
+        model.roles[own_id] = role
+        surface = reading_parts(state, role, rls)
+    return SetAside(role, meta_role_id([*members, *qualifiers]), surface, model)
+
+
+def _own_grants(model: Any) -> None:
+    """Give ``model`` its own copy of every grant list a fold writes on (:func:`_folded`)."""
+    from provisa.security.inheritance import GRANT_LISTS
+
+    def granted(item: dict) -> dict:
+        return {**item, **{key: list(item[key]) for key in GRANT_LISTS if item.get(key)}}
+
+    copies: dict[int, dict] = {}  # a table is one object in the tables served and the inputs
+
+    def own(table: dict) -> dict:
+        if id(table) not in copies:
+            copies[id(table)] = {
+                **table,
+                "columns": [granted(c) for c in table.get("columns") or []],
+                "computed_columns": [granted(c) for c in table["computed_columns"]],
+            }
+        return copies[id(table)]
+
+    inputs = model.role_build_inputs
+    model.tables = [own(t) for t in model.tables]
+    model.role_build_inputs = {
+        **inputs,
+        **{key: [own(t) for t in inputs[key]] for key in ("tables", "withdrawn_tables")},
+        **{key: [granted(i) for i in inputs[key]] for key in ("metrics", "functions", "webhooks")},
+    }
 
 
 def fold_tables(state: Any, meta_id: str, tables: list[dict]) -> Any:  # REQ-1620, REQ-1921
@@ -615,6 +696,18 @@ def fold_tables(state: Any, meta_id: str, tables: list[dict]) -> Any:  # REQ-162
     return _rls(state, [state.roles[m] for m in member_ids], tables, qualifiers)
 
 
+def acting_set(
+    state: Any, members: list[str], qualifiers: tuple[str, ...] = ()
+) -> tuple[list[str], tuple[str, ...]]:
+    """What a set naming ``members`` and the derived roles ``qualifiers`` acts as: its roles with
+    a data surface and its derived roles, each once, sorted. One role and no derived role is that
+    role itself, and no meta-role."""
+    data = sorted({m for m in members if m in state.surfaces})
+    if not data:
+        raise PermissionError(f"No schema available for roles {sorted({*members, *qualifiers})}")
+    return data, tuple(sorted(set(qualifiers)))
+
+
 def ensure_meta_role(state: Any, members: list[str], qualifiers: tuple[str, ...] = ()) -> str:
     """The meta-role acting as ``members`` (roles the caller holds, two or more), built on first
     use. A rebuild of the model rebuilds it from the rebuilt members while requests may still be
@@ -625,10 +718,7 @@ def ensure_meta_role(state: Any, members: list[str], qualifiers: tuple[str, ...]
     the set acts as the roles that have one, and as the one role when one is left. Built with it,
     the meta-role took its control-plane rights, and building it failed on its missing surface
     (KeyError 'platform_admin'), on every request and at every model rebuild after."""
-    data = sorted({m for m in members if m in state.surfaces})
-    if not data:
-        raise PermissionError(f"No schema available for roles {sorted({*members, *qualifiers})}")
-    quals = tuple(sorted(set(qualifiers)))
+    data, quals = acting_set(state, members, qualifiers)
     if len(data) == 1 and not quals:
         return data[0]
     members = data

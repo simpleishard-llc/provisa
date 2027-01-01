@@ -19,6 +19,9 @@ content predicate:
   ``freshness_token`` matches the token captured at the last refresh. A ``None``
   token means the source cannot produce one; PROBE alone reports FAILED and the
   composed ``TtlThenProbe`` degrades to TTL (REQ-847).
+- ``Command``    — a registered command answers for the subject with a version token, compared
+  as a probe's is; optionally floored by a TTL. Where it gave none the subject is UNKNOWN, which
+  nothing turns into fresh or stale.
 - ``Transitive`` — fresh iff the wrapped predicate holds AND every upstream subject
   is transitively fresh (the one net-new capability beyond REQ-855's per-entry check).
 - ``TtlThenProbe`` — composition: TTL floors probe frequency (probe only after the
@@ -34,7 +37,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from provisa.core.cache_ttl import NEVER_EXPIRES
-from provisa.freshness.decision import Decision, Freshness, failed, fresh, stale
+from provisa.freshness.decision import Decision, Freshness, failed, fresh, stale, unknown
 from provisa.freshness.subject import FreshnessSubject
 
 
@@ -111,6 +114,27 @@ class TtlThenProbe:  # REQ-858 composition (TTL floors probe frequency)
 
 
 @dataclass(frozen=True)
+class Command:  # REQ-858 (a registered command's version token)
+    #: The command is asked only once this has passed since the last refresh; None: always.
+    ttl_seconds: float | None = None
+
+    def evaluate(self, subject: FreshnessSubject, now: float) -> Decision:
+        gate = _refresh_state(subject)
+        if gate is not None:
+            return gate
+        if self.ttl_seconds is not None:
+            ttl = Ttl(self.ttl_seconds).evaluate(subject, now)
+            if ttl.state is Freshness.FRESH:
+                return fresh(f"within TTL, command not asked ({ttl.reason})")
+        error = subject.freshness_error()
+        if error is not None:
+            return unknown(error)
+        if subject.freshness_token() is None:
+            return unknown("the freshness command has not answered")
+        return Probe().evaluate(subject, now)
+
+
+@dataclass(frozen=True)
 class Transitive:  # REQ-858 (net-new beyond REQ-855)
     base: Strategy
 
@@ -129,7 +153,7 @@ class Transitive:  # REQ-858 (net-new beyond REQ-855)
         for up in subject.upstream():
             d = self._evaluate(up, now, seen)
             if d.state is not Freshness.FRESH:
-                return Decision(d.state, f"upstream stale: {d.reason}")
+                return Decision(d.state, f"upstream {d.state.value}: {d.reason}")
         return fresh("self and all upstream fresh")
 
 
