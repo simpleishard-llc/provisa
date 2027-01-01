@@ -34,7 +34,7 @@ _PLAIN = "plain_reader"
 _MASKED = "masked_reader"
 _ROLES = [_PLAIN, _MASKED]
 
-# code, name, boss, den: every key begins with "key-", as no other value does.
+# code, name, boss_code, den_code: every key begins with "key-", as no other value does.
 _KEY = "key-"
 _BEARS = [
     ("key-b1", "ann", None, "key-d1"),
@@ -89,12 +89,12 @@ def server():
         pg_port=_PG_PORT,
         extra_config={
             "tables": [
-                _table("bears", ["code", "name", "boss", "den"]),
+                _table("bears", ["code", "name", "boss_code", "den_code"]),
                 _table("dens", ["code", "name"]),
             ],
             "relationships": [
-                _relationship("boss", "boss", "bears"),
-                _relationship("home", "den", "dens"),
+                _relationship("boss", "boss_code", "bears"),
+                _relationship("home", "den_code", "dens"),
             ],
             "roles": [
                 {
@@ -114,8 +114,8 @@ def server():
         with engine.connect() as conn:
             conn.execute(
                 sa.text(
-                    "CREATE TABLE public.bears (code text PRIMARY KEY, name text, boss text, "
-                    "den text)"
+                    "CREATE TABLE public.bears (code text PRIMARY KEY, name text, "
+                    "boss_code text, den_code text)"
                 )
             )
             conn.execute(sa.text("CREATE TABLE public.dens (code text PRIMARY KEY, name text)"))
