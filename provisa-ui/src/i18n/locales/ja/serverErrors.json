@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
       "system_command_not_found": "'{{name}}' はシステムコマンドではありません",
       "agent_exists": "コマンドでもあるエージェントの名前が '{{name}}' です",
-      "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません"
+      "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません",
+      "definition_refused": "コマンド '{{name}}' を保存できません: {{reason}}",
+      "procedure_ambiguous": "コマンド '{{name}}': ソースに '{{function}}' という名前のルーチンが複数あります。呼び出すルーチンの引数名を指定してください。",
+      "procedure_not_listed": "コマンド '{{name}}': ソース '{{source}}' には、コマンドが呼び出せるストアドプロシージャ '{{function}}' がありません。"
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
@@ -270,7 +273,8 @@
       "no_plain_list": "ソース '{{source_id}}' の必須パラメーターのない操作で '{{operation}}' の行を返すものがないため、そのテーブルはオンのままです",
       "plain_list_unregistered": "ソース '{{source_id}}' の '{{operation}}' はリスト {{lists}} の行を返します。先にそのリストをテーブルとして登録してください",
       "table_has_dependents": "関数 '{{name}}' のテーブル '{{table}}' はまだ他のオブジェクトから参照されています。先にそれらの参照を削除してください",
-      "statement_failed": "コマンド '{{name}}' が失敗しました：{{error}}"
+      "statement_failed": "コマンド '{{name}}' が失敗しました：{{error}}",
+      "procedure_not_committed": "コマンド '{{name}}' はコミットされませんでした: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "イントロスペクションに失敗しました：{{error}}",
