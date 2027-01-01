@@ -25,37 +25,54 @@ import pytest
 import sqlglot.expressions as exp
 
 from provisa.gql.label_map import CypherLabelMap
-from provisa.gql.pgq import rewrite
+from provisa.gql.pgq import for_reader, rewrite
 from provisa.transpiler.transpile import transpile
 from tests.sql_text import statement_tree
 from tests.unit import graph_table_model as model
+from tests.unit import published_graphs as published
+from tests.unit import test_declared_graph_rows as shop
 from tests.unit.test_graph_table_rows import _SAME, _graph
 
 pytestmark = [pytest.mark.integration]
 
+#: Every statement with the joins by hand: over the registered model, and over graphs declared on it.
+_SAID = {form: (_graph(said[0]), said[1]) for form, said in _SAME.items()} | {
+    f"declared: {form}": (shop._graph(body), by_hand)
+    for form, (body, by_hand) in shop._SAME.items()
+}
+
 #: An ontology Class is a derived view of the server's, which no engine holds here.
-_FORMS = [form for form in _SAME if form != "an ontology Class"]
+_FORMS = [form for form in _SAID if form != "an ontology Class"]
 
 
 @pytest.fixture(scope="module")
 def served():
-    st = model.state()
+    return _served(model.state(graphs=(shop.SHOP,)))
+
+
+def _served(st) -> tuple:
     ctx = st.contexts[model.ROLE]
     graph = CypherLabelMap.from_schema(ctx, ["*"], all_tables=st.tables)
-    return graph, ctx, st.class_tables.values()
+    return graph, ctx, st.class_tables.values(), for_reader(st, ["*"])
 
 
-def _written(served, form: str, prefix: str, dialect: str) -> tuple[str, str]:
+@pytest.fixture
+def published_served(monkeypatch):
+    published.install(monkeypatch)
+    return _served(published.state())
+
+
+def _written(served, said: tuple[str, str], prefix: str, dialect: str) -> tuple[str, str]:
     """The pattern and the joins by hand, each for ``dialect`` over the schemas of ``prefix``."""
-    pattern, by_hand, _cypher = _SAME[form]
-    graph = statement_tree(_graph(pattern))
+    pattern, by_hand = said
+    graph = statement_tree(pattern)
     assert rewrite(graph, *served)
-    said = []
+    both = []
     for tree in (graph, statement_tree(by_hand)):
         for table in tree.find_all(exp.Table):
             table.set("db", exp.to_identifier(prefix + table.db, quoted=True))
-        said.append(transpile(tree, dialect, generated=False))
-    return said[0], said[1]
+        both.append(transpile(tree, dialect, generated=False))
+    return both[0], both[1]
 
 
 def _statements(
@@ -86,25 +103,25 @@ def _in_order(rows: list[Any]) -> list[tuple]:
     return sorted((tuple(row) for row in rows), key=repr)
 
 
-def _same(rows: Any, served, prefix: str, dialect: str) -> None:
-    for form in _FORMS:
-        graph, by_hand = _written(served, form, prefix, dialect)
+def _same(rows: Any, served, prefix: str, dialect: str, said: dict | None = None) -> None:
+    for form, statements in (said or {f: _SAID[f] for f in _FORMS}).items():
+        graph, by_hand = _written(served, statements, prefix, dialect)
         answered = _in_order(rows(graph))
         assert answered == _in_order(rows(by_hand)), form
-        assert answered or "against" in form, form
+        assert answered or "against" in form or "1 = 0" in statements[1], form
 
 
 _SQL_KINDS = {"integer": "integer", "varchar": "varchar"}
 
 
-def test_on_duckdb(served):
+def _on_duckdb(served, said: dict | None) -> None:
     con = duckdb.connect()
     for statement in _statements("", _SQL_KINDS):
         con.execute(statement)
-    _same(lambda sql: con.execute(sql).fetchall(), served, "", "duckdb")
+    _same(lambda sql: con.execute(sql).fetchall(), served, "", "duckdb", said)
 
 
-def test_on_postgresql(docker_postgres, pg_dsn, served):
+def _on_postgresql(pg_dsn: str, served, said: dict | None) -> None:
     import psycopg2
 
     prefix = f"g{uuid.uuid4().hex[:8]}_"
@@ -118,14 +135,13 @@ def test_on_postgresql(docker_postgres, pg_dsn, served):
                 cursor.execute(sql)
                 return cursor.fetchall()
 
-            _same(rows, served, prefix, "postgres")
+            _same(rows, served, prefix, "postgres", said)
     finally:
         con.rollback()
         con.close()
 
 
-@pytest.mark.requires_clickhouse
-def test_on_clickhouse(served):
+def _on_clickhouse(served, said: dict | None) -> None:
     import clickhouse_connect
 
     client = clickhouse_connect.get_client(
@@ -139,7 +155,33 @@ def test_on_clickhouse(served):
     try:
         for statement in _statements(prefix, kinds, " ENGINE = Memory", "DATABASE"):
             client.command(statement)
-        _same(lambda sql: client.query(sql).result_rows, served, prefix, "clickhouse")
+        _same(lambda sql: client.query(sql).result_rows, served, prefix, "clickhouse", said)
     finally:
         for domain in dict.fromkeys(t[1] for t in model.TABLES.values()):
             client.command(f'DROP DATABASE IF EXISTS "{prefix}{domain}"')
+
+
+def test_on_duckdb(served):
+    _on_duckdb(served, None)
+
+
+def test_on_postgresql(docker_postgres, pg_dsn, served):
+    _on_postgresql(pg_dsn, served, None)
+
+
+@pytest.mark.requires_clickhouse
+def test_on_clickhouse(served):
+    _on_clickhouse(served, None)
+
+
+def test_the_published_graphs_on_duckdb(published_served):
+    _on_duckdb(published_served, published.SAME)
+
+
+def test_the_published_graphs_on_postgresql(docker_postgres, pg_dsn, published_served):
+    _on_postgresql(pg_dsn, published_served, published.SAME)
+
+
+@pytest.mark.requires_clickhouse
+def test_the_published_graphs_on_clickhouse(published_served):
+    _on_clickhouse(published_served, published.SAME)

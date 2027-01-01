@@ -33,7 +33,7 @@ import sqlglot.expressions as exp
 from sqlalchemy import select
 
 from provisa.compiler.cte_utils import folded_identifier, registered_spelling
-from provisa.compiler.naming import domain_to_sql_name
+from provisa.compiler.naming import apply_gql_name, domain_to_sql_name
 from provisa.core import model_change
 from provisa.core.models import Cardinality, Relationship
 from provisa.core.schema_org import domains as domains_table
@@ -219,7 +219,9 @@ async def _unregistered(conn: Connection, made: Whole) -> list[Join]:
 
 
 def _relationship(join: Join) -> Relationship:
-    """The relationship ``join`` is: many edges to one row, as a foreign key's."""
+    """The relationship ``join`` is: many edges to one row, as a foreign key's. Its field says the
+    columns it joins on: an edge table's two ends may be one table, and no two relationships of a
+    table are one field."""
     left, right = ",".join(join.left_columns), ",".join(join.right_columns)
     return Relationship(
         id=f"graph_{join.left.table_name}_{left}__{join.right.table_name}_{right}",
@@ -228,6 +230,7 @@ def _relationship(join: Join) -> Relationship:
         source_column=left,
         target_column=right,
         cardinality=Cardinality.many_to_one,
+        graphql_alias=apply_gql_name(f"{join.right.table_name}_by_{'_'.join(join.left_columns)}"),
     )
 
 
@@ -295,6 +298,7 @@ async def _queue(info: Any, asked: PropertyGraphInput, missing: list[Join]) -> N
                 source_column=rel.source_column,
                 target_column=rel.target_column,
                 cardinality=rel.cardinality.value,
+                graphql_alias=rel.graphql_alias,
             ),
         )
 
