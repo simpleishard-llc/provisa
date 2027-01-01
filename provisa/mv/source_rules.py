@@ -403,13 +403,13 @@ def _masks_a_key(rule: "MaskingRule", data_type: str) -> bool:
     """Whether a primary key of ``data_type`` copied into a view may be read through ``rule``: one
     that fits its type and gives a value. One read as NULL names no row (REQ-1922), so the
     reader is hidden the column instead, though a NULL mask may be saved on it (REQ-742)."""
-    from provisa.security.masking import MaskingValidationError, MaskType, validate_masking_rule
+    from provisa.security.masking import MaskingValidationError, reads_null, validate_masking_rule
 
     try:
         validate_masking_rule(rule, "", data_type)
     except MaskingValidationError:
         return False
-    return not (rule.mask_type == MaskType.constant and rule.value is None)
+    return not reads_null(rule, data_type)
 
 
 async def _applied(conn: "Connection") -> tuple[dict[str, dict], dict[str, dict]]:

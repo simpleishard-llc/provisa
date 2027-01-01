@@ -150,6 +150,20 @@ def test_the_http_descriptions_of_a_masked_column_admit_null_to_its_reader(descr
     assert told == {"id": False, "amount": masked, "email": False}
 
 
+@pytest.mark.parametrize("masked", [True, False])
+def test_a_jsonapi_resource_whose_key_is_masked_as_null_holds_it_as_a_nullable_attribute(masked):
+    si = _schema_input(frozenset({(1, "id")}) if masked else frozenset())
+    si.tables[0]["columns"][0]["is_primary_key"] = True
+    state = RoleState(
+        schemas={ROLE: generate_schema(si)},
+        contexts={ROLE: build_context(si)},
+        table_path_maps={ROLE: build_table_path_map(si)},
+        masking_rules={(1, ROLE): {"id": (NULLED, "integer")}} if masked else {},
+    )
+    told = admits_null(generate_jsonapi_openapi_spec(state, ROLE), ("id", "amount"))
+    assert told == {"id": masked, "amount": False}
+
+
 @pytest.mark.parametrize("column", ["id", "amount", "email"])
 async def test_a_null_mask_on_a_not_null_column_is_loaded_for_the_readers_it_names(
     monkeypatch, column

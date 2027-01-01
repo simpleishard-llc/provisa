@@ -15,8 +15,9 @@ from __future__ import annotations
 
 
 def admits_null(spec: dict, columns: tuple[str, ...]) -> dict[str, bool]:
-    """Whether each of ``columns`` admits null in the schema of a row that holds them all: the
-    first a GET of ``spec`` answers, inline or among the components."""
+    """Whether each of ``columns`` admits null in the schema of the row ``spec`` answers a GET
+    with, inline or among the components. JSON:API describes a row as a resource: its attributes,
+    and beside them, when it is no attribute, the column its id is (REQ-1929)."""
     from jsonschema import Draft202012Validator
 
     def _rows(node: object) -> list[dict]:
@@ -25,6 +26,8 @@ def admits_null(spec: dict, columns: tuple[str, ...]) -> dict[str, bool]:
         if not isinstance(node, dict):
             return []
         held = node.get("properties")
+        if isinstance(held, dict) and "attributes" in held:
+            held = {"id": held["id"], **held["attributes"]["properties"]}
         here = [held] if isinstance(held, dict) and set(columns) <= set(held) else []
         return here + [found for item in node.values() for found in _rows(item)]
 

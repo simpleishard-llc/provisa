@@ -534,6 +534,27 @@ def columns_masked_for(
     )
 
 
+def reads_null(rule: MaskingRule, data_type: str) -> bool:
+    """Whether ``rule`` reads every value of a column of ``data_type`` as NULL (REQ-2131)."""
+    return rule.mask_type == MaskType.constant and (
+        rule.value is None or not is_text_type(data_type)
+    )
+
+
+def columns_read_as_null(
+    masking_rules: Mapping[tuple[int, str], Mapping[str, tuple[MaskingRule, str]]],
+    table_id: int,
+    reader_id: str,
+) -> frozenset[str]:
+    """The columns of ``table_id`` that ``reader_id`` reads as NULL in every row, of
+    ``state.masking_rules``: none of them names a row to that reader."""
+    return frozenset(
+        column
+        for column, (rule, data_type) in masking_rules.get((table_id, reader_id), {}).items()
+        if reads_null(rule, data_type)
+    )
+
+
 def reader_masks(
     masked_columns: list[tuple[int, str, list[dict], str]], reader_id: str, chain: list[str]
 ) -> dict[tuple[int, str], dict[str, tuple[MaskingRule, str]]]:
