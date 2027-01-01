@@ -24,6 +24,7 @@ vi.mock("../../../context/AuthContext", () => ({
 vi.mock("../../../api/favorites", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/favorites")>()),
   createFavorite: vi.fn(),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] as unknown[] })),
 }));
 const createFavorite = vi.mocked(favoritesApi.createFavorite);
 
@@ -102,6 +103,7 @@ describe("keeping in SQL Explorer", () => {
       target: null,
     });
     renderWithProviders(<SqlEditorPanel {...props} sqlText="select 1" />);
+    await waitFor(() => expect(screen.getByTestId("sql-favorite")).toBeEnabled());
     fireEvent.click(screen.getByTestId("sql-favorite"));
     await waitFor(() =>
       expect(createFavorite).toHaveBeenCalledWith("Orders by region", {
@@ -125,6 +127,7 @@ describe("keeping in SQL Explorer", () => {
       target: null,
     });
     renderWithProviders(<SqlEditorPanel {...props} sqlText="select region from sales.orders" />);
+    await waitFor(() => expect(screen.getByTestId("sql-favorite")).toBeEnabled());
     fireEvent.click(screen.getByTestId("sql-favorite"));
     await waitFor(() =>
       expect(createFavorite).toHaveBeenCalledWith("Orders by region", {

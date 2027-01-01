@@ -135,7 +135,13 @@ def _state() -> RoleState:
         admin_db=None,
         contexts={"analyst": ctx},
         rls_contexts={},
-        roles={"analyst": {"capabilities": ["ignore_relationships"], "domain_access": ["*"]}},
+        roles={
+            "analyst": {
+                "id": "analyst",
+                "capabilities": ["ignore_relationships"],
+                "domain_access": ["*"],
+            }
+        },
         masking_rules={},
         tables=tables,
         relationships=[],
