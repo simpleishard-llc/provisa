@@ -1174,7 +1174,10 @@
       "mdm_mapping_withdrawn": "{{table}} está marcada como mapeamento de MDM e foi retirada. Restaure-a ou remova a marca.",
       "unknown_text_type": "{{type}} não é um tipo de nome encontrado no texto.",
       "text_type_keyed": "A entidade {{entity}} tem chave: somente sua fonte autoritativa adiciona linhas a ela.",
-      "text_type_taken": "Os nomes do tipo {{type}} encontrados no texto já são registros da entidade {{entity}}."
+      "text_type_taken": "Os nomes do tipo {{type}} encontrados no texto já são registros da entidade {{entity}}.",
+      "bad_hub_size_limit": "Um limite de tamanho da mesclagem é um número inteiro de pelo menos 2 linhas, não {{limit}}.",
+      "bad_held_decision": "Uma mesclagem retida é liberada ou mantida separada, não {{decision}}.",
+      "held_not_found": "{{entity}} não tem nenhuma mesclagem retida {{key}} sobre a qual você possa decidir."
     },
     "channel": {
       "already_invited": "{{invitee}} já tem um convite para #{{channel}}",

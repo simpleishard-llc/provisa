@@ -378,7 +378,7 @@ Una volta registrate, le tabelle compaiono nello schema GraphQL e sono interroga
 
 ### Importazione Hasura / DDN {: #hasura-ddn-import }
 
-Converte un progetto Hasura v2 o Hasura DDN esistente in configurazione Provisa attraverso la UI Admin o l'API, senza che nulla venga applicato prima dell'approvazione.
+Converte un progetto Hasura v2 o Hasura DDN esistente in configurazione Provisa attraverso la UI Admin (Admin → Migrazioni) o l'API, senza che nulla venga applicato prima dell'approvazione.
 
 ```http
 POST /admin/import/hasura/preview

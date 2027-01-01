@@ -1174,7 +1174,10 @@
       "mdm_mapping_withdrawn": "{{table}} ist als MDM-Zuordnung markiert und zurückgezogen. Stellen Sie die Tabelle wieder her oder entfernen Sie die Markierung.",
       "unknown_text_type": "{{type}} ist kein Typ von im Text gefundenen Namen.",
       "text_type_keyed": "Die Entität {{entity}} hat einen Schlüssel: Nur ihre maßgebliche Quelle fügt ihr Zeilen hinzu.",
-      "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}."
+      "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}.",
+      "bad_hub_size_limit": "Eine Grenze für Zusammenführungen ist eine ganze Zahl von mindestens 2 Zeilen, nicht {{limit}}.",
+      "bad_held_decision": "Eine zurückgehaltene Zusammenführung wird freigegeben oder getrennt gehalten, nicht {{decision}}.",
+      "held_not_found": "{{entity}} hat keine zurückgehaltene Zusammenführung {{key}}, über die Sie entscheiden dürfen."
     },
     "channel": {
       "already_invited": "{{invitee}} hat bereits eine Einladung zu #{{channel}}",

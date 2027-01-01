@@ -15,6 +15,9 @@ import { useTranslation } from "react-i18next";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { fetchFavorite, type OpenedFavorite } from "../api/favorites";
 
+/** The router-state key that marks a link pressed in Favorites, with when it was. */
+export const FAVORITE_OPENED = "favoriteOpened";
+
 /** One opening of a favorite: the same one opened again from Favorites is another. */
 export interface Opening {
   id: number;
@@ -27,7 +30,8 @@ export function useFavoriteOpening(): Opening | null {
   const [params] = useSearchParams();
   const named = params.get("favorite");
   const favorite = named === null ? null : Number(named);
-  const press = (useLocation().state as { favoriteOpened?: number } | null)?.favoriteOpened ?? null;
+  const press =
+    (useLocation().state as { [FAVORITE_OPENED]?: number } | null)?.[FAVORITE_OPENED] ?? null;
   const [opening, setOpening] = useState<Opening | null>(null);
   if (favorite === null) {
     if (opening !== null) setOpening(null);

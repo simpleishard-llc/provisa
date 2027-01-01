@@ -93,7 +93,7 @@ describe("the graph's Attraction slider", () => {
         scope={ONTOLOGY_SCOPE}
         preset="ontology"
         depth={2}
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,
@@ -121,7 +121,7 @@ describe("the graph's Attraction slider", () => {
         scope={ONTOLOGY_SCOPE}
         preset="ontology"
         depth={2}
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,
@@ -139,7 +139,7 @@ describe("the graph's Attraction slider", () => {
         scope={ONTOLOGY_SCOPE}
         preset="ontology"
         depth={2}
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,
@@ -159,7 +159,7 @@ describe("the graph's Attraction slider", () => {
         scope={ONTOLOGY_SCOPE}
         preset="taxonomy"
         depth={2}
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,
@@ -174,7 +174,7 @@ describe("the graph's Attraction slider", () => {
         scope={ONTOLOGY_SCOPE}
         preset="ontology"
         depth={2}
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,

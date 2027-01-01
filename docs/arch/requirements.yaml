@@ -1613,7 +1613,18 @@
     key. (Amended 2026-12-31, maintainer: "yes" to the fix as described, issue 466, relates to REQ-1586:)
     A RELATIONSHIP THROUGH A JUNCTION TABLE approves the joins of its two ends to the junction, on the junction''s
     foreign keys, and nothing else. A statement that joins the two ends to each other is refused like any
-    join without a relationship, in a saved query or a view as in typed SQL.'
+    join without a relationship, in a saved query or a view as in typed SQL. (Amended 2026-12-31, THREE
+    CHOICES IN PLACE OF STRICT: maintainer 2026-12-31, "yes" to three choices in place of Strict, after
+    "strict means it cannot do anything that can''t be expressed in the API languages" and "SQL / Cypher
+    still has one more restriction "approved relationships"".) Wherever Strict was chosen, a person or an
+    agent''s settings choose what the answer uses. API, the default: what the API languages can express,
+    approved relationships only; for everyone. SQL / Cypher: all of SQL and Cypher, approved relationships
+    only; for everyone. SQL / Cypher, any join: all of SQL and Cypher, with any join; only for a role whose
+    flag allows the bypass of approved relationships. Only the third carries the opt-out comment. When a
+    choice cannot answer, no nearest query is written in its place: the answer says why, and names the next
+    choice that can, if the role may use it; the choice is never changed for the person. An agent saved
+    with Strict on becomes API; one with it off becomes SQL / Cypher, any join. This replaces what is said
+    above of strict and non-strict, the closest expressible query included; every other control still applies.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -50451,7 +50462,7 @@
   - REQ-1306
   - REQ-1477
 - id: REQ-1483
-  status: in-progress
+  status: complete
   since: 2026-08
   group: 12. Migration & Compatibility (Hasura)
   category: Hasura Migration
@@ -50460,7 +50471,7 @@
   type: behavioral
   description: 'The Hasura v2 and DDN converters (REQ-417, REQ-183) exist only as CLIs that read a project
     DIRECTORY and write a config file someone then loads, which puts a migration behind shell access to
-    the deployment. Admin -> Import Hasura Config runs the SAME parsers and mappers over an upload, gated
+    the deployment. Admin -> Migrations runs the SAME parsers and mappers over an upload, gated
     on org_settings because an org owns its own semantic layer. One staging module turns the single artifact
     an administrator actually has -- a zip of the project directory, the consolidated document export_metadata
     returns (bare or in its {resource_version, metadata} envelope), or a lone .hml -- into the directory-or-document
@@ -75094,23 +75105,33 @@
     rule (a column''s writable_by) and the row-filter rules are replaced by the role''s write grant for the
     operation (REQ-2074); the one admission, the after-write step and the write capability stand.'
 - id: REQ-1926
-  status: complete
+  status: in-progress
   group: 1. Access Governance & Security
   category: Definitions
   feature: sql-over-http-semantic-sql
   priority: MUST
   type: constraint
   since: 2026-10
-  description: Nothing is defined through a query protocol. An object is defined in the model, or in the
-    source and then admitted into the model; changing the contents of an object is a write (REQ-1925),
-    creating, altering or deleting one is not. CREATE, DROP and ALTER are refused on every surface
-    by one refusal in the semantic layer, Cypher included, where the refusal is made before the statement
-    is lowered to SQL. The one exception is a session's own temporary tables. pgwire answers the refusal
-    with SQLSTATE 0A000. There is no `ddl` capability, no `ddl_catalog` and no `ddl_schema`; a configuration
-    that carries either field fails validation. No client statement registers a table into a role's context,
-    client CREATE TABLE AS is refused, and the Airport create_schema, drop_schema and create_table calls
-    are refused. (Amended 2026-10-19, TRUNCATE IS A DATA WRITE:) TRUNCATE is not refused here; REQ-1942
-    supersedes this requirement's TRUNCATE clause, and a TRUNCATE is a write admitted by the one write admission.
+  description: 'Nothing is defined through a query protocol. An object is defined in the model, or in the
+    source and then admitted into the model; changing the contents of an object is a write (REQ-1925), creating,
+    altering or deleting one is not. CREATE, DROP and ALTER are refused on every surface by one refusal
+    in the semantic layer, Cypher included, where the refusal is made before the statement is lowered to
+    SQL. The one exception is a session''s own temporary tables. pgwire answers the refusal with SQLSTATE
+    0A000. There is no `ddl` capability, no `ddl_catalog` and no `ddl_schema`; a configuration that carries
+    either field fails validation. No client statement registers a table into a role''s context, client
+    CREATE TABLE AS is refused, and the Airport create_schema, drop_schema and create_table calls are refused.
+    (Amended 2026-10-19, TRUNCATE IS A DATA WRITE:) TRUNCATE is not refused here; REQ-1942 supersedes this
+    requirement''s TRUNCATE clause, and a TRUNCATE is a write admitted by the one write admission. (Amended
+    2026-12-31, CREATE TABLE AS SELECT IS TAKEN: maintainer 2026-12-31: "the objective is to support create
+    table select across data sources", and the same statement registers the table.) This replaces "client
+    CREATE TABLE AS is refused" and, for this one statement, "No client statement registers a table". CREATE
+    TABLE target AS SELECT creates the table in a source that takes writes, fills it with the rows of the
+    query, which may read any number of sources, and registers the table in the model, so it can be queried
+    at once. The query is read through the governed pipeline as the person who runs it, so the table holds
+    only what they may read, with their row rules and masks applied; the new table is governed as every
+    registered table is. Who may run it is decided by the rights that exist for creating and registering
+    a table by hand. If a step fails, neither the table nor its registration is left. Every other CREATE,
+    DROP and ALTER is refused as before.'
   use_case: The model is the one declaration of the estate. An object that a client could create through
     a query protocol would exist outside that declaration and outside its governance.
   code:
@@ -78644,7 +78665,7 @@
     provisa/api/rest/openapi_spec.py:390-420 builds command paths; provisa/api/rest/generator.py:766 rest_command_endpoint;
     tests/unit/test_openapi_spec.py:136 TestCommandPaths. Sibling REQ-1156 covers all protocol surfaces.'
 - id: REQ-1400
-  status: complete
+  status: in-progress
   group: 5. Query Languages, Compilation & Operations
   category: Natural Language Queries
   feature: natural-language-query-strict-mode
@@ -78652,11 +78673,18 @@
   type: behavioral
   since: 2026-08
   description: 'Natural-language jobs and /nl-to-sql take a strict flag. Strict mode runs one NL to GraphQL
-    to SQL to Cypher chain, schema-validated, shared by the graphql, sql and cypher branches, so join
-    reachability and aggregate shape come from the schema''s relationships. [SUPERSEDED by REQ-603, 2026-10-24
-    -- non-strict generates Cypher on its own, not from the SQL. Kept here for history; do not implement
-    against it.] Non-strict generates SQL and GraphQL directly and independently from the LLM and derives
-    Cypher from the SQL result. [END SUPERSEDED BLOCK] grpc, jsonapi and openapi are unaffected. Defaults: /nl-to-sql True, NL job and nl_router False.'
+    to SQL to Cypher chain, schema-validated, shared by the graphql, sql and cypher branches, so join reachability
+    and aggregate shape come from the schema''s relationships. [SUPERSEDED by REQ-603, 2026-10-24 -- non-strict
+    generates Cypher on its own, not from the SQL. Kept here for history; do not implement against it.]
+    Non-strict generates SQL and GraphQL directly and independently from the LLM and derives Cypher from
+    the SQL result. [END SUPERSEDED BLOCK] grpc, jsonapi and openapi are unaffected. Defaults: /nl-to-sql
+    True, NL job and nl_router False. (Amended 2026-12-31, THREE CHOICES IN PLACE OF STRICT: maintainer
+    2026-12-31: "strict means it cannot do anything that can''t be expressed in the API languages", then
+    "yes" to three choices in its place, REQ-603.) The strict chain above serves the API choice. An API
+    answer is a query the API languages can express, and nothing is added on top of it to finish what they
+    cannot: no SQL over its rows, no Python, no arithmetic by the model or the agent. The SQL / Cypher choice
+    and the SQL / Cypher, any join choice generate SQL and Cypher on their own, as REQ-603 says. The stored
+    setting keeps its name.'
   code:
   - provisa/nl/runner.py
   - provisa/nl/job.py
@@ -99650,12 +99678,19 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: glossary-tags-ontology-entity-resolution-quality
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-12-01. Merges are guarded against over-merging and every hub row explains itself. Exact
-    merges chain (A with B and B with C joins A with C), so a hub row that would grow past the entity''s size limit,
-    or would gather two values of one identifier kind from one domain, is held for a steward instead of merged and
-    listed on the Context Health page. Every hub row explains why each row belongs to it, naming the rule (identifier,
-    name, identity relationship, alias, surrogate), the evidence (the values and their sources) and the score, in
-    the UI, through the MCP entity tools and in the metadata exports.'
+  description: 'Maintainer 2026-12-01. Merges are guarded against over-merging and every hub row explains
+    itself. Exact merges chain (A with B and B with C joins A with C), so a hub row that would grow past
+    the entity''s size limit, or would gather two values of one identifier kind from one domain, is held
+    for a steward instead of merged and listed on the Context Health page. Every hub row explains why each
+    row belongs to it, naming the rule (identifier, name, identity relationship, alias, surrogate), the
+    evidence (the values and their sources) and the score, in the UI, through the MCP entity tools and in
+    the metadata exports. (Amended 2026-12-31, THE MERGE GUARDS AS BUILT: recommended options, applied 2026-12-31.)
+    An identifier merge is held when the group has more distinct values of a kind from one domain than any
+    single row there holds: one record''s own two emails do not count. A release never overrides the veto
+    of REQ-2373. The size limit is a setting of its own, "Merge size limit", 1000 by default and 2 at least,
+    not the block size limit. Held means none of the group merges. A decision takes effect at the next refresh.
+    A held merge is shown only to a steward who reaches every domain it gathers from and reads every value
+    of the entity unmasked; others see a count.'
   scenario: 'Given rows that chain through shared names into a hub row past the entity''s size limit
 
     When the entity is refreshed

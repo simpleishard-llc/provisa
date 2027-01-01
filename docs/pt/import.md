@@ -2,22 +2,22 @@
 
 O Provisa consegue converter metadados existentes do Hasura em um `config.yaml` do Provisa, preservando tabelas rastreadas, relacionamentos, permissões, e esquemas remotos.
 
-## Importação interativa (Admin → Import Hasura Config) {: #interactive-import-admin-import-hasura-config }
+## Migração interativa (Admin → Migrações) {: #interactive-migration-admin-migrations }
 
-A superfície de admin roda os mesmos conversores, então uma importação não exige acesso a shell nem
-ida e volta de arquivo de config. Ela exige a capacidade `org_settings`, e a importação é aplicada na
+A superfície de admin roda os mesmos conversores, então uma migração não exige acesso a shell nem
+ida e volta de arquivo de config. Ela exige a capacidade `org_settings`, e a migração é aplicada na
 organização em que a sessão está atuando.
 
-1. **Upload.** Escolha um diretório de metadados do Hasura v2 zipado, um projeto DDN zipado, uma
+1. **Escolher o tipo de migração.** *Hasura v2* ou *Hasura DDN*. O botão de arquivo é liberado depois que um tipo é escolhido.
+2. **Upload.** Escolha um diretório de metadados do Hasura v2 zipado, um projeto DDN zipado, uma
    exportação de metadados consolidada (`.yaml`/`.json`, incluindo o envelope `{resource_version, metadata}`
-   que a API de metadados retorna), ou um único `.hml`. Deixe o formato em *Detect automatically*,
-   a menos que o upload seja ambíguo.
-2. **Mapear domínios** (opcional). Cada par mapeia um esquema v2 ou um subgrafo DDN para um domínio
+   que a API de metadados retorna), ou um único `.hml`.
+3. **Mapear domínios** (opcional). Cada par mapeia um esquema v2 ou um subgrafo DDN para um domínio
    Provisa; o que não for mapeado mantém o nome original.
-3. **Converter e visualizar.** O servidor converte e retorna as contagens, o relatório da conversão (veja [O relatório](#the-report)) e a configuração gerada. Nada é gravado nesta etapa.
+4. **Converter e visualizar.** O servidor converte e retorna as contagens, o relatório da conversão (veja [O relatório](#the-report)) e a configuração gerada. Nada é gravado nesta etapa.
    configuração gerada. Nada é escrito nesta etapa.
-4. **Revisar e editar.** A configuração é editável no local: detalhes de conexão, nomes de domínio, nomes de função. O que você aplica é o que é mostrado.
-5. **Aplicar.** *Aplicar a esta organização* carrega a configuração e reconstrói os esquemas da organização. Uma importação sempre faz merge com o que a organização já tem.
+5. **Revisar e editar.** A configuração é editável no local: detalhes de conexão, nomes de domínio, nomes de função. O que você aplica é o que é mostrado.
+6. **Aplicar.** *Aplicar a esta organização* carrega a configuração e reconstrói os esquemas da organização. Uma migração sempre faz merge com o que a organização já tem.
 
 Endpoints: `POST /admin/import/hasura/preview` e `POST /admin/import/hasura/apply`.
 
@@ -58,7 +58,7 @@ curl -X POST http://localhost:8080/v1/metadata \
   > metadata.json
 ```
 
-Tanto o objeto simples quanto o envelope `{resource_version, metadata}` são aceitos. A importação de administração aceita esta forma (veja [Importação interativa](#interactive-import-admin-import-hasura-config)); o conversor de linha de comando lê apenas diretórios.
+Tanto o objeto simples quanto o envelope `{resource_version, metadata}` são aceitos. A importação de administração aceita esta forma (veja [Migração interativa](#interactive-migration-admin-migrations)); o conversor de linha de comando lê apenas diretórios.
 
 ### Converter {: #convert }
 
@@ -94,7 +94,7 @@ A pré-visualização retorna as três partes como listas. O conversor de linha 
 
 | Conceito Hasura | Parte | Resultado no Provisa |
 | --------------- | ---- | -------------- |
-| Fonte (`kind`, `connection_info`) | levado | `sources[]`. Uma conexão escrita por extenso na exportação é convertida em host, porta, banco de dados e credenciais. Uma lida de uma variável de ambiente não é adivinhada (veja [Conexões e domínios](#connections-and-domains-on-the-import-tab)). |
+| Fonte (`kind`, `connection_info`) | levado | `sources[]`. Uma conexão escrita por extenso na exportação é convertida em host, porta, banco de dados e credenciais. Uma lida de uma variável de ambiente não é adivinhada (veja [Conexões e domínios](#connections-and-domains-on-the-migrations-tab)). |
 | Tabela rastreada | levado | Uma tabela registrada. Seu nome personalizado (ou seu campo raiz `select`) vira o alias da tabela. |
 | Nomes de coluna personalizados (`column_config`, ou o antigo `custom_column_names`) | levado | `alias` da coluna. |
 | Nomes de campo raiz além de `select` (`select_by_pk`, `select_aggregate`, `insert`, ...) | mapeado | Informados pelo nome. O Provisa serve uma tabela como um único campo: uma leitura por chave é um filtro sobre ele, um agregado o seu campo `_aggregate`, uma escrita a sua mutação. Verifique se as consultas do app têm essa forma. |
@@ -134,7 +134,7 @@ Detalhes dos comandos:
 
 Um documento consolidado também contém seções para as quais o conversor não tem destino: `query_collections`, `allowlist`, `rest_endpoints`, `network` e `opentelemetry`. Quando uma está presente, o relatório a lista entre os itens a refazer. O leitor de diretório nunca abre seus arquivos.
 
-### Conexões e domínios na aba de importação {: #connections-and-domains-on-the-import-tab }
+### Conexões e domínios na aba Migrações {: #connections-and-domains-on-the-migrations-tab }
 
 Uma conexão que a exportação escreve por extenso é convertida como está. Quando a exportação lê uma URL de banco de dados de uma variável de ambiente (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), o valor da variável não está na exportação, então a conversão não adivinha nenhum. A fonte é registrada com os campos de conexão vazios, e o relatório manda refazê-la. Informe host, porta, banco de dados, usuário e senha da fonte nas configurações de fontes da importação e converta novamente. Apenas os campos que você alterar viajam, como sobreposições de fonte. As linhas de domínio cobrem cada esquema, subgrafo e remote schema que o upload traz; cada uma é um seletor sobre os domínios existentes da organização que também aceita um nome digitado, marcado como "novo domínio" quando não corresponde a nenhum. Aplicar mescla com o que a organização já tem.
 

@@ -1174,7 +1174,10 @@
       "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。",
       "unknown_text_type": "{{type}} はテキストから検出される名前のタイプではありません。",
       "text_type_keyed": "エンティティ {{entity}} にはキーがあります。行を追加できるのは信頼できるソースだけです。",
-      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。"
+      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。",
+      "bad_hub_size_limit": "マージサイズの上限は 2 行以上の整数です。{{limit}} は指定できません。",
+      "bad_held_decision": "保留中のマージは解放するか分離を維持します。{{decision}} は指定できません。",
+      "held_not_found": "{{entity}} には、あなたが決定できる保留中のマージ {{key}} がありません。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",

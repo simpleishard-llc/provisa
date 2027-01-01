@@ -23,7 +23,7 @@ PostgreSQL (REQ-2014), so an alias is normalized by the same expression its valu
 engine.
 """
 
-# Requirements: REQ-2281, REQ-2374
+# Requirements: REQ-2281, REQ-2374, REQ-2375
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ from provisa.core.schema_org import (
     entity_aliases,
     entity_column_rules,
     entity_exclusions,
+    entity_held_decisions,
     glossary_terms,
     registered_tables,
     table_columns,
@@ -46,7 +47,9 @@ from provisa.core.schema_org import (
 from provisa.entities.blocking import validate_keys
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
+    DEFAULT_HUB_SIZE_LIMIT,
     DISCLOSURES,
+    HELD_DECISIONS,
     KINDS,
     SURVIVORSHIP,
     Entity,
@@ -108,6 +111,17 @@ def _check_block_size_limit(limit: int) -> None:
         raise EntityRefused(
             f"A block size limit is a whole number of rows of at least 2, not {limit!r}",
             "entity.bad_block_size_limit",
+            limit=str(limit),
+        )
+
+
+def _check_hub_size_limit(limit: int) -> None:
+    """REQ-2375: a hub size limit is a count of rows, at least 2 (a hub row of one row merges
+    nothing)."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 2:
+        raise EntityRefused(
+            f"A hub size limit is a whole number of rows of at least 2, not {limit!r}",
+            "entity.bad_hub_size_limit",
             limit=str(limit),
         )
 
@@ -217,6 +231,7 @@ async def create_entity(
     name_frequency_threshold: float | None = None,
     blocking_keys: "list[str] | None" = None,
     block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT,
+    hub_size_limit: int = DEFAULT_HUB_SIZE_LIMIT,
     kind: str = "resolved",
     text_type: str | None = None,
     text_term: bool = False,
@@ -245,6 +260,7 @@ async def create_entity(
     _check_name_frequency_threshold(name_frequency_threshold)
     keys = None if blocking_keys is None else list(validate_keys(blocking_keys))
     _check_block_size_limit(block_size_limit)
+    _check_hub_size_limit(hub_size_limit)
     term = (
         await conn.execute_core(
             select(glossary_terms.c.name, glossary_terms.c.retired).where(
@@ -281,6 +297,7 @@ async def create_entity(
             name_frequency_threshold=name_frequency_threshold,
             blocking_keys=keys,
             block_size_limit=block_size_limit,
+            hub_size_limit=hub_size_limit,
             canonical=canonical,
             closed=False,
             kind=kind,
@@ -568,13 +585,14 @@ async def update_entity(
     blocking_keys: "list[str] | None" = None,
     default_blocking: bool = False,
     block_size_limit: int | None = None,
+    hub_size_limit: int | None = None,
     canonical: "list[dict] | None" = None,
     closed: bool | None = None,
     attribute_survivorship: "dict[str, str] | None" = None,
     alias_lists: "list[dict] | None" = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
-    name frequency threshold, blocking keys, block size limit, canonical sources, whether it is
+    name frequency threshold, blocking keys, block and hub size limits, canonical sources, whether it is
     closed or the survivorship rule of each of its attributes (``attribute_survivorship``,
     {attribute name: rule}, replacing the rules chosen before; REQ-2281 amended 2026-12-07) or its
     alias lists (``alias_lists``, as :func:`check_alias_lists` returns them, replacing the lists
@@ -608,6 +626,9 @@ async def update_entity(
     if block_size_limit is not None:
         _check_block_size_limit(block_size_limit)
         values["block_size_limit"] = block_size_limit
+    if hub_size_limit is not None:
+        _check_hub_size_limit(hub_size_limit)
+        values["hub_size_limit"] = hub_size_limit
     if canonical is not None:
         values["canonical"] = await _check_canonical(conn, name, canonical)
     if closed is not None:
@@ -1179,6 +1200,53 @@ async def active_exclusions(conn: "Connection", name: str) -> list[dict]:
     return [e for e in await exclusions(conn, name) if not e["reversed"]]
 
 
+async def decide_held(
+    conn: "Connection", name: str, hub_key: str, decision: str, *, by: str | None
+) -> None:
+    """REQ-2375: what a steward decides of held hub row ``hub_key`` of entity ``name``
+    (:data:`provisa.entities.model.HELD_DECISIONS`), in place of what was decided before."""
+    if decision not in HELD_DECISIONS:
+        raise EntityRefused(
+            f"A held hub row is decided by one of {', '.join(HELD_DECISIONS)}, not {decision!r}",
+            "entity.bad_held_decision",
+            decision=decision,
+        )
+    await _require(conn, name)
+    await conn.upsert(
+        entity_held_decisions,
+        {
+            "entity": name,
+            "hub_key": hub_key,
+            "decision": decision,
+            "decided_by": by,
+            "decided_at": _now(),
+        },
+        index_elements=["entity", "hub_key"],
+        update_columns=["decision", "decided_by", "decided_at"],
+    )
+
+
+async def held_decisions(conn: "Connection") -> dict[tuple[str, str], dict]:
+    """REQ-2375: every decision on a held hub row, by its entity and hub key."""
+    rows = (await conn.execute_core(select(entity_held_decisions))).fetchall()
+    return {
+        (r.entity, r.hub_key): {"decision": r.decision, "decided_by": r.decided_by} for r in rows
+    }
+
+
+async def released(conn: "Connection", name: str) -> tuple[str, ...]:
+    """REQ-2375: the held hub rows of entity ``name`` a steward lets merge, by hub key."""
+    held = entity_held_decisions.c
+    rows = (
+        await conn.execute_core(
+            select(held.hub_key)
+            .where((held.entity == name) & (held.decision == "release"))
+            .order_by(held.hub_key)
+        )
+    ).fetchall()
+    return tuple(r.hub_key for r in rows)
+
+
 async def set_column_rules(
     conn: "Connection", table_name: str, column_name: str, rules: list[str]
 ) -> None:
@@ -1261,6 +1329,7 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
         # REQ-2374: NULL is the design's "declares none": the roles' defaults block it.
         blocking_keys=(None if entity["blocking_keys"] is None else tuple(entity["blocking_keys"])),
         block_size_limit=int(entity["block_size_limit"]),
+        hub_size_limit=int(entity["hub_size_limit"]),
         canonical=await canonical_refs(conn, entity["canonical"]),
         closed=bool(entity["closed"]),
         kind=entity["kind"],

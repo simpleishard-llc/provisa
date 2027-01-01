@@ -1174,7 +1174,10 @@
       "mdm_mapping_withdrawn": "{{table}} 已标记为 MDM 映射，但已撤回。请恢复它或清除标记。",
       "unknown_text_type": "{{type}} 不是文本中发现的名称类型。",
       "text_type_keyed": "实体 {{entity}} 有键：只有其权威数据源可以向其中添加行。",
-      "text_type_taken": "文本中发现的 {{type}} 类型名称已是实体 {{entity}} 的记录。"
+      "text_type_taken": "文本中发现的 {{type}} 类型名称已是实体 {{entity}} 的记录。",
+      "bad_hub_size_limit": "合并大小上限是至少为 2 的整数行数，而不是 {{limit}}。",
+      "bad_held_decision": "已暂停的合并只能放行或保持分开，而不是 {{decision}}。",
+      "held_not_found": "{{entity}} 没有您可以决定的已暂停合并 {{key}}。"
     },
     "channel": {
       "already_invited": "{{invitee}} 已收到加入 #{{channel}} 的邀请",

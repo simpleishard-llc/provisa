@@ -200,6 +200,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "graph_sessions",  # REQ-2176: each principal's ephemeral graph session
         "graph_session_statements",  # REQ-2446: the write statements that built those sessions
         "graph_projections",  # REQ-2448: the graphs projected in those sessions
+        "paused_agent_answers",  # REQ-2469: agents' answers waiting for a person's browser
         "replica_build_log",  # the builds that ended, of those replicas
         # REQ-1923: where this environment's replicas of a mail source were read to.
         "mail_sync_state",
@@ -339,6 +340,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # (exclusions, text edges and their log, the names the statistical model found) stay with
         # the environment whose data produced them.
         "entity_exclusions",
+        # REQ-2375: and what its stewards decided of its held hub rows, by its own hub keys.
+        "entity_held_decisions",
         "entity_edge_exclusions",
         # REQ-2394: its own hub rows' keys, which those name, and its linked rows'.
         "entity_hub_keys",

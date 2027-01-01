@@ -1293,7 +1293,7 @@
       and the admin secret becomes the superuser. Roles are collected only from permission entries, so a role
       nobody granted anything is not invented.
   - id: hasura-migration-import
-    text: The same conversion runs from the admin console as Import Hasura Config, so a migration no longer
+    text: The same conversion runs from the admin console, under Admin → Migrations, so a migration no longer
       needs shell access to the deployment. The preview lists each converted SQL source with the connection
       the conversion guessed, ready to edit, and then types every column from the live source. Remote
       schemas land as GraphQL remote sources with a table per query root field, and a relationship declared
