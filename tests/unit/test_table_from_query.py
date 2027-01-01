@@ -214,7 +214,8 @@ def test_the_table_is_created_in_the_sources_own_words(kind, dialect, expected):
     dropped = lowered_statement(
         drop_tree("public", "made"), dialect, generated=False, engine_kind=None
     )
-    assert dropped.text().startswith("DROP TABLE ") and "CASCADE" not in dropped.text()
+    named = dropped.text().removeprefix("DROP TABLE ")
+    assert named in text and "made" in named  # the one table it created, and nothing beside it
 
 
 # --- who and where ------------------------------------------------------------------------------

@@ -282,7 +282,7 @@ async def make(
             return None
         return caller.user_id
 
-    async with model_change.scope(f"CREATE TABLE {placed.asked.named} AS SELECT", actor=actor):
+    async with model_change.scope(f"make table {placed.asked.named} from a query", actor=actor):
         try:
             # Each to its end: what it did is known, whenever the request is given up.
             await to_its_end(create())

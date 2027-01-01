@@ -25,7 +25,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.result_shape import RegisteredType, Underived
 from provisa.core.ir_types import base_type, is_ir_type, to_ir
-from provisa.core.numeric_type import numeric_size_of
+from provisa.core.numeric_type import numeric_size_of, numeric_type
 
 Rows = Sequence[Sequence[object]]  # object-ok: a query's values
 
@@ -68,7 +68,7 @@ def _typed(name: str, derived: str | None, reported: str | None, platform: str |
         raise ColumnNotCreatable(name, f"is of type {declared}, which no new table holds")
     ir = to_ir(declared, named_by)
     size = numeric_size_of(declared) if ir == "numeric" else None
-    return ir if size is None else f"numeric({size[0]},{size[1]})"
+    return ir if size is None else numeric_type(*size)
 
 
 def _decimal(declared: str, values: list[object], unsized: str | None) -> str:  # object-ok: values
@@ -154,7 +154,7 @@ def create_tree(
 
 
 def drop_tree(schema: str, table: str) -> exp.Drop:  # REQ-913
-    return exp.Drop(this=_located(schema, table), kind="TABLE")
+    return exp.Drop(tables=[_located(schema, table)], kind="TABLE")
 
 
 def _held(ir: str, value: object) -> object:  # object-ok: a query's value
