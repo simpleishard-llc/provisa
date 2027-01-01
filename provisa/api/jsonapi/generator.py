@@ -77,6 +77,7 @@ from provisa.api._query_helpers import (
 from provisa.api.generated_plan import compile_generated_graphql
 from provisa.compiler.naming import apply_gql_name
 from provisa.compiler.parser import GraphQLValidationError
+from provisa.security.masking import columns_read_as_null
 
 log = logging.getLogger(__name__)
 
@@ -216,9 +217,9 @@ def _included_id_columns(
 ) -> list[str] | None:
     """REQ-1929: an included resource's id columns, physical. Reached by a many-to-one (or
     one-to-one) relationship: the column it points at, or None when the role cannot read it.
-    Reached by a one-to-many relationship: its declared primary key, unless the role reads it as
-    NULL; otherwise none, and its id is its position among its parent's included resources, so no child row collapses into
-    another that shares its foreign key."""
+    Reached by a one-to-many relationship: its declared primary key. Otherwise, and where the role
+    reads those columns as NULL (REQ-742; the join still reads the real key), none, and its id is
+    its position among its parent's included resources, so no row collapses into another."""
     if join.cardinality == "one-to-many":
         keys = ctx.pk_columns.get(join.target.table_id) or []
         if key_reads_null(ctx, join.target.table_id, state, role_id):
@@ -226,7 +227,8 @@ def _included_id_columns(
         return list(keys) if keys and all(k in to_gql for k in keys) else []
     if join.target_expr is not None or join.target_column not in to_gql:
         return None
-    return [join.target_column]
+    nulled = columns_read_as_null(state.masking_rules, join.target.table_id, role_id)
+    return [] if join.target_column in nulled else [join.target_column]
 
 
 class _IncludePlan:
