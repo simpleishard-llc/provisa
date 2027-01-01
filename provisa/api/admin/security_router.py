@@ -8,6 +8,7 @@
 
 # Requirements: REQ-693, REQ-2410, REQ-2211
 
+import dataclasses
 import types
 
 from fastapi import APIRouter, Request
@@ -93,6 +94,11 @@ class EffectiveAccessBody(BaseModel):
     tables: list[int] = Field(min_length=1)
 
 
+def _sendable(text: str) -> bool:
+    """Whether a request can carry ``text`` and a statement hold it."""
+    return "\x00" not in text and not any("\ud800" <= c <= "\udfff" for c in text)
+
+
 @router.post("/admin/security/effective-access")
 async def explain_effective_access(request: Request, body: EffectiveAccessBody):  # REQ-2211
     """What a request acting as these roles, with these session values, answered in this region,
@@ -112,6 +118,13 @@ async def explain_effective_access(request: Request, body: EffectiveAccessBody):
     from provisa.federation.registry_view import registered_sources, registered_tables
     from provisa.security import domain_tree, effective_access
 
+    if not all(_sendable(text) for given in body.session.items() for text in given):
+        raise ApiError(
+            422,
+            "security.session_value_refused",
+            "a session value holds a character no statement can",
+            field="session",
+        )
     org_id = _active_org(request)
     identity = getattr(request.state, "identity", None)
     full = role_definitions_visible(request, getattr(identity, "roles", []))
@@ -143,13 +156,17 @@ async def explain_effective_access(request: Request, body: EffectiveAccessBody):
         domain_parents = domain_tree.parent_map(await domain_repo.list_all(conn))
     asked = effective_access.asked(state, body.roles, body.session)
     known = {r["id"] for r in rows}
-    lists_derived = may_list_derived_roles(request)
+    # As a request is resolved, a role of the org is never read as a derived one.
+    derived = asked.derived if may_list_derived_roles(request) else {}
+    asked = dataclasses.replace(
+        asked, derived={name: parent for name, parent in derived.items() if name not in known}
+    )
 
     def found_role(name: str) -> bool:
         # A name a request cannot carry (X-Provisa-Role is comma-separated, trimmed) is no role.
-        if role_names(name) != [name]:
+        if not _sendable(name) or role_names(name) != [name]:
             return False
-        return full(name) if name in known else lists_derived and name in asked.derived
+        return full(name) if name in known else name in asked.derived
 
     if all(r in asked.derived for r in asked.roles) or not all(map(found_role, asked.roles)):
         raise ApiError(404, "roles.not_found", "Role not found")

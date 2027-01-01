@@ -222,7 +222,8 @@ class _Reader:
             self.tables = aside.model.tables
             self.roles, self.surfaces = aside.model.roles, aside.model.surfaces
             self.role = aside.role
-            self.chain = [aside.role["id"], *aside.role["acting_chain"]]
+            # Without the id it was folded under, which names nothing outside this ask.
+            self.chain = list(aside.role["acting_chain"])
             reading = state._active_runtime().reading(aside.model)
         self.acting = acting
         if acting not in self.parents:

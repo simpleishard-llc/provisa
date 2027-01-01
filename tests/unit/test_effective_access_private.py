@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: c6774e5e-95d1-4e8a-867e-dd020e8e321f
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -89,7 +90,7 @@ def declares_dept(build, monkeypatch):  # noqa: F811
 
 def _live(state: Any) -> dict:
     """Everything a request reads that resolving a set of roles could change."""
-    from provisa.core import model_epochs
+    from provisa.core import identity_caches, model_epochs
 
     inputs = state.role_build_inputs
     return {
@@ -103,6 +104,7 @@ def _live(state: Any) -> dict:
             for c in [*t["columns"], *t["computed_columns"]]
         ],
         "writes": [[g["role"] for g in t["write_grants"]] for t in inputs["tables"]],
+        "kept": [set(cache) for cache in identity_caches._caches],
         "epoch": model_epochs.current(),
     }
 
@@ -133,6 +135,14 @@ def test_a_value_spelled_as_a_role_reads_nothing_of_that_role(declares_dept):
     assert [r["role"] for r in table["reach"]] == ["gov"]
     assert not next(c for c in table["columns"] if c["name"] == "note")["read"]
     assert table["writes"] == []
+
+
+def test_a_grant_is_named_by_a_role_of_the_set(declares_dept):
+    """A table with no stored column rows is named from the build's own grants."""
+    declares_dept.stored.grants.clear()
+    explained = declares_dept.explain(["analyst", "fhid"])
+    [column] = [c for c in explained["tables"][0]["columns"] if c["name"] == "id"]
+    assert column["granted_by"] in {"analyst", "fhid"}
 
 
 def test_asking_first_does_not_decide_what_the_real_set_reads(declares_dept):
@@ -285,6 +295,33 @@ async def test_a_role_no_request_can_name_is_not_found(asks):
             lists="user_management", roles=["analyst", f"dept__{value}"], session={"dept": value}
         )
         assert refused[:2] == (404, "roles.not_found")
+
+
+async def test_a_role_name_that_is_no_text_is_not_found(asks):
+    for name in ("\ud800", "a\x00"):
+        refused = await asks(lists="user_management", roles=["analyst", name])
+        assert refused[:2] == (404, "roles.not_found")
+
+
+async def test_a_session_value_no_statement_can_hold_is_refused(asks):
+    for session in ({"sales_region": "a\x00b"}, {"sales_region": "\ud800"}, {"\ud800": "x"}):
+        refused = await asks(lists=None, roles=["analyst"], session=session)
+        assert refused[:2] == (422, "security.session_value_refused")
+
+
+async def test_a_role_the_caller_holds_is_found_whatever_is_declared(asks, monkeypatch):
+    """A value of the same name tells no one that the org derives roles from it."""
+    import provisa.api.app as appmod
+
+    monkeypatch.setattr(
+        appmod.state,
+        "settings_overrides",
+        {"derived_roles": [{"attribute": "analyst", "description": "a role's name"}]},
+        raising=False,
+    )
+    for right in (None, "user_management"):
+        status, explained = await asks(lists=right, roles=["analyst"], session={"analyst": "x"})
+        assert (status, explained["acting"]) == (200, "analyst")
 
 
 async def test_an_id_no_table_can_have_is_never_looked_up(asks, monkeypatch):
