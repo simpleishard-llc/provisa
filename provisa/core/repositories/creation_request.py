@@ -93,13 +93,16 @@ async def latest_status(conn: "Connection", request_type: str, name: str) -> str
     return None if row is None else row["status"]
 
 
-async def approved_webhooks(conn: "Connection") -> dict[str, str | None]:  # REQ-209
-    """The webhooks of the schema ``conn`` is in that are approved -- the latest request of each is
-    'executed' -- each with who approved it."""
+async def approved_freshness_webhooks(
+    conn: "Connection",
+) -> dict[str, str | None]:  # REQ-209, REQ-858
+    """The webhooks of the schema ``conn`` is in that declare the freshness contract and are
+    approved -- the latest request of each is 'executed' -- each with who approved it."""
     rows = await conn.fetch(
         "SELECT DISTINCT ON (w.name) w.name, c.status, c.resolved_by FROM tracked_webhooks w "
         "JOIN creation_requests c "
         "ON c.request_type = 'webhook' AND c.payload->>'name' = w.name "
+        "WHERE w.freshness_contract IS NOT NULL "
         "ORDER BY w.name, c.id DESC"
     )
     return {r["name"]: r["resolved_by"] for r in rows if r["status"] == "executed"}

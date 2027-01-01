@@ -267,6 +267,10 @@ async def copy_model(
             landing,
             apply=True,
         )
+        if seed:
+            await _carry_webhook_approvals(
+                conn, org_schema(org_id, source_env), org_schema(org_id, target_env)
+            )
     return report
 
 
@@ -498,21 +502,21 @@ async def _copy_schemas(
     )
     if apply:
         await _resync_sequences(conn, ordered, dst_schema)
-    if apply and seed:
-        await _carry_webhook_approvals(conn, src_schema, dst_schema)
     return report
 
 
 async def _carry_webhook_approvals(
     conn: "Connection", src_schema: str, dst_schema: str
 ) -> None:  # REQ-209
-    """A model made as a copy holds each webhook approved where it is copied from as approved: a
-    webhook is served only once it is, and the requests that say so are each environment's own, so
-    without this a new one holds webhooks it does not serve. One still waiting there waits here."""
+    """A new environment holds each webhook that tells a table's freshness, and is approved where
+    the environment is copied from, as approved (REQ-858): a webhook is served only once it is, and
+    the requests that say so are each environment's own, so without this its tables ask a command
+    it does not serve. One still waiting there waits here, and so does every other webhook: what it
+    does at its address is done whichever environment calls it."""
     from provisa.core.repositories import creation_request
 
     async with conn.in_schema(src_schema):
-        approved = await creation_request.approved_webhooks(conn)
+        approved = await creation_request.approved_freshness_webhooks(conn)
     async with conn.in_schema(dst_schema):
         for name, approved_by in approved.items():
             await creation_request.ensure_executed(conn, "webhook", name, approved_by)
