@@ -20,12 +20,14 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
 import duckdb
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -333,12 +335,115 @@ def test_what_a_checkout_stages_does_not_depend_on_what_is_staged(tmp_path, monk
     assert stage.wanted() == every
 
 
-def test_the_start_fills_in_the_missing_extensions_before_the_backend():
-    body = _function_body(REPO / "start-ui-install.sh", "start_backend")
+_START_FUNCTIONS = {"start-ui-install.sh": "start_backend", "start-ui.sh": "_start_backend"}
+
+
+@pytest.mark.parametrize("script", _START_FUNCTIONS)
+def test_the_start_fills_in_the_missing_extensions_before_the_backend(script):
+    body = _function_body(REPO / script, _START_FUNCTIONS[script])
     before = body[: body.index("serve_backend.py")]
     stage = before.index('scripts/stage_duckdb_extensions.py" --missing')
     assert before.index('scripts/stage_duckdb_extensions.py" --patched') < stage
     assert "|| {" in before[stage:].splitlines()[1] and "exit 1" in before[stage:].splitlines()[1]
+
+
+#: The start's Python: the real stager over the DuckDB double of _only_the_patched_one, and nothing
+#: for the other stage commands. REFUSED names the extensions no download serves.
+_START_PYTHON = """
+import os, sys
+from pathlib import Path
+import pytest
+from tests.unit import test_patched_duckdb_extensions as doubles
+if sys.argv[1] == "-m":
+    sys.exit(0)
+stage = doubles._stager()
+with pytest.MonkeyPatch.context() as patch:
+    doubles._only_the_patched_one(
+        stage, Path(os.environ["SCRATCH"]), patch, refused=os.environ["REFUSED"].split()
+    )
+    patch.setattr(stage, "install_patched", lambda: None)
+    sys.exit(stage.main(sys.argv[2:]))
+"""
+
+
+def _start(script: str, tmp_path: Path, config: dict, refused: str) -> subprocess.CompletedProcess:
+    """Run ``script``'s own start function up to its backend launch, which is an echo here, with
+    ``config`` as its config file and no download of ``refused``. Everything staged goes to
+    ``tmp_path``."""
+    body = _function_body(REPO / script, _START_FUNCTIONS[script])
+    staging = body[
+        : body.index("\n", body.index("|| {", body.rindex("stage_duckdb_extensions.py")))
+    ]
+    driver = tmp_path / "start_python.py"
+    driver.write_text(_START_PYTHON)
+    python = tmp_path / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "{driver}" "$@"\n')
+    python.chmod(0o755)
+    # The sources come through an include, as --source and a named demo's fragment add them.
+    (tmp_path / "fragment.yaml").write_text(yaml.safe_dump(config))
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"includes": ["fragment.yaml"]}))
+    program = (
+        f'set -euo pipefail\nSCRIPT_DIR="{tmp_path}"\nDEMO=false\n'
+        f"{staging}\n}}\n{_START_FUNCTIONS[script]}\necho BACKEND STARTED\n"
+    )
+    return subprocess.run(
+        ["bash", "-c", program],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(REPO),
+            "PROVISA_CONFIG": "config.yaml",
+            "PROVISA_DUCKDB_EXT_DIR": str(tmp_path / "ext"),
+            "SCRATCH": str(tmp_path),
+            "REFUSED": refused,
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def _sources(*types: str) -> dict:
+    return {"sources": [{"id": f"s{i}", "type": t} for i, t in enumerate(types)]}
+
+
+@pytest.mark.parametrize("script", _START_FUNCTIONS)
+def test_a_start_goes_on_without_an_extension_no_source_of_its_config_loads(script, tmp_path):
+    started = _start(script, tmp_path, _sources("sqlite", "bigquery"), refused="snowflake")
+    assert started.returncode == 0, started.stderr
+    assert "BACKEND STARTED" in started.stdout
+    assert "snowflake: " in started.stderr and "Failed to download" in started.stderr
+    assert "scripts/stage_duckdb_extensions.py --missing" in started.stderr
+    assert "bigquery" not in started.stderr  # only what could not be staged is named
+
+
+@pytest.mark.parametrize("script", _START_FUNCTIONS)
+@pytest.mark.parametrize(
+    ("source", "extension"),
+    [("snowflake", "snowflake"), ("motherduck", "motherduck"), ("postgresql", "httpfs")],
+)
+def test_a_start_ends_without_an_extension_it_loads(script, source, extension, tmp_path):
+    # A configured source's own extension, or a core one whatever the sources are.
+    started = _start(script, tmp_path, _sources(source), refused=f"{extension} delta firebird")
+    assert started.returncode == 1, started.stderr
+    assert "BACKEND STARTED" not in started.stdout
+    fatal = [line for line in started.stderr.splitlines() if line.startswith("FAIL: ")]
+    assert {line.split()[3] for line in fatal} == {f"{extension}:", "delta:"}
+    assert "firebird: " in started.stderr
+    assert "scripts/stage_duckdb_extensions.py --missing" in started.stderr
+
+
+def test_a_first_start_with_no_config_file_yet_needs_only_the_core_extensions(tmp_path):
+    from provisa.federation.duckdb_extensions import CORE_EXTENSIONS
+
+    assert _stager().needed(tmp_path / "provisa.yaml") == set(CORE_EXTENSIONS)
+
+
+def test_a_run_by_hand_fails_on_any_extension_it_could_not_stage(tmp_path, monkeypatch, capsys):
+    stage = _stager()
+    _only_the_patched_one(stage, tmp_path, monkeypatch, refused=("snowflake",))
+    assert stage.main(["--missing"]) == 1
+    assert "FAIL: DuckDB extension snowflake: " in capsys.readouterr().err
 
 
 def _installed(patched, pin, tmp_path, release):
@@ -492,8 +597,6 @@ def test_from_wheel_takes_the_extension_and_anchor_out_of_the_part(tmp_path):
 
 
 def test_from_wheel_refuses_a_part_without_the_extension_by_name(tmp_path):
-    import pytest
-
     patched = _patched()
     wheel = _part_wheel(
         patched, tmp_path / "w.whl", "v2.0.0", "linux_amd64", {patched.ANCHOR: "{}"}
@@ -593,8 +696,6 @@ def test_loading_postgres_where_the_provisa_repository_is_unknown_names_the_stag
     tmp_path,
 ):
     import duckdb
-    import pytest
-
     from provisa.core.engine_memory import ExtensionNotStaged
     from provisa.federation.duckdb_extensions import PATCHED_STAGE_FIX, load_extension
 
