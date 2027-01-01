@@ -9,10 +9,11 @@
 # permission from the copyright holder.
 
 """The deploy's two waits for the API's /health, verify_api (scripts/cloud-node-lib.sh) and
-ensure_coordinator (scripts/deploy-cloud.sh), are one wait (await_health) of 300 tries of 2 s.
+ensure_coordinator (scripts/deploy-cloud.sh), are one wait (await_health) of 600 tries of 2 s.
 
 The 521 release's first start against a copy of the live control DB took 300 s; verify_api gave the
-API 180 s, so the release stopped with the server healthy two minutes later. Each function runs here
+API 180 s, so the release stopped with the server healthy two minutes later. The 524 release's first
+start took more than the 600 s given since. Each function runs here
 as the scripts write it, with curl and sleep stood in for: /health answers 200 at the try named."""
 
 # Requirements: REQ-2421
@@ -85,26 +86,27 @@ def _run(tmp_path: Path, step: str, answers_at: int) -> tuple[subprocess.Complet
 
 
 @pytest.mark.parametrize("step", ["verify_api", "ensure_coordinator"])
-def test_an_api_answering_after_five_minutes_is_waited_for(tmp_path, step):
-    # 521's first start: about 300 s, past verify_api's old 180 s.
-    done, _ = _run(tmp_path, step, answers_at=150)
+@pytest.mark.parametrize("seconds", [300, 1100])
+def test_an_api_answering_within_twenty_minutes_is_waited_for(tmp_path, step, seconds):
+    # 521's first start took about 300 s, past verify_api's old 180 s; 524's more than 600 s.
+    done, _ = _run(tmp_path, step, answers_at=seconds // 2)
     assert done.returncode == 0, done.stderr
-    assert "https://cloud.example/health -> 200 after 300s" in done.stdout
+    assert f"https://cloud.example/health -> 200 after {seconds}s" in done.stdout
 
 
-def test_verify_api_names_the_last_answer_and_the_containers_after_ten_minutes(tmp_path):
+def test_verify_api_names_the_last_answer_and_the_containers_after_twenty_minutes(tmp_path):
     done, log = _run(tmp_path, "verify_api || echo returned $?", answers_at=0)
     assert done.returncode == 0, done.stderr
     assert "returned 1" in done.stdout
-    assert "-> 503 (never reached 200 in 600s)" in done.stderr
-    assert (tmp_path / "tries").read_text().strip() == "300"
+    assert "-> 503 (never reached 200 in 1200s)" in done.stderr
+    assert (tmp_path / "tries").read_text().strip() == "600"
     assert log == "diagnose\n"
 
 
-def test_ensure_coordinator_ends_the_deploy_after_ten_minutes(tmp_path):
+def test_ensure_coordinator_ends_the_deploy_after_twenty_minutes(tmp_path):
     done, _ = _run(tmp_path, "ensure_coordinator", answers_at=0)
     assert done.returncode == 1
-    assert "-> 503 (never reached 200 in 600s)" in done.stderr
+    assert "-> 503 (never reached 200 in 1200s)" in done.stderr
     assert "coordinator coordinator: its API never answered" in done.stderr
 
 

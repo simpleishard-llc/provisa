@@ -29,7 +29,7 @@ import importlib
 import json
 import re
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import grpc
 from sqlglot import exp
@@ -38,6 +38,7 @@ from fastapi import HTTPException
 from provisa.api.errors import ApiError
 from provisa.api.org_runtime import refuse_moved
 from provisa.core.host_code import refuse_host_code
+from provisa.core.procedure import ProcedureParameter, parameters_of
 from provisa.executor.declared_rows import Answer, returned_table_types, written_rows
 from provisa.grpc_remote.executor import open_channel
 from provisa.otel_compat import (
@@ -51,6 +52,7 @@ from provisa.otel_compat import (
 if TYPE_CHECKING:
     from provisa.executor.result import ResultStream
     from provisa.otel_compat import UdfTrace, UdfTraceSink
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 _HTTP_DEFAULT_TIMEOUT_S = 30.0
 # A table given as a relation argument is named schema.table, as SQL serves it (REQ-1159).
@@ -625,6 +627,43 @@ def source_procedure_call(fn: dict, arity: int) -> exp.Select:  # REQ-913
     return exp.select(exp.Star()).from_(table)
 
 
+def stored_procedure_call(
+    fn: dict, parameters: tuple[ProcedureParameter, ...], args: dict, dialect: str
+) -> ProcedureCall:  # REQ-205
+    """The call of the stored procedure ``fn`` names, in the form of its source's ``dialect``.
+    PostgreSQL's casts each value to its parameter's type; no other source's does, so a value is
+    converted to its argument's type here (a date's text is no date to Oracle)."""
+    from provisa.core.parameter_values import ParameterValueRefused
+    from provisa.transpiler.procedure_call import ProcedureCallRefused, procedure_call
+
+    given = _bind_arg_names(fn, args)
+    try:
+        if dialect != "postgres":
+            types = {a["name"]: a["type"] for a in fn.get("arguments") or []}
+            # An exact number is one whatever its argument is declared: as a Float it would
+            # reach the source changed past 2^53.
+            types |= {p.name: "numeric" for p in parameters if p.exact}
+            given = {
+                name: _procedure_value(fn["name"], name, types[name], value)
+                if name in types
+                else value
+                for name, value in given.items()
+            }
+        return procedure_call(dialect, fn["schema_name"], fn["function_name"], parameters, given)
+    except (ProcedureCallRefused, ParameterValueRefused) as exc:
+        raise ApiError(400, "functions.argument_refused", str(exc), reason=str(exc)) from exc
+
+
+def _procedure_value(command: str, name: str, declared: str, value: Any) -> Any:
+    """``value`` as a driver binds it for an argument of type ``declared``."""
+    from provisa.core.parameter_values import convert
+
+    if declared.lower() in ("json", "jsonb"):
+        # A document is bound as its text: no driver of these sources binds a mapping.
+        return value if value is None or isinstance(value, str) else json.dumps(value)
+    return convert(value, declared, table=command, parameter=name)
+
+
 async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session) -> Answer:
     src_id = fn["source_id"]
     if not state.source_pools.has(src_id):
@@ -634,10 +673,25 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
             f"Source '{src_id}' not connected",
             source_id=src_id,
         )
-    params = list(args.values())
     from provisa.api.org_runtime import sources_of
 
     pool = state.source_pools.of(sources_of(state))
+    procedure = parameters_of(fn.get("name", fn["function_name"]), fn.get("binding") or {})
+    if procedure is not None:
+        from provisa.executor.drivers.procedures import ProcedureNotCommitted
+
+        call = stored_procedure_call(fn, procedure, args, pool.dialect_for(src_id))
+        try:
+            return await pool.call_procedure(src_id, call)
+        except ProcedureNotCommitted as exc:
+            raise ApiError(
+                422,
+                "functions.procedure_not_committed",
+                str(exc),
+                name=fn["name"],
+                reason=str(exc),
+            ) from exc
+    params = list(args.values())
     # REQ-913: the call is a tree, written for the source's driver with its values.
     statement = pool.bound(src_id, source_procedure_call(fn, len(params)), params)
     statement = replace(statement, of_a_role=True)  # REQ-2152: its body's names are the source's

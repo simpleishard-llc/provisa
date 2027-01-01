@@ -215,6 +215,7 @@ def _run_release_arm(tmp_path: Path, fail: str) -> tuple[subprocess.CompletedPro
         "release_finish",
         "open_private_site",
         "close_private_site",
+        "release_start_demo_stores",
         "release_reset_demo_tier",
         *_VERIFIES,
     ]
@@ -267,6 +268,8 @@ def test_no_cutover_when_any_verify_fails(tmp_path, failing):
 def test_every_verify_passed_reaches_the_cutover(tmp_path):
     done, log = _run_release_arm(tmp_path, "")
     assert done.returncode == 0, done.stderr
+    # The demo stores are up before a demo is opened on them.
+    assert log.index("release_start_demo_stores") < log.index("verify_sandbox_demos")
     assert log.index("verify_sandbox_demos") < log.index("release_cutover")
     # The new pair is woken and held once it exists, before configure's first ssh.
     assert (

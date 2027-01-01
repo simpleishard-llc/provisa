@@ -463,6 +463,8 @@ async def get_term(request: Request, term_id: int) -> dict:
     term["ref_count"] = len(term["refs"])
     # REQ-1159: and the command output columns of the commands it reads.
     term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
+    # REQ-2178: and of the commands that carry it out, those its caller's role may call.
+    term["commands"] = [name for name in term["commands"] if reader.command(name)]
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
     # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
     term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
@@ -691,9 +693,11 @@ async def term_for_ref(
     from provisa.api.admin.read_rights import reader_for_request
 
     # REQ-2152: a column the caller is not served is answered as one no term is bound to.
-    if term is None or not reader_for_request(request).column(table_id, physical):
+    reader = reader_for_request(request)
+    if term is None or not reader.column(table_id, physical):
         raise ApiError(404, "glossary.ref_not_found", "no term for that column")
-    return term
+    # REQ-2178: only the commands its caller's role may call.
+    return term | {"commands": [name for name in term["commands"] if reader.command(name)]}
 
 
 @router.get("/related-to-tables")
@@ -1411,14 +1415,61 @@ async def _readable_command(request: Request, conn: "Connection", name: str) -> 
 
 @router.get("/commands/{name}/terms")
 async def command_column_terms(request: Request, name: str) -> dict:
-    """The term each of the command's output columns means, by column."""
+    """The term each of the command's output columns means, by column, and the terms it carries out
+    that its caller reads (REQ-2178)."""
+    from provisa.api.admin.read_rights import reader_for_request
+
     _require_glossary_read(request)
     require_active_org_id(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         await _readable_command(request, _conn, name)
-        return {"terms": await glossary_repo.command_column_terms(_conn, name)}
+        reader = reader_for_request(request)
+        return {
+            "terms": await glossary_repo.command_column_terms(_conn, name),
+            "carries_out": [
+                {"id": t["id"], "name": t["name"]}
+                for t in await glossary_repo.terms_of_command(_conn, name)
+                if reader.term(t["domains"])
+            ],
+        }
+
+
+@router.put("/terms/{term_id}/commands/{name}")
+async def link_term_command(request: Request, term_id: int, name: str) -> dict:
+    """Link the term to a command that carries it out (REQ-2178); the link grounds nothing."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _readable_command(request, _conn, name)
+        await _require_term_curatable(_conn, term_id, request)
+        try:
+            await glossary_repo.link_command(_conn, term_id, name)
+        except glossary_repo.TermNotFound as exc:
+            raise ApiError(404, "glossary.term_not_found", str(exc)) from exc
+    await _notify(org_id, "ontology term linked to a command")
+    return {"ok": True}
+
+
+@router.delete("/terms/{term_id}/commands/{name}")
+async def unlink_term_command(request: Request, term_id: int, name: str) -> dict:
+    """Take the link to a command off the term (REQ-2178)."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _readable_command(request, _conn, name)
+        await _require_term_curatable(_conn, term_id, request)
+        if not await glossary_repo.unlink_command(_conn, term_id, name):
+            raise ApiError(
+                404, "glossary.ref_not_found", f"the term is not linked to the command {name!r}"
+            )
+    await _notify(org_id, "ontology term unlinked from a command")
+    return {"ok": True}
 
 
 @router.put("/commands/{name}/columns/{column}/term")
