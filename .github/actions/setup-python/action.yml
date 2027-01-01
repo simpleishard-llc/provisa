@@ -65,7 +65,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        python=$("$(uv python find)" -c 'import platform; print(platform.python_version())')
+        # The environment `uv sync` then fills, made first: the interpreter is known only from here.
+        uv venv --allow-existing
+        python=$(.venv/bin/python -c 'import platform; print(platform.python_version())')
         rustc=$(rustc -V | cut -d' ' -f2)
         built_with="rust-build-$RUNNER_OS-$ImageOS-$RUNNER_ARCH-py$python-rustc$rustc-"
         echo "built-with=$built_with" >> "$GITHUB_OUTPUT"
@@ -86,6 +88,11 @@ runs:
       shell: bash
       run: '"$GITHUB_ACTION_PATH/rust-sources.sh" restore'
 
+    - name: Record the sources of the Rust build
+      if: inputs.rust-build == 'write' && steps.rust-build.outputs.cache-hit != 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/rust-sources.sh" record'
+
     - name: Install dependencies
       if: inputs.sync == 'true'
       shell: bash
@@ -105,14 +112,6 @@ runs:
         if [ "$CLIENT" = "true" ]; then
           uv pip install -e "provisa-client/[dev]" -q
         fi
-
-    - name: Record the sources of the Rust build
-      if: inputs.rust-build == 'write' && steps.rust-build.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        set -euo pipefail
-        "$GITHUB_ACTION_PATH/rust-sources.sh" record
-        du -sh rust/encoders/target rust/encoders/target/release/*
 
     - name: Keep the Rust build
       if: inputs.rust-build == 'write' && steps.rust-build.outputs.cache-hit != 'true'

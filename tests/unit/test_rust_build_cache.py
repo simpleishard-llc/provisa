@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 5f2d60c8-53ed-4178-aa25-8b27e904b97c
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -64,7 +65,7 @@ class _Checkout:
         self.write("rust/ops/zones/africa", "a\n")
         self.write(".gitignore", "target/\n")
         _run(self.repo, "git", "init", "-q")
-        self.build()
+        _run(self.repo / "rust/encoders", "cargo", "generate-lockfile", "--offline")
         _commit(self.repo, "2026-06-01T00:00:00Z")
 
     @staticmethod
@@ -86,6 +87,7 @@ class _Checkout:
 
     def keep(self) -> None:
         _run(self.repo, str(SOURCES), "record")
+        self.build()
         _run(self.repo, "cp", "-a", str(self.target), str(self.kept))
 
     def next_run(self) -> str:
@@ -156,8 +158,8 @@ def test_the_build_is_restored_and_its_sources_compared_before_the_install():
         "Name the Rust build",
         "Restore the Rust build",
         "Tell cargo which sources changed since that build",
-        "Install dependencies",
         "Record the sources of the Rust build",
+        "Install dependencies",
         "Keep the Rust build",
     ]
     assert [n for n in names if n in order] == order

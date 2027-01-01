@@ -31,3 +31,7 @@ jobs:
       - uses: ./.github/actions/setup-python
         with:
           rust-build: write
+      - name: What the build folder holds (proof only)
+        run: |
+          du -sh rust/encoders/target rust/encoders/target/release/*
+          du -ah rust/encoders/target/release | sort -rh | head -60
