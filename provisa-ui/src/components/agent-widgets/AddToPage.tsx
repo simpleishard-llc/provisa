@@ -8,9 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2465: a conversation answer can be put on the agent's page as a data widget, by whoever may
-// change the agent. The widget reads the query the answer came from whenever the page opens, with
-// the reader's own rights; an answer whose query the person is not shown offers nothing.
+// REQ-2465: a conversation answer can be put on the agent's page, by whoever may change the agent,
+// as one of its results: it opens on the rows of the query it came from, read with the reader's own
+// rights, and a message changes it with the others. An answer whose query the person is not shown
+// offers nothing.
 
 import { useState } from "react";
 import { Button, Group, Text } from "@mantine/core";
@@ -22,10 +23,13 @@ import type { AnswerQuery } from "./pageValues";
 
 export function AddToPage({
   agent,
+  question,
   offered,
   onAdded,
 }: {
   agent: string;
+  /** What the answer was asked. */
+  question: string;
   offered: AnswerQuery[];
   onAdded: () => void;
 }) {
@@ -36,14 +40,15 @@ export function AddToPage({
   // A query that made no result is named by its place among those.
   let unnamed = 0;
   const named = offered.map(({ result, sql }) => ({
+    result,
     sql,
     id: result === null ? `query-${++unnamed}` : result,
     name: result === null ? t("agents.queryNumber", { n: unnamed }) : readable(result),
   }));
-  const add = async (widget: "chart" | "table", sql: string) => {
+  const add = async (widget: "chart" | "table", { sql, result }: AnswerQuery) => {
     setAdding(true);
     try {
-      await addAnswerToPage(agent, widget, sql);
+      await addAnswerToPage(agent, { widget, sql, question, result });
       setSaid({ ok: true, text: t("agents.addedToPage") });
       onAdded();
     } catch (e) {
@@ -54,7 +59,7 @@ export function AddToPage({
   };
   return (
     <Group gap="xs" data-testid="agent-add-to-page">
-      {named.map(({ id, name, sql }) =>
+      {named.map(({ id, name, sql, result }) =>
         (["chart", "table"] as const).map((widget) => (
           <Button
             data-changes="true"
@@ -63,7 +68,7 @@ export function AddToPage({
             variant="subtle"
             leftSection={<LayoutDashboard size={12} aria-hidden />}
             disabled={adding}
-            onClick={() => void add(widget, sql)}
+            onClick={() => void add(widget, { sql, result })}
             data-testid={`agent-add-${id}-${widget}`}
           >
             {t(widget === "chart" ? "agents.addChartToPage" : "agents.addTableToPage", {
