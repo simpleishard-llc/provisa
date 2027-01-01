@@ -19,7 +19,7 @@ import type {
   WidgetRows,
   WidgetSource,
 } from "../../api/agents";
-import type { ChatMsg } from "../../hooks/useMcpChat";
+import type { ChatMsg, ResultsVersion } from "../../hooks/useMcpChat";
 import type { ChartShape } from "../../pages/nl/answer";
 import type { GridSort } from "../../pages/sql/sortGroup";
 
@@ -94,9 +94,21 @@ export function sameValues(a: PageValues, b: PageValues): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** The source a block draws; null for one that draws a result of the contract. */
+/** The source a block draws, or opens on where it draws a result too; null for one with none. */
 export function sourceOf(block: AgentBlock): WidgetSource | null {
   return (block.parameters.source as WidgetSource | null | undefined) ?? null;
+}
+
+/** The source `block` draws now: what it opens on, until the results shown hold the result it is.
+ *  Null for one that draws a result. */
+export function sourceDrawn(
+  block: AgentBlock,
+  version: ResultsVersion | null,
+): WidgetSource | null {
+  const { result } = block.parameters;
+  return typeof result === "string" && version !== null && result in version.results
+    ? null
+    : sourceOf(block);
 }
 
 /** Whether a page opens drawn from its own data: it holds a widget with a source of its own, or a
