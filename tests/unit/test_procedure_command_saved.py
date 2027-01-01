@@ -386,29 +386,64 @@ async def test_a_source_the_load_reconnects_is_not_judged_by_its_old_connection(
     assert (await _stored(plane, "new_order"))["binding"] == _HOSTILE
 
 
-@pytest.mark.parametrize("reachable", [True, False])
-async def test_a_tree_loaded_into_an_environment_is_held_to_the_catalog(loading, reachable):
+async def test_a_first_start_keeps_the_command_its_call_refuses(loading):
+    """A seed precedes its connections."""
+    from provisa.api import app
+
+    plane, listing, driver = loading  # noqa: F811
+    async with plane.acquire() as conn:
+        assert await seed_config(_config(_SP_EXECUTESQL), conn)
+    listing.assert_not_awaited()
+    with pytest.raises(ApiError) as refused:
+        await _call(await _stored(plane, "run_any"), app.state.source_pools, stmt="SELECT 1")
+    assert refused.value.code == "actions.procedure_not_listed"
+    assert driver.calls == []
+
+
+async def _deployed(plane, command: dict) -> None:  # noqa: F811
     """A deploy, a merge, a pull and an undo load a tree by one way (``env_deploy.land``)."""
     from provisa.api import app
 
-    plane, listing, _driver = loading  # noqa: F811
-    async with plane.acquire() as conn:
-        tree = await project(conn, plane.search_path)
-    (tree_command,) = _config(_SP_EXECUTESQL).functions
-    body = tree_command.model_dump(
-        include={"source_id", "schema_name", "function_name", "arguments", "visible_to"}
-        | {"domain_id", "kind", "impl_kind", "binding", "returns"}
-    )
-    path = kind_path(COMMANDS_DIR, "run_any")
     runtime = app.state.org_registry.get(ORG)
     assert runtime is not None and runtime.source_pools is app.state.source_pools
-    if not reachable:
-        listing.side_effect = ConnectionError("the source is unreachable")
-    loaded = deploy_tree(plane, ORG, None, {**tree, path: body}, ref="test")
+    async with plane.acquire() as conn:
+        tree = await project(conn, plane.search_path)
+    (declared,) = _config(command).functions
+    body = declared.model_dump(
+        include={"source_id", "schema_name", "function_name", "visible_to", "domain_id"}
+        | {"kind", "impl_kind", "binding", "returns"}
+    )
+    body["arguments"] = [a.stored() for a in declared.arguments]
+    path = kind_path(COMMANDS_DIR, command["name"])
+    await deploy_tree(plane, ORG, None, {**tree, path: body}, ref="test")
+
+
+@pytest.mark.parametrize("load", [_applied, _deployed])
+async def test_a_default_the_catalogs_type_does_not_take_is_refused(loading, load):
+    plane, _listing, _driver = loading  # noqa: F811
+    given = [{"name": "order_id", "type": "String", "default": "x"}]
+    with pytest.raises((ValueError, DeployError), match="(?s)'new_order'.*order_id"):
+        await load(plane, {**_NEW_ORDER, "arguments": given})
+    async with plane.acquire() as conn:
+        assert await function_repo.get_function(conn, "new_order") is None
+
+
+async def test_a_tree_takes_the_catalogs_binding(loading):
+    plane, _listing, _driver = loading  # noqa: F811
+    await _deployed(plane, _NEW_ORDER)
+    stored = await _stored(plane, "new_order")
+    assert stored["binding"] == procedure_binding(_PARAMETERS)
+    assert [(a["name"], a["type"]) for a in stored["arguments"]] == [("order_id", "Int")]
+
+
+@pytest.mark.parametrize("reachable", [True, False])
+async def test_a_tree_loaded_into_an_environment_is_held_to_the_catalog(loading, reachable):
+    plane, listing, _driver = loading  # noqa: F811
     if reachable:
         with pytest.raises(DeployError, match="dbo.sp_executesql"):
-            await loaded
+            await _deployed(plane, _SP_EXECUTESQL)
     else:
-        await loaded
+        listing.side_effect = ConnectionError("the source is unreachable")
+        await _deployed(plane, _SP_EXECUTESQL)
     async with plane.acquire() as conn:
         assert (await function_repo.get_function(conn, "run_any") is None) is reachable

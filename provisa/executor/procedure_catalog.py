@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
+from provisa.core.models import FunctionArgument
 from provisa.core.procedure import (
     BINDING_KEY,
     ProcedureParameter,
@@ -171,5 +172,11 @@ async def checked(
             problems.append(str(refused))
             continue
         types = {a.name: a.type for a in routine.arguments}
-        found[name] = Checked(binding, [{**a, "type": types[a["name"]]} for a in declared])
+        typed = [{**a, "type": types[a["name"]]} for a in declared]
+        try:  # a default declared for another type is not one of the catalog's
+            arguments = [FunctionArgument.model_validate(a).stored() for a in typed]
+        except ValueError as refused:
+            problems.append(f"command {name!r}: {refused}")
+            continue
+        found[name] = Checked(binding, arguments)
     return found, problems
