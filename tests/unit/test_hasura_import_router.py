@@ -249,7 +249,7 @@ def _wire_apply(monkeypatch) -> dict:
     """Stand in for the org runtime, recording the settled apply sequence."""
     seen: dict = {"order": []}
 
-    async def _apply_config(config, conn, engine, *, naming_by):  # noqa: ARG001
+    async def _apply_config(config, conn, engine, *, naming_by, contract_right):  # noqa: ARG001
         seen["order"].append("apply_config")
         seen["config"] = config
 

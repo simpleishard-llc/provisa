@@ -76,6 +76,7 @@ def _table(sid, name, schema="pet_store", row_materialize=False, columns=None, c
         row_materialize=row_materialize,
         read_wait=None,  # REQ-2224
         freshness_gate=None,
+        probe_type=None,
         columns=columns or [],
         cache_ttl=cache_ttl,
         role_ttl={},  # REQ-1907
@@ -1427,6 +1428,44 @@ async def test_a_row_level_table_its_region_keeps_by_key_is_refused_naming_it(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row_level", "engine_kind", "decided_by", "readable"),
+    [
+        (True, "snowflake", "keyed", False),
+        (False, "snowflake", "replica", True),
+        (False, "duckdb", "in_place", False),
+    ],
+)
+async def test_the_effective_access_explainer_answers_residency_as_the_read_does(
+    wiring, plane, node_in_us, monkeypatch, row_level, engine_kind, decided_by, readable
+):
+    """REQ-2211: the explainer's residency verdict on a table eu keeps is what a us read meets."""
+    from provisa.core.region_stores import ForeignRegion, HomeRegionUnavailable
+    from provisa.federation import query_residency
+    from provisa.security.effective_access import residency
+
+    async def _read_home_replica(_state, _backend, _table, _home):
+        return SimpleNamespace(completed_at=datetime(2026, 1, 2, tzinfo=UTC))
+
+    monkeypatch.setattr(query_residency, "read_home_replica", _read_home_replica)
+    source = _source("pets-db")
+    pets = _table("pets-db", "pets", row_materialize=row_level)
+    pets.region = "eu"
+    state = _state([source], [pets], _Backend(), plane)
+    state.foreign_regions = {
+        "eu": ForeignRegion(
+            "eu", "postgresql://eu/db", plane, engine_kind, "postgresql://eu/db", "replicas"
+        )
+    }
+    assert residency(state, pets, source, "us") == (readable, decided_by, "eu")
+    if readable:
+        await _ensure(state, {"pets-db"})
+    else:
+        with pytest.raises(HomeRegionUnavailable):
+            await _ensure(state, {"pets-db"})
+
+
+@pytest.mark.asyncio
 async def test_a_row_level_table_kept_in_another_region_lands_no_row_here(
     wiring, plane, node_in_us
 ):
@@ -1680,6 +1719,77 @@ async def test_a_burst_of_gated_reads_shares_its_probes(wiring, plane, source_si
     asked = source_side.asked
     assert await _ensure(state, {"pets-db"}) == []  # a later read asks for itself
     assert source_side.asked == asked + 1
+
+
+# -- REQ-858: a gated table whose freshness a command answers for ------------------------------
+
+
+@pytest.fixture
+def commanded(monkeypatch, plane):
+    """A gated table judged by a command, and the command: what it answers now (an exception: it
+    fails) and how often it was called. It is asked for real (``freshness_command.ask``)."""
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    said = SimpleNamespace(answer="100", called=0)
+
+    async def invoke(name, args, state, role_id):
+        said.called += 1
+        if isinstance(said.answer, Exception):
+            raise said.answer
+        return [{"version": said.answer}], None
+
+    monkeypatch.setattr("provisa.api.data.action_exec.invoke_command", invoke)
+    said.pets, said.state = _probed(plane)
+    said.pets.probe_type, said.pets.freshness_command = "command", "pets_version"
+    said.state.tracked_webhooks = {}
+    said.state.tracked_functions = {
+        "pets_version": {
+            "arguments": [{"name": "subject", "type": "text"}],
+            "freshness_contract": {"min_interval": 60, "time_limit": 5, "role": "reader"},
+        }
+    }
+    org = set_current_org("default")
+    yield said
+    reset_current_org(org)
+
+
+@pytest.mark.asyncio
+async def test_a_commands_unchanged_token_keeps_the_copy_for_every_read_in_its_interval(
+    wiring, plane, commanded
+):
+    await _built(
+        plane, commanded.pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="pets_version:100"
+    )
+    for _ in range(3):
+        read = await _residency(commanded.state, {"pets-db"})
+        assert read.built == [] and _key(commanded.pets) in read.replicas_read
+    assert commanded.called == 1 and wiring.built == []
+
+
+@pytest.mark.asyncio
+async def test_a_commands_changed_token_waits_for_the_rebuild(wiring, plane, commanded):
+    await _built(
+        plane, commanded.pets, at=datetime.now(UTC) - _HOUR_AGO, source_token="pets_version:99"
+    )
+    assert await _ensure(commanded.state, {"pets-db"}) == [("pets-db", "pets")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kept", ["pets_version:100", None])
+async def test_a_read_whose_command_fails_is_refused_with_its_error_and_builds_nothing(
+    wiring, plane, commanded, kept
+):
+    """Unknown is not fresh, so the copy is not read; nor stale, so nothing is rebuilt."""
+    from provisa.core.read_refusal import FreshnessUnknown
+
+    await _built(plane, commanded.pets, at=datetime.now(UTC) - _HOUR_AGO, source_token=kept)
+    commanded.answer = RuntimeError("the warehouse is down")
+    for _ in range(2):
+        with pytest.raises(FreshnessUnknown, match="the warehouse is down") as refused:
+            await _residency(commanded.state, {"pets-db"})
+    assert refused.value.code == "query.freshness_unknown"
+    assert commanded.called == 1 and wiring.built == [] and wiring.kicks == 0
+    assert (await _record(plane, commanded.pets)).verified_at is None
 
 
 # -- REQ-2031: a cache_ttl of -1 never expires ------------------------------------------------

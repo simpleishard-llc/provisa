@@ -6,7 +6,7 @@ Governado desde a primeira consulta.
 
 ---
 
-O Provisa é um plano de controle de dados: um compilador e um runtime que transformam os componentes que você já tem em um data fabric neutro em relação a fornecedores, on-premises, na nuvem ou abrangendo ambos sob um único modelo. Declare um pequeno conjunto de primitivas semânticas e toda a API governada decorre delas.
+O Provisa é um data fabric neutro em relação a fornecedores e nativo de IA, criado para cargas de trabalho mistas (operacionais e analíticas, leituras e gravações). Por baixo há um plano de controle de dados: um compilador e um runtime que transformam os componentes que você já tem nesse data fabric, on-premises, na nuvem ou abrangendo ambos sob um único modelo. Declare um pequeno conjunto de primitivas semânticas e toda a API governada decorre delas.
 
 Ele é construído do jeito que um sistema operacional é construído. Drivers de fonte, drivers de motor e drivers de segredos se encaixam e se trocam sem reinstalar, as vinculações de commands atendem às chamadas de outras ferramentas, e os clientes se conectam por protocolos padrão.
 
@@ -18,7 +18,7 @@ O Provisa compila cada requisição e a entrega ao seu motor. Os resultados volt
 
 Quatro coisas decorrem do modelo único:
 
-- **Consultas entre fontes.** 76 drivers de fonte alcançam mais de 200 tipos de fonte, entre eles Salesforce, ServiceNow e Stripe. Os sistemas SaaS em que seu negócio roda são lidos como tabelas ao lado dos seus bancos, no lugar, sem um pipeline para um data warehouse antes. A federação é declarada no modelo; o motor que você escolhe a executa.
+- **Consultas entre fontes.** Qualquer banco de dados SQL, API ou armazenamento de arquivos pode ser uma fonte, incluindo Salesforce, ServiceNow e Stripe. Os sistemas SaaS em que seu negócio roda são lidos como tabelas ao lado dos seus bancos, no lugar, sem um pipeline para um data warehouse antes. A federação é declarada no modelo; o motor que você escolhe a executa.
 - **Métricas.** Uma métrica é um agregado nomeado e governado. Defina-a uma vez, e toda ferramenta e linguagem que a pede recebe a mesma definição.
 - **Ontologia.** O glossário de negócio é um grafo de conceitos, das suas definições e de como se relacionam. O Provisa o mapeia para as tabelas e colunas que guardam os valores. Um conceito continua rascunho até chegar aos dados. O glossário diz o que um conceito é; uma métrica diz como um número é calculado.
 - **Governança.** Seis camadas de verificação são compiladas em todo plano de consulta, em toda linguagem e por todo protocolo. Toda requisição é registrada do mesmo jeito: quem consultou o quê, como qual papel, sob qual política. Traces, métricas e logs são registrados como tabelas consultáveis ao lado dos seus dados de negócio.
@@ -124,7 +124,7 @@ Estes são os protocolos de conexão. SQL, GraphQL e Cypher trafegam por eles, e
 
 ### Fontes de dados {: #data-sources }
 
-- **87 conectores, mais de 200 fontes de dados.** Os conectores genéricos (resolvedores de código, GraphQL, OpenAPI e JDBC) alcançam bem além dos nomeados, assim como os serviços PostgreSQL hospedados e os formatos de arquivo do File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestores SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e o resto ficam atrás de uma única API. Fontes de grafo e RDF ficam em pé de igualdade com as relacionais.
+- **Qualquer banco de dados SQL, API ou armazenamento de arquivos.** Os conectores genéricos (resolvedores de código, GraphQL, OpenAPI e JDBC) alcançam bem além dos nomeados, assim como os serviços PostgreSQL hospedados e os formatos de arquivo do File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestores SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e o resto ficam atrás de uma única API. Fontes de grafo e RDF ficam em pé de igualdade com as relacionais.
 - **Roteamento inteligente.** Uma consulta de fonte única é roteada direto ao driver (menos de 100 ms). Uma consulta de várias fontes é roteada pelo motor, no seu próprio cluster ou nos workers embutidos.
 - **Fontes de API.** Registre endpoints REST, GraphQL, gRPC, WebSocket ou RSS como tabelas consultáveis, com auxiliares de SPARQL incluídos. Joins entre fontes de API e fontes relacionais não exigem configuração extra.
 - **Introspecção de esquema remoto.** Aponte para qualquer endpoint GraphQL, OpenAPI ou gRPC, e suas operações documentadas aparecem como tabelas consultáveis, nós e arestas de grafo, com governança completa aplicada por cima.

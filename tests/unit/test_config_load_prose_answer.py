@@ -210,7 +210,7 @@ async def test_a_withdrawn_table_is_not_read(org):
 
 
 async def test_a_dry_run_registers_nothing_and_samples_nothing(org, monkeypatch):
-    async def report(_config):
+    async def report(_config, _contract_right):
         return import_router.ImportDryRunReport(
             changes=True,
             unchanged=0,

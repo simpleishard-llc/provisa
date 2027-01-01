@@ -75,20 +75,26 @@ def _tables(conn) -> set[str]:
     return {name for (name,) in conn.execute(listed, [_SCHEMA])}
 
 
-async def test_a_reader_is_given_the_rows_before_a_refresh_or_those_after(engine, monkeypatch):
+@pytest.mark.parametrize("of_files", [False, True], ids=["of tables", "of files"])
+async def test_a_reader_is_given_the_rows_before_a_refresh_or_those_after(
+    engine, monkeypatch, of_files
+):
+    """A view of files has its rows staged as they are read, before they are replaced (REQ-788)."""
     runtime, conn = engine
+    monkeypatch.setattr(runtime, "reads_files", lambda _tree, _authorization: of_files)
     mv, registry = _view(), MVRegistry()
     registry.register(mv)
     await refresh_mv(runtime, mv, registry)
     assert mv.last_error is None
     conn.execute(f"UPDATE {_SCHEMA}.src SET name = 'b'")
 
-    given = []
+    given, staged = [], set()
     run = runtime.execute_engine
 
     async def _then_read(*args, **kwargs):
         result = await run(*args, **kwargs)
         given.append(conn.execute(f"SELECT id, name FROM {_SCHEMA}.v").fetchall())
+        staged.update(_tables(conn) - {"src", "v"})
         return result
 
     monkeypatch.setattr(runtime, "execute_engine", _then_read)
@@ -96,6 +102,7 @@ async def test_a_reader_is_given_the_rows_before_a_refresh_or_those_after(engine
     assert mv.last_error is None
     assert given[0] == [(1, "a")] and given[-1] == [(1, "b")]
     assert all(rows in ([(1, "a")], [(1, "b")]) for rows in given), given
+    assert len(staged) == 1  # the rows are staged once
     assert _tables(conn) == {"src", "v"}
 
 

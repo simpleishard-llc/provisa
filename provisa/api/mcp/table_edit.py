@@ -161,6 +161,7 @@ def table_input(t: Any) -> Any:
         change_signal=t.change_signal or None,
         probe_query=t.probe_query or None,
         probe_type=t.probe_type or None,
+        freshness_command=t.freshness_command,
         view_sql=t.view_sql or None,
         dq_contract=t.dq_contract or None,
         profiler_source_id=t.profiler_source_id or None,

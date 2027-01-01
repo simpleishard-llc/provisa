@@ -6,7 +6,7 @@ Gouverné dès la première requête.
 
 ---
 
-Provisa est un plan de contrôle des données : un compilateur et un environnement d'exécution qui transforment les composants dont vous disposez déjà en une data fabric neutre vis-à-vis des fournisseurs, sur site, dans le cloud, ou à cheval sur les deux sous un seul modèle. Vous déclarez un petit ensemble de primitives sémantiques et toute l'API gouvernée en découle.
+Provisa est une data fabric neutre vis-à-vis des fournisseurs et native IA, conçue pour des charges de travail mixtes (opérationnelles et analytiques, lectures et écritures). En dessous se trouve un plan de contrôle des données : un compilateur et un environnement d'exécution qui transforment les composants dont vous disposez déjà en cette data fabric, sur site, dans le cloud, ou à cheval sur les deux sous un seul modèle. Vous déclarez un petit ensemble de primitives sémantiques et toute l'API gouvernée en découle.
 
 Il est construit comme on construit un système d'exploitation. Les pilotes de sources, de moteurs et de secrets se branchent et s'échangent sans réinstallation, les liaisons de commandes répondent aux appels des autres outils et les clients se connectent par des protocoles standard.
 
@@ -18,7 +18,7 @@ Provisa compile chaque requête et la confie à votre moteur. Les résultats rev
 
 Quatre choses découlent du modèle unique :
 
-- **Requêtes multi-sources.** 76 pilotes de sources atteignent plus de 200 types de source, dont Salesforce, ServiceNow et Stripe. Les systèmes SaaS qui font tourner votre activité se lisent comme des tables à côté de vos bases de données, sur place, sans pipeline préalable vers un entrepôt. La fédération se déclare dans le modèle ; le moteur que vous choisissez l'exécute.
+- **Requêtes multi-sources.** Toute base de données SQL, toute API et tout stockage de fichiers peut être une source, y compris Salesforce, ServiceNow et Stripe. Les systèmes SaaS qui font tourner votre activité se lisent comme des tables à côté de vos bases de données, sur place, sans pipeline préalable vers un entrepôt. La fédération se déclare dans le modèle ; le moteur que vous choisissez l'exécute.
 - **Métriques.** Une métrique est un agrégat nommé et gouverné. Définissez-la une fois, et chaque outil et chaque langage qui la demande reçoit la même définition.
 - **Ontologie.** Le glossaire métier est un graphe de concepts, de leurs définitions et de leurs relations. Provisa le rattache aux tables et aux colonnes qui contiennent les valeurs. Un concept reste un brouillon tant qu'il n'atteint pas les données. Le glossaire dit ce qu'est un concept ; une métrique dit comment un nombre se calcule.
 - **Gouvernance.** Six couches de contrôles sont compilées dans chaque plan de requête, dans chaque langage et sur chaque protocole. Chaque requête est consignée de la même façon : qui a interrogé quoi, avec quel rôle, sous quelle politique. Les traces, métriques et journaux sont enregistrés comme tables interrogeables à côté de vos données métier.
@@ -124,7 +124,7 @@ Voici les protocoles de connexion. SQL, GraphQL et Cypher passent par eux, et le
 
 ### Sources de données {: #data-sources }
 
-- **87 connecteurs, plus de 200 sources de données.** Les connecteurs génériques (résolveurs de code, GraphQL, OpenAPI et JDBC) vont bien au-delà de ceux qui sont nommés, tout comme les services PostgreSQL hébergés et les formats de fichier du File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestores SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe et les autres se trouvent derrière une seule API. Les sources graphe et RDF sont à égalité avec les sources relationnelles.
+- **Toute base de données SQL, toute API, tout stockage de fichiers.** Les connecteurs génériques (résolveurs de code, GraphQL, OpenAPI et JDBC) vont bien au-delà de ceux qui sont nommés, tout comme les services PostgreSQL hébergés et les formats de fichier du File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestores SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe et les autres se trouvent derrière une seule API. Les sources graphe et RDF sont à égalité avec les sources relationnelles.
 - **Routage intelligent.** Une requête mono-source est routée directement vers le pilote (moins de 100 ms). Une requête multi-sources passe par le moteur, sur votre propre cluster ou sur les workers embarqués.
 - **Sources API.** Enregistrez des endpoints REST, GraphQL, gRPC, WebSocket ou RSS comme tables interrogeables, avec des aides SPARQL incluses. Les jointures entre sources API et sources relationnelles ne demandent aucune configuration supplémentaire.
 - **Introspection de schémas distants.** Pointez vers n'importe quel endpoint GraphQL, OpenAPI ou gRPC, et ses opérations documentées apparaissent comme tables interrogeables, nœuds et arêtes de graphe, avec toute la gouvernance appliquée par-dessus.

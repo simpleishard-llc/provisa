@@ -1,732 +1,887 @@
 {
-  "version": "v0.1.0-alpha.524",
-  "previous": "v0.1.0-alpha.523",
-  "date": "2026-12-29",
-  "features": [],
+  "version": "v0.1.0-alpha.525",
+  "previous": "v0.1.0-alpha.524",
+  "date": "2027-01-01",
+  "features": [
+    {
+      "category": "Authorization",
+      "entries": [
+        {
+          "text": "Split 2026-11-27 from (Deletion scrubs personal data, keeps the record) after verification.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Data Products",
+      "entries": [
+        {
+          "text": "A data product shows the profiles of its tables without anyone wiring them to it.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Licensing",
+      "entries": [
+        {
+          "text": "Double opt-in web registration for free Provisa licenses: users submit a registration form on /register (company, position, role, first/last name, email, phone optional, machine_id), receive a time-limited confirmation email with a link, and clicking the link signs and sends the license.json file.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Marketing & Presence",
+      "entries": [
+        {
+          "text": "Release emails on provisa.dev with double opt-in.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Protocol Conformance",
+      "entries": [
+        {
+          "text": "Split 2026-11-27 from (Polyfill grid (PostgreSQL behaviour on other engines)) after verification.",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "category": "Schema Registration",
+      "entries": [
+        {
+          "text": "Split 2026-11-27 from (IR subtypes (inet, money, ranges...) and per-dialect function rules) after verification.",
+          "changes": []
+        }
+      ]
+    }
+  ],
   "changes": [
     {
-      "scope": "524",
+      "scope": "adapter",
       "entries": [
-        "Three stand-ins follow the product, and says what this release does"
+        "A stopped read is cancelled once and read to its end, and a finished one not at all"
       ]
     },
     {
       "scope": "admin",
       "entries": [
-        "Dashboard Use measures from the query audit log",
-        "Dashboard Use aggregated in the audit store; cache rate over cacheable reads; most-missed text",
-        "organization-wide acts read prod rights and keep a token to its environment",
-        "One environment rule for tokens on platform and account routes",
-        "One check for a deployment with no sign-in",
-        "The account routes answer for the caller's own organization",
-        "People join an organization by invitation when a deployment has several"
+        "Materializing over a view with its own rules asks nothing in its sources' domains"
       ]
     },
     {
       "scope": "agents",
       "entries": [
-        "A refused text is told the names it can use",
-        "Each agent lists the sites it may be embedded in",
-        "An answer with a heading is drawn as one piece",
-        "An agent in a React application, @provisa/agent-react",
-        "The chat shows each answer with the steps it took",
-        "The sites field is explained by its help, and the release build uses the UI toolchain action",
-        "What the results show is said with a heading too",
-        "A step badge shows what it was given only to a person who may see queries",
-        "A page asks the model for its example questions once",
-        "A delivered answer reaches the agent as its handle, not a KeyError",
-        "Data widgets with a source of their own, page values and pins",
-        "Data widget strings, form fields and the profitability page test",
-        "The shipped Ask your data agent lists no embedding sites",
-        "Entity and view names followed, typed filters read once, bound values kept, answers added from any query",
-        "Filters reuse the typed value input, entity widgets an embedded graph surface, guard lists",
-        "The shipped agent declares its hints as any agent does; time a parse on CPU, frozen from the suite's heap",
-        "The shipped agent's results carry the image source every result now has",
-        "Limits of an agent called as a command",
-        "Agent call limits, review follow-up",
-        "An agent's turn calls a shipped command only when it names it",
-        "A schema offering no command is served whole",
-        "The rows chart takes TOP_LIMIT from nl/bars, where main moved it",
-        "A called agent's own timeout stays its own; data/graphql tested",
-        "Fixed plan checks, paging, notes, Chat ask values",
-        "Text references kept whole; TM entry for discovery.bi_refused",
-        "ratchet: no REQ id in a refusal; run_sql fakes take params",
-        "An agent shows its steps, and a model step may name its provider and model",
-        "The roles being edited say who may use the agent; steps use the shared input and link",
-        "The page asks whether its own agent can answer; a provider that is gone is refused by name",
-        "An agent page opens as it was left",
-        "An answer's table sorts, groups, copies and downloads as the SQL results grid does"
+        "Act under a person's approval given in advance",
+        "Approval hint under its field, errors told as to a client",
+        "A trigger acts for who saved it; a cut read of a write's rows stops it",
+        "The read of a write's rows fails closed, is live and warns of no cut",
+        "Approval writes held to their read keys, steps asked, taken role ends the run",
+        "Approval key typed and read as stored; live read reuses no landing",
+        "Approval writes held tighter; withdrawal and earlier rows rechecked",
+        "A held write is counted by the rows it answers; more controls that save say so",
+        "Approval checked again before a write runs; kept words withheld by role; settings that save themselves ask first",
+        "A waiting question shown withheld is not done; kept words fingerprinted on every table read",
+        "A trigger gives an agent the table and event only; kept words fingerprinted at start and at keep",
+        "An answered question keeps a fresh read_as; a refused agent trigger table is named in every locale",
+        "An agent trigger on a table its role does not read is refused when it fires; a model rebuilt during a run withholds its words; the meta row scope is in the fingerprint; rows an earlier turn showed stay, documented",
+        "The model version also guards the rows a write reads; the meta row scope only in the fingerprint of a table whose rule reads it",
+        "Unattended run keeps, attributes and saved parts",
+        "Compare all a run binds; fixed text for refused keeps",
+        "How a role reads is compared again as an action ends",
+        "A called agent is part of the run that calls it",
+        "A run is looked at again as an agent it calls has answered",
+        "Each agent is shown with its MCP address, and a command outside its domains is refused",
+        "A domain that does not exist is refused as that, before a command's domain is asked",
+        "An agent's MCP address is left out of the definition sent back to the server",
+        "An agent's steps are added, moved, removed and edited",
+        "A step's heading is laid out as the form's other rows",
+        "A step's number is its own after a move"
       ]
     },
     {
       "scope": "api",
       "entries": [
-        "The SQL capability check refuses a role with no record",
-        "A schema build names its code sources before its model is in force",
-        "A graph statement refused before the pipeline is logged with its SQL"
+        "SQL over HTTP writes a JSON column the engine hands over as text as its JSON",
+        "SQL over HTTP writes a registered JSON column as its JSON, held hot or read of its source"
       ]
     },
     {
-      "scope": "audit",
+      "scope": "api-source",
       "entries": [
-        "A lock that cannot be removed is let go; one unanswered question a look",
-        "Who was removed leaves the log for all the time a kept file covers, and records in memory",
-        "Who registered again keeps their records while the control clock is unread",
-        "The writer threads ask only an application already loaded",
-        "What a compiled adapter drops is said at once, not at the writer's next pass",
-        "Watch each engine as it is built, not at its first store call",
-        "Engines are told of store calls when built, not by the first call",
-        "What a compiled adapter dropped is told at once, not after the writer's next pass",
-        "The adapter's count is read whole while the writer moves it",
-        "A store call on an engine Provisa did not build is refused",
-        "Every refusal is one 403 row naming its table",
-        "A kept GraphQL read records each request's own document text",
-        "Rows a kept GraphQL read has begun sending always get their records",
-        "A held audit record keeps the queue's capacity and flush",
-        "A refusal left to a GraphQL request is its 403 and names its tables"
+        "A statement's read of an API source resolves its ${secret:...} credential",
+        "An error met as a source's rows are put in the engine names the column and its type",
+        "A kept copy outlives a change no build reads"
+      ]
+    },
+    {
+      "scope": "arrow",
+      "entries": [
+        "Read a nested zoned timestamp in the zone its column names"
       ]
     },
     {
       "scope": "auth",
       "entries": [
-        "Read the serving environment for every request in an org",
-        "Tokens and debug-trace settings follow the environment rule"
+        "A token request leaves its owner's profile as their sign-in wrote it",
+        "Read the sign-in settings of the auth in force as the configuration does"
+      ]
+    },
+    {
+      "scope": "bench",
+      "entries": [
+        "A pool's DISCARD ALL has no plan, and stopped the plans of a round",
+        "BEAVER trial harness, with and without Provisa's model",
+        "Run the BEAVER trial's smoke test in CI, by hand",
+        "A failed BEAVER step prints no text of the dataset",
+        "A failed BEAVER step names its error and our line",
+        "The BEAVER trial's PostgreSQL carries pgvector",
+        "The BEAVER source states how often its copies are refreshed",
+        "The BEAVER trial's model answers MCP on its own machine",
+        "The BEAVER trial's agent can search the catalog",
+        "The benchmark sweep stops Provisa with SIGTERM, so its cleanup runs (#446)"
       ]
     },
     {
       "scope": "bolt",
       "entries": [
-        "A money is the same digits read of its source or through the engine"
+        "A cell whose Bolt form its text does not say is left to Python; UTC goes by its name",
+        "An engine's REAL column is the double its row holds, as before",
+        "neo4j:// connects, routed to the address the client used (#450)",
+        "A whole number past 64 bits is refused with struct.error, as before; the design page has the encoder as built",
+        "An engine read keeps a rule on the caller's own value, and half read answers leave the pool to others",
+        "The share of a pool's connections half read answers keep is taken and given back in the deadline's shield",
+        "A RUN handed to Python because the model moved says so in the debug log",
+        "A caller's own answer is refused first, and the crate rule knows the PackStream encoder"
       ]
     },
     {
-      "scope": "cache",
+      "scope": "clickhouse",
       "entries": [
-        "A statement that reads a small candidate table makes it hot",
-        "Every type a reader returns is held hot and read back as it is (WIP)",
-        "The hot tier holds the Trino row through its owner",
-        "redis-py 8.0.1, whose hiredis parser waits with poll() past 1024 descriptors"
+        "Outer joins read as PostgreSQL reads them",
+        "The HTTP scan projects the columns a NATURAL join, a group's alias or a column list names",
+        "Answer aliased join groups beside an outer join",
+        "Chdb 26.11's empty partition and time columns answered as before",
+        "The HTTP scan reads renamed, sampled and ASOF-joined tables as the statement does",
+        "A count of COLUMNS, a named join and a short column list read the columns they name"
       ]
     },
     {
-      "scope": "cached-reads",
+      "scope": "client",
       "entries": [
-        "The store is emptied with no read limit of redis-py's own"
-      ]
-    },
-    {
-      "scope": "canvas",
-      "entries": [
-        "How do these connect: routes between tables, added to the SQL",
-        "The connect panel in every language, and its scenario in a browser",
-        "The connect panel resizes, and a route's cards leave room for their join menus"
-      ]
-    },
-    {
-      "scope": "catalogs",
-      "entries": [
-        "A relationship over several columns is one foreign key; a junction row names each leg's check",
-        "A foreign key column names its place in the key it references"
+        "Dial Arrow Flight over TLS when the server URL is https",
+        "A result is written to a Parquet file as it arrives"
       ]
     },
     {
       "scope": "codesource",
       "entries": [
-        "A host that never starts leaves no grant",
-        "Remote worker reads its call's context; trino declared by its own package"
+        "Python and Node dependency installs run where Go and Rust builds do",
+        "A lockfile entry names a hash or a full commit",
+        "built-in code is kept in a folder named by its content",
+        "built-in code saved by an earlier release is found where it was written"
       ]
     },
     {
       "scope": "compiler",
       "entries": [
-        "PIVOT and UNPIVOT are the plain SQL they stand for",
-        "A PIVOT reads columns by the names a table serves",
-        "The column forms PostgreSQL does not have are refused by name"
-      ]
-    },
-    {
-      "scope": "computed-columns",
-      "entries": [
-        "The expression travels as a tree; one visibility rule; test tables carry the key"
+        "A join group keeps its joins when its first table is lowered",
+        "A group with an outer join is refused on ClickHouse; a table read at a time keeps its joins",
+        "A join group after a comma or beside an outer join reads as written",
+        "Every table of a join group is read as joined, with its alias or without",
+        "A subtyped column is read as its text at the statement's result columns only",
+        "Count a select item's columns one way in every statement",
+        "A choice of a subtyped column is handed on as it is, and one beside text is its text",
+        "A name in the ON of a join group reads the relations that ON joins",
+        "Name such an item by its relation where a name may read it",
+        "Judge a relation's name by what a reference is shown",
+        "Keep a query's known columns to those it surely gives",
+        "Read a row in DISTINCT ON as columns, and order by a named output",
+        "Read a name of the FROM item that is shown to have it",
+        "A join on a computed column takes its type from the model",
+        "Order by an output's expression, not its name, in a rule with a column list",
+        "Count only the joins and items a name is shown",
+        "Compare the alias a name is qualified by without case",
+        "Bind names of FROM items as PostgreSQL does",
+        "Read no item joined after a condition",
+        "Tell apart names that differ in letter case alone",
+        "Judge a name past the items that may have it",
+        "Read an item by its name as it is written",
+        "Hold a function's column by its name in lower case",
+        "Rename each read of a row with its table",
+        "Answer a view's filters and names as its database does",
+        "A governed relation keeps a column read by a field of it or by COLUMNS",
+        "Give to_json a typed NULL for a column with no value",
+        "A relation's name before a column is no field read of a column",
+        "The star of a column's fields is no star of a relation of that name",
+        "A join group keeps its joins when a function or a catalog table in it is lowered",
+        "A star after the name of a relation reads that relation",
+        "One rule for the relations a star covers",
+        "Refuse the fields of a column of a relation a SEMI join leaves out",
+        "Judge a column by the FROM items it is shown",
+        "Read the names in a star's REPLACE and past a SEMI join",
+        "Only a qualifier names the relation of a SEMI join",
+        "A name past a SEMI join is judged by the side it keeps",
+        "A name a served column is published under hides nothing"
       ]
     },
     {
       "scope": "conformance",
       "entries": [
-        "A failed driver test's garbage is collected inside its own report"
+        "A failed driver test's garbage is collected inside its own report",
+        "Drop 24 psycopg range and multirange array tests that now pass from the expected-failure list",
+        "Drop 24 psycopg range and multirange array tests that now pass from the expected-failure list",
+        "Drop 24 psycopg range and multirange array tests that now pass from the expected-failure list"
       ]
     },
     {
       "scope": "control-plane",
       "entries": [
-        "The registry routes ask the deployment settings check"
+        "Sessions writing the same rows lock them in one order"
       ]
     },
     {
       "scope": "core",
       "entries": [
-        "graph_session_statements declares bytea with no conversion of an old table"
-      ]
-    },
-    {
-      "scope": "cosmosdb",
-      "entries": [
-        "A Cosmos DB container is read live through a built-in Rust code source",
-        "Ordered reads follow the indexing policy, dates read as fromisoformat reads them"
+        "A value its column does not hold is refused naming the column and its type"
       ]
     },
     {
       "scope": "cypher",
       "entries": [
-        "SHOW INDEXES over HTTP answers its listing, not a 500",
-        "What a CALL { } body returns is the statement's own variable",
-        "type(), labels() and length() of a carried value on PostgreSQL",
-        "A carried node's hop to any node is joined on its key",
-        "A carried node's hop is joined on its key as HTTP and Bolt serve it",
-        "A row of maps keeps each key's own type",
-        "A key of rows of maps reads on PostgreSQL, and a list of nulls unwinds",
-        "A map key of numbers reads from jsonb, a null row stays null through WITH",
-        "A map literal null value is a JSON null on PostgreSQL",
-        "An item of a list of nulls is null; id keys and kept plans covered",
-        "A map an UNWIND gives is answered as its JSON on every engine",
-        "A PostgreSQL read over the client's maps is sent to it; properties(map), [$row, {k: 5}]",
-        "Integers and floats one SET writes stay each as given; group and dedupe direct by typed keys",
-        "A json key beside another type is the engine's, not PostgreSQL's",
-        "A write mode for every algorithm that answers a value for each node",
-        "A map among values of several kinds orders as its JSON; a client's map read by a number is a TypeError",
-        "A relationship matched after a WITH is returned whole",
-        "A date time in a map literal an UNWIND gives keeps the zone it names",
-        "Collect after WITH, several collects, null interval, type(r) and numbers of an untyped hop",
-        "A carried typed relationship, a grouping key and a distinct read the untyped hop's type and number",
-        "A zone-less date-time shares its shape's plan",
-        "labels() of an untyped hop end names the tags the session gives it",
-        "Several collects over a WITH of two nodes, and collect of a node of any label a WITH carries",
-        "An untyped hop end names its session tags within its own arm",
-        "labels() of a model node names its session tags on every read",
-        "A quoted map key with a colon and a keyword property name replay",
-        "A session script keeps durations and points, refuses bytes before writing, is encrypted",
-        "A bytes property is refused by name before the session is written",
-        "A relationship CREATE takes the WHERE of its MATCH; a write's WHERE reads lists",
-        "A relationship CREATE's WHERE takes what a governed DELETE's does",
-        "X IN a list a WITH holds or + builds",
-        "governed-only writes given bytes still run; nested bytes and a null beside a point",
-        "A list column, a join with a row value, unions and subqueries",
-        "Only a list holding a client parameter is inlined",
-        "A returned map is decoded once on every engine",
-        "An id in a map answered as JSON is still its node number",
-        "Trino reads a returned list of maps as a list of JSON",
-        "A map a CALL or COLLECT of a UNION returns is decoded once",
-        "The row-identity mark a governed write carries is keyed",
-        "A type the session tags none of looks up no labels",
-        "labels, keys and properties of a hop's node answer in every return position",
-        "A write's WHERE refuses labels(), keys() of a list's graph element by name"
+        "A walk over the types of one junction reads it once each way, not once per type",
+        "A node carried into a CALL body keeps its properties, labels and id",
+        "A CALL body matches on from a node it carries, and reads it in UNWIND and n {.prop}",
+        "point.distance, point.withinBBox and vector.similarity",
+        "The parts and distance of a point a session's node holds",
+        "A write's WHERE reads a column named as a point's part",
+        "A bound relationship named again, and an alternation over different relationships",
+        "A walk started by a parameter starts from its rows alone",
+        "A MATCH takes a relationship once in hops read as joins (#443)",
+        "Search a bounded shortest path by length, from both ends",
+        "An OPTIONAL MATCH of two hops of one type passes the relationship guard (#443)",
+        "A recursive shortest path is chosen for each pair of ends",
+        "A shortest path passes the relationship guard, and Trino reads each step once",
+        "Trino answers a walk's own path, and refuses too long a one by name",
+        "Trino is given the recursion depth a walk needs, not the maximum",
+        "Trino answers a walk's path as its nodes and relationships",
+        "A MERGE between nodes no label names matches them by row",
+        "A parameter's plain name binds it beside a column of that name",
+        "A model relationship merged with no direction is refused whichever end is first",
+        "The UI writes a parameter's plain name and a refusal says it",
+        "A long path search is told before it is written, and a path's length is its walk's count",
+        "A shortest path between two labels is the shortest in the data",
+        "A shortest path search cut short says so in a union, and a masked key is refused by name",
+        "Tell two hops apart by equalities alone, so a masked or hidden key is read as a join reads it",
+        "A relationship or path beside an aggregate is grouped by what it is built from",
+        "A node of several labels is grouped by its columns; an either-way relationship through a WITH",
+        "A node asked for with another condition is read, and an output keeps its name",
+        "An OPTIONAL relationship or path that matched none is one group",
+        "A key-only node is told by a key as declared, and by its witness's own name",
+        "A node grouped by in a WITH keeps its key for the hop after it; a json grouping over the client's maps is the engine's"
+      ]
+    },
+    {
+      "scope": "deadline",
+      "entries": [
+        "A request that waits past its deadline ends with its timeout",
+        "Work fanned out keeps its own wait; Flight's catalog read ends too"
       ]
     },
     {
       "scope": "demo",
       "entries": [
-        "Resolve customers, vets and employees into one party",
-        "A regions demo carries only finished view builds",
-        "A regions record carried on again keeps its finished build",
-        "An employee's directory row is the employee, so the relationship is identity"
+        "Employee grounds the employees table, and an SSN is no contact detail",
+        "The employee directory refers to the roster and is no source of a party",
+        "The employee directory is only a view of the employees",
+        "A locked visits table no longer holds a demo open",
+        "The demo's glossary has a synonym, a valid value and a derivation",
+        "Start here holds the standard demo's new terms, edges and metric",
+        "A moved source's built-in code goes with its address, recorded or not",
+        "animal_breeds.name states its key"
       ]
     },
     {
       "scope": "demos",
       "entries": [
-        "A copy the model changed under keeps what it was built from when it is carried",
-        "A seed replica of a table the model reads live is not adopted"
+        "The provisioning close joins the dataset along a relationship of its own",
+        "Count visits to the live demos by link and by first query"
       ]
     },
     {
-      "scope": "deploy",
+      "scope": "deps",
       "entries": [
-        "One /health wait of 600s, sandbox VM after its coordinator, CHECK constraints in the schema check",
-        "The release checks the tag's schema.sql; what the start adds or drops is not named"
+        "Take pyarrow 26.0.1, the first with the fixed Brotli decoder",
+        "An install picks no chdb before the fixed Brotli decoder",
+        "js-yaml 4.3.3 and 3.15.3, ws 8.23.2 for the CVE audit",
+        "Ws 8.23.4 for GHSA-25qv-j4h4-x525 and GHSA-8862-65x6-997w"
       ]
     },
     {
-      "scope": "discovery",
+      "scope": "docs,tests",
       "entries": [
-        "Suggest the view into the canonical MDM crosswalk table",
-        "Find an MDM of many or sparse systems, by the build's own rules",
-        "A junction suggestion's legs sit beside its via, not in it"
-      ]
-    },
-    {
-      "scope": "docs",
-      "entries": [
-        "The nine security page memories name the merged English page"
-      ]
-    },
-    {
-      "scope": "druid",
-      "entries": [
-        "A Druid source is read live through a built-in Rust code source",
-        "A text filter answers every multi-value row; FLOAT filters and a lone order stay unsent"
+        "The sources page's HTTPS setting is in every language, and the Neo4j login test masks its password"
       ]
     },
     {
       "scope": "duckdb",
       "entries": [
-        "A code source loads the extension of the connector that reaches it",
-        "A kept statement that fails is prepared anew; a changed engine forgets them",
-        "An extension error is raised as DuckDB raises it, in its own words"
+        "On DuckDB 2.0.1 a statement answers as it did on 2.0.0",
+        "A MERGE that would write one row twice is refused, as PostgreSQL refuses it",
+        "A MERGE on a DuckDB source reports the rows it wrote, not 1"
       ]
     },
     {
-      "scope": "elasticsearch",
+      "scope": "encryption",
       "entries": [
-        "An Elasticsearch source is read live through a built-in Rust code source",
-        "A scroll search leaves track_total_hits as it is",
-        "A list in a document never drops a row a filter, order or limit keeps",
-        "null_value fields are not pushed; a counted limit reads full pages"
-      ]
-    },
-    {
-      "scope": "encoders",
-      "entries": [
-        "Refusals name the column and type, never the value",
-        "Every refusal names its type; expansions and twins swept"
-      ]
-    },
-    {
-      "scope": "engine",
-      "entries": [
-        "A wait the deadline ended on an engine pool is the request timeout"
+        "The deployment org's ring is resolved at start, not by its first reload"
       ]
     },
     {
       "scope": "entities",
       "entries": [
-        "Build an entity again once its source's connection is re-read",
-        "End the wait for a build the machinery refuses",
-        "Derive link and edge read rules from current inputs only",
-        "Resolve names found in text against several entities and decide the ambiguous ones",
-        "Names no steward decided follow their type, and link to the row they join",
-        "List crosswalk rows naming no entity; register relationships on computed columns",
-        "Attribute is a choice for a column, always offered",
-        "A reload registers the entity views in a model change of its own",
-        "Names found in text stop resolving against an entity that is gone",
-        "A role's graph schema lists no edge type it reads nothing stating",
-        "Golden records are offered after a restart, from the stored records",
-        "A first build refused for a model not loaded yet runs on that model",
-        "A record's page does not look for the stored records again"
+        "Refreshing an entity builds each golden record of it that was never built, whoever built its hub",
+        "The first name found in text makes its type a term and an entity",
+        "Show names found in text on their entity, its records and its term",
+        "Suggest no entity for a type awaiting a choice, and no lineage for a record named in text alone",
+        "Name each type of name found in text plainly, and tell MCP which entities hold them",
+        "The golden record names its source tables",
+        "One save makes a newly chosen role canonical, and a source without its role lapses",
+        "Save of a type's entity choice checks the field on its press",
+        "A record's source is told only by a column of its own table, under its own name",
+        "A located table's rows are told apart from another's of its name",
+        "A lookup's referencing column is a source reference of its own",
+        "A domain may name its golden records as the entity is named",
+        "A view of an entity's own hub is no source of it",
+        "A table built from an entity's own hub gives it no attribute",
+        "Without domain prefixes an adopted name is taken by any domain's table",
+        "A role added takes no alias suggestion away",
+        "Two domains' records of one entity reach each other",
+        "A key map sits in one of its two domains, and the catalog describes no far end",
+        "A reader masked the values two domains are related by is not served their key map",
+        "A demo starts on the database an earlier release laid out",
+        "A declared grounding goes to the class derivation gives it",
+        "A relationship generated between two domains is named only to readers of both",
+        "The materialized views an entity reads are built before it",
+        "No view to build first asks nothing of the model"
       ]
     },
     {
-      "scope": "env",
+      "scope": "environments",
       "entries": [
-        "A domain's tags travel in its environment tree"
+        "Bringing a materialized view into an environment asks materialize_view",
+        "A golden record and a view applying a transform ask materialize_view",
+        "A deploy and a merge write each generated view from what generates it there",
+        "A load of a table under another alias renames it (#452)",
+        "A fetched file does not end a view's generation; a merge that does asks the right",
+        "A scoped merge carries the rename it refers to, and a refused request is stale (#452)",
+        "An adopted view a load retires leaves its entity's Class",
+        "A load that writes a view again gives it its columns' rules, and follows a rename only where it does"
       ]
     },
     {
       "scope": "erd",
       "entries": [
-        "A box moves out of the way of a line it does not join"
+        "No box of the Entities view is moved farther than past the one in the way"
       ]
     },
     {
-      "scope": "errors",
+      "scope": "executor",
       "entries": [
-        "written-raise rule ported from fix/r522-732922-1",
-        "A refusal raised by a cast, a UDF or in a later batch is told in its words",
-        "A cast's error is told in its words only where it is a refusal by name"
+        "The DuckDB driver reads a write's RETURNING from its tree, not its text"
+      ]
+    },
+    {
+      "scope": "favorites",
+      "entries": [
+        "The star on view, metric and report pages"
       ]
     },
     {
       "scope": "federation",
       "entries": [
-        "An empty answer is believed the second time",
-        "A kept copy is judged by what it holds; probe and group read keep no position",
-        "A landed copy's place digests the secret references its source is read with",
-        "A redirect's error told by its statement's text alone",
-        "A code host's foreign table is never ANALYZEd"
+        "A code host's foreign table is never ANALYZEd; the Redis MONITOR watch survives an idle read",
+        "A replica's JSON column stays JSON in the engine's copy of it",
+        "A cached table's copy is made again only when that table changed",
+        "A session's rows and a dropped table say which store table they changed",
+        "A delta is applied to an embedded DuckDB store through its broker",
+        "An API source's copy is cached on the PostgreSQL engine",
+        "A kept API copy is read again on the PostgreSQL engine",
+        "A kept API copy is read from its own schema on the PostgreSQL engine"
       ]
     },
     {
-      "scope": "freshness",
+      "scope": "files",
       "entries": [
-        "A table may override its source's freshness guarantee"
+        "The file adapter is given no Brotli Parquet file; chdb-core 26.11.1 (CVE-2026-111497,)",
+        "A saved crawl that names Parquet leaves only its own source unread; pg-ext asks for the restart on an upgrade (CVE-2026-111497,)",
+        "The Brotli check takes its source by the statement's model; the sources page is level in every language"
       ]
     },
     {
-      "scope": "gds",
+      "scope": "flight",
       "entries": [
-        "gds.graph.project takes a graph session's own labels and types",
-        "Hold a model relationship once where only the session maps its read"
+        "A stream collected in a cycle closes its source on its own loop",
+        "A client that stops early closes the source's cursor whatever the columns' types",
+        "Send a Cypher result as it is read (issue 445)",
+        "A Cypher query's parameters are read from the ticket's variables; a streamed cut answer says it was cut (#458, #459)"
       ]
     },
     {
       "scope": "glossary",
       "entries": [
-        "A computed column is tagged, typed, claimed and resolved as any column is"
+        "A table's Class is named once, never by a later alias",
+        "Adopting an entity with attributes grounds its Class in the adopted view",
+        "An adopted view leaves its entity's Class when it or the entity is removed",
+        "Removing an adopted view takes only the refs on its entity's term, and its Class is not exported"
       ]
     },
     {
       "scope": "governance",
       "entries": [
-        "A tag rule on a computed column masks or hides it",
-        "A computed column is judged by its name in validation",
-        "Writes answer supplied values, calls and joined columns as reads do",
-        "Upserts without a list, and RETURNING beside another source, read as written",
-        "A conflict update writes a supplied column into itself, and RETURNING names what it computes"
+        "A star over a derived table beside a join is its columns by name",
+        "A column list that names every item names every column",
+        "Judge a statement's calls by the functions served to its role",
+        "A name in PostgreSQL's own schema is PostgreSQL's",
+        "Judge operators and field reads as the calls PostgreSQL makes of them",
+        "A column's own call in DuckDB, and ClickHouse's ICU functions",
+        "A field read is judged by the value it is read of",
+        "DuckDB's functions are known by its own schema and by the names it binds unlisted",
+        "A name read of a relation or a JSON column is one it has",
+        "A star reads a table by its alias in the letter case its FROM gives it",
+        "A row read by its name past a view's hidden column of another letter case",
+        "A field of a column not served is refused as the column",
+        "Each relation of a view carries its hidden columns under names of its own",
+        "Calls judged by the engine that ships them; a literal is no call",
+        "A struct value is told by its fields",
+        "A relation of the model is judged as one, whatever its name",
+        "A session's role is told as its other settings are"
       ]
     },
     {
       "scope": "graph",
       "entries": [
-        "A fault after a model write says the model part is kept; the no-script line sits in the actions row",
-        "The page says a failed statement's model part is kept",
-        "Undo a failed statement in the state it ran in; the 500 body is the stream's",
-        "Undoing a statement that left the indexes as they were asks nothing of the store",
-        "A dropped relationship is a UNION ALL part of its own",
-        "A node of no label a WITH carries is read type by type, each type joined to its own relationships",
-        "Rows of one type named by place, read apart from earlier labels, and after a WHERE or a second WITH",
-        "A hop no relationship can be matches no row, never a held key compared with an untyped null"
-      ]
-    },
-    {
-      "scope": "graph-session",
-      "entries": [
-        "A read failing on a stale worker copy is read again"
+        "Dragging a node keeps the zoom and the view",
+        "A drop adds the shortest path through each table next to either end",
+        "A label whose view was never built is said uncounted, and the others are counted"
       ]
     },
     {
       "scope": "graphql",
       "entries": [
-        "A role with no record is refused a capability check"
+        "Rows read before a list fails part way are answered, and its entries are half the store's step",
+        "A streamed list's entries are 384 KB, within the memory an answer may hold",
+        "A streamed list's first batch is sent once it is an entry's size"
       ]
     },
     {
-      "scope": "hot",
+      "scope": "grpc_remote",
       "entries": [
-        "Money is its number and JSON its text on every surface, held or read",
-        "The rows held of a money are money, and an OPTIONAL's literal is its number or JSON text",
-        "A read the compiled adapter keeps on the engine holds no table for it"
+        "A packed message of the source's own type is refused as the Python client refuses it",
+        "A filter on a key column reads the method as the Python client does"
+      ]
+    },
+    {
+      "scope": "guard",
+      "entries": [
+        "A column is traced to its table once, however many ways lead back to it"
+      ]
+    },
+    {
+      "scope": "harness",
+      "entries": [
+        "Only tests under tests/ bring up the compose stack, so files outside it run with tests/unit"
+      ]
+    },
+    {
+      "scope": "http-adapter",
+      "entries": [
+        "A kept SQL read writes a JSON column as its JSON, as Python's answer does"
       ]
     },
     {
       "scope": "i18n",
       "entries": [
-        "Say why a decision on a found name was refused, in every language",
-        "Text for dashboard.unknown_period in every locale",
-        "Drop the translation memory entries for plural forms English does not have",
-        "Record the English of serverErrors.environments.token_addresses_another in every translation memory"
+        "Key the new translations by their locale in the translation memory"
       ]
     },
     {
-      "scope": "llm",
+      "scope": "integrity",
       "entries": [
-        "Hold newer OpenAI models to their published limits"
+        "A view that reads by alias holds its table and column",
+        "A CTE name stands for its table only where the CTE is in scope"
       ]
     },
     {
-      "scope": "looker",
+      "scope": "jdbc",
       "entries": [
-        "Looker as an OpenAPI brand, its LookML metadata and System Activity history",
-        "Views per model, timeframes and quoted columns read exactly, nullable answers named, egress-checked client"
+        "Dial Arrow Flight over TLS when the address is https"
       ]
     },
     {
-      "scope": "mcp",
+      "scope": "library",
       "entries": [
-        "A command may name a template for its result",
-        "An unknown resource names its address through shown_address"
+        "Write a library table's definition again where it differs, and nothing else of it",
+        "A crawl's Link depth, and its allowed hosts as one pattern",
+        "A crawl that holds a list of hosts says to add it again"
       ]
     },
     {
-      "scope": "model",
+      "scope": "model-store",
       "entries": [
-        "A reload that finds a new generated view writes its definition instead of failing at every check"
-      ]
-    },
-    {
-      "scope": "money",
-      "entries": [
-        "A projected money column is its number where the engine holds the source's text"
-      ]
-    },
-    {
-      "scope": "motherduck",
-      "entries": [
-        "The motherduck extension is installed before the sign-in starts the sync worker"
+        "A role's default lists pass the consequences gate"
       ]
     },
     {
       "scope": "mv",
       "entries": [
-        "One meaning of a request's time for every relation a statement reads",
-        "A rule's tables read through a view are routed, kept and resolved as the statement's own",
-        "Only a rule's view keeps a table at the place its definition names",
-        "A materialized view's definition holds the versions of the sources it reads",
-        "A bitemporal view's history survives a move of its sources; a held log's login is part of its place"
+        "A mask a materialized view states stands over the one copied from its sources",
+        "Record what each view column's rules were copied from",
+        "What an ordinary save, a view made again and an awaited table do to its rules",
+        "A table read with arguments, and a view a loaded file does not declare",
+        "Name a stored view's computed columns in one place",
+        "Hand a stored view's named definition to its build as a tree",
+        "One walk of a view's definition for its rules",
+        "A view waits for what the model does not govern, and settles at each build",
+        "A view whose rows a masked column keeps or leaves out is hidden from who reads it masked",
+        "Name a stored view's columns once, for its build, its readers and its version",
+        "A view's column read with arguments, unnested or pivoted starts with the masks it is read by",
+        "A view's column that has its own rules is never given its sources' again",
+        "A golden record's sources column starts with its sources' rules",
+        "A view column that gains a source is given that source's rules once",
+        "An adopted golden record its owner edited is given a gained source's rules",
+        "A role offered synthetic data of a source starts completely masked on a new view",
+        "A view a file homes in a region keeps the readers it names",
+        "A view loaded with the entity it reads is given that entity's rules",
+        "A golden record waits for its entity to be given rules of its own",
+        "A column defined anew waits for its entity as an added one does",
+        "A column is defined anew only where what it reads is",
+        "A view made before what feeds it is registered waits for its rules",
+        "Only a star hides what its table has not registered",
+        "A column no star gives yet waits through derived tables and plain views",
+        "A load registers the entity views only where a view it gives rules to may read one",
+        "An org store made before rules_from gets the column",
+        "A stored view keeps its rows while it is refreshed on the PostgreSQL engine"
       ]
     },
     {
       "scope": "neo4j",
       "entries": [
-        "The cancel of an ended request looks until Neo4j lists its statement"
+        "Only a Neo4j row is read for its federation hints at the code walk",
+        "The reach faces leave a live-by-choice type out; regenerate sourceTypes.json",
+        "A Neo4j copy source caches in its own catalog, not the code-host store",
+        "A neo4j source is read with the login it holds, on every save path",
+        "A refused login's message keeps the source's name through redaction",
+        "A source read live is read with the login its row holds",
+        "A copied Neo4j source has no Trino catalog of its own",
+        "The scripts that name a source catalog give its hints"
+      ]
+    },
+    {
+      "scope": "neo4j-export",
+      "entries": [
+        "Each relationship is its own with its properties, each value its own type",
+        "A number of the drawing is never exported as the node's own",
+        "A duration within a node's properties is written as one"
       ]
     },
     {
       "scope": "nl",
       "entries": [
-        "Accept a group-by's aggregated nodes column; tell a refused compile in GraphQL terms",
-        "A refused group-by compile names its own columns and nodes, not another root",
-        "Leave an argument-only table out of the breed question path",
-        "Hold each example to the tables the job's selection names for it"
+        "POST /data/nl-to-sql asks for query_development",
+        "A strict question sends the model the schema of its tables alone",
+        "A strict question sends the model the schema of its tables alone, restored after its red run",
+        "A strict question is sent no mutation or subscription root",
+        "An answer shows every served column, or lists those left out",
+        "A question about employees does not name the key that leads to them"
       ]
     },
     {
-      "scope": "orgs",
+      "scope": "packages",
       "entries": [
-        "The status route answers the creator and the platform administrator"
+        "Register GITHUB_TOKEN wherever it is read"
       ]
     },
     {
-      "scope": "params",
+      "scope": "pg-ext",
       "entries": [
-        "A parameter's values are read as the statement governed them",
-        "A parameter's values read under their own record, a rule's relations as governed",
-        "A parameter's values read under the org's caps, no further than the calls cap"
+        "Every Parquet reader is built with Brotli 1.2.1's decoder (CVE-2026-111497,)"
       ]
     },
     {
       "scope": "pgwire",
       "entries": [
-        "A JSON column an engine returns as text is described as JSON",
-        "A jsonb registered as json is json read straight from its source too",
-        "A PostgreSQL engine's jsonb is told and sent as json where registered so",
-        "Keep a served plan only when its callers share it",
-        "A two-step write computes its RETURNING over the rows served, and a SET names its column alone",
-        "A computed RETURNING item reads a column with no value by its registered type",
-        "A two-step write reads its comment's values, and a keyword it returns by its name",
-        "A write across sources names no session user its source does not answer",
-        "A two-step write tells no database, schema or user its source does not answer",
-        "A write split over two sources keeps the caller's parameters in place"
+        "The writes by key and the RETURNING read over them are one transaction",
+        "A store that cannot be read fails the request on the SQL and Cypher text paths",
+        "An engine URL that cannot be read fails the request, by its own error",
+        "Binary COPY is written in Rust from the engine's batches",
+        "A call a step of the product writes is told from its caller's",
+        "A statement written from a text that could not be read keeps no names",
+        "A column of NULLs an engine gives no type is described as its call returns, from an Arrow null too"
       ]
     },
     {
-      "scope": "polly",
+      "scope": "pinot",
       "entries": [
-        "Answer actions: Retry, Edit and resend, Open in editor, Insert at cursor",
-        "Answer actions reach every reader and keep the cursor",
-        "follow-up chips on the input after each answer",
-        "The model's blocks go back with only the fields it sent",
-        "Tools offer the term relationship types that exist, with their meanings",
-        "A chat outlives a page change; she finds views and computed columns; her plan keeps up"
+        "A Pinot source is read live through a built-in Rust code source",
+        "A declared Pinot table keeps its Pinot name; the live test waits for each container",
+        "A filter with no exact Pinot literal is applied after the read; a LIKE is sent without the limit"
       ]
     },
     {
-      "scope": "powerbi",
+      "scope": "prometheus",
       "entries": [
-        "Register the service principal token; list the Power BI hosts and registry read"
+        "Only the code's own tables are attached; a long matcher is left to the engine"
+      ]
+    },
+    {
+      "scope": "qdrant",
+      "entries": [
+        "A table-written code source's unregistered table is sampled by its own reader",
+        "The refusal of a held org's source names no requirement"
+      ]
+    },
+    {
+      "scope": "redis",
+      "entries": [
+        "Redis a built-in type; typed filters applied in the worker; json columns; RESP3 nulls and simple strings; error replies raised",
+        "A string table served from its declaration; redis tables on DuckDB and PostgreSQL land nowhere",
+        "A config-declared source serves its config tables from the apply, so the first build rebuilds nothing",
+        "A Redis source code rewritten for its tables is no change of the source; registered types win; every IR type decoded"
       ]
     },
     {
       "scope": "registration",
       "entries": [
-        "Name each table's embedding estimate under its columns",
-        "Estimate reads queued and kept, applications not counted, rate of finished runs",
-        "A count says whether it was bounded at the bound it read with"
-      ]
-    },
-    {
-      "scope": "release",
-      "entries": [
-        "A requirement id in lower case is taken out of the notes too"
+        "A table registered again keeps its primary key"
       ]
     },
     {
       "scope": "replicas",
       "entries": [
-        "A copy that still answers is kept, whether it expires or not"
+        "A table replicated row by row answers a join whole, and is refreshed",
+        "A chained join of row-level tables waits for the first one's rows",
+        "A replica's indexes are built only by a server on the store it landed in",
+        "No source column is registered under a name the row replica reads beside it",
+        "A replica is written into SQL Server, Fabric and Synapse again"
       ]
     },
     {
-      "scope": "router",
+      "scope": "rest,jsonapi",
       "entries": [
-        "Send split_part to the engine where a source has none; keep like names apart",
-        "Name the computed column a source has no exact form of before the construct inside it"
+        "A read of related rows is kept too, and the tests name what they compare"
       ]
     },
     {
-      "scope": "rust",
+      "scope": "rules",
       "entries": [
-        "The runtime's fork tests fork in a process of their own"
-      ]
-    },
-    {
-      "scope": "search",
-      "entries": [
-        "A streamed search whose request time ends closes with its error message",
-        "A search made before the link views first build is answered"
+        "A write reads a rule's schema-qualified name as a read does",
+        "A rule reads its own relations' names as PostgreSQL does, on reads as on writes",
+        "A query in a join group's condition reads what PostgreSQL shows it",
+        "A name of two relations in a row rule is refused by name",
+        "A refused group is quoted by its author's name, and a rule by place reads unnamed derived tables",
+        "A bare name is one column where any join around its relation merges it",
+        "A joined column is one the rule reads, and a renamed address stays an address",
+        "An address is sought among an array's elements as an address",
+        "What a name is, an address or none, is settled in one place, saved and applied alike",
+        "Addresses are matched by their text only where one registered column meets itself",
+        "Two sources' tables of one schema and name hold two columns, not one met with itself",
+        "A rule compares a column of addresses with itself as addresses, and a written list is a relation",
+        "A name after a short column list is read by place where relations further out hold it",
+        "A name a whole column list leaves out is read of the relation further out"
       ]
     },
     {
       "scope": "security",
       "entries": [
-        "The statement DuckDB ran ends outside its values; provisa_raise read where the statement writes its mark",
-        "Read an engine raise only at its opening; whole sentences for attached databases; ClickHouse kinds by code",
-        "A constant raise reads no row; DuckDB conflict sentences whole",
-        "throwIf message read by argument; whole sentences tightened; DuckDB commit key",
-        "A role's raise honoured only where its statement is known; Trino and ClickHouse marks read where the statement writes them",
-        "A column rule with a mask of its own no longer fails the build"
+        "A column rule with a mask of its own no longer fails the build",
+        "materialize_view, a right of its own to materialize a view",
+        "Refreshing a materialized view is gated by name, and the no-domain refusal comes first",
+        "The view form says a save becomes a request when the author's right is missing too",
+        "An error of a value a driver writes into a statement is told by its condition",
+        "An error of a value a table's rows write into a statement is told by its condition",
+        "A value a landing refuses is told by its column and type",
+        "An error that repeats its statement's line is told without it"
+      ]
+    },
+    {
+      "scope": "serving",
+      "entries": [
+        "A busy worker is not killed after 5 seconds",
+        "A busy worker is not killed after 5 seconds",
+        "Say why a worker is waited on for 120 seconds"
+      ]
+    },
+    {
+      "scope": "setup",
+      "entries": [
+        "Apply the setup wizard's choice on every worker",
+        "Note the config a worker reads once its settings are bound",
+        "Keep the config file once the other workers were told of it"
+      ]
+    },
+    {
+      "scope": "site",
+      "entries": [
+        "Keep \"AI-native\" on one line in the home page band at phone width"
+      ]
+    },
+    {
+      "scope": "source-indexes",
+      "entries": [
+        "An index built on a table's copy ends the kept reads of that table alone",
+        "An index built on a stored entity view ends every kept read, as any view's does"
+      ]
+    },
+    {
+      "scope": "sources",
+      "entries": [
+        "An API source's login goes where its form says, over https when ticked",
+        "A remote GraphQL credential kept in the org vault asks the vault's own right",
+        "Follow an answered address with one shared rule",
+        "A DuckDB file write no longer hangs behind a result still open",
+        "Ask for an answered page at the source's own address",
+        "The Snowflake edit form opens with the saved username"
       ]
     },
     {
       "scope": "sparql",
       "entries": [
-        "Only a money column is written as money; an unsized numeric keeps its digits",
-        "Read EXISTS, NOT EXISTS and MINUS wherever SPARQL puts them",
-        "A variable only an OPTIONAL binds is an EXISTS pattern's own where unbound",
-        "An EXISTS over a session edge reads the session relation",
-        "A statement the pipeline refuses is logged with its SQL",
-        "An EXISTS of the group's own triples is decided, not read",
-        "A glossary moved before the first look ends kept reads; only a production read names the version they are planned under",
-        "Read a typed form as Starlette does; bound the glossary read",
-        "An OPTIONAL no table of the subject can match leaves its variables unbound",
-        "First queries at once no longer break the parser until a restart"
+        "Read a source's hints only for a live-by-choice type; list wrapped as SPARQL text",
+        "Read dates and timestamps as CPython fromisoformat; live e2e and generate tests",
+        "An OPTIONAL link of several types is read as one hop, not the statement once per type",
+        "Read an OPTIONAL link of several types as one hop again",
+        "A link of several types is matched before the OPTIONALs written before it",
+        "List the SPARQL reach hint for the UI and order the kept reads' ties",
+        "MD5, SHA1, SHA256, SHA384, SHA512 and ENCODE_FOR_URI on each engine"
       ]
     },
     {
       "scope": "sql",
       "entries": [
-        "The names a counted nested read reads by are held from source columns"
+        "A statement of a nested list's rows stays Python's",
+        "One tokenizer reads all PostgreSQL text",
+        "The catalog core's parse goes through sqlglot's parse_one",
+        "PostgreSQL's kin and DuckDB read $1,$2 as two parameters"
+      ]
+    },
+    {
+      "scope": "sql-canvas",
+      "entries": [
+        "SELECT * draws every column ticked, and unticking one keeps the rest"
+      ]
+    },
+    {
+      "scope": "sqlite",
+      "entries": [
+        "A write to a local file is no longer undone by a read of the engine"
+      ]
+    },
+    {
+      "scope": "start",
+      "entries": [
+        "A start ends only its own checkout's servers, not every Provisa on the machine (#446)",
+        "The virtual environment check stays the start's first step (#446)",
+        "A restart ends only the server it recorded, a start touches no other's version file (#446)"
+      ]
+    },
+    {
+      "scope": "tags",
+      "entries": [
+        "Saving a tag keeps its Sensitive data option"
       ]
     },
     {
       "scope": "time-travel",
       "entries": [
-        "Judge every value a row rule compares an instant's ids with",
-        "Judge an id a row rule reads through a subquery or CASE",
-        "Read an ontology id in a row rule by its numbering",
-        "Read a value of no known source by all it may hold",
-        "Read a qualified name by everything it may name"
-      ]
-    },
-    {
-      "scope": "trace",
-      "entries": [
-        "An export cut short by its deadline says what the collector refused it for"
-      ]
-    },
-    {
-      "scope": "trace-scope",
-      "entries": [
-        "A read is kept by the windows its request was served while they are read again"
-      ]
-    },
-    {
-      "scope": "traces",
-      "entries": [
-        "Land the traces source dark: no picker entry until its form"
+        "Trace a name through scopes as the engine binds it"
       ]
     },
     {
       "scope": "transpiler",
       "entries": [
-        "An ordered array_agg answers on ClickHouse",
-        "A pg_catalog array_agg of an order and a FILTER on ClickHouse",
-        "Reshaping forms kept in the semantic text and in shape digests",
-        "A list past the driver limit is written in the statement",
-        "SQL Server binds 2098 values beside its statement",
-        "SQL Server binds 2097 values to a statement",
-        "A keyword is written so that an engine reads the keyword",
-        "A writer registered for DuckDB later is still read",
-        "A DuckDB macro named with its schema is written out too",
-        "A macro in a schema of the source is its own, and a clock written as a call reads the zone"
-      ]
-    },
-    {
-      "scope": "trino",
-      "entries": [
-        "A statement refused through the Flight proxy is a 400, as on every engine",
-        "A Trino source is read live through a built-in Rust code source",
-        "Discover a Trino source's tables over Trino's client protocol",
-        "A catalog-only Trino source reads a table name held in two schemas"
+        "A PostGIS value is its WKT wherever it is read",
+        "Datemultirange and its kin and int2vectorsend of a column answer on DuckDB",
+        "A ClickHouse read of a computed instant writes its value once",
+        "A ClickHouse text cast of a value said to be no instant keeps its type in sight",
+        "A clock called by pg_catalog is built as the clock, and the marks of names are keyed",
+        "An engine is told the name a call's column has in PostgreSQL",
+        "A clock is not named as another result of its select"
       ]
     },
     {
       "scope": "ui",
       "entries": [
-        "Review and create a suggested MDM mapping from a discovery run",
-        "A system left out of an MDM mapping is one mapped to no table",
-        "Page the suggested mapping and refresh the tables it creates",
-        "The template's columns use the standard TagsInput",
-        "Admin Dashboard at a glance: needs attention, health tiles, model and use cards",
-        "Dashboard period switch beside the description, under the Admin header",
-        "Panel commands float over their panel",
-        "The result grid commands stand under its column headers",
-        "Polly's starter suggestions fit the page",
-        "Inline Polly on the SQL editor, its errors and result columns",
-        "Grid commands over the header corner; touch and canvas rules",
-        "A starter question on every list page",
-        "Inline Polly offered from beside her panel, not from the grid; translations",
-        "Inline Polly asks an error about the whole text, keeps focus, never strands a confirm",
-        "Inline Polly status beside, not inside, the panel's chat gate",
-        "A relationship pill dropped on a Cypher result joins its relationships",
-        "Found names tab draws the count strip on its filter line",
-        "The found names list has a filter, status counts and an empty state",
-        "The found names list has a filter, status counts and an empty state",
-        "The old Ask page is gone; its Polly hint is on the agent page",
-        "The old Ask page is gone; its Polly hint is on the agent page",
-        "Sparkle guard lists inline Polly as an AI control",
-        "Ask your data is listed among the commands, and its page gives the answer its room",
-        "Number inputs take both separators from the page's language",
-        "Only the language's decimal separator marks decimals in number inputs",
-        "SideFold bar hint through Tip, not a native title",
-        "An agent's roles read as every role list does, and a loading tab shows the moving loader clear of the tab bar",
-        "The agent's roles field holds its own form cell",
-        "Provisa spinner registered as the theme Loader type",
-        "Provisa spinner arc long enough to clear the stem",
-        "The inline Polly box stays in view of a long query",
-        "Small loaders are the standard spinner, medium and larger the Provisa one",
-        "The graph says whose sources its Sources are"
-      ]
-    },
-    {
-      "scope": "ui-test",
-      "entries": [
-        "Pass editorViewRef in the profile Download JSON test",
-        "Drop duplicate editorViewRef prop that broke tsc in the image build"
+        "Every control that saves a change says so; Polly asks before a choice that saves",
+        "Change guard reads what a file binds at its top; picker tests answer the new question",
+        "A nested value is columns and subtables, shared, in the GraphQL results table",
+        "A subtable is the same size however deep it is",
+        "The entity diagram draws no system domain",
+        "The Canvas's Add a route and Only matches say they save nothing",
+        "The SPARQL page shows a term by its name, not its encoded form",
+        "The canonical-sources test's entity has the text-name fields",
+        "Agent approval writes refresh the served tables and free their buttons; the status badge guard reads past comments",
+        "The source picker's All chip shows its count",
+        "A graph node carries the number of its connected component",
+        "The Chart/Table switch sits at the right end of the card heading row",
+        "Group found names by type and by what they resolve to",
+        "The glossary and Context Health say Visible to AI, and a connecting program is an AI client",
+        "A data product request and the agentdata demo say AI client",
+        "A new agent is one full form, and its fields explain themselves",
+        "A generated view's SQL is read, not edited, and names its source",
+        "The \"Replicate row by row\" help opens the row-level replication section",
+        "A merge preview names the generated views it writes again, a pull those whose SQL is not used",
+        "A graph about a term opens with its lines at rest",
+        "The diagram and the Glossary load with the page's own loading state",
+        "Lists of domains, and the columns an entity names, are links",
+        "A graph is shown with its selection already marked",
+        "Pages give less to margins, and Polly's launcher is moved",
+        "The top bar ends where the page does below 116em too",
+        "The allowed hosts are typed in code font, and their label is not",
+        "The Sensitive data option's help links its docs section",
+        "The SQL tree's splitter is taken hold of where the results' one crosses it",
+        "The empty Favorites names every place with a star, and has no button",
+        "The SQL modeling dialog wraps its toolbars and folds its schema pane when narrow",
+        "An answer's table draws nested values as columns and subtables; files hold a row per list item",
+        "The SQL modeling dialog's schema tab is whole and clickable while the tree is folded",
+        "The SQL editors offer semantic SQL and the model's names, and an agent's steps are named by what they do",
+        "The SQL modeling dialog's result tabs stay in reach when its toolbars wrap",
+        "A subtable keeps its lines and an empty item its height; numbers stay as the table writes them",
+        "The relationship detail has four tabs",
+        "The same-entity finding opens the Meaning tab, and each form tab is tested"
       ]
     },
     {
       "scope": "views",
       "entries": [
-        "Reshaped and FROM-item reads of a view judged for the reader",
-        "A reshape through a CTE, a join or a view it reads told apart",
-        "A row rule held on each read of a table in a stored view",
-        "One relationship filter holds one read a command is given",
-        "Each read of a table counted, and a relationship held to its own call",
-        "A star that renames or replaces columns names none a history is filtered by",
-        "An item of several columns leaves no output known by its name",
-        "A select item is one column only where every part of it is known to be",
-        "The literals, slices and extension functions a select item may hold are known"
-      ]
-    },
-    {
-      "scope": "writes",
-      "entries": [
-        "A refused write's sources told without an f-string the SQL guard reads as text"
+        "A read of an out-of-date materialized view starts its rebuild",
+        "A materialized view starts with the masks and hidden columns of its sources",
+        "A view added again, and a golden record, start with the masks of what they are read from",
+        "Copied masks carry their why, and the times of a versioned view follow its own time columns",
+        "The times an inheriting view answers are masked and hidden as the valid time they are read from",
+        "A configuration loaded again keeps why each copied mask was set",
+        "The times a versioned view answers are granted and masked as its own time columns",
+        "A generated view's SQL is changed at what generated it",
+        "A removed view's name takes a view of one's own",
+        "materialize_view is asked wherever a view's sources judge it",
+        "An entity's stored views are read through where materialize_view is asked",
+        "A stored view's columns are read by the names it holds them under",
+        "A refused import, upload or load names its views and domains in every language"
       ]
     },
     {
       "scope": "",
       "entries": [
-        "A write is seen by the next read of a hot table on every worker",
-        "A table Redis had no room to mark is promoted by a later read",
-        "A write to a table held hot is sent to its source",
-        "A buffered write is not measured against the redirect threshold",
-        "Only a read the engine runs makes a small table hot",
-        "Rows held in memory name their columns in a statement sent to MariaDB",
-        "A table held for the engine's joins ends no kept direct read",
-        "Power BI discovery proposals, bi_proposals store, admin router, type wiring",
-        "Power BI prose checked against its served schema; regenerated sourceTypes.json",
-        "BIRelationship.cardinality may be None where unresolved",
-        "A metric over a name a derived table answers to is checked at every table save"
+        "agents, their tags and the lists that name them follow one rule each",
+        "A load that keeps an environment's roles updates their default lists",
+        "A Bolt read from batches waits, fails and is recorded as one from rows",
+        "A time with an offset is a Bolt time from any engine batch, and no type is left to Python",
+        "A projection read as columns holds what its rows do, from any engine",
+        "Polly puts a refused change right and never asks for the same one twice",
+        "The ends of a relationship are named without shaping a name; the chat tests are given what a refused change needs",
+        "JSON:API gives the first page of a statement with no LIMIT"
       ]
     }
   ]
