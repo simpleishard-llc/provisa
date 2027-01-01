@@ -349,7 +349,9 @@ class _Pieces:
     refusal. And a relation between two pieces need be found from one end alone, the other piece
     having it in ``reaches``: the end kept is a view's, which every branch of a union it reads
     shares, so a union's branches are one way of looking from beyond rather than one each, and
-    views read side by side do not multiply them."""
+    views read side by side do not multiply them. Nor need a set that is one piece say which
+    instance of several alike it holds (:meth:`_stand_ins`): a path search's steps each read a
+    union of the relationship's two ways, and told apart they were 2 ** steps ways of looking."""
 
     def __init__(
         self,
@@ -374,6 +376,21 @@ class _Pieces:
                 into[b].add(a)
         self._near = {m: self._related[m] | self._partners[m] for m in members}
         self._memo: dict[int, list[tuple[_Piece, ...]]] = {}
+        # (a choice's own instances, what one of them is related to beyond them) -> that one
+        self._alike: dict[tuple[frozenset[int], frozenset[int]], int] = {}
+
+    def _stand_ins(self, seen: frozenset[int], private: frozenset[int]) -> frozenset[int]:
+        """``seen``, each instance of ``private`` as one that stands for all of ``private`` related
+        to exactly the same instances beyond it: whatever a set is combined with, it connects to
+        the one just where it connects to the other. Only for a set that is one piece: two pieces
+        each holding one of several alike would be told as holding the same instance, which
+        connects them, and a product would be let through."""
+        return frozenset(
+            self._alike.setdefault((private, frozenset(self._near[i] - private)), i)
+            if i in private
+            else i
+            for i in seen
+        )
 
     def _beyond_seen(self, instance: int, private: frozenset[int]) -> bool:
         """Whether something beyond the choice (outside ``private``) can be ``instance`` or be
@@ -457,6 +474,8 @@ class _Pieces:
             named = lead.named or any(p in holder for p in lead.partners)
             seen = frozenset().union(*(p.seen for p in together))
             reaches = frozenset().union(*(p.reaches for p in together)) - seen
+            if self._views is not None and len(grouped) == 1:
+                seen = self._stand_ins(seen, private)
             still_seen = frozenset(i for i in seen if self._beyond_seen(i, private))
             still_reaches = frozenset(o for o in reaches if o not in private)
             out.append(
