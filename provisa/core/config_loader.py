@@ -678,6 +678,50 @@ async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ
     return recorded
 
 
+async def _check_procedures(
+    config: ProvisaConfig, conn: "Connection", *, connected: bool
+) -> None:  # REQ-205
+    """Hold each command of ``config`` that calls a stored procedure to its source's catalog, as
+    its registration is: its binding and its arguments' types become the catalog's, and one the
+    catalog does not list, or the database's own, refuses the configuration. A source that cannot be
+    read now keeps its commands as declared, and each call of them is held to it
+    (``executor.procedure_catalog``). ``connected``: the org's sources are, as they are stored; a
+    seed or a rebuild precedes its connections. Read before the apply's transaction, which no
+    source holds open."""
+    from provisa.core.procedure import BINDING_KEY
+
+    calling = {
+        f.name: f
+        for f in config.functions
+        if f.impl_kind == "source_procedure" and BINDING_KEY in f.binding
+    }
+    if not calling:
+        return
+    from provisa.api.app import state
+    from provisa.executor.procedure_catalog import checked
+
+    stored = await source_repo.get_many(conn, sorted({f.source_id for f in calling.values()}))
+    declared = {s.id: s for s in config.written.sources}
+    moved = {i for i, s in declared.items() if source_repo.reconnects(stored.get(i), s)}
+    types = {i: row["type"] for i, row in stored.items()}
+    types |= {i: s.type.value for i, s in declared.items()}
+    pool = state.source_pools.now("a load checks its procedures") if connected else None
+    found, problems = await checked(
+        [
+            {**f.model_dump(), "arguments": [a.stored() for a in f.arguments]}
+            for f in calling.values()
+        ],
+        types,
+        pool,
+        moved,
+    )
+    if problems:
+        raise ValueError("; ".join(problems))
+    for name, held in found.items():
+        calling[name].binding = held.binding
+        calling[name].arguments = [FunctionArgument.model_validate(a) for a in held.arguments]
+
+
 async def _upsert_sources(  # REQ-012, REQ-250, REQ-2267
     conn: "Connection", config: ProvisaConfig, recorded: dict[str, dict]
 ) -> None:
@@ -3539,6 +3583,7 @@ async def _apply(
     carried_scans: Path | None = None,
     naming_by: str | None = None,
     contract_right: "ContractRight | None",
+    connected: bool = False,
 ) -> list[str]:
     from provisa.core import model_change
     from provisa.core.org_settings import declared_naming_applied
@@ -3553,6 +3598,7 @@ async def _apply(
     # REQ-2267: the built-in sources' code is written before the transaction, which no fetch of
     # a spec or schema holds open.
     recorded = await _record_builtin_code(config)
+    await _check_procedures(config, conn, connected=connected)
     async with model_change.scope(label):
         model_change.label(label)
         with unnarrowed():
@@ -3626,6 +3672,7 @@ async def apply_config(  # REQ-1919, REQ-164
         defer_unregistered=False,
         naming_by=naming_by,
         contract_right=contract_right,
+        connected=True,
     )
 
 
@@ -3669,6 +3716,7 @@ async def dry_run_config(  # REQ-2222
     from provisa.core.store_config import model_changes, store_model
 
     _validate_destinations(config)
+    await _check_procedures(config, conn, connected=True)
     async with model_change.committed_by_caller():
         with domain_policy.trial(), unnarrowed():
             try:

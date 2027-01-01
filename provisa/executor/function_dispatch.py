@@ -678,9 +678,20 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
     pool = state.source_pools.of(sources_of(state))
     procedure = parameters_of(fn.get("name", fn["function_name"]), fn.get("binding") or {})
     if procedure is not None:
+        from provisa.core.procedure import RoutineRefused
+        from provisa.executor import procedure_catalog
         from provisa.executor.drivers.procedures import ProcedureNotCommitted
+        from provisa.transpiler.procedure_call import DIALECTS
 
-        call = stored_procedure_call(fn, procedure, args, pool.dialect_for(src_id))
+        dialect = pool.dialect_for(src_id)
+        if dialect in DIALECTS:  # of any other, the call itself is refused
+            try:
+                procedure = await procedure_catalog.parameters(
+                    pool, state.source_types.get(src_id), fn
+                )
+            except RoutineRefused as refused:
+                raise ApiError(422, refused.code, str(refused), **refused.params) from refused
+        call = stored_procedure_call(fn, procedure, args, dialect)
         try:
             return await pool.call_procedure(src_id, call)
         except ProcedureNotCommitted as exc:
