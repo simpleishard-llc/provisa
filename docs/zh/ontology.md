@@ -684,7 +684,7 @@ SPARQL 以标准词汇返回本体，因此 RDF 工具读取它的方式与读�
 - 属性之间的"是一种"关系是 `rdfs:subPropertyOf`；
 - 每个术语的名称是 `skos:prefLabel`，定义是 `skos:definition`。
 
-术语以它的词汇 IRI 命名，即 `<your Provisa address>/vocab/term/<name>`，这个 IRI 为它所锚定的表中的行指定类型。已停用的术语不作任何陈述。
+术语以它的词汇 IRI 命名，即 `<your Provisa address>/vocab/term/<name>`，这个 IRI 为它所锚定的表中的行指定类型。已停用的术语在其中不再是类或属性。它保留自己的标签和定义，陈述 `owl:deprecated` 为 `true`，并在策展人指定了继任者时用 `dcterms:isReplacedBy` 指向该继任者。
 
 ```sparql
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
