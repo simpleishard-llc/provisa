@@ -24,6 +24,12 @@ const collected = /<h2>What we collect<\/h2>\s*<p>(\w+) things, and nothing beyo
 const items = [...(collected?.[2] ?? "").matchAll(/<li>(.*?)<\/li>/gs)].map((m) => m[1].replace(/\s+/g, " ").trim());
 
 describe("REQ-2286 privacy page", () => {
+  it("describes itself to search engines in the agreed words", () => {
+    const head = /<head>(.*?)<\/head>/s.exec(html)?.[1] ?? "";
+    const descriptions = [...head.matchAll(/<meta (?:name|property)="(?:\w+:)?description" content="([^"]*)"/g)].map((m) => m[1]);
+    expect(descriptions).toEqual(["What Provisa collects, why, and how to control it."]);
+  });
+
   it("lists as many things as it says it collects", () => {
     expect(items.length).toBeGreaterThan(0);
     expect(collected?.[1]).toBe(NUMBERS[items.length]);
