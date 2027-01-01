@@ -2090,48 +2090,113 @@ def _req635_then(shared_data):
 
 
 @given("a source type with a Trino connector configured")
-def _req636_source(shared_data):
-    # mongodb HAS a Trino connector; graphql_remote resolves via the native path.
-    shared_data["r636_connectored"] = SourceType.mongodb
-    shared_data["r636_native_only"] = SourceType.graphql_remote
+def _req636_source(shared_data, control_plane):
+    # mongodb has a Trino connector; quickbooks has none; graphql_remote has one and overrides it
+    # with a native listing. Each is registered in the test's own control plane.
+    shared_data["r636_plane"] = control_plane
+
+    async def _seed():
+        async with control_plane.org().acquire() as conn:
+            await conn.execute(
+                "INSERT INTO sources (id, type, host, port, database)"
+                " VALUES ('m1', 'mongodb', 'mongo.invalid', 27017, 'shop')"
+            )
+            await conn.execute("INSERT INTO sources (id, type) VALUES ('q1', 'quickbooks')")
+            await conn.execute("INSERT INTO sources (id, type) VALUES ('g1', 'graphql_remote')")
+
+    _asyncio.run(_seed())
 
 
 @when("schema or table introspection is triggered")
-def _req636_introspect(shared_data):
-    from provisa.api.admin.introspect import native_schemas
-    from provisa.executor.pool import SourcePool
+def _req636_introspect(shared_data, monkeypatch):
+    from types import SimpleNamespace
 
-    async def _run():
-        class _NoPool:
-            def has(self, sid):
-                return False
+    from provisa.api import app
+    from provisa.api.admin import schema_query
+    from provisa.federation.engine import build_duckdb_engine, build_trino_engine
+    from provisa.federation.runtime import EngineRuntime
+    from provisa.mongodb.fetch import MongoConnection
+    from tests.bound_statements import handed
 
-        # mongodb: no cheap native path AND has a Trino connector -> native_schemas
-        # returns None, signalling the caller to use the Trino path.
-        mongo_native = await native_schemas(
-            "m1", "mongodb", cast(SourcePool, _NoPool()), MagicMock()
+    plane = shared_data["r636_plane"]
+    asked: list[str] = []  # what the engine's catalog is asked
+    dialed: list[str] = []  # what the source's own driver is asked
+
+    async def _catalog_read(_state, _engine, sql, _reason):
+        asked.append(sql)
+        name = "orders" if "information_schema.tables" in sql else "trino_listed"
+        return SimpleNamespace(rows=[(name,)])
+
+    class _Client:
+        def __enter__(self):
+            dialed.append("mongodb")
+            return {"shop": SimpleNamespace(list_collection_names=lambda: ["driver_listed"])}
+
+        def __exit__(self, *_exc):
+            return None
+
+    info = cast(Any, SimpleNamespace(context={}))  # the process itself asking: no caller to gate
+
+    async def _listed(patched, engine, source_id, schema):
+        """The schemas and tables the admin API lists of ``source_id`` with ``engine`` bound."""
+        # A state of this test's own: the process's holds whatever an earlier module's boot left,
+        # such as a model store whose schema is dropped.
+        state = SimpleNamespace(
+            model_db=plane.org(),
+            admin_db=plane.platform,
+            config=None,
+            source_types={"m1": "mongodb", "q1": "quickbooks", "g1": "graphql_remote"},
+            source_pools=handed(SimpleNamespace(has=lambda _sid: False)),
+            catalog_for=lambda sid: f"{sid}_catalog",
         )
-        # graphql: native path returns a value (fixed constant) -> native is used.
-        graphql_native = await native_schemas(
-            "g1", "graphql", cast(SourcePool, _NoPool()), MagicMock()
-        )
-        return mongo_native, graphql_native
+        state.federation_engine = EngineRuntime(engine, state)
+        patched.setattr(app, "state", state)
+        try:
+            schemas = await cast(Any, schema_query.Query()).available_schemas(
+                info, source_id=source_id
+            )
+            tables = [] if schema is None else await schema_query.offered_tables(source_id, schema)
+        finally:
+            await state.model_db.close()
+        return schemas, [t.name for t in tables]
 
-    mongo_native, graphql_native = _asyncio.run(_run())
-    shared_data["r636_mongo_native"] = mongo_native
-    shared_data["r636_graphql_native"] = graphql_native
-    shared_data["r636_mongo_has_connector"] = shared_data["r636_connectored"] in TRINO_CONNECTORS
+    async def _run(patched):
+        shared_data["r636_trino"] = await _listed(patched, build_trino_engine(), "m1", "shop")
+        shared_data["r636_trino_asked"], shared_data["r636_trino_dialed"] = (
+            list(asked),
+            list(dialed),
+        )
+        asked.clear()
+        shared_data["r636_native_only"] = await _listed(patched, build_trino_engine(), "q1", None)
+        shared_data["r636_override"] = await _listed(patched, build_trino_engine(), "g1", None)
+        shared_data["r636_unattached"] = await _listed(patched, build_duckdb_engine(), "m1", "shop")
+        shared_data["r636_native_asked"] = list(asked)
+
+    # Put back when the step ends: the harness's teardown reads the process's state.
+    with monkeypatch.context() as patched:
+        patched.setattr(schema_query, "run_admin_catalog_sql", _catalog_read)
+        patched.setattr(MongoConnection, "client", lambda _self: _Client())
+        _asyncio.run(_run(patched))
 
 
 @then(
     "Trino is used as the introspection path; native driver is used only when no connector exists"
 )
 def _req636_then(shared_data):
-    # mongodb has a Trino connector; native_schemas defers (None) so the caller uses Trino.
-    assert shared_data["r636_mongo_has_connector"] is True
-    assert shared_data["r636_mongo_native"] is None
-    # graphql resolves via native path (returns a concrete value, not None).
-    assert shared_data["r636_graphql_native"] == ["graphql"]
+    assert SourceType.mongodb in TRINO_CONNECTORS
+    assert SourceType.quickbooks not in TRINO_CONNECTORS
+    # mongodb on Trino: schemas and tables come from the source's Trino catalog, not its driver.
+    assert shared_data["r636_trino"] == (["trino_listed"], ["orders"])
+    assert len(shared_data["r636_trino_asked"]) == 2
+    assert all('"m1_catalog".information_schema' in q for q in shared_data["r636_trino_asked"])
+    assert shared_data["r636_trino_dialed"] == []
+    # A type with no connector, one whose native listing overrides it, and the same mongodb source
+    # on an engine that holds no attach of it (REQ-1730) are listed natively; the engine's catalog
+    # is asked nothing.
+    assert shared_data["r636_native_only"] == (["default"], [])
+    assert shared_data["r636_override"] == (["graphql"], [])
+    assert shared_data["r636_unattached"] == (["shop"], ["driver_listed"])
+    assert shared_data["r636_native_asked"] == []
 
 
 # ---------------------------------------------------------------------------

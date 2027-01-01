@@ -21,7 +21,6 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp

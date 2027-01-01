@@ -119,6 +119,29 @@ Los orígenes empresariales rara vez admiten tiempo real. Los datos llegan por c
 
 Una sonda que no tiene nada que comparar (sin marca de agua, centinela ni consulta de sonda) recurre al TTL.
 
+### Un comando de frescura {: #a-freshness-command }
+
+Un [comando](commands.md) registrado puede responder por una tabla cuando otro sistema sabe que sus datos cambiaron, como una ejecución de dbt, un manifiesto de archivos o un procedimiento almacenado. Provisa llama al comando con el nombre de la tabla, `source_id.schema.table`, y guarda el único valor que devuelve junto a la copia de la tabla. Ese valor es una versión: sirve una marca de tiempo, un identificador de ejecución o un hash. Cuando una llamada posterior devuelve uno distinto, la copia está obsoleta.
+
+El comando debe ser de solo lectura, tomar un argumento de texto y devolver una fila con un valor. En su formulario, marque **Responde si una tabla está actualizada** y rellene los tres ajustes. En un archivo de configuración son el `freshness_contract` del comando:
+
+```yaml
+    freshness_contract:
+      min_interval: 60      # seconds between two calls about one table
+      time_limit: 5         # seconds one call may take
+      role: data_steward    # the role it is called as, whoever's query needs the answer
+```
+
+Después elija el comando en la tabla, con una señal de cambio `probe` o `ttl_probe`:
+
+```yaml
+    change_signal: probe
+    probe_type: command
+    freshness_command: orders_version
+```
+
+Hasta que pase `min_interval`, vale la última respuesta. Una llamada que falla, o que supera `time_limit`, deja desconocida la frescura de la tabla. La página de la tabla muestra entonces el error, y una consulta que espera la frescura de la tabla se rechaza con él. Las vistas siguen a sus entradas y no pueden indicar un comando de frescura.
+
 ### Casi tiempo real desde un flujo de cambios {: #near-real-time-from-a-change-feed }
 
 Cuando un origen no puede soportar carga de consultas en vivo pero ya publica sus cambios, un flujo de cambios da datos casi en tiempo real sin tocar el origen en el momento de la consulta. Las consultas leen la réplica local, que es rápida y no pone carga en el origen, mientras el bucle de eventos aplica los cambios a medida que llegan. Los datos solo se retrasan lo que se retrasa el flujo, normalmente segundos.

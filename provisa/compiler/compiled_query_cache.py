@@ -177,8 +177,8 @@ def _read_by_a_rule(tree: exp.Expr, constants: frozenset[str]) -> set[int]:
       no relationship's, whatever its value, and is blanked;
     - those in a side of an equality that also holds a column: the side is compared, literals and
       all, with a registered relationship's computed side (`join_guard.form_of`);
-    - every one of an equality on a string position: a graph walk's own trail check is known by
-      its whole text (`walk_checks.compiled`);
+    - every one of an equality on a string position, and of an OR that holds one: a graph walk's
+      own trail check is known by its whole text (`walk_checks.compiled`);
     - the arguments of a call in FROM: a code command's name the tables it reads
       (`sql_validator.view_command_reads`);
     - a type's parameters, which are part of the type an expression is compared by."""
@@ -189,9 +189,13 @@ def _read_by_a_rule(tree: exp.Expr, constants: frozenset[str]) -> set[int]:
     def keep(node: exp.Expr) -> None:
         read.update(id(literal) for literal in node.find_all(exp.Literal))
 
-    for node in tree.find_all(exp.EQ, exp.Table, exp.DataTypeParam):
+    for node in tree.find_all(exp.EQ, exp.Or, exp.Table, exp.DataTypeParam):
         if isinstance(node, exp.DataTypeParam):
             keep(node)
+        elif isinstance(node, exp.Or):
+            # Of a chain of them the outermost holds the rest: it alone is searched.
+            if not isinstance(node.parent, exp.Or) and node.find(exp.StrPosition):
+                keep(node)
         elif isinstance(node, exp.Table):
             if isinstance(node.this, exp.Anonymous):
                 keep(node.this)
