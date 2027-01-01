@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Chiave fonetica e prima parola",
     "blockSizeLimitLabel": "Limite di dimensione del blocco",
     "blockSizeLimitHelp": "Un blocco con più righe di questo limite non viene mai confrontato; è elencato in Context Health perché la sua chiave possa essere ristretta.",
+    "hubSizeLimitLabel": "Limite di dimensione dell'unione",
+    "hubSizeLimitHelp": "Le righe che si unirebbero in un record con più righe di questo limite restano separate e sono elencate in Context Health, dove uno steward le rilascia o le tiene separate.",
     "blockingKey": {
       "phonetic": "Chiave fonetica",
       "first_token": "Prima parola",
@@ -258,12 +260,12 @@
     "pickNoTerm": "Nessun termine adatto? Un'entità ha prima bisogno di un termine.",
     "pickCreate": "Crea un termine nel glossario",
     "pickCreateNamed": "Crea il termine \"{{name}}\" nel glossario",
-    "linkCount_many": "{{count}} di collegamenti",
-    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
     "goldenRelationships": "Relazioni create con essa:",
     "definitionGenerated": "Generata",
     "textSource": "nomi trovati nel testo",
     "textSourceOf": "I nomi trovati nel testo analizzato sono record di questa entità: {{type}}.",
-    "textHandling": "Come vengono gestiti i nomi trovati nel testo"
+    "textHandling": "Come vengono gestiti i nomi trovati nel testo",
+    "linkCount_many": "{{count}} di collegamenti",
+    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini."
   }
 }

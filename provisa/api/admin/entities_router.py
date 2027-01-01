@@ -22,7 +22,7 @@ role is the right to create relationships in the column's own domain; a caller w
 an ordinary ``entity_grounding`` request to that domain's stewards.
 """
 
-# Requirements: REQ-2281, REQ-2459
+# Requirements: REQ-2281, REQ-2375, REQ-2459
 
 from __future__ import annotations
 
@@ -55,6 +55,7 @@ from provisa.entities import groundings, store
 from provisa.entities.model import (
     ATTRIBUTE_ROLE,
     DEFAULT_BLOCK_SIZE_LIMIT,
+    DEFAULT_HUB_SIZE_LIMIT,
     ENTITIES_DOMAIN_ID,
     EntityRefused,
 )
@@ -336,6 +337,18 @@ def _block_size_limit(value: Any) -> int:
     return value
 
 
+def _hub_size_limit(value: Any) -> int:
+    """REQ-2375: a request's hub size limit: a whole number of rows (checked by the store)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ApiError(
+            400,
+            "entity.bad_hub_size_limit",
+            f"A hub size limit is a whole number of rows, not {value!r}",
+            limit=str(value),
+        )
+    return value
+
+
 def _attribute_survivorship(value: Any) -> dict[str, str] | None:
     """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a request's survivorship rule per
     attribute, {attribute name: rule} (checked by the store); absent changes none."""
@@ -489,6 +502,7 @@ def _public(entity: dict) -> dict:
         # REQ-2374: null blocks by the roles' defaults.
         "blocking_keys": entity["blocking_keys"],
         "block_size_limit": entity["block_size_limit"],
+        "hub_size_limit": entity["hub_size_limit"],
         "owner": entity["created_by"],
         "created_at": entity["created_at"].isoformat() if entity["created_at"] else None,
         "scan": _scan(entity["name"]),
@@ -667,6 +681,92 @@ async def oversized_blocks(
     out = _reached(rows, allowed, selection(domains), "blocks", admits)
     await reads.approved("ENTITY BLOCKS")
     return out
+
+
+async def _held_shown(request: Request, only: str | None = None) -> tuple[list[dict], list[dict]]:
+    """REQ-2375: every held hub row (of entity ``only``, where given) of the tables Context Health
+    reads, and those of them the caller is shown: one gathers rows of every domain feeding its
+    entity, so it is shown only to a caller reaching each domain it gathers from and reading every
+    value of the entity as it is."""
+    from provisa.api import _entity_tables
+    from provisa.api._entity_admission import BLOCKED, kept_reads
+
+    allowed = allowed_domains_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        fed_by = await _health_fed_by(cast("Connection", conn))
+        reads = await kept_reads(cast("Connection", conn), request.state.role)
+    rows: list[dict] = []
+    for name, fed in sorted(fed_by.items()):
+        if only in (None, name):
+            rows.extend(await _entity_tables.held_hub_rows(name, sorted(fed)))
+    shown = [
+        row
+        for row in rows
+        if (allowed is None or {d["domain_id"] for d in row["domains"]} <= allowed)
+        and reads.entity(row["entity"], BLOCKED)
+    ]
+    await reads.approved("ENTITY HELD HUB ROWS")
+    return rows, shown
+
+
+@router.get("/held")
+async def held_hub_rows(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """REQ-2375 (Context Health): every hub row held for a steward in place of being merged, as it
+    gathers more rows than its entity's limit or identifiers of one kind from one domain that no
+    row there holds together. Each has its size, the limit, the names and the identifiers it
+    gathers, and what a steward decided (None: it waits). Those waiting that the caller may not be
+    shown are counted (:func:`_held_shown`). REQ-2259: only those gathering from one of the navbar's selected
+    ``domains``. REQ-1387: none of a system domain or a derived or internal table."""
+    _require_steward(request)
+    every, shown = await _held_shown(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        decided = await store.held_decisions(cast("Connection", conn))
+    selected = selection(domains)
+
+    def viewed(rows: list[dict]) -> list[dict]:
+        return [r for r in rows if in_view(selected, {d["domain_id"] for d in r["domains"]})]
+
+    waiting = {"decision": None, "decided_by": None}
+    listed = [
+        {**row, **decided.get((row["entity"], row["hub_key"]), waiting)} for row in viewed(shown)
+    ]
+    undecided = sum((row["entity"], row["hub_key"]) not in decided for row in viewed(every))
+    return {
+        "held": listed,
+        "hidden_count": undecided - sum(row["decision"] is None for row in listed),
+    }
+
+
+@router.put("/{name}/held/{hub_key}")
+async def decide_held_hub_row(request: Request, name: str, hub_key: str) -> dict:
+    """REQ-2375: release a held hub row (``release``: it merges) or keep it apart (``apart``), from
+    the next refresh on and at every one after. The choice may be changed. Only a hub row the
+    caller is shown is decided."""
+    _require_steward(request)
+    body = await request.json()
+    by = getattr(getattr(request.state, "identity", None), "user_id", None)
+    _every, shown = await _held_shown(request, name)
+    if hub_key not in {row["hub_key"] for row in shown}:
+        raise ApiError(
+            404,
+            "entity.held_not_found",
+            f"No held hub row {hub_key!r} of entity {name!r}",
+            entity=name,
+            key=hub_key,
+        )
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        try:
+            await store.decide_held(
+                cast("Connection", conn), name, hub_key, str(body.get("decision")), by=by
+            )
+        except EntityRefused as exc:
+            raise _refused(exc) from exc
+    return {"entity": name, "hub_key": hub_key, "decision": body["decision"]}
 
 
 @router.get("/alias-conflicts")
@@ -1302,6 +1402,7 @@ class NewEntity(BaseModel):
     name_frequency_threshold: Any = None
     blocking_keys: Any = None
     block_size_limit: Any = None
+    hub_size_limit: Any = None
     alias_lists: Any = None
 
 
@@ -1377,6 +1478,12 @@ async def create_entity(request: Request, new: NewEntity) -> dict:
                         if body.get("block_size_limit") is None
                         else _block_size_limit(body["block_size_limit"])
                     ),
+                    # REQ-2375: as the block size limit.
+                    hub_size_limit=(
+                        DEFAULT_HUB_SIZE_LIMIT
+                        if body.get("hub_size_limit") is None
+                        else _hub_size_limit(body["hub_size_limit"])
+                    ),
                     # REQ-2281 (amended 2026-12-03): a body stating no kind makes the design's
                     # default kind, resolved (EntityBlockConfig.kind).
                     kind=str(body.get("kind", "resolved")),
@@ -1432,6 +1539,11 @@ async def update_entity(request: Request, name: str) -> dict:
                         None
                         if body.get("block_size_limit") is None
                         else _block_size_limit(body["block_size_limit"])
+                    ),
+                    hub_size_limit=(
+                        None
+                        if body.get("hub_size_limit") is None
+                        else _hub_size_limit(body["hub_size_limit"])
                     ),
                     canonical=body.get("canonical"),
                     closed=body.get("closed"),

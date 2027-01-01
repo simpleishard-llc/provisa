@@ -1518,6 +1518,9 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PR
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS blocking_keys JSONB;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL DEFAULT 1000
     CHECK (block_size_limit >= 2);
+-- REQ-2375: the most rows a hub row may gather and still merge; one past it is held for a steward.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS hub_size_limit INTEGER NOT NULL DEFAULT 1000
+    CHECK (hub_size_limit >= 2);
 -- REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the kind in the term's
 -- entity block: resolved (matched from its groundings) or keyed (amendment cddda6318b).
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'resolved'
@@ -1665,6 +1668,20 @@ CREATE TABLE IF NOT EXISTS entity_hub_keys (
     hub_key   UUID NOT NULL,
     tenant_id UUID,
     PRIMARY KEY (entity, identity)
+);
+
+-- REQ-2375: what a steward decided of a hub row held for gathering too much, by the key it has when
+-- it merges: 'release' lets it merge, 'apart' keeps its rows apart, at every refresh. Kept beside
+-- the key it names, which is never removed, so an entity made again keeps its choices.
+CREATE TABLE IF NOT EXISTS entity_held_decisions (
+    entity     TEXT NOT NULL,
+    hub_key    TEXT NOT NULL,
+    decision   TEXT NOT NULL CONSTRAINT entity_held_decisions_decision_check
+        CHECK (decision IN ('release', 'apart')),
+    decided_by TEXT,
+    decided_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tenant_id  UUID,
+    PRIMARY KEY (entity, hub_key)
 );
 
 -- REQ-2394: the key of each linked source row, a random v4 UUID held against the row's locator, a

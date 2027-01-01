@@ -68,6 +68,7 @@ TARGETS = BuildTargets(
     values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
     weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
     blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
+    held_table=lambda domain: exp.table_(f"held_{domain}", quoted=True),
     hub_keys_table=lambda entity: exp.table_(f"hub_keys_{entity}", quoted=True),
     row_keys_table=lambda entity: exp.table_(f"row_keys_{entity}", quoted=True),
 )
