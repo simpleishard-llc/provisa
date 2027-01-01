@@ -340,10 +340,11 @@ _ENDS: dict[str, tuple[bool, tuple[Any, ...] | None]] = {
 
 
 def _running(conn: psycopg.Connection) -> list[tuple[str, str, str]]:
-    """The statements that read ``many`` and are not over: whose each is, its state and its text."""
+    """The statements of clients that read ``many`` and are not over: whose each is, its state and
+    its text. The server's own vacuum of the table names it too and is no client's."""
     return conn.execute(
         "SELECT backend_type, state, query FROM pg_stat_activity "
-        "WHERE datname = current_database() "
+        "WHERE datname = current_database() AND backend_type = 'client backend' "
         "AND state <> 'idle' AND query LIKE '%many%' AND pid <> pg_backend_pid()"
     ).fetchall()
 
