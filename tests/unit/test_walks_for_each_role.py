@@ -386,16 +386,8 @@ _BESIDE = {
 
 
 @pytest.mark.parametrize("walk", ["(z:People)-[*1..2]-(g:Pets)", "(z:People)-[*1..2]->(g)"])
-@pytest.mark.parametrize(
-    ("beside", "role"),
-    # A hop to any node from a node already held finds no row by a masked key, walk or none.
-    [
-        (beside, role)
-        for beside in _BESIDE
-        for role in _ROLES
-        if (beside, role) != ("a hop to any node", "keys masked")
-    ],
-)
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("beside", _BESIDE)
 async def test_a_walk_and_a_pattern_beside_it_take_no_relationship_twice(
     governed, pg, role, walk, beside
 ):
