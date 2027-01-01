@@ -44,6 +44,11 @@ def written(monkeypatch):
     return held
 
 
+def test_a_variable_with_capitals_is_read_by_a_name_with_none():
+    named = [write.bound_as(v) for v in ("p", "myPet", "mypet", "mYpet", "MyPet", "_c4_mypet")]
+    assert named == ["_v_p", "_c4_mypet", "_v_mypet", "_c2_mypet", "_c5_mypet", "_v__c4_mypet"]
+
+
 def _run(statement: str, answer: list[dict[str, Any]], session=None, governed=None, **params):
     asked: list[str] = []
 

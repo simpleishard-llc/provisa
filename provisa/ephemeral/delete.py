@@ -43,7 +43,7 @@ from provisa.compiler.temp_tables import TempSession
 from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import store
-from provisa.ephemeral.write import Read, Write, _identity, _model_identity, matched_ends
+from provisa.ephemeral.write import Read, Write, _identity, _model_identity, bound_as, matched_ends
 
 if TYPE_CHECKING:
     from provisa.ephemeral.judge import Judge
@@ -197,7 +197,7 @@ async def delete_bound(
     targets = [f"{t} AS _d{i}" for i, t in enumerate(d.targets)]
     held = list(dict.fromkeys([*keep, *d.variables]))
     rows = await read(
-        f"{d.prefix} RETURN {', '.join([*targets, *(f'{v} AS _v_{v}' for v in held)])}".strip(),
+        f"{d.prefix} RETURN {', '.join([*targets, *(f'{v} AS {bound_as(v)}' for v in held)])}".strip(),
         params,
     )
     session_nodes: set[str] = set()
@@ -224,13 +224,13 @@ async def delete_bound(
     if whole is not None and whole.startswith(statement):
         _refuse_deleted_access(
             whole[len(statement) :],
-            [v for v in d.variables if any(row[f"_v_{v}"] is not None for row in rows)],
+            [v for v in d.variables if any(row[bound_as(v)] is not None for row in rows)],
         )
     bound_rows = [
         {
-            var: _gone(row[f"_v_{var}"])
+            var: _gone(row[bound_as(var)])
             if var in d.variables
-            else bound_value(row[f"_v_{var}"], label_map, graph)
+            else bound_value(row[bound_as(var)], label_map, graph)
             for var in keep
         }
         for row in rows

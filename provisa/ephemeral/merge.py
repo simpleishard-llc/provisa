@@ -54,6 +54,7 @@ from provisa.ephemeral.write import (
     Read,
     RowIds,
     Write,
+    bound_as,
     bound_rel,
     directed,
     given_properties,
@@ -290,8 +291,8 @@ def _read(
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     reached = sorted({n.variable for n in p.nodes if n.variable in bound})
     created_nodes = _made_nodes(p, bound)
-    items = [f"{v} AS _v_{v}" for v in reached]
-    items += [f"{v} AS _v_{v}" for v in extra if v not in reached]
+    items = [f"{v} AS {bound_as(v)}" for v in reached]
+    items += [f"{v} AS {bound_as(v)}" for v in extra if v not in reached]
     items += [
         f"{v} AS {node_value(i, at)}"
         for i in created_nodes
@@ -302,10 +303,10 @@ def _read(
         for j, r in enumerate(p.rels)
         for at, (_, v) in enumerate(r.properties)
     ]
-    matched = ", ".join([*(f"{v} AS _v_{v}" for v in own), *items])
+    matched = ", ".join([*(f"{v} AS {bound_as(v)}" for v in own), *items])
     return (
         f"{prefix} OPTIONAL MATCH {text}{where} RETURN {matched}".strip(),
-        [*(f"NULL AS _v_{v}" for v in own), *items],
+        [*(f"NULL AS {bound_as(v)}" for v in own), *items],
     )
 
 
@@ -370,7 +371,7 @@ async def matched_rows(
         given: dict[str, Any] = {"at": at} | {f: row[f] for _, _, f in values}
         labels: list[tuple[bool, str]] = []
         for i, var in enumerate(reached):
-            node_id, read_by = _identity(row[f"_v_{var}"], label_map, graph)
+            node_id, read_by = _identity(row[bound_as(var)], label_map, graph)
             own = node_id in graph.node_keys
             # A session node's identity is one of its labels and its id: found by the id.
             given[f"v{i}"] = f"|{node_id}" if own else node_id
@@ -400,7 +401,7 @@ async def matched_rows(
             written = "".join(f":{_name(label)}" for label in n.labels)
             return f"({n.variable}{spelled.get(n.variable, written)})"
 
-        items = ", ".join([f"{ROW}.at AS _at", *(f"{v} AS _v_{v}" for v in m.own)])
+        items = ", ".join([f"{ROW}.at AS _at", *(f"{v} AS {bound_as(v)}" for v in m.own)])
         for match in await read(
             f"UNWIND ${PARAM} AS {ROW} MATCH {_path(p, node)} "
             f"WHERE {' AND '.join(conditions)} RETURN {items}",
@@ -478,22 +479,21 @@ async def merge_bound(
     again: list[int] = []  # rows matching what an earlier row of the statement makes
     # Each row read: None when it matched, else the row of to_make making what it binds.
     making: list[int | None] = []
+    carried = {bound_as(v) for v in {*m.own, *m.bound, *scope} - set(reached)}
     # Each row read: whether it made what it binds (ON CREATE), not matched it (ON MATCH).
     fresh: list[bool] = []
     for row in rows:
-        if all(row[f"_v_{v}"] is not None for v in m.own):
+        if all(row[bound_as(v)] is not None for v in m.own):
             making.append(None)
             fresh.append(False)
             for var, labels in m.on_match:
-                node_id, read_by = _identity(row[f"_v_{var}"], label_map, graph)
+                node_id, read_by = _identity(row[bound_as(var)], label_map, graph)
                 model = None if node_id in graph.node_keys else read_by[0]
                 matched.extend((node_id, k, model) for k in resolve(list(labels), label_map).keys)
             continue
         # What the pattern makes is its values and the bound nodes it reaches: a variable the
         # read carries for anything else (a SET's, a later read's) makes no other node.
-        key = tuple(
-            repr(v) for k, v in sorted(row.items()) if not k.startswith("_v_") or k[3:] in reached
-        )
+        key = tuple(repr(v) for k, v in sorted(row.items()) if k not in carried)
         refuse_null(m, row)
         if key in made_for:
             again.append(made_for[key])
@@ -512,10 +512,10 @@ async def merge_bound(
     named = {var for var, _ in m.on_create + m.on_match} | set(scope)
 
     def matched_row(row: dict[str, Any]) -> dict[str, Any]:
-        out = {var: bound_value(row.get(f"_v_{var}"), label_map, graph) for var in scope}
+        out = {var: bound_value(row.get(bound_as(var)), label_map, graph) for var in scope}
         if scope:
             made_ids = {
-                j: _session_id(row[f"_v_{r.variable}"], label_map, graph)
+                j: _session_id(row[bound_as(r.variable)], label_map, graph)
                 for j, r in enumerate(m.pattern.rels)
             }
             out |= links(m.pattern, made_ids, _ends_matched(m, row, label_map, graph), label_map)
@@ -530,7 +530,7 @@ async def merge_bound(
                 will_bind.append(matched_row(row))
                 continue
             held = {
-                v: bound_value(row[f"_v_{v}"], label_map, graph)
+                v: bound_value(row[bound_as(v)], label_map, graph)
                 for v in {*scope, *reached}
                 if v in m.bound
             }
@@ -568,7 +568,7 @@ async def merge_bound(
         out: dict[str, Any] = {}
         for var in scope:
             if var in m.bound or var not in m.own:
-                out[var] = bound_value(row.get(f"_v_{var}"), label_map, graph)
+                out[var] = bound_value(row.get(bound_as(var)), label_map, graph)
             elif var in rel_at:
                 j = rel_at[var]
                 out[var] = bound_rel(m.pattern.rels[j], rel_ids[at].get(j), ids[at], label_map)
@@ -617,7 +617,7 @@ def _ends_matched(m: MergeOf, row: dict[str, Any], label_map: Any, graph: store.
     from provisa.ephemeral.write import _identity
 
     return {
-        i: _identity(row[f"_v_{n.variable}"], label_map, graph)
+        i: _identity(row[bound_as(n.variable)], label_map, graph)
         for i, n in enumerate(m.pattern.nodes)
     }
 
@@ -640,7 +640,7 @@ def _refuse_model_properties(
         for row, made in zip(rows, making, strict=True):
             if made is not None:
                 continue
-            held = bound_value(row[f"_v_{rel.variable}"], label_map, graph)
+            held = bound_value(row[bound_as(rel.variable)], label_map, graph)
             if held is not None and held[0] == "m":
                 raise CypherParseError(
                     f"{rel.variable} is a {rel.rel_type} relationship of the model: no property is "
@@ -700,15 +700,15 @@ async def _governed_head(
         kind = classify_create(m.pattern, m.bound, label_map, graph)
         found = await read(m.read, params)
         held = [
-            {v: bound_value(row[f"_v_{v}"], label_map, graph) for v in keep if v in m.bound}
+            {v: bound_value(row[bound_as(v)], label_map, graph) for v in keep if v in m.bound}
             for row in found
         ]
         await judge.rest([as_made(m.pattern, kind, r, keep, label_map, graph) for r in held])
     await governed_write(statement, params)
     rows = await read(m.read, params)
-    if any(row[f"_v_{v}"] is None for row in rows for v in m.own):
+    if any(row[bound_as(v)] is None for row in rows for v in m.own):
         raise CypherParseError(_RENAMED)
-    bound = [{v: bound_value(row[f"_v_{v}"], label_map, graph) for v in keep} for row in rows]
+    bound = [{v: bound_value(row[bound_as(v)], label_map, graph) for v in keep} for row in rows]
     return Created(0, 0, 0), bound
 
 

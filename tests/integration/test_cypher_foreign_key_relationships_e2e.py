@@ -608,15 +608,18 @@ def test_a_merge_whose_set_changes_what_it_is_found_by_is_refused_before_a_write
 @pytest.mark.parametrize(
     "merges",
     [
-        "MERGE (myPet:Pet {id: x.p}) MERGE (b:Owner {id: x.o})",
-        "MERGE (b:Owner {id: x.o}) MERGE (myPet:Pet {id: x.p})",
+        "MERGE (myPet:Pet {id: aRow.p, name: aRow.n}) MERGE (b:Owner {id: aRow.o})",
+        "MERGE (b:Owner {id: aRow.o}) MERGE (myPet:Pet {id: aRow.p, name: aRow.n})",
     ],
 )
-@pytest.mark.parametrize("rows", ["[{p: 2, o: 2}, {p: 20, o: 1}]", "$rows"])
+@pytest.mark.parametrize(
+    "rows", ["[{p: 2, n: 'tom', o: 2}, {p: 20, n: 'new', o: 1}]", "$rows"], ids=["list", "param"]
+)
 def test_a_bulk_upsert_of_both_rows_and_it(source, merges, rows):
     done, counted, said = source.run(
-        f"UNWIND {rows} AS x {merges} MERGE (myPet)-[:OWNED_BY]->(b) RETURN myPet.id AS a, b.id AS b",
-        rows=[{"p": 2, "o": 2}, {"p": 20, "o": 1}],
+        f"UNWIND {rows} AS aRow {merges} MERGE (myPet)-[:OWNED_BY]->(b) "
+        "RETURN myPet.id AS a, b.id AS b",
+        rows=[{"p": 2, "n": "tom", "o": 2}, {"p": 20, "n": "new", "o": 1}],
     )
     assert sorted((r["a"], r["b"]) for r in done) == [(2, 2), (20, 1)]
     assert (source.owner(2), source.owner(20)) == (2, 1)
@@ -633,7 +636,7 @@ def test_a_merge_by_a_value_of_a_column_is_still_a_join(source):
 
 def test_a_new_row_that_states_its_key_by_name_is_written(source):
     _, _, said = source.run(
-        "MATCH (o:Owner {id: 2}) CREATE (:Pet {id: 43, ownerId: 2})-[:OWNED_BY]->(o)"
+        "MATCH (o:Owner {id: 2}) CREATE (:Pet {id: 43, name: 'z', ownerId: 2})-[:OWNED_BY]->(o)"
     )
     assert (source.owner(43), said) == (2, [])
 

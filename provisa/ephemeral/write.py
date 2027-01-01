@@ -68,6 +68,15 @@ class Created:
     labels: int
 
 
+def bound_as(var: str | None) -> str:
+    """What a read names what ``var`` is bound to: ``_v_<var>``, or, as a source may not keep the
+    capitals of a value's name, the variable in lower case after which of its letters are capitals
+    (the bits of a number)."""
+    assert var is not None, "a read returns variables by name"
+    capitals = sum(1 << i for i, c in enumerate(var) if c != c.lower())
+    return f"_c{capitals}_{var.lower()}" if capitals else f"_v_{var}"
+
+
 def node_value(i: int, at: int) -> str:
     """What a read names the value of property ``at`` (its place among those written) of the
     pattern's node ``i``: no name of the client's, whose capitals a source may not keep."""
@@ -100,7 +109,7 @@ def _items(p: CreatePattern, kind: CreateKind, bound: dict[str, tuple[str, ...]]
     reached = sorted(
         {n.variable for n in p.nodes if n.variable is not None and n.variable in bound}
     )
-    items += [f"{var} AS _v_{var}" for var in reached]
+    items += [f"{var} AS {bound_as(var)}" for var in reached]
     return items or ["1 AS _one"]
 
 
@@ -109,7 +118,7 @@ def created_items(c: pattern.CreateOf, kind: CreateKind, keep: Collection[str]) 
     bind and its patterns do not reach."""
     reached = {n.variable for n in c.pattern.nodes if n.variable in c.bound}
     return _items(c.pattern, kind, c.bound) + [
-        f"{v} AS _v_{v}" for v in keep if v in c.bound and v not in reached
+        f"{v} AS {bound_as(v)}" for v in keep if v in c.bound and v not in reached
     ]
 
 
@@ -268,7 +277,7 @@ async def _found_apart(
         if not written:
             text += "".join(f", {v} AS {n}" for n, v in stated.items())
         answer = await read(text, params)
-        held[var] = {int(row["_at"]): row[f"_v_{var}"] for row in answer}
+        held[var] = {int(row["_at"]): row[bound_as(var)] for row in answer}
         written = written or {int(row["_at"]): {n: row[n] for n in stated} for row in answer}
     out = []
     for at, given in enumerate(params[PARAM]):
@@ -376,7 +385,7 @@ async def settled(
         }
         - {p.nodes[c.index].variable for c in kind.created}
     )
-    items = [f"{v} AS _v_{v}" for v in ends]
+    items = [f"{v} AS {bound_as(v)}" for v in ends]
     rows = await read_rows(read, prefix, items, params, p, label_map, graph)
     if not all(map(all, rows_governed(p, kind, rows, label_map, graph))):
         return kind
@@ -394,7 +403,7 @@ def _row_type(
     for c in kind.created:
         if c.index == end or (var is not None and p.nodes[c.index].variable == var):
             return c.labels.models[0] if c.governed else None
-    node_id, read_by = _identity(row[f"_v_{var}"], label_map, graph)
+    node_id, read_by = _identity(row[bound_as(var)], label_map, graph)
     return None if node_id in graph.node_keys else read_by[0]
 
 
@@ -590,7 +599,7 @@ async def create_bound(
         assert judge is not None, "asked only of a judged statement"
         held = [
             {
-                v: bound_value(row[f"_v_{v}"], label_map, graph)
+                v: bound_value(row[bound_as(v)], label_map, graph)
                 for v in {*keep, *reached}
                 if v in bound
             }
@@ -619,7 +628,7 @@ async def create_bound(
         out: dict[str, Any] = {}
         for var in keep:
             if var in bound:
-                out[var] = bound_value(row[f"_v_{var}"], label_map, graph)
+                out[var] = bound_value(row[bound_as(var)], label_map, graph)
             elif var in node_at:
                 node_id, labels = row_ids[node_at[var]]
                 out[var] = ("n", node_id, labels)
@@ -735,7 +744,7 @@ def _keys_of(
         ends = (rel.source, rel.target) if plan.start_holds else (rel.target, rel.source)
         holder, other = (created_of(end) for end in ends)
         if other is None:
-            named = _properties_of(row[f"_v_{p.nodes[ends[1]].variable}"])
+            named = _properties_of(row[bound_as(p.nodes[ends[1]].variable)])
         else:
             named = made_props[other]
         missing = [q for _, q in plan.pairs if q not in named]
@@ -875,7 +884,7 @@ async def write_rows(
         type_name = _row_type(p, kind, end, row, label_map, graph)
         at = created_of(end)
         var = p.nodes[end].variable
-        held = _properties_of(row[f"_v_{var}"]) if at is None else made_props[at]
+        held = _properties_of(row[bound_as(var)]) if at is None else made_props[at]
         return label_map.nodes[type_name], held
 
     def rel_write(
@@ -985,7 +994,7 @@ async def write_rows(
                 if made[var] in ids:
                     ids[i] = ids[made[var]]
                 continue
-            ids[i] = _identity(row[f"_v_{var}"], label_map, graph)
+            ids[i] = _identity(row[bound_as(var)], label_map, graph)
 
         for j, rel in enumerate(p.rels):
             if j in whole:

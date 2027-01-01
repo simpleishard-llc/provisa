@@ -42,7 +42,7 @@ from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import read as session_read
 from provisa.ephemeral import store
-from provisa.ephemeral.write import Read, Write
+from provisa.ephemeral.write import Read, Write, bound_as
 
 if TYPE_CHECKING:
     from provisa.ephemeral.judge import Judge
@@ -327,7 +327,7 @@ async def write_props(
     keep = keep or ()
     named = sorted({item.variable for item in clause.items})
     variables = sorted(set(named) | set(keep))
-    returned = [f"{v} AS _v_{v}" for v in variables]
+    returned = [f"{v} AS {bound_as(v)}" for v in variables]
     maps = {i: m for i, item in enumerate(clause.items) if (m := _written_map(item)) is not None}
     returned += [
         f"{item.value} AS _s{i}"
@@ -345,7 +345,7 @@ async def write_props(
     session_items: set[int] = set()
     written = 0
     for row in answer:
-        objects = {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in named}
+        objects = {var: bound_value(row[bound_as(var)], label_map, graph) for var in named}
         for i, item in enumerate(clause.items):
             var = item.variable
             held = objects[var]
@@ -365,7 +365,7 @@ async def write_props(
                 if _governed_item(nm, item, value):
                     governed[i] = var
                     if item.property is not None:
-                        read_as = (nm, _node_properties(row[f"_v_{var}"]))
+                        read_as = (nm, _node_properties(row[bound_as(var)]))
                         given_to = columns.setdefault((type_name, held[1]), (read_as, {}))
                         given_to[1][item.property] = value
                     continue
@@ -380,7 +380,7 @@ async def write_props(
                 updates = dict(given)
                 if not item.merge:
                     # SET v = e: every property e does not hold is cleared.
-                    held_now = {**_held_properties(row[f"_v_{var}"]), **target}
+                    held_now = {**_held_properties(row[bound_as(var)]), **target}
                     updates = {k: None for k in held_now if k not in given} | updates
             for prop, v in updates.items():
                 refuse_unstorable(prop, v)
@@ -400,7 +400,7 @@ async def write_props(
     ):
         return None
     bound_rows = [
-        {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in keep} for row in answer
+        {var: bound_value(row[bound_as(var)], label_map, graph) for var in keep} for row in answer
     ]
     if governed:
         if nodes or rels or governed.keys() & session_items:

@@ -408,21 +408,21 @@ class Judge:
     ) -> None:
         """Judge a MERGE of one model row by what it matches now, where its values are known."""
         from provisa.ephemeral import merge
-        from provisa.ephemeral.write import _model_identity, node_value
+        from provisa.ephemeral.write import _model_identity, bound_as, node_value
 
         [node] = m.pattern.nodes
         stated = enumerate(node.properties)
         values = await self._values({node_value(0, at): v for at, (_, v) in stated}, rows)
         if values is None:
             return
-        given = [{**row, f"_v_{node.variable}": None} for row in values]
+        given = [{**row, bound_as(node.variable): None} for row in values]
         for row in given:
             merge.refuse_null(m, row)
         found = await merge.matched_rows(
             m, given, self.params, self.label_map, self.graph, self.read
         )
         for row in found:
-            if row[f"_v_{node.variable}"] is not None:
+            if row[bound_as(node.variable)] is not None:
                 continue
             if node.variable in keep:
                 props = {k: row[node_value(0, at)] for at, (k, _) in enumerate(node.properties)}
@@ -437,17 +437,18 @@ class Judge:
         writes."""
         from provisa.ephemeral.merge import _name
         from provisa.ephemeral.props import _governed_property, prop_items
+        from provisa.ephemeral.write import bound_as
         from provisa.gql import ir
 
         if isinstance(clause, ir.DeleteClause):
             deleted = {v for of in clause.expressions for v in _variables(of)}
-            read = ", ".join(f"{v} AS _v_{v}" for v in sorted({*deleted, *keep} - {ROW}))
+            read = ", ".join(f"{v} AS {bound_as(v)}" for v in sorted({*deleted, *keep} - {ROW}))
             await self._judged(self.read(f"{prefix} RETURN {read}", params))
             if any(row.get(v, ("n",))[0] != "n" for row in rows for v in deleted if row.get(v)):
                 raise _Unknown  # a relationship deleted is read on by its type, as it was read
             return [{v: None if v in deleted else b for v, b in row.items()} for row in rows]
         named = {item.variable for item in clause.items}
-        read = ", ".join(f"{v} AS _v_{v}" for v in sorted({*named, *keep} - {ROW}))
+        read = ", ".join(f"{v} AS {bound_as(v)}" for v in sorted({*named, *keep} - {ROW}))
         await self._judged(self.read(f"{prefix} RETURN {read}", params))
         items = prop_items(clause.items)
         if items is None:

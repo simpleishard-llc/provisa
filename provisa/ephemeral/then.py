@@ -778,6 +778,8 @@ def found_again(prefix: str, params: dict[str, Any]) -> dict[str, tuple[str, str
     (:func:`rest_read`): each variable's table (type name) and the read that finds it, which
     answers the place of the row it is of as ``_at``. None for any other clauses, or a variable
     whose rows are of several tables."""
+    from provisa.ephemeral.write import bound_as
+
     unwind = f"UNWIND ${PARAM} AS {ROW} "
     if not prefix.startswith(unwind) or not isinstance(params.get(PARAM), Found):
         return None  # a client's own statement, whatever it names its parameter, is no rest
@@ -791,7 +793,7 @@ def found_again(prefix: str, params: dict[str, Any]) -> dict[str, tuple[str, str
         tables = {row[f"{var}__of"] for row in params[PARAM] if row["__live"]}
         if len(tables) != 1:
             return None
-        text = f"{unwind}{found.group().strip()} RETURN {ROW}.__at AS _at, {var} AS _v_{var}"
+        text = f"{unwind}{found.group().strip()} RETURN {ROW}.__at AS _at, {var} AS {bound_as(var)}"
         out[var] = (tables.pop(), text)
     return out
 
