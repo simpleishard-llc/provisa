@@ -264,6 +264,16 @@ def test_a_table_that_needs_nothing_says_nothing_of_it(demo):
     assert not any("a value:" in line for line in lines)
 
 
+def test_a_relationship_that_supplies_a_value_is_no_reason_to_leave_its_table_out(demo):
+    """petById joins each pet of a status to the table that needs its id."""
+    from provisa.nl.prompt import NEEDS_A_VALUE
+
+    joined = demo.ctx.joins[(demo.types["pet_by_status"], "petById")]
+    (fact,) = demo.ctx.parameters[joined.target.table_id]
+    assert fact.required and joined.target_column == fact.column
+    assert "a registered relationship to the table supplies it" in NEEDS_A_VALUE
+
+
 @pytest.mark.parametrize("target", ["graphql", "cypher"])
 def test_each_writer_is_told_when_to_read_a_table_that_needs_a_value(target):
     from provisa.nl.prompt import NEEDS_A_VALUE, build_prompt
