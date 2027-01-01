@@ -12,10 +12,10 @@
 
 Provisa defines access and enforces it on every query, whatever granted it; it does not decide
 grants. A bid on an offer, and the cancel of an accepted bid, each only fire an OUTBOUND REQUEST
-HOOK carrying who asks, the offer's terms, the contract versions, the reason and an id that makes
-a repeat harmless (:func:`payload`). Whatever receives it decides, and the decision returns through
-one INBOUND DECISION HOOK (:func:`decide`): the request id, accepted or declined, who decided and
-when. It refuses a decision that does not match its request, or one from a decider who may not
+HOOK carrying who asks, the offer's terms, the contract versions, a bid's purpose or a cancel's
+reason, and an id that makes a repeat harmless (:func:`payload`). Whatever receives it decides, and
+the decision returns through one INBOUND DECISION HOOK (:func:`decide`): the request id, accepted or
+declined, who decided and when. It refuses a decision that does not match its request, or one from a decider who may not
 grant the offer's role.
 
 WHERE A REQUEST GOES. The org's ``offer_hook`` setting names a URL and the secret, as the operator
@@ -140,13 +140,13 @@ async def payload(
     requester: str,
     product_id: str,
     offer_row: Mapping[str, Any],
-    reason: str,
+    purpose: str,
     consumer_kind: str,
     published: offers.Published,
 ) -> dict[str, Any]:
     """The bid the outbound hook carries: who asks, the offer and its terms (role, data level,
     sample views, data quality results, profiles, duration, and the terms of use the requester
-    agreed to), the version of each contract the offer gives, the reason (the bid's purpose), the
+    agreed to), the version of each contract the offer gives, the bid's purpose, the
     kind of consumer it is for, and the request's id. Datasets and views are named as an
     entitlement list names them, as what accepting grants is: by the runtime's published build
     (REQ-194)."""
@@ -170,14 +170,14 @@ async def payload(
             "limitations": offer_row["limitations"],
         },
         "contracts": {names[t]: c.version for t, c in sorted(contracts.items())},
-        "reason": reason,
+        "purpose": purpose,
         "consumer_kind": consumer_kind,
     }
 
 
 def cancel_payload(bid: Mapping[str, Any], *, request_id: str, reason: str) -> dict[str, Any]:
     """The cancel of ``bid`` (its stored request) as the outbound hook carries it: the bid's own
-    requester, offer terms and contract versions, the cancel's reason and id, and the id of the
+    requester, offer terms, contract versions and purpose, the cancel's reason and id, and the id of the
     request it cancels."""
     return {
         **bid["payload"],
@@ -393,7 +393,7 @@ async def decide(
             role_defaults=held_grants.role_defaults,
             set_by=decision.decider,
             reason=f"accepted request {held['request_id']} for offer {offer.name!r} of data "
-            f"product {held['product_id']!r}: {held['reason']}",
+            f"product {held['product_id']!r}: {held['purpose']}",
             now=decision.decided_at,
         )
     return await offers.decided(

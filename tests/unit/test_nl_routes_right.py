@@ -52,8 +52,11 @@ class _Limiter:
         return True, 0.0
 
 
+_NO_LABELS = SimpleNamespace(nodes={}, relationships={})
+
+
 def _stand_in_for_sql_writing(monkeypatch, models: list[object]) -> None:
-    """``/data/nl-to-sql`` with its two ways to the model, the strict and the direct one, recorded
+    """``/data/nl-to-sql`` with its two ways to the model, the API languages' and the direct one, recorded
     in ``models`` and answered."""
     from provisa.nl import runner
 
@@ -63,7 +66,7 @@ def _stand_in_for_sql_writing(monkeypatch, models: list[object]) -> None:
 
     async def _select(_nodes, question, *_rest, **_keys):
         models.append(question)
-        return []
+        return set()
 
     monkeypatch.setattr(runner, "_generate_graphql_sql_from_nl", _strict)
     monkeypatch.setattr(runner, "best_effort_cypher_for_sql", lambda *_a: None)
@@ -71,9 +74,11 @@ def _stand_in_for_sql_writing(monkeypatch, models: list[object]) -> None:
     monkeypatch.setattr("provisa.core.org_settings.resolve_org_config", AsyncMock())
     monkeypatch.setattr("provisa.core.org_secrets.read_org_api_keys", AsyncMock())
     monkeypatch.setattr(
-        endpoint_dev, "role_surface", lambda *_a: SimpleNamespace(context=SimpleNamespace())
+        endpoint_dev, "role_surface", lambda *_a: SimpleNamespace(context=SimpleNamespace(joins={}))
     )
-    monkeypatch.setattr(endpoint_dev, "_collect_nl_user_tables", lambda *_a: ([], [], {}, {}))
+    monkeypatch.setattr(
+        endpoint_dev, "_collect_nl_user_tables", lambda *_a: ([], {}, {}, _NO_LABELS)
+    )
     monkeypatch.setattr(endpoint_dev, "_run_table_selection", _select)
     monkeypatch.setattr(endpoint_dev, "_build_schema_block", lambda *_a: ("", {}))
     monkeypatch.setattr(
@@ -171,7 +176,7 @@ async def test_a_deployment_with_no_sign_in_still_answers(nl):
     assert nl.ran == ["asker"]
 
 
-@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("strict", ["api", "sql_cypher"])
 async def test_sql_from_a_question_without_query_development_is_refused_before_the_model(
     nl, strict
 ):
@@ -182,7 +187,7 @@ async def test_sql_from_a_question_without_query_development_is_refused_before_t
     assert nl.models == []
 
 
-@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("strict", ["api", "sql_cypher"])
 async def test_sql_from_a_question_with_query_development_is_written(nl, strict):
     resp = await nl.client.post("/data/nl-to-sql", json={"question": "count", "strict": strict})
     assert resp.status_code == 200, resp.text
@@ -190,7 +195,7 @@ async def test_sql_from_a_question_with_query_development_is_written(nl, strict)
     assert nl.models == ["count"]
 
 
-@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("strict", ["api", "sql_cypher"])
 async def test_sql_from_a_question_is_written_where_there_is_no_sign_in(nl, strict):
     nl.caller.role, nl.caller.user_id = "asker", "anonymous"
     resp = await nl.client.post("/data/nl-to-sql", json={"question": "count", "strict": strict})

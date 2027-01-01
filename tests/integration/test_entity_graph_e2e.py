@@ -471,7 +471,7 @@ def test_the_instance_graph_reads_a_row_its_neighbours_and_an_edge(graph):
             "gleif_analyst",
             "POST",
             "/data/cypher",
-            json.dumps({"query": query, "params": params}).encode(),
+            json.dumps({"query": query, "variables": params}).encode(),
             "application/json",
         )
         assert status == 200, text

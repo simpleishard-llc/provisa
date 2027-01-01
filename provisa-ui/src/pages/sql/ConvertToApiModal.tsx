@@ -24,12 +24,7 @@ import { ModalLayout } from "../../components/modal/ModalLayout";
 import { GLYPH } from "../../components/relationships/queryGlyphs";
 import { useCapability } from "../../hooks/useCapability";
 import { CreateMissingRelationships, type Created } from "./CreateMissingRelationships";
-import {
-  convertedLinks,
-  type Converted,
-  type ConvertSurface,
-  type FirstPage,
-} from "./convertLinks";
+import { convertedLinks, firstPageSaid, type Converted, type ConvertSurface } from "./convertLinks";
 
 const CODE_STYLE = { whiteSpace: "pre-wrap", wordBreak: "break-word" } as const;
 
@@ -107,15 +102,6 @@ export function ConvertToApiModal({
   };
 
   const surfaceName = (s: ConvertSurface) => t(`relationshipRow.queryLinks.surfaces.${s}`);
-  const firstPage = ({ rows, limit, linked }: FirstPage) => {
-    const n = (count: number) => count.toLocaleString(i18n.language);
-    if (limit === null) {
-      const said = linked ? "sqlConvert.firstPage" : "sqlConvert.firstGroups";
-      return t(said, { rows: n(rows) });
-    }
-    const said = linked ? "sqlConvert.firstPageOfLimit" : "sqlConvert.firstGroupsOfLimit";
-    return t(said, { rows: n(rows), limit: n(limit) });
-  };
   const inView =
     answer.kind === "done" ? answer.converted.find((c) => c.surface === tab) : undefined;
   // Where the tab in view says what a relationship would answer.
@@ -187,7 +173,7 @@ export function ConvertToApiModal({
                   </Code>
                   {c.firstPage && (
                     <Text size="sm" mt="xs" data-testid={`sql-convert-first-page-${c.surface}`}>
-                      {firstPage(c.firstPage)}
+                      {firstPageSaid(c.firstPage, t, i18n.language)}
                     </Text>
                   )}
                 </>

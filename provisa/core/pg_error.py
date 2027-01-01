@@ -86,6 +86,11 @@ class PostgresError(Exception):
         self.sqlstate = sqlstate
 
 
+#: PostgreSQL's SQLSTATE and words for a MERGE in which a second source row updates or deletes one
+#: row of the target.
+MERGE_WRITES_A_ROW_TWICE = ("21000", "MERGE command cannot affect row a second time")
+
+
 def raising(sqlstate: str, message_sql: str) -> str:
     """SQL raising PostgreSQL's error ``sqlstate`` with the text of ``message_sql`` (an SQL
     expression), usable where the engine expects a value of any type."""

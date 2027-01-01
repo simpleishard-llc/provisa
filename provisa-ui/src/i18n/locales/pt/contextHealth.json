@@ -121,6 +121,7 @@
     "syncWaiting_many": "{{count}} de diferenças aguardando",
     "syncRunOk_many": "Última sincronização: {{count}} de itens publicados",
     "syncRunFailed_many": "Última sincronização: {{count}} de falhas",
-    "relationshipsUnread_many": "{{count}} verificações sobre dados que você não pode ler não foram executadas"
+    "relationshipsUnread_many": "{{count}} verificações sobre dados que você não pode ler não foram executadas",
+    "relationshipsCheck_one_side_repeats": "Valores repetidos no lado \"um\" de um relacionamento: {{count}}"
   }
 }

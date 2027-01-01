@@ -9,15 +9,30 @@
 // permission from the copyright holder.
 
 // REQ-2128: a graph's hover card -- a node's name, kind and connections, an edge's ends and kind;
-// REQ-2174: in the lane diagram, with the node's facts (nodeFacts).
+// REQ-2174: in the lane diagram, with the node's facts (nodeFacts); REQ-2141: a Class's or a
+// Property's with the Properties and Classes its card in the term list has.
 
 import type { ReactNode } from "react";
 import type { TFunction } from "i18next";
-import { edgesOf, type GraphData } from "./graphModel";
+import { edgesOf, type GraphData, type GraphNode } from "./graphModel";
 import type { GraphHover } from "./graphScene";
-import { kindKey } from "./nodeLook";
+import { roleKey } from "./nodeLook";
+import { termId } from "./nodeHref";
+import { TermClassLists } from "../admin/TermClassLists";
 import { NodeFacts } from "./nodeFacts";
 import { edgeText, type SourcesByEntity } from "./entitySources";
+
+/** Whether ``node`` is a term whose card lists its Properties or Classes: it holds links, so it
+ * stays open for them and is reached by the keyboard. */
+export const hasClassCard = (node: GraphNode): boolean =>
+  node.type === "term" && (node.role === "class" || node.role === "property");
+
+/** The terms of ``graph`` with such a card, by name: what the arrow keys step through. */
+export const classCards = (graph: GraphData): string[] =>
+  graph.nodes
+    .filter(hasClassCard)
+    .sort((a, b) => a.label.localeCompare(b.label))
+    .map((n) => n.id);
 
 /** The hover card's body for what ``h`` points at in ``graph``; with ``facts``, a node's facts
  * read from the whole graph. ``sources``, the entities' confirmed sources, name an entity's line to a
@@ -35,11 +50,20 @@ export function hoverBody(
     return (
       <>
         <b>{node.label}</b>
-        <span>{t(kindKey(node))}</span>
+        <span>{t(roleKey(node))}</span>
         <span className="p3d-num">
           {t("graph3d.tipLinks", { count: edgesOf(graph, node.id).length })}
         </span>
         {facts && <NodeFacts node={node} data={facts.data} definition testId={facts.testId} />}
+        {(node.role === "class" || node.role === "property") && node.type === "term" && (
+          <TermClassLists
+            key={node.id}
+            termId={termId(node)}
+            role={node.role}
+            card
+            testId="graph-term-card"
+          />
+        )}
       </>
     );
   }
