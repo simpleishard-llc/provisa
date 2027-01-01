@@ -67,6 +67,12 @@ _BESIDE = (
 )
 _SWAPPED = "s.trips AS t(fare, id)"
 _ROWS: list[tuple[str, list[int]]] = [
+    # A * over a short list that names one of two columns its query gives one name.
+    (
+        "id IN (SELECT o.b FROM (SELECT * FROM (SELECT fare, id, fare::int FROM s.trips)"
+        " AS t(a, b)) AS o WHERE o.a = 20)",
+        [2],
+    ),
     # A * over a RIGHT join by name: the merged column is the right side's.
     (
         "id IN (SELECT x.a FROM (SELECT * FROM s.zones z RIGHT JOIN s.trips t USING (id)) AS"

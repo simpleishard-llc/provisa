@@ -406,6 +406,14 @@ class _Reading:
                 )
         return names
 
+    def repeats_past_its_list(self, relation: exp.Expr) -> bool:
+        """Whether a column past ``relation``'s list goes by a name its query gives twice, though
+        the list names the other: DuckDB calls the later one apart, so no name reads it there."""
+        if _is_registered(relation) or not _list_of(relation):
+            return False
+        given = self._own_names(relation, frozenset())
+        return any(given.count(name) > 1 for name in given[len(_list_of(relation)) :])
+
     def _own_names(self, relation: exp.Expr, read: frozenset[int]) -> Names:
         """:meth:`names_of` before ``relation``'s own list. A relation whose columns cannot be
         counted ends in :data:`_UNCOUNTED`, past its list: what else it gives is not known."""
@@ -1115,6 +1123,7 @@ def _spelled_out(select: exp.Select, reading: _Reading) -> list[exp.Expr] | None
                 continue
             # By name too where each is known: a column a list renamed may share its stored name.
             named_once = _all_known(names) and len({*names}) == len(names)
+            named_once = named_once and not reading.repeats_past_its_list(relation)
             if _is_registered(relation) or (named_once and _NO_NAME not in names):
                 projections += [_column_given(str(name), relation, reading) for name in names]
             else:
