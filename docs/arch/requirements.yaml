@@ -1630,7 +1630,13 @@
     200 relationships counted at each hop, is not written out; one joined flat is limited to 500 ways. An
     unbounded walk over several types is searched as far as it can be written out, at most 20 hops, and
     is refused by name when rows go on past that; it is never answered in part. Where a role''s or the model''s
-    depth limit is shorter than the model''s longest path, an unbounded path that was cut by it says so.'
+    depth limit is shorter than the model''s longest path, an unbounded path that was cut by it says so.
+    (Amended 2027-01-01, maintainer: ''1 yes'', amending their decision of 2026-11-03 that the guard exempts
+    a walk''s own trail check and only it): the exemption also covers the check the compiler itself writes
+    between a walk and the other patterns of the same MATCH, that no relationship is taken twice. It covers
+    this one check more and no other, and only when the compiler wrote it: a condition a user writes is
+    never exempt, whatever its text, and a check never stands in for a registered relationship between the
+    tables it reads, nor does a tie to a table that is exempt from the rule count as one.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -9304,7 +9310,63 @@
   feature: cypher-and-graph-analytics-paths
   priority: SHOULD
   type: behavioral
-  description: 'Path queries — `shortestPath(...)`, `allShortestPaths(...)`, and variable-length relationship patterns `[*1..n]` — translate to Trino recursive CTEs (`WITH RECURSIVE`) against the adjacency relation defined in the label mapping. [SUPERSEDED by REQ-348, 2026-11-03 -- an unbounded path compiles with the maximum depth substituted. Kept here for history; do not implement against it.] Maximum hop depth is enforced at compile time; unbounded `[*]` is rejected. [END SUPERSEDED BLOCK] (Amended 2026-10-28, A SHORTEST PATH NAMES ITS ENDPOINTS'' LABELS:) [SUPERSEDED by REQ-348 amendment UNLABELLED SHORTEST PATHS IN A SESSION, 2026-10-28 -- unlabelled endpoints are allowed in a graph session. Kept here for history; do not implement against it.] shortestPath and allShortestPaths require a labelled source node and a labelled target node, in the model graph and in a graph session alike: a label is what places an endpoint, and a path search from an unlabelled node would start from every table and walk every relationship. A shortest-path pattern with an unlabelled endpoint is refused by name, and the conformance cases that use one are skipped by design under this decision. [END SUPERSEDED BLOCK] (Amended 2026-10-28, UNLABELLED SHORTEST PATHS IN A SESSION:) On the model graph, shortestPath and allShortestPaths require a labelled source node and a labelled target node: a label places an endpoint in its table and the hops in their relationship tables, and without it every hop would be a union over all of them. An unlabelled endpoint there is refused by name, and conformance cases that need one on the model graph are skipped by design under this decision. In a graph session the endpoints need no label: every session relationship lives in the session''s one relationships table, indexed on both ends, so an unlabelled shortest path walks the same table a labelled one does, at the same cost. (Amended 2026-10-28, LABELLED OR BOUND:) [SUPERSEDED by REQ-348 amendment ONE END BOUND OR BINDABLE, 2026-10-28 -- the rule needs one anchored end, not both. Kept here for history; do not implement against it.] Wherever an endpoint must be labelled (shortestPath, allShortestPaths and variable-length patterns on the model graph), it must be labelled or bound: [END SUPERSEDED BLOCK] a variable an earlier clause bound, as in `MATCH (n0:Terms) OPTIONAL MATCH (n0)-[*..2]->(m:Terms)`, satisfies the rule, written bare or not (REQ-347). (Amended 2026-10-28, ONE END BOUND OR BINDABLE:) A path search (shortestPath, allShortestPaths and variable-length patterns on the model graph) must not start from a free node: at least one of its ends must be bound (by an earlier clause) or bindable (labelled, which binds it to its table). The search starts from that end and walks outward, each hop following only the relationships that leave the tables reached so far, so the other end may be free: it is whatever the walk reaches within the hop bound. A pattern with both ends free is refused by name. (Amended 2026-11-03, An unbounded path takes the maximum depth:) Maintainer 2026-11-03: Cypher may claim unbounded paths, but it dies once a certain level is breached. Provisa does the same: when compiling Cypher and an unbounded path is encountered (`[*]`, `[*n..]`, an unbounded shortestPath), the compiler substitutes the maximum recursion depth, a very large configured number. A walk that still breaches it fails by name. The Cypher conformance group that skips unbounded variable-length patterns by design is withdrawn; those scenarios run. (Amended 2026-11-03, How the maximum depth is held:) Lead 2026-11-03, on the maintainer''s maximum-depth decision: a variable-length walk keeps Cypher''s trail rule (no relationship is traversed twice in one path), so the substituted maximum is a safety limit, not what decides the answer; a walk that reaches the maximum and could still extend fails by name rather than returning a truncated answer; and the one configured maximum is applied by each engine''s lowering, including Trino''s max_recursion_depth session property. (Amended 2026-11-26 by the maintainer: an undirected relationship whose two ends are the same type, under OPTIONAL MATCH, is answered, not refused as reaching several relationships: one outer join matches either direction.) (Amended 2026-11-27, lead under the standing Cypher conformance goal, an end that the walk''s relationship types place on one label, because every mapping of those types joins that label to itself, is bindable, so a variable-length pattern with two free ends over such types, alternated or not, is walked and not refused. An untyped walk, a graph-session walk, or types that reach several labels are still refused by name.) (Amended 2026-12-30, maintainer: "if trino can''t do 10 hops that''s OK, just refuse it clearly" and "refusing no hop limit paths on trino is fine", PATHS ON TRINO:) On the Trino engine a path that needs more stages than Trino allows is refused by name (cypher.too_many_stages, 400), and a path with no hop limit is refused by name and asks for a hop limit (cypher.nested_too_deep, 400). (Amended 2026-12-30, lead, from fix/cypher-shortest-path-in-data, A SEARCH THAT STOPS EARLY SAYS SO:) A shortest path search that stops before its hop limit without an answer fails by name with the hops it searched. Where that cannot be told (ORDER BY, CALL) it is refused before it runs, naming the hop limit that fits.'
+  description: 'Path queries — `shortestPath(...)`, `allShortestPaths(...)`, and variable-length relationship
+    patterns `[*1..n]` — translate to Trino recursive CTEs (`WITH RECURSIVE`) against the adjacency relation
+    defined in the label mapping. [SUPERSEDED by REQ-348, 2026-11-03 -- an unbounded path compiles with
+    the maximum depth substituted. Kept here for history; do not implement against it.] Maximum hop depth
+    is enforced at compile time; unbounded `[*]` is rejected. [END SUPERSEDED BLOCK] (Amended 2026-10-28,
+    A SHORTEST PATH NAMES ITS ENDPOINTS'' LABELS:) [SUPERSEDED by REQ-348 amendment UNLABELLED SHORTEST
+    PATHS IN A SESSION, 2026-10-28 -- unlabelled endpoints are allowed in a graph session. Kept here for
+    history; do not implement against it.] shortestPath and allShortestPaths require a labelled source node
+    and a labelled target node, in the model graph and in a graph session alike: a label is what places
+    an endpoint, and a path search from an unlabelled node would start from every table and walk every relationship.
+    A shortest-path pattern with an unlabelled endpoint is refused by name, and the conformance cases that
+    use one are skipped by design under this decision. [END SUPERSEDED BLOCK] (Amended 2026-10-28, UNLABELLED
+    SHORTEST PATHS IN A SESSION:) On the model graph, shortestPath and allShortestPaths require a labelled
+    source node and a labelled target node: a label places an endpoint in its table and the hops in their
+    relationship tables, and without it every hop would be a union over all of them. An unlabelled endpoint
+    there is refused by name, and conformance cases that need one on the model graph are skipped by design
+    under this decision. In a graph session the endpoints need no label: every session relationship lives
+    in the session''s one relationships table, indexed on both ends, so an unlabelled shortest path walks
+    the same table a labelled one does, at the same cost. (Amended 2026-10-28, LABELLED OR BOUND:) [SUPERSEDED
+    by REQ-348 amendment ONE END BOUND OR BINDABLE, 2026-10-28 -- the rule needs one anchored end, not both.
+    Kept here for history; do not implement against it.] Wherever an endpoint must be labelled (shortestPath,
+    allShortestPaths and variable-length patterns on the model graph), it must be labelled or bound: [END
+    SUPERSEDED BLOCK] a variable an earlier clause bound, as in `MATCH (n0:Terms) OPTIONAL MATCH (n0)-[*..2]->(m:Terms)`,
+    satisfies the rule, written bare or not (REQ-347). (Amended 2026-10-28, ONE END BOUND OR BINDABLE:)
+    A path search (shortestPath, allShortestPaths and variable-length patterns on the model graph) must
+    not start from a free node: at least one of its ends must be bound (by an earlier clause) or bindable
+    (labelled, which binds it to its table). The search starts from that end and walks outward, each hop
+    following only the relationships that leave the tables reached so far, so the other end may be free:
+    it is whatever the walk reaches within the hop bound. A pattern with both ends free is refused by name.
+    (Amended 2026-11-03, An unbounded path takes the maximum depth:) Maintainer 2026-11-03: Cypher may claim
+    unbounded paths, but it dies once a certain level is breached. Provisa does the same: when compiling
+    Cypher and an unbounded path is encountered (`[*]`, `[*n..]`, an unbounded shortestPath), the compiler
+    substitutes the maximum recursion depth, a very large configured number. A walk that still breaches
+    it fails by name. The Cypher conformance group that skips unbounded variable-length patterns by design
+    is withdrawn; those scenarios run. (Amended 2026-11-03, How the maximum depth is held:) Lead 2026-11-03,
+    on the maintainer''s maximum-depth decision: a variable-length walk keeps Cypher''s trail rule (no relationship
+    is traversed twice in one path), so the substituted maximum is a safety limit, not what decides the
+    answer; a walk that reaches the maximum and could still extend fails by name rather than returning a
+    truncated answer; and the one configured maximum is applied by each engine''s lowering, including Trino''s
+    max_recursion_depth session property. (Amended 2026-11-26 by the maintainer: an undirected relationship
+    whose two ends are the same type, under OPTIONAL MATCH, is answered, not refused as reaching several
+    relationships: one outer join matches either direction.) (Amended 2026-11-27, lead under the standing
+    Cypher conformance goal, an end that the walk''s relationship types place on one label, because every
+    mapping of those types joins that label to itself, is bindable, so a variable-length pattern with two
+    free ends over such types, alternated or not, is walked and not refused. An untyped walk, a graph-session
+    walk, or types that reach several labels are still refused by name.) (Amended 2026-12-30, maintainer:
+    "if trino can''t do 10 hops that''s OK, just refuse it clearly" and "refusing no hop limit paths on
+    trino is fine", PATHS ON TRINO:) On the Trino engine a path that needs more stages than Trino allows
+    is refused by name (cypher.too_many_stages, 400), and a path with no hop limit is refused by name and
+    asks for a hop limit (cypher.nested_too_deep, 400). (Amended 2026-12-30, lead, from fix/cypher-shortest-path-in-data,
+    A SEARCH THAT STOPS EARLY SAYS SO:) A shortest path search that stops before its hop limit without an
+    answer fails by name with the hops it searched. Where that cannot be told (ORDER BY, CALL) it is refused
+    before it runs, naming the hop limit that fits. (Amended 2027-01-01, as built): ONE RELATIONSHIP IS
+    TAKEN ONCE IN A WHOLE MATCH, as openCypher requires: between a walk of variable length and every other
+    pattern of the same MATCH too, optional and undirected ones, hops to a domain''s node and graph sessions
+    included, not only inside the walk. A walk is searched from the end that a predicate, a parameter or
+    an earlier MATCH narrows most; its rows, paths and path order do not depend on which end that is.'
   use_case: Path queries and variable-length traversals translate to recursive CTEs for graph algorithms over relational data.
   code:
   - provisa/cypher/
@@ -103535,7 +103597,21 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: behavioral
   value: 'MongoDB and Redis sources are read live, in place, on every engine instead of through a refreshed copy where the engine has no connector for them.'
-  description: 'Maintainer 2026-12-26: do for MongoDB and Redis what REQ-2486 and REQ-2487 do for Trino and Elasticsearch. (Lead, the detail:) MONGODB AND REDIS ARE READ LIVE THROUGH BUILT-IN RUST CODE SOURCES WHERE AN ENGINE HAS NO NATIVE CONNECTOR. (1) Each is served by a built-in Rust code source (REQ-2227, REQ-2267), reached over pgwire as code sources are. (2) An engine''s own native in-place connector wins (REQ-2486 amendment 2026-12-26): MongoDB stays on DuckDB''s mongo extension and on Trino''s connector, and Redis on Trino''s connector; the code source is the reach for MongoDB on the PostgreSQL engine and for Redis on the DuckDB and PostgreSQL engines. (3) Pushed filters, columns and limits reach the source in its own query form (a MongoDB find or aggregation, Redis key patterns and scans); nothing the engine can push is read whole and filtered after. (4) Tables and columns, defined tables (REQ-2234), credentials and TLS are as today; the source types, forms and settings are unchanged for the person registering them.'
+  description: 'Maintainer 2026-12-26: do for MongoDB and Redis what REQ-2486 and REQ-2487 do for Trino
+    and Elasticsearch. (Lead, the detail:) MONGODB AND REDIS ARE READ LIVE THROUGH BUILT-IN RUST CODE SOURCES
+    WHERE AN ENGINE HAS NO NATIVE CONNECTOR. (1) Each is served by a built-in Rust code source (REQ-2227,
+    REQ-2267), reached over pgwire as code sources are. (2) An engine''s own native in-place connector wins
+    (REQ-2486 amendment 2026-12-26): MongoDB stays on DuckDB''s mongo extension and on Trino''s connector,
+    and Redis on Trino''s connector; the code source is the reach for MongoDB on the PostgreSQL engine and
+    for Redis on the DuckDB and PostgreSQL engines. (3) Pushed filters, columns and limits reach the source
+    in its own query form (a MongoDB find or aggregation, Redis key patterns and scans); nothing the engine
+    can push is read whole and filtered after. (4) Tables and columns, defined tables (REQ-2234), credentials
+    and TLS are as today; the source types, forms and settings are unchanged for the person registering
+    them. (Amended 2027-01-01, lead, a fact that changed): DUCKDB 2.0.1 HAS NO mongo EXTENSION, so clause
+    (2) no longer holds for it: DuckDB is an engine without a native connector for MongoDB, and the built-in
+    Rust code source is its reach too, until an extension is built for the DuckDB in use. The last scenario
+    reads: a MongoDB source on the DuckDB engine is read live through the code source while DuckDB has no
+    mongo extension.'
   scenario: 'Given a Redis source and a PostgreSQL source on the DuckDB engine
 
     When a role joins a Redis table with a PostgreSQL table

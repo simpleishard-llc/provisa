@@ -11,9 +11,10 @@
 guard as it stands: the searches by length and the recursive walk, its choice for each pair of ends
 and its refusal of a path back to where it started."""
 
-# Requirements: REQ-603, REQ-348
+# Requirements: REQ-603, REQ-348, REQ-665
 
 import itertools
+import random
 import sys
 
 import pytest
@@ -285,6 +286,103 @@ def test_two_pieces_alike_from_beyond_are_not_taken_for_one():
 
     assert connected(read)
     assert not connected(read, absent)
+
+
+def _connected(tables, rows, edges, choice, resolver) -> bool:
+    """Whether the guard finds every set ``choice`` may be connected: ``rows`` a session's own."""
+    return join_guard._Pieces(
+        set(tables), edges, set(), resolver.shared, views=frozenset(), links=frozenset(rows)
+    ).connected(choice)
+
+
+def test_tables_alike_to_a_sessions_rows_are_connected_only_where_the_rows_are_read():
+    """REQ-603, REQ-665: three tables related to a session's rows alone are alike from beyond.
+    Read with the rows they are one piece, and in a branch without them a product."""
+    resolver = join_guard._Resolver(sqlglot.exp.select("1"), lambda _t: None, lambda _i: set())
+    row, tables = 1, (2, 3, 4)
+    edges = {frozenset({t, row}) for t in tables}
+    alike = resolver.all_of([resolver.one(frozenset({t})) for t in tables])
+    read, absent = resolver.one(frozenset({row})), resolver.one(frozenset())
+
+    with_rows = resolver.all_of([alike, read])
+    sometimes = resolver.all_of([alike, resolver.any_of([read, absent])])
+    assert _connected(tables, {row}, edges, with_rows, resolver)
+    assert not _connected(tables, {row}, edges, sometimes, resolver)
+
+
+@pytest.mark.parametrize("row", [3, 5])
+def test_a_sessions_row_alike_to_tables_is_not_taken_for_one(row):
+    """REQ-603, REQ-665: a session's row and two tables, all related to the same table beyond, are
+    alike. Beside a table nothing relates, the row is no product and each of the tables is one,
+    whichever of them comes first and so stands for the others."""
+    resolver = join_guard._Resolver(sqlglot.exp.select("1"), lambda _t: None, lambda _i: set())
+    beyond, apart = 1, 2
+    first, second = sorted({3, 4, 5} - {row})
+    tables = (first, second, beyond, apart)
+    edges = {frozenset({i, beyond}) for i in (first, second, row)}
+
+    def beside(other: int, *branches: int) -> bool:
+        union = resolver.any_of([resolver.one(frozenset({i})) for i in sorted(branches)])
+        choice = resolver.all_of([union, resolver.one(frozenset({other}))])
+        return _connected(tables, {row}, edges, choice, resolver)
+
+    assert beside(beyond, first, second, row)
+    assert beside(apart, row)
+    assert not beside(apart, first, row)
+    assert not beside(apart, first, second, row)
+
+
+def _connected_by_listing(choice, tables, rows, edges) -> bool:
+    """The check by its definition: each set listed, its tables reached from one of them through
+    the tables and the session's rows it holds."""
+    for instances in join_guard.project(choice, None):
+        held = instances & tables
+        reached, frontier = set(), list(held)[:1]
+        while frontier:
+            at = frontier.pop()
+            if at not in reached:
+                reached.add(at)
+                frontier += [o for o in instances & (tables | rows) if frozenset({at, o}) in edges]
+        if not held <= reached:
+            return False
+    return True
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_alike_instances_and_a_sessions_rows_agree_with_listing_every_set(seed):
+    """REQ-603, REQ-665: on random unions and joins over instances of a few kinds, those of a kind
+    related to the same ones and a session's rows among them, a statement is let through exactly
+    when each set it may combine, listed, is connected."""
+    rng = random.Random(seed)
+    verdicts = {True: 0, False: 0}
+    for _ in range(1500):
+        resolver = join_guard._Resolver(sqlglot.exp.select("1"), lambda _t: None, lambda _i: set())
+        kind = {i: rng.randrange(4) for i in range(1, rng.randint(5, 11))}
+        related = {
+            pair
+            for pair in itertools.combinations_with_replacement(range(4), 2)
+            if rng.random() < 0.45
+        }
+        edges = {
+            frozenset({a, b})
+            for a, b in itertools.combinations(kind, 2)
+            if tuple(sorted((kind[a], kind[b]))) in related
+        }
+        rows = {i for i in kind if rng.random() < 0.3}
+        tables = set(kind) - rows
+
+        def build(depth: int, kind=kind, resolver=resolver):
+            if depth == 0 or rng.random() < 0.2:
+                return resolver.one(frozenset(rng.sample(list(kind), rng.randint(1, 2))))
+            parts = [build(depth - 1) for _ in range(rng.randint(2, 3))]
+            return resolver.any_of(parts) if rng.random() < 0.5 else resolver.all_of(parts)
+
+        choice = build(rng.randint(1, 3))
+        expected = _connected_by_listing(choice, tables, rows, edges)
+        verdicts[expected] += 1
+        found = _connected(tables, rows, edges, choice, resolver)
+        assert found is expected, (seed, sorted(map(sorted, edges)), rows, choice)
+    assert min(verdicts.values()) > 100, verdicts
 
 
 def _compile_calls(query: str) -> int:
