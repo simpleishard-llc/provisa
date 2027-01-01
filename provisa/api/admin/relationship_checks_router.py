@@ -15,7 +15,8 @@ kind and each identity relationship between tables grounding two different terms
 and runs each table relationship's data checks
 (:mod:`provisa.core.relationship_checks`) and each identity relationship's names check
 (:mod:`provisa.entities.identity_names`) through the governed pipeline as the caller's role, so a check reads only what the caller reads.
-A check over a table or column the caller does not read, or reads masked, is not run, and counted. It also gives the
+A check over a table or column the caller does not read, or reads masked, or whose source or replica cannot answer now, is not run, and counted. A check over
+a table that requires a parameter is not asked: no read of it is whole (REQ-1986). It also gives the
 latest scheduled run's counts (``provisa.scheduler.relationship_checks``), narrowed by the stored
 relationships of each finding. Gated on
 ``table_registration``, the right a relationship's kind is changed with.
@@ -45,6 +46,7 @@ class term's domains -- a pair spanning two domains counts when either is select
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import APIRouter, Query, Request
@@ -61,6 +63,8 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.core.relationship_checks import Check, End, Suspicious
     from provisa.core.relationship_consistency import Model
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/relationships", tags=["admin", "relationships"])
 
@@ -91,6 +95,17 @@ def _published(
     return relations, columns
 
 
+async def _askable(state: Any, conn: "Connection", planned: list["Check"]) -> list["Check"]:
+    """Those of ``planned`` whose every table is read whole: none over a table that requires a
+    parameter and keeps no rows of its own (REQ-1986), which refuses a read without one."""
+    from provisa.discovery.gather import tables_never_read
+
+    never = await tables_never_read(
+        state, conn, sorted({e.table_id for c in planned for e in c.ends})
+    )
+    return [c for c in planned if not any(e.table_id in never for e in c.ends)]
+
+
 async def _rows(sql: str, role: str) -> list[tuple]:
     from provisa.pgwire._pipeline import _govern_and_route
     from provisa.profiler import run as profiler
@@ -102,12 +117,14 @@ async def run_checks(
     state: Any, role: str, viewed: frozenset[str] | None = None
 ) -> tuple[list["Suspicious"], int]:
     """Every check, as ``role`` reads: the names disagreeing on kind, the identity relationships
-    across terms, and what each table relationship's data checks find through the governed pipeline; with the number of data checks not
-    run for want of a read right. Context Health's read and the scheduled run both run this.
+    across terms, and what each table relationship's data checks find through the governed
+    pipeline; with the number of data checks not run for want of a read right, or for a source or
+    replica that cannot answer now. Context Health's read and the scheduled run both run this.
     ``viewed`` (None: every relationship) limits them to the checks of those relationships and the
     names serving any of them."""
     from provisa.core import relationship_checks as checks
     from provisa.core import relationship_consistency as rc
+    from provisa.core.read_refusal import ReadRefused
     from provisa.entities import identity_names
 
     assert state.model_db is not None
@@ -122,6 +139,7 @@ async def run_checks(
         ]
         kept = {str(r["id"]) for r in model.rels}
         planned += [c for c in await identity_names.planned(_conn) if c.relationship in kept]
+        planned = await _askable(state, _conn, planned)
     found += [
         checks.Suspicious(
             checks.IDENTITY_ACROSS_TERMS,
@@ -148,11 +166,18 @@ async def run_checks(
         if published is None:
             unread += 1
             continue
-        if isinstance(check, identity_names.NameCheck):
-            rows = await _rows(identity_names.statement(check, *published), role)
-            finding = identity_names.findings(check, rows)
-        else:
-            finding = checks.findings(check, await once(checks.statement(check, *published)))
+        try:
+            if isinstance(check, identity_names.NameCheck):
+                rows = await _rows(identity_names.statement(check, *published), role)
+                finding = identity_names.findings(check, rows)
+            else:
+                finding = checks.findings(check, await once(checks.statement(check, *published)))
+        except ReadRefused as refused:
+            # Every relationship is checked (REQ-1652), so one source that cannot answer now would
+            # leave the others' findings unsaid: its checks are counted as not run, and logged.
+            log.warning("%s of %s not run: %s", check.check, check.relationship, refused)
+            unread += 1
+            continue
         if finding is not None:
             found.append(finding)
     return found, unread
@@ -264,20 +289,21 @@ async def repeats(request: Request, relationship_id: str) -> dict:
             )
         require_domain_request(request, row.domain_id)
         held = await checks.checked_relationships(_conn, relationship_id)
+        sources = {(r["source_table_id"], r["source_column"]) for r in held}
+        asked = await _askable(state, _conn, [c for r in held for c in checks.repeat_checks(r)])
     role = request.state.role
     found: list[dict] = []
     unread = 0
-    for rel in held:
-        source = checks.End(rel["source_table_id"], rel["source_column"])
-        for check in checks.repeat_checks(rel):
-            published = _published(state, role, check)
-            if published is None:
-                unread += 1
-                continue
-            ((count,),) = await _rows(checks.repeats_statement(check, *published), role)
-            if count:
-                (end,) = check.ends
-                found.append({"end": "source" if end == source else "target", "count": count})
+    for check in asked:
+        published = _published(state, role, check)
+        if published is None:
+            unread += 1
+            continue
+        ((count,),) = await _rows(checks.repeats_statement(check, *published), role)
+        if count:
+            (end,) = check.ends
+            at_source = (end.table_id, end.column) in sources
+            found.append({"end": "source" if at_source else "target", "count": count})
     return {"repeats": found, "unread": unread}
 
 

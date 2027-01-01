@@ -42,7 +42,8 @@ and read back here (:func:`findings`). They run when Context Health is read, as 
 the org's schedule (``provisa.scheduler.relationship_checks``), whose latest run is recorded here
 as counts and each finding's relationships (:func:`record_run`, :func:`latest_run`), never a
 value; a reader's domain selection narrows its counts (:func:`narrowed_counts`). A relationship whose ends are a composite key or a
-function is not checked against the data: no one value names a row of either end. A cycle can
+function is not checked against the data: no one value names a row of either end. Nor is one over
+a table that requires a parameter, which no statement reads whole (REQ-1986). A cycle can
 only close within one table's rows, so hierarchies between two tables are checked for two
 parents alone.
 """
