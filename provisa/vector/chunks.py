@@ -36,8 +36,11 @@ _OVERLAP_BYTES = OVERLAP_TOKENS * _BYTES_PER_TOKEN
 #: Where a sentence ends, the space after it included: a mark followed by space, one of a script
 #: written without spaces or with a mark of its own, or the end of a paragraph. A full stop before
 #: a number is an abbreviation's (Dec. 23, No. 5).
+#: A run of marks is tried from its first alone and never given back (``*+``), so the time a
+#: text takes grows with its length, however long a run it holds.
 _SENTENCE_END = re.compile(
-    r"(?:[!?…]|\.(?!\s+\d))[.!?…]*[\"'”’)\]]*\s+|[。！？｡][”’」』）]*\s*|[؟۔।॥]+\s*|\n\s*\n\s*"
+    r"(?:[!?…]|\.(?!\s+\d))(?<![.!?…][.!?…])[.!?…]*+[\"'”’)\]]*+\s+"
+    r"|[。！？｡][”’」』）]*\s*|[؟۔।॥]+\s*|\n\s*\n\s*"
 )
 _WORD = re.compile(r"\S*\s*")
 

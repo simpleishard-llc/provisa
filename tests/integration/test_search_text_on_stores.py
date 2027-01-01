@@ -587,11 +587,15 @@ async def test_each_store_ranks_a_row_by_its_best_chunk(built):
             ("long", (160, 200)),
             ("nearer", (0, 20)),
         ]
+        assert {k: n.text_hash for k, n in ranked.items()} == {k: f"h{k}" for k in ranked}
         assert ranked["long"].similarity == pytest.approx(1 / 1.01**0.5, abs=1e-5)
         two = await _ranked(store, companion, question, 2, keys=["long", "nearer"])
         assert list(two) == ["long", "nearer"]
         served = await _ranked(store, companion, question, 2, exact=False)
-        assert list(served) == ["near", "long"]
+        assert [(k, n.text_hash) for k, n in served.items()] == [
+            ("near", "hnear"),
+            ("long", "hlong"),
+        ]
     finally:
         await text_embedding.drop(store, companion)
 

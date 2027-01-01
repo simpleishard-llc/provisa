@@ -220,11 +220,12 @@ class SearchFailed(RuntimeError):
 
 @dataclass(frozen=True)
 class _Near:
-    """A row as the store ranks it: how similar its best chunk is to the question, and where in
-    its text that chunk is."""
+    """A row as the store ranks it: how similar its best chunk is to the question, where in its
+    text that chunk is, and the hash of that text."""
 
     similarity: float
     chunk: Span
+    text_hash: str
 
 
 @dataclass(frozen=True)
@@ -409,13 +410,28 @@ def snippet(text: str, terms: Sequence[Term], chunk: Span | None = None) -> str:
     return ("…" if start > 0 else "") + text[start:stop] + ("…" if stop < len(text) else "")
 
 
-def _quoted(text: str, near: _Near | None) -> Span | None:
+def _hash_of(col: SearchColumn, text: str) -> str:
+    """The hash ``col``'s companion holds ``text`` by: a library section's is its fingerprint,
+    which leaves out how its whitespace is laid out."""
+    if col.source is None:
+        from provisa.reference_library.citations import text_hash
+
+        return text_hash(text)
+    from provisa.entities.text.scanner import content_key
+
+    return content_key(text)
+
+
+def _quoted(col: SearchColumn, text: str, near: _Near | None) -> Span | None:
     """The chunk of ``text``, a row as the caller reads it, that its snippet is of: its best one.
     None, for the whole text, where it has none: a row found by keyword that is not embedded yet,
     or whose column is not ranked by meaning."""
-    # REQ-427: a row whose text changed is cut again when its companion refreshes. Until then its
-    # best chunk is of the text before, and where that was is no chunk of this one.
-    return near.chunk if near is not None and near.chunk in chunks(text) else None
+    # REQ-427: the best chunk is of the text that was embedded. Where the caller reads another (a
+    # mask, or a change since), which chunk it is would tell of words the caller does not read.
+    if near is None or near.text_hash != _hash_of(col, text):
+        return None
+    # A section laid out anew has the same fingerprint and other chunks until it is cut again.
+    return near.chunk if near.chunk in chunks(text) else None
 
 
 def _as_caller(statement: exp.Expr) -> str:
@@ -508,11 +524,11 @@ def _ranking(
     exact: bool,
     keys: Sequence[str] | None,
 ) -> exp.Select:
-    """``SELECT row_key, chunk_start, chunk_stop, <distance to the question> AS distance FROM
-    companion WHERE model = m ORDER BY distance LIMIT limit``: the nearest chunks, in the order a
-    vector index serves. ``exact`` ranks rows, each by its nearest chunk, and is written so that no
-    index serves it, rows equally far in key order; ``keys`` ranks only the rows of those keys. A
-    row another model made is not comparable with the question and is left out until it is
+    """``SELECT row_key, chunk_start, chunk_stop, text_hash, <distance to the question> AS distance
+    FROM companion WHERE model = m ORDER BY distance LIMIT limit``: the nearest chunks, in the
+    order a vector index serves. ``exact`` ranks rows, each by its nearest chunk, and is written so
+    that no index serves it, rows equally far in key order; ``keys`` ranks only the rows of those
+    keys. A row another model made is not comparable with the question and is left out until it is
     replaced."""
     distance: exp.Expr = distance_to(exp.column("vector"), question.vector, question.model_id)
     if exact:
@@ -520,7 +536,7 @@ def _ranking(
     where: exp.Expr = eq(exp.column("model"), lit(question.model_id))
     if keys is not None:
         where = and_all([where, in_values(exp.column("row_key"), [lit(k) for k in keys])])
-    place = ("row_key", "chunk_start", "chunk_stop")
+    place = ("row_key", "chunk_start", "chunk_stop", "text_hash")
     by_chunk = (
         exp.select(*(exp.column(n) for n in place), exp.alias_(distance, "distance"))
         .from_(store.table(companion.schema_name, companion.name))
@@ -573,8 +589,9 @@ async def _ranked(  # REQ-2282
     ranking = _ranking(store, companion, question, limit, exact=exact, keys=keys)
     rows = await of_companion(store, companion, store.read(ranking))
     found: dict[str, _Near] = {}
-    for key, start, stop, distance in rows:
-        found.setdefault(str(key), _Near(_similarity(distance), Span(int(start), int(stop))))
+    for key, start, stop, text_hash, distance in rows:
+        chunk = Span(int(start), int(stop))
+        found.setdefault(str(key), _Near(_similarity(distance), chunk, str(text_hash)))
     return found
 
 
@@ -741,7 +758,7 @@ async def _column_hits(
                 "table": col.table,
                 "row_key": key,
                 "column": col.column,
-                "snippet": snippet(text, terms, _quoted(text, best)),
+                "snippet": snippet(text, terms, _quoted(col, text, best)),
                 "score": round(score, 4),
                 "ranked_by": ["meaning", "keyword"] if by_meaning else ["keyword"],
                 "_score": score,

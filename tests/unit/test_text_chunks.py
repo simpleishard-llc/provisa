@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from typing import Any
 
 import duckdb
 import pytest
 from sqlglot import exp
 
+from provisa.reference_library.citations import text_hash
 from provisa.transpiler.transpile import transpile
 from provisa.vector import text_embedding, text_search
 from provisa.vector.chunks import CHUNK_TOKENS, OVERLAP_TOKENS, chunks
@@ -126,7 +128,13 @@ class Caller:
 
 
 async def _search(
-    store: Any, rows: dict[str, str], *, question: str = "qqq", k: int = 3, state: Any = "plain"
+    store: Any,
+    rows: dict[str, str],
+    *,
+    question: str = "qqq",
+    k: int = 3,
+    state: Any = "plain",
+    source: str | None = "s",
 ) -> list[dict]:
     column = SearchColumn(
         companion=NOTES,
@@ -137,7 +145,7 @@ async def _search(
         column_sql=exp.column("body", quoted=True),
         key_sql=(exp.column("id", quoted=True),),
         state=state,
-        source="s",
+        source=source,
     )
     found = await search(
         question,
@@ -203,6 +211,43 @@ class TestChunks:
     def test_a_chunk_is_about_as_long_as_it_may_be(self):
         found = chunks(_filler(0, 400))
         assert all(stop - start > 0.9 * CHUNK_BYTES for start, stop in found[:-1])
+
+    @pytest.mark.parametrize(
+        "run",
+        [
+            ".",
+            "!",
+            "?",
+            "…",
+            ".!?…",
+            '."',
+            ".'\")]",
+            ". ",
+            ". 1",
+            "\n ",
+            "\n\t x",
+            "。",
+            "。”",
+            "।",
+            " ",
+            "x",
+            '"',
+        ],
+    )
+    @pytest.mark.parametrize("before", ["", ".", "\n"], ids=["bare", "stop", "line"])
+    def test_a_long_run_takes_time_in_step_with_its_length(self, run, before):
+        """A search cuts a text on the event loop: no text may hold it up."""
+        text = before + run * (30_000 // len(run)) + "x" + " word" * 300
+        began = time.process_time()
+        found = chunks(text)
+        assert time.process_time() - began < 1.0
+        assert found[0].start == 0 and found[-1].stop == len(text)
+
+    def test_a_run_of_marks_ends_one_sentence(self):
+        text = 'Wait... what?! He said "no!!" and left.) Then 3.5 more… done. ' * 40
+        whole = r"Wait\.\.\. |what\?! |He said \"no!!\" |and left\.\) |Then 3\.5 more… |done\. "
+        for start, stop in chunks(text):
+            assert re.fullmatch(f"(?:{whole})+", text[start:stop])
 
 
 # -- what the companion holds ----------------------------------------------------------------------
@@ -420,3 +465,68 @@ class TestSearch:
         mine = {"a": LONG, "b": "weather", "c": "other"}
         hits = await _search(await _held({**hidden, **mine}), mine)
         assert [h["row_key"] for h in hits] == ["a", "b", "c"]
+
+
+def _as_main_quotes(text: str, *words: str) -> str:
+    """The quote of a row that has no chunk to quote: of its whole text."""
+    return text_search.snippet(text, list(words))
+
+
+class TestQuoteOfAnotherText:
+    """The best chunk is of the text that was embedded. A caller who reads another text in its
+    place is not told which passage that is."""
+
+    RAISE = "Mr Alan was given a raise. "
+    THEFT = "Ms Zorblatt was dismissed for theft. "  # the passage nearest the question
+    STORED = _filler(0, 30) + RAISE + _filler(100, 40) + THEFT + _filler(300, 30)
+
+    @pytest.mark.parametrize("question", ["qqq", "Zorblatt xxxx"])
+    async def test_a_mask_of_the_same_length_quotes_as_a_text_with_no_chunk(self, question):
+        read = self.STORED.replace("Alan", "xxxx").replace("Zorblatt", "xxxx    ")
+        assert chunks(read) == chunks(self.STORED)
+        (hit,) = await _search(await _held({"1": self.STORED}), {"1": read}, question=question)
+        words = text_search.words(question)
+        assert hit["snippet"] == _as_main_quotes(read, *words) and "theft" not in hit["snippet"]
+
+    async def test_a_mask_after_the_best_chunk_quotes_as_a_text_with_no_chunk(self):
+        stored = _filler(0, 30) + self.THEFT + _filler(100, 60) + "Account 12345678. "
+        read = stored.replace("12345678", "***")
+        store = await _held({"1": stored})
+        (hit,) = await _search(store, {"1": read})
+        assert hit["snippet"] == _as_main_quotes(read, "qqq") and "theft" not in hit["snippet"]
+
+    async def test_a_row_changed_to_a_text_cut_alike_quotes_as_a_text_with_no_chunk(self):
+        store = await _held({"1": LONG})
+        now = LONG.replace("weather", "harvest")
+        assert chunks(now) == chunks(LONG)
+        (hit,) = await _search(store, {"1": now})
+        assert hit["snippet"] == _as_main_quotes(now, "qqq")
+
+    @staticmethod
+    async def _section(text: str) -> DuckStore:
+        """The store of a library sections table: a section is held by its fingerprint."""
+        store = DuckStore()
+        await declare(store, NOTES)
+        asking = Asking("m", 2, Model(), BatchLimits(texts=1000, tokens=None), at_once=1)
+        rows = [KeyedText("1", text, text_hash(text))]
+        await refresh(store, NOTES, listed(rows), asking, now=lambda: NOW, full=True)
+        return store
+
+    async def test_a_library_section_is_known_by_its_own_fingerprint(self):
+        text = LONG.replace("weather. ", "weather.\n\n")
+        store = await self._section(text)
+        (hit,) = await _search(store, {"1": text}, source=None)
+        assert ANSWER in hit["snippet"]
+
+    async def test_a_library_section_read_masked_quotes_as_a_text_with_no_chunk(self):
+        store = await self._section(LONG)
+        read = LONG.replace("Zorblatt", "xxxxxxxx")
+        (hit,) = await _search(store, {"1": read}, source=None)
+        assert hit["snippet"] == _as_main_quotes(read, "qqq")
+
+    async def test_a_library_section_laid_out_anew_quotes_as_a_text_with_no_chunk(self):
+        store = await self._section(LONG)
+        read = LONG.replace("weather. ", "weather.   ")
+        assert text_hash(read) == text_hash(LONG) and chunks(LONG)[-1] not in chunks(read)
+        (hit,) = await _search(store, {"1": read}, source=None)
+        assert hit["snippet"] == _as_main_quotes(read, "qqq")

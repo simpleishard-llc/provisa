@@ -148,14 +148,14 @@ def _sent(case: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     sent: list[str] = []
 
     class Ranked:
-        """The store's ranking: ``keys`` nearest first, each with its best chunk's place and
-        distance."""
+        """The store's ranking: ``keys`` nearest first, each with its best chunk's place, its
+        text's hash and its distance."""
 
         def table(self, schema_name: str, table_name: str) -> exp.Table:
             return _t(table_name, schema_name)
 
         async def read(self, _statement: exp.Expr) -> list[tuple]:
-            return [(k, 0, 6, i / 10) for i, k in enumerate(keys)]
+            return [(k, 0, 6, f"h{k}", i / 10) for i, k in enumerate(keys)]
 
     def keyed(key: str, text: str) -> tuple:
         return (*key_values(key, width), text)
