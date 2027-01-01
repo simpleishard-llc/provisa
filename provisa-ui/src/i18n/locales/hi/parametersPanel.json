@@ -14,10 +14,10 @@
     "requiredBySource": "स्रोत द्वारा आवश्यक",
     "requiredAria": "{{name}} आवश्यक है",
     "description": "विवरण",
-    "badge": "पैरामीटरयुक्त",
-    "badgeTitle": "पैरामीटरयुक्त: पढ़ने पर {{parameters}} दिए जा सकते हैं",
-    "needsBadge": "पैरामीटर आवश्यक",
+    "badge": "वैकल्पिक पैरामीटर",
+    "badgeTitle": "वैकल्पिक पैरामीटर: पढ़ने पर {{parameters}} दिए जा सकते हैं",
     "needsBadgeTitle": "पैरामीटर आवश्यक: पढ़ने पर {{parameters}} देना ज़रूरी है",
+    "needsBadgeTitleOptional": "पैरामीटर आवश्यक: पढ़ने पर {{parameters}} देना ज़रूरी है, और {{optional}} दिए जा सकते हैं",
     "kind": {
       "path_param": "पाथ पैरामीटर",
       "query_param": "क्वेरी पैरामीटर",

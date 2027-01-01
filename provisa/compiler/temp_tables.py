@@ -45,6 +45,7 @@ from provisa.compiler.definitions import (
     _OPENS_TEMPORARY_TABLE_RE,
     NotAvailableHere,
 )
+from provisa.compiler.write_admission import refuse_reads_uncarried
 from provisa.core.domain_policy import refuse_reserved_name
 
 
@@ -198,6 +199,64 @@ def _target(node: Any, what: str) -> tuple[str, list[Any]]:
     return table.name, given
 
 
+#: The parts of a write that are read when it is done to a temporary table. The write is rebuilt as
+#: a SELECT of the rows it leaves, so a part not read here would be dropped and the statement
+#: answered as done: one holding any other is refused (:func:`_refuse_unread`). ``hints`` and
+#: ``only`` say how a table is read, and a temporary table is read one way.
+_READ_PARTS: dict[type[exp.Expr], frozenset[str]] = {
+    exp.Insert: frozenset({"this", "expression", "alternative", "ignore", "conflict", "exists"}),
+    exp.Update: frozenset({"this", "expressions", "where"}),
+    exp.Delete: frozenset({"this", "where"}),
+    exp.Table: frozenset({"this", "alias", "hints", "only"}),
+    exp.TableAlias: frozenset({"this"}),
+}
+
+
+def _refuse_unread(tree: exp.Insert | exp.Update | exp.Delete, target: exp.Table) -> None:
+    """Refuse a write to temporary table ``target`` that holds a part not read here. A temporary
+    table has no key, so no row offered to it is in conflict: OR IGNORE and ON CONFLICT DO NOTHING
+    insert every row, and a form that replaces the row in conflict, or names the key, has nothing
+    to go by."""
+    alias = target.args.get("alias")
+    held = [tree, target, *([alias] if isinstance(alias, exp.TableAlias) else [])]
+    unread = {
+        part
+        for node in held
+        for part, value in node.args.items()
+        if value and part not in _READ_PARTS[type(node)]
+    }
+    if unread == {"tables"}:
+        # DELETE t FROM t: the one table it names before FROM is the one it deletes from.
+        named = tree.args["tables"]
+        if len(named) == 1 and named[0] == exp.to_table(target.alias_or_name):
+            unread.clear()
+    read = not unread
+    if isinstance(tree, exp.Insert):
+        conflict = tree.args.get("conflict")
+        if conflict is not None:
+            action = conflict.args.get("action")
+            read = (
+                read
+                and action is not None
+                and action.name.upper() == "DO NOTHING"
+                and not any(value for part, value in conflict.args.items() if part != "action")
+            )
+        # The other words (ABORT, FAIL, ROLLBACK) say what a conflict undoes, and there is none.
+        read = read and str(tree.args.get("alternative") or "").upper() != "REPLACE"
+        instead = (
+            "it takes INSERT INTO ... VALUES or INSERT INTO ... SELECT, which adds rows; to "
+            "replace rows, DELETE them first"
+        )
+    elif isinstance(tree, exp.Update):
+        instead = "it takes UPDATE ... SET ... WHERE; a subquery in the WHERE reads other tables"
+    else:
+        instead = "it takes DELETE FROM ... WHERE; a subquery in the WHERE reads other tables"
+    if not read:
+        raise NotAvailableHere(
+            f"temporary table {target.name} does not take this form of {tree.key.upper()}: {instead}"
+        )
+
+
 def _is_temporary(tree: exp.Create) -> bool:
     properties = tree.args.get("properties")
     return properties is not None and any(
@@ -273,6 +332,7 @@ def action_of(sql: str) -> Action | None:
         source = tree.expression
         if source is None or tree.args.get("returning") is not None:
             raise NotAvailableHere(f"INSERT INTO {name}: give VALUES or a SELECT, no RETURNING")
+        _refuse_unread(tree, target)
         table = session.tables[name] if session is not None else None
         assert table is not None  # ``name in held`` says the session holds it
         named = [c.name for c in given] or [c for c, _ in table.columns]
@@ -296,14 +356,23 @@ def action_of(sql: str) -> Action | None:
         target = tree.this
         if not isinstance(target, exp.Table) or target.db or target.name not in held:
             return None
+        if target.args.get("joins") or any(
+            tree.args.get(part) for part in ("from_", "using", "order", "limit")
+        ):
+            raise NotAvailableHere(
+                f"{tree.key.upper()} of temporary table {target.name}: no FROM, USING, JOIN, "
+                "ORDER BY or LIMIT; a subquery in the WHERE reads other tables"
+            )
         name = target.name
-        if tree.args.get("returning") is not None or tree.args.get("from") is not None:
+        if tree.args.get("returning") is not None or tree.args.get("from_") is not None:
             raise NotAvailableHere(
                 f"{tree.key.upper()} of temporary table {name}: no FROM and no RETURNING"
             )
+        _refuse_unread(tree, target)
         assert session is not None
         where = tree.args.get("where")
         condition = where.this if where is not None else exp.true()
+        refuse_reads_uncarried(tree)
         columns = [c for c, _ in session.tables[name].columns]
 
         def taken() -> exp.Expr:

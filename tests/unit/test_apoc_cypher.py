@@ -30,6 +30,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_types import SchemaInput
 from provisa.core.builtin_commands import declared
 from provisa.cypher.parser import CypherParseError, parse_cypher
+from provisa.gql.assembler import assemble_rows
 from provisa.gql.ir import WithClause
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
@@ -132,30 +133,33 @@ def state(monkeypatch):
 
 
 async def _rows(query: str, state, role: str = "reader") -> list:
-    """The statement's rows: translated, bound for the role, its command rows put in place, and
-    run on DuckDB with its list parameter written in."""
-    sql_ast, ordered, _ = cypher_to_sql(parse_cypher(query), state.graph, _PARAMS)
+    """The statement's rows as answered: translated, bound for the role, its command rows put in
+    place, run on DuckDB with its list parameter bound, and its maps decoded (REQ-345)."""
+    sql_ast, ordered, graph_vars = cypher_to_sql(parse_cypher(query), state.graph, _PARAMS)
     sql_ast = expand_functions(sql_ast, role, state)
     sql = (await put_command_rows(sql_ast, role, state)).sql(dialect="postgres")
     assert ordered == ["EXCLUDED_LABELS"]
     engine_sql = sqlglot.transpile(sql, read="postgres", write="duckdb")[0]
-    excluded = ", ".join(f"'{label}'" for label in _EXCLUDED)
-    return duckdb.sql(engine_sql.replace("$1", f"({excluded})")).fetchall()
+    cur = duckdb.execute(engine_sql, [list(_EXCLUDED)])
+    columns = [d[0] for d in cur.description]
+    named = [dict(zip(columns, r, strict=True)) for r in cur.fetchall()]
+    return [tuple(r.values()) for r in assemble_rows(named, graph_vars)]
 
 
 async def test_graphrag_reads_each_label_and_its_properties(state):
     rows = await _rows(NODE_PROPERTIES_QUERY, state)
-    assert {r[0]["label"] for r in rows} == {'"Employees"', '"Departments"'}
-    employees = next(r[0] for r in rows if r[0]["label"] == '"Employees"')
-    assert employees["properties"] == (
-        '[{"property":"id","type":"INTEGER"},{"property":"name","type":"STRING"},'
-        '{"property":"dept_id","type":"INTEGER"}]'
-    )
+    assert {r[0]["label"] for r in rows} == {"Employees", "Departments"}
+    employees = next(r[0] for r in rows if r[0]["label"] == "Employees")
+    assert employees["properties"] == [
+        {"property": "id", "type": "INTEGER"},
+        {"property": "name", "type": "STRING"},
+        {"property": "dept_id", "type": "INTEGER"},
+    ]
 
 
 async def test_graphrag_reads_each_relationship_and_its_ends(state):
     rows = await _rows(REL_QUERY, state)
-    assert rows == [({"start": '"Employees"', "type": '"WORKS_IN"', "end": '"Departments"'},)]
+    assert rows == [({"start": "Employees", "type": "WORKS_IN", "end": "Departments"},)]
 
 
 async def test_graphrag_reads_no_relationship_properties_where_none_are_declared(state):

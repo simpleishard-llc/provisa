@@ -55,6 +55,7 @@ _ORG_ADMIN_CAPS = [
     "table_registration",
     "create_relationship",
     "create_view",
+    "materialize_view",
     "approve_view",
     "approve_relationship",
     "access_config",

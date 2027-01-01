@@ -16,6 +16,11 @@ inputs:
   sync:
     description: Run `uv sync`. False installs uv alone (a job that only calls `uv build`/`uvx`).
     default: "true"
+  rust-build:
+    description: >-
+      "restore" takes the nearest kept cargo build folder; "write" builds without one and keeps it
+      (.github/workflows/rust-build-cache.yml alone).
+    default: restore
 runs:
   using: composite
   steps:
@@ -50,12 +55,55 @@ runs:
         echo "::error title=uv install failed::astral-sh/setup-uv could not install uv 0.13.9 from https://github.com/astral-sh/uv/releases/download/0.13.9/ (release download or runner tool cache); no test ran"
         exit 1
 
+    # `uv sync` compiles the Rust (pyproject.toml [tool.setuptools-rust]) in every job, about five
+    # minutes from nothing. Cargo's build folder is kept on main and restored here, and cargo
+    # rebuilds what is out of date in it. A run on a tag builds from the source alone.
+    # The runner image is in the key: a library linked on a newer one may not load on an older one.
+    - name: Name the Rust build
+      id: rust
+      if: runner.os == 'Linux' && github.ref_type != 'tag' && inputs.sync == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The environment `uv sync` then fills, made first: the interpreter is known only from here.
+        uv venv --allow-existing
+        python=$(.venv/bin/python -c 'import platform; print(platform.python_version())')
+        rustc=$(rustc -V | cut -d' ' -f2)
+        built_with="rust-build-$RUNNER_OS-$ImageOS-$RUNNER_ARCH-py$python-rustc$rustc-"
+        echo "built-with=$built_with" >> "$GITHUB_OUTPUT"
+        echo "key=$built_with$(git rev-parse HEAD:rust)" | tee -a "$GITHUB_OUTPUT"
+
+    # The writer takes no other tree's build, so what it keeps holds nothing left from older ones.
+    - name: Restore the Rust build
+      id: rust-build
+      if: steps.rust.outputs.key != ''
+      uses: actions/cache/restore@v4
+      with:
+        path: rust/encoders/target
+        key: ${{ steps.rust.outputs.key }}
+        restore-keys: ${{ inputs.rust-build == 'restore' && steps.rust.outputs.built-with || '' }}
+
+    - name: Tell cargo which sources changed since that build
+      if: steps.rust-build.outputs.cache-matched-key != ''
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/rust-sources.sh" restore'
+
+    - name: Record the sources of the Rust build
+      if: inputs.rust-build == 'write' && steps.rust-build.outputs.cache-hit != 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/rust-sources.sh" record'
+
     - name: Install dependencies
       if: inputs.sync == 'true'
       shell: bash
       env:
         EXTRAS: ${{ inputs.extras }}
         CLIENT: ${{ inputs.client }}
+        # uv builds in a new temporary environment each time; pyo3 is rebuilt, and all that uses
+        # it, when its interpreter's path changes. The base interpreter's path does not.
+        SETUPTOOLS_RUST_PEP517_USE_BASE_PYTHON: "1"
+        # The build's own output, which uv hides: it names each crate cargo compiles.
+        RUST_LOG: uv_build_frontend=debug
       run: |
         set -euo pipefail
         args=()
@@ -64,6 +112,13 @@ runs:
         if [ "$CLIENT" = "true" ]; then
           uv pip install -e "provisa-client/[dev]" -q
         fi
+
+    - name: Keep the Rust build
+      if: inputs.rust-build == 'write' && steps.rust-build.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: rust/encoders/target
+        key: ${{ steps.rust.outputs.key }}
 
     # REQ-294: the runtime never installs a DuckDB extension, so a checkout stages them first.
     - name: Restore DuckDB extensions
@@ -74,15 +129,18 @@ runs:
         path: ~/.duckdb/extensions
         key: duckdb-ext-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock') }}
 
-    # The stager takes the patched extensions from their pinned provisa-duckdb-ext part on the
-    # package index (pip) and the rest from DuckDB's repositories; it reads no GitHub release.
+    # The patched extensions come from the release their pin names, so a commit that moves the pin is
+    # tested before a release puts its provisa-duckdb-ext on the package index; the stager then
+    # finds them staged and takes the rest from DuckDB's repositories.
     # Every stager step keeps the job's token (tests/unit/test_workflow_release_asset_token.py).
     - name: Stage DuckDB extensions
       if: inputs.sync == 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
-      run: uv run --no-sync python scripts/stage_duckdb_extensions.py
+      run: |
+        uv run --no-sync python scripts/ci/stage_patched_extensions.py
+        uv run --no-sync python scripts/stage_duckdb_extensions.py
 
     - name: Cache DuckDB extensions
       if: github.ref_type != 'tag' && inputs.sync == 'true' && steps.duckdb-ext.outputs.cache-hit != 'true'

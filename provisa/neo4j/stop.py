@@ -15,29 +15,40 @@ statement only when it is done. A request's statement therefore carries a parame
 :data:`MARK`, that its Cypher does not use; the cancel finds the transaction holding that value
 (``SHOW TRANSACTIONS``) and ends it (``TERMINATE TRANSACTIONS``), which any user may do to their
 own transactions.
+
+A request can end while its statement is still on its way: Neo4j lists the transaction only once
+it has begun, so a look that comes first finds nothing and the statement would then run to its
+end. The cancel is therefore done only when it has found the transaction, and looks again until
+then, after the request has been answered if need be, for as long as a statement may take to begin.
 """
 
 # Requirements: REQ-1905, REQ-2282
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import logging
-import threading
+import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 import httpx
 
 from provisa.core import request_deadline
+from provisa.core.connection_loop import BackgroundShuttingDown, spawn_background
 
 log = logging.getLogger(__name__)
 
 #: The parameter that names a request's statement.
 MARK = "provisa_statement"
 _SECONDS = 5.0
+# How long a statement sent before its request ended may take to be listed, and the time between
+# two looks for it.
+_LISTED_WITHIN = 5.0
+_LOOK_AGAIN = 0.1
 
 _FIND = (
     f"SHOW TRANSACTIONS YIELD transactionId, parameters WHERE parameters.{MARK} = $of "
@@ -59,8 +70,9 @@ def _answer(client: httpx.Client, url: str, cypher: str, parameters: dict[str, A
 
 def terminate(
     url: str, mark: str, *, headers: Mapping[str, str] | None, auth: tuple[str, str] | None
-) -> None:
-    """End the transaction whose statement carries ``mark``, if it is still running."""
+) -> bool:
+    """End the transaction whose statement carries ``mark``. Whether Neo4j listed one: it does not
+    when the statement has ended, and when it has not begun yet."""
     from provisa.security import sandbox_egress
 
     with httpx.Client(
@@ -73,6 +85,17 @@ def terminate(
         if running:
             ended = _answer(client, url, _END, {"ids": running})
             log.info("neo4j transactions of an ended request terminated: %s", ended)
+        return bool(running)
+
+
+async def _end_once_listed(look: Callable[[], bool]) -> None:
+    """Look again for the statement of a request that has ended, until it is found or has had the
+    time to begin (then it was never sent, or was done)."""
+    until = time.monotonic() + _LISTED_WITHIN
+    while time.monotonic() < until:
+        await asyncio.sleep(_LOOK_AGAIN)
+        if look():
+            return
 
 
 @contextlib.contextmanager
@@ -87,20 +110,22 @@ def cancellable(
         return
     mark = uuid.uuid4().hex
     context = contextvars.copy_context()  # the org the request is for, on the cancelling thread
-    guard = threading.Lock()
-    ended = False
+    ended = answered = False
+
+    def look() -> bool:
+        """One look at a time: a call ends only once the cancel its deadline sent has returned."""
+        nonlocal ended
+        if not ended:
+            ended = context.copy().run(terminate, url, mark, headers=headers, auth=auth)
+        return ended
 
     def cancel() -> None:
-        nonlocal ended
-        with guard:
-            if ended:
-                return
-            ended = True
-        context.run(terminate, url, mark, headers=headers, auth=auth)
+        look()
 
     try:
         with request_deadline.cancel_on_deadline(cancel):
             yield {MARK: mark}
+            answered = True  # the statement is done: there is nothing to look for
     except BaseException as exc:
         # The request's coroutine can be cancelled a moment before its deadline is acted on, and
         # the cancel is then registered no longer; the call's own time limit, shorter than the
@@ -109,9 +134,14 @@ def cancellable(
         gave_up = not isinstance(exc, Exception) or isinstance(
             exc, TimeoutError | httpx.ReadTimeout
         )
-        if gave_up or (dl is not None and dl.fired):
+        if not answered and (gave_up or (dl is not None and dl.fired)):
             try:
                 cancel()
             except Exception:  # the request reports why it ended, not that its cancel failed
                 log.exception("cancelling a Neo4j statement of an ended request failed")
+            if not ended:
+                try:
+                    spawn_background(_end_once_listed(look), name="neo4j-cancel")
+                except BackgroundShuttingDown:
+                    log.warning("a Neo4j statement was not found before the process stopped")
         raise

@@ -18,6 +18,7 @@ write passes, never the streaming Arrow terminal."""
 from __future__ import annotations
 
 import types
+from typing import Any
 
 import pyarrow as pa
 import pytest
@@ -55,8 +56,13 @@ class _Backend:
 
     local_result_formats = frozenset({"parquet"})
 
-    def __init__(self, seen: list) -> None:
+    def __init__(self, seen: list, real: Any) -> None:
         self.seen = seen
+        self._real = real
+
+    def bound_physical(self, physical, values, *, wrap=None):
+        """A statement written as the engine's own backend writes it."""
+        return self._real.bound_physical(physical, values, wrap=wrap)
 
     def execute_arrow(self, state, statement):
         del state, statement
@@ -90,7 +96,7 @@ class _Backend:
 def _engine(seen: list) -> tuple[EngineRuntime, object]:
     rt = EngineRuntime(build_duckdb_engine(), types.SimpleNamespace())
     statement = rt.bound(exp.select(exp.Literal.number(1)), ())
-    rt._backend = _Backend(seen)  # noqa: SLF001
+    rt._backend = _Backend(seen, rt._backend)  # noqa: SLF001
     return rt, statement
 
 
@@ -112,7 +118,7 @@ def _run(terminal: str, rt: EngineRuntime, statement, auth, monkeypatch, seen: l
         )
         monkeypatch.setattr(rt, "_pg_passthrough_stream", lambda pr: pr)
         rt.execute_pg_engine_passthrough(
-            "SELECT 1", None, [], described_oids=None, authorization=auth
+            "SELECT 1", None, [], tree=statement.lowered, described_oids=None, authorization=auth
         )
     else:
         raise AssertionError(terminal)

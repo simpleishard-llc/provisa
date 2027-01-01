@@ -20,10 +20,14 @@ server that served the page, as the page's signed-in user (:mod:`provisa_client.
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa_client import browser
+
+if TYPE_CHECKING:
+    from provisa_client.parquet import SavedParquet
 
 _session: Any = None  # the Credentials sign_in resolved, once it has been called
 
@@ -109,7 +113,41 @@ async def aquery(text: str, *, role: str | None = None, variables: dict[str, Any
     return await asyncio.to_thread(_desktop, text, role=role, variables=variables)
 
 
+def query_to_parquet(
+    text: str,
+    path: str | os.PathLike[str],
+    *,
+    role: str | None = None,
+    variables: dict[str, Any] | None = None,
+    replace: bool = False,
+) -> SavedParquet:
+    """:func:`query`, written to the Parquet file ``path`` as the rows arrive in place of a
+    DataFrame, so the rows need not fit in memory (REQ-2070). It answers the path, the row count
+    and the size. A read that fails leaves no file under that name, and a file already there is
+    refused unless ``replace``."""
+    if browser.in_browser():
+        raise RuntimeError(
+            "a Parquet file cannot be written in the browser, where this Python's files are in "
+            "the page's memory; run the read on a desktop Python"
+        )
+    client, transport = _connection(role)
+    if transport != "flight":
+        raise ValueError(
+            f"a Parquet file is written from Arrow Flight, and this connection's transport is "
+            f"{transport}"
+        )
+    return client.flight_parquet(text, path, variables, replace=replace)
+
+
 def _desktop(text: str, *, role: str | None, variables: dict[str, Any] | None):
+    client, transport = _connection(role)
+    if transport == "flight":
+        return client.flight_df(text, variables)
+    return client.query_df(text, variables)
+
+
+def _connection(role: str | None) -> tuple[Any, str]:
+    """The connection's client, acting as ``role`` when one is named, and its transport."""
     from provisa_client.client import ProvisaClient
 
     global _session
@@ -125,6 +163,4 @@ def _desktop(text: str, *, role: str | None, variables: dict[str, Any] | None):
         org=creds.org,
         flight_port=creds.flight_port,
     )
-    if creds.transport == "flight":
-        return client.flight_df(text, variables)
-    return client.query_df(text, variables)
+    return client, creds.transport

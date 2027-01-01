@@ -38,6 +38,10 @@ class PgwireServerDriver(PostgreSQLDriver):
         back."""
         await DirectDriver.load(self, load)
 
+    def one_transaction(self) -> None:  # REQ-039
+        """None: the server commits each write as it runs."""
+        return None
+
     @property
     def supports_streaming(self) -> bool:
         return False

@@ -14,10 +14,10 @@
     "requiredBySource": "Vereist door de bron",
     "requiredAria": "{{name}} is verplicht",
     "description": "Beschrijving",
-    "badge": "geparametriseerd",
-    "badgeTitle": "Geparametriseerd: een leesactie kan {{parameters}} opgeven",
-    "needsBadge": "parameters nodig",
+    "badge": "optionele parameters",
+    "badgeTitle": "Optionele parameters: een leesactie kan {{parameters}} opgeven",
     "needsBadgeTitle": "Parameters nodig: een leesactie moet {{parameters}} opgeven",
+    "needsBadgeTitleOptional": "Parameters nodig: een leesactie moet {{parameters}} opgeven en kan {{optional}} opgeven",
     "kind": {
       "path_param": "Padparameter",
       "query_param": "Queryparameter",

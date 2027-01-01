@@ -18,7 +18,6 @@ batch's answer matched to its keys by each row's key, whatever order the remote 
 from __future__ import annotations
 
 import json
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -28,6 +27,7 @@ import pytest
 
 from provisa.openapi import by_keys as bk
 from provisa.openapi import code_source as oc
+from tests.openapi_worker import serve  # noqa: F401 -- fixture
 
 pytestmark = pytest.mark.unit
 
@@ -350,23 +350,9 @@ def api():
     server.server_close()
 
 
-@pytest.fixture
-def ps(monkeypatch):
-    """Provisa's services module, on the path as the host puts it (provisa/python/host.py)."""
-    import importlib
-
-    from provisa.python.source import HOST
-
-    monkeypatch.syspath_prepend(str(HOST.parent / "services"))
-    module = importlib.import_module("provisa_services")
-    yield module
-    sys.modules.pop("provisa_services", None)
-
-
-async def _load(spec: dict, api) -> dict:
-    code = oc.OpenAPICode(source_id="users-src", spec=spec, base_url=api.url)
-    keys = {f"h{i}": {"id": i} for i in (1, 3, 9)}
-    return await code._load("list_users", code.plan.tables["list_users"], keys)
+def _load(spec: dict, api, tmp_path, serve) -> dict:  # noqa: F811
+    oc.write_code(tmp_path / "code", source_id="users-src", spec=spec, base_url=api.url)
+    return serve(tmp_path / "code").loaded("list_users", {f"h{i}": {"id": i} for i in (1, 3, 9)})
 
 
 def _names(loaded: dict) -> dict:
@@ -384,8 +370,8 @@ _ANSWERED = {"h1": ["user1"], "h3": ["user3"], "h9": []}
         ({"style": "pipeDelimited", "explode": False}, "ids=1%7C3%7C9"),
     ],
 )
-async def test_a_batch_is_one_get_its_rows_given_to_their_keys(ps, api, declared, query):
-    loaded = await _load(_spec([_array_param("ids", **declared)]), api)
+def test_a_batch_is_one_get_its_rows_given_to_their_keys(api, tmp_path, serve, declared, query):  # noqa: F811
+    loaded = _load(_spec([_array_param("ids", **declared)]), api, tmp_path, serve)
     assert _names(loaded) == _ANSWERED
     assert api.calls == [("GET", "/users", query, None)]
 
@@ -403,7 +389,7 @@ async def test_a_batch_is_one_get_its_rows_given_to_their_keys(ps, api, declared
         ),
     ],
 )
-async def test_a_batch_is_one_post_its_rows_given_to_their_keys(ps, api, body, sent):
-    loaded = await _load(_spec(**_batch("batchGetUsers", body)), api)
+def test_a_batch_is_one_post_its_rows_given_to_their_keys(api, tmp_path, serve, body, sent):  # noqa: F811
+    loaded = _load(_spec(**_batch("batchGetUsers", body)), api, tmp_path, serve)
     assert _names(loaded) == _ANSWERED
     assert api.calls == [("POST", "/users/batch", "", sent)]

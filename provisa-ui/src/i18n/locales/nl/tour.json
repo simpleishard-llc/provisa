@@ -129,7 +129,7 @@
       },
       "step12": {
         "title": "MCP (7 van 9 oppervlakken)",
-        "description": "🤖 Het zevende oppervlak laat een agent <strong>met je data redeneren</strong>. Het bestuurt dezelfde governed tools (de catalogus doorzoeken, tabellen beschrijven, SQL uitvoeren, relaties volgen) en <em>schakelt</em> ze aaneen om vragen te beantwoorden die geen enkele losse query zou kunnen, waarbij elke aanroep gebonden is aan de governance van <strong>jouw</strong> rol.<p>🔌 Dezelfde <strong>MCP-server</strong> koppelt aan Claude Desktop, Claude Code, of elke MCP-client, zodat agents je model op de governed manier verkennen en erover redeneren.</p><p>🔑 Gebruikt je eigen LLM-sleutel; deze uitwisseling is een kant-en-klaar voorbeeld.</p><p>Nog twee lezen dezelfde beheerde data vanuit Python. →</p>"
+        "description": "🤖 Het zevende oppervlak laat AI <strong>met je data redeneren</strong>. Het bestuurt dezelfde governed tools (de catalogus doorzoeken, tabellen beschrijven, SQL uitvoeren, relaties volgen) en <em>schakelt</em> ze aaneen om vragen te beantwoorden die geen enkele losse query zou kunnen, waarbij elke aanroep gebonden is aan de governance van <strong>jouw</strong> rol.<p>🔌 Dezelfde <strong>MCP-server</strong> koppelt aan Claude Desktop, Claude Code, of elke MCP-client, zodat AI-clients je model op de governed manier verkennen en erover redeneren.</p><p>🔑 Gebruikt je eigen LLM-sleutel; deze uitwisseling is een kant-en-klaar voorbeeld.</p><p>Nog twee lezen dezelfde beheerde data vanuit Python. →</p>"
       },
       "stepPython": {
         "title": "Python (8 van 9 oppervlakken)",
@@ -141,7 +141,7 @@
       },
       "step13": {
         "title": "De interface die je query's schrijft",
-        "description": "💬 <em>‘hoeveel huisdieren per soort’</em><p><strong>Vraag het in gewone taal</strong> en Provisa vertaalt je vraag in alle zeven tegelijk. Elk paneel hieronder is die ene zin als SQL, GraphQL, Cypher, gRPC, JSON:API en REST.</p><p>Python of het Notebook kan het niet direct openen, maar je kunt Polly altijd vragen een query naar een van beide te verplaatsen.</p><p>🔑 Live query's in gewone taal gebruiken je eigen LLM-sleutel; dit is een vooraf gemaakt voorbeeld.</p><p>✅ Eén model achter alle <strong>negen interfaces</strong>, en gewone taal schrijft de query's voor je.</p><div class='tour-tags'><span>Gewone taal</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>‘hoeveel huisdieren per soort’</em><p><strong>Vraag het in gewone taal</strong> en Provisa vertaalt je vraag in alle zeven tegelijk. Eerst komt het antwoord, als grafiek of tabel, en elk tabblad eronder is die ene zin als SQL, GraphQL, Cypher, gRPC, JSON:API en REST.</p><p>Python of het Notebook kan het niet direct openen, maar je kunt Polly altijd vragen een query naar een van beide te verplaatsen.</p><p>🔑 Live query's in gewone taal gebruiken je eigen LLM-sleutel; dit is een vooraf gemaakt voorbeeld.</p><p>✅ Eén model achter alle <strong>negen interfaces</strong>, en gewone taal schrijft de query's voor je.</p><div class='tour-tags'><span>Gewone taal</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "Dat was de kern van vijf minuten",
@@ -241,7 +241,7 @@
       },
       "step20": {
         "title": "Bouw je opleveringspipeline",
-        "description": "🔧 Stel hier je hele leveringspipeline samen, zonder apart ETL-tool:<ul><li>👁️ <strong>Views</strong>: over elke tabel, tijdelijk of gematerialiseerd, en views over views.</li><li>⚡ <strong>Opdrachten</strong>: beheerde, getypeerde bewerkingen (een HTTP-service, een Python-model, een stored procedure) die dienen als stap in je pipeline <em>en</em> als API die downstream-apps en agents aanroepen om op je data te handelen, vanuit elke interface, beheerd en getraceerd.</li><li>⭐ <strong>Entiteiten &amp; feiten</strong>: declareer een dimensie of feit één keer en Provisa genereert het datawarehouse, methodologieneutraal: 3NF (Inmon), sterschema (Kimball) of Data Vault.</li><li>📏 <strong>Metrics</strong>: beheerde aggregaatdefinities (&lsquo;netto-omzet&rsquo;) waarvan de granulariteit bij het bevragen wordt vastgelegd. Eén keer definiëren, en elke interface (SQL, GraphQL, AI-agents) berekent hetzelfde getal, en views op een metric worden opnieuw gegenereerd als de definitie verandert.</li></ul>"
+        "description": "🔧 Stel hier je hele leveringspipeline samen, zonder apart ETL-tool:<ul><li>👁️ <strong>Views</strong>: over elke tabel, tijdelijk of gematerialiseerd, en views over views.</li><li>⚡ <strong>Opdrachten</strong>: beheerde, getypeerde bewerkingen (een HTTP-service, een Python-model, een stored procedure) die dienen als stap in je pipeline <em>en</em> als API die downstream-apps en AI-clients aanroepen om op je data te handelen, vanuit elke interface, beheerd en getraceerd.</li><li>⭐ <strong>Entiteiten &amp; feiten</strong>: declareer een dimensie of feit één keer en Provisa genereert het datawarehouse, methodologieneutraal: 3NF (Inmon), sterschema (Kimball) of Data Vault.</li><li>📏 <strong>Metrics</strong>: beheerde aggregaatdefinities (&lsquo;netto-omzet&rsquo;) waarvan de granulariteit bij het bevragen wordt vastgelegd. Eén keer definiëren, en elke interface (SQL, GraphQL, AI-clients) berekent hetzelfde getal, en views op een metric worden opnieuw gegenereerd als de definitie verandert.</li></ul>"
       },
       "step21": {
         "title": "Materialiseer naar een live warehouse",
@@ -304,8 +304,8 @@
         "description": "📤 <strong>Publiceer het waar je organisatie al kijkt.</strong> Catalogusitems (tabellen, kolommen, domeinen, stewards, goedgekeurde relaties), dataproducten en lineage op kolomniveau gaan naar buiten, en elk doel ontvangt wat het ondersteunt: <strong>DataHub, OpenMetadata, Collibra, {{atlan}} en Apache Atlas</strong> als catalogi, <strong>Snowflake Horizon</strong> en <strong>BigQuery Dataplex</strong> als dataproductlistings, en lineage via <strong>OpenLineage</strong>.<p>Elke vermelding op de pagina Synchronisatie geeft haar richting aan: <strong>Exporteren</strong> stuurt naar de tool, <strong>Importeren</strong> haalt de wijzigingen uit de tool naar Provisa, of beide.</p>"
       },
       "stepRelsAgents": {
-        "title": "Relaties en AI-agents",
-        "description": "🤖 Het model en de relaties zijn beschikbaar voor AI-agents (Polly, en agents die via MCP verbinden), en ze bepalen de query's die die agents schrijven.<p>Een agent draait onder een rol, dus voor hem geldt dezelfde regel als voor een persoon. Een query die buiten de geregistreerde relaties joint, <strong>mislukt</strong>.</p><p>Om een agent relaties te laten ontdekken, ken je zijn rol het recht <code>ignore_relationships</code> toe; om hem binnen de vangrails te houden, laat je de rol zonder. Het is dezelfde bewuste toekenning als voor een vertrouwde identiteit (nooit gehonoreerd in hoge-beveiligingsmodus).</p>"
+        "title": "Relaties en AI",
+        "description": "🤖 Het model en de relaties zijn beschikbaar voor AI (Polly, en AI-clients die via MCP verbinden), en ze bepalen de query's die AI schrijft.<p>AI draait onder een rol, dus daarvoor geldt dezelfde regel als voor een persoon. Een query die buiten de geregistreerde relaties joint, <strong>mislukt</strong>.</p><p>Om een AI-client relaties te laten ontdekken, ken je zijn rol het recht <code>ignore_relationships</code> toe; om hem binnen de vangrails te houden, laat je de rol zonder. Het is dezelfde bewuste toekenning als voor een vertrouwde identiteit (nooit gehonoreerd in hoge-beveiligingsmodus).</p>"
       },
       "weblogsSources": {
         "title": "Waar deze demo over gaat",
@@ -1190,8 +1190,8 @@
         "description": "De webwinkel en helpdesk van een outdoorzaak draaiden op Hasura v2 boven deze PostgreSQL-database: klanten, de catalogus, bestellingen en hun regels, met rollen voor klanten, supportmedewerkers en analisten. Het team verhuist de app naar Provisa en krijgt de Salesforce-accounts van het salesteam naast de bestellingen, onder dezelfde regels."
       },
       "hasuramigrationImport": {
-        "title": "Eén import, en het werkt",
-        "description": "Admin › Import las de Hasura-metadata-export van de app en toonde wat die werd voordat er iets werd toegepast. <strong>Ongewijzigd overgenomen</strong>: de tabellen, hun aangepaste namen, elke relatie, de select-, insert-, update- en delete-rechten als rijregels, kolombeperkingen en schrijfacties. <strong>Omgezet naar een betere Provisa-functie</strong>, elk met de reden: de overgeërfde rol, de action als commando, de event trigger als trigger op de wijzigingen van de tabel, de sessievariabele en de claim die haar levert. <strong>Handmatig opnieuw te doen</strong>, elk met wat te doen: het berekende veld en de herhaalpogingen van de triggers."
+        "title": "Eén migratie, en het werkt",
+        "description": "Admin › Migraties las de Hasura-metadata-export van de app en toonde wat die werd voordat er iets werd toegepast. <strong>Ongewijzigd overgenomen</strong>: de tabellen, hun aangepaste namen, elke relatie, de select-, insert-, update- en delete-rechten als rijregels, kolombeperkingen en schrijfacties. <strong>Omgezet naar een betere Provisa-functie</strong>, elk met de reden: de overgeërfde rol, de action als commando, de event trigger als trigger op de wijzigingen van de tabel, de sessievariabele en de claim die haar levert. <strong>Handmatig opnieuw te doen</strong>, elk met wat te doen: het berekende veld en de herhaalpogingen van de triggers."
       },
       "hasuramigrationTables": {
         "title": "De tabellen, zoals de app ze kende",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "De bestelgeschiedenis, ongewijzigd",
-        "description": "Ana is klant. Haar token bevatte <strong>x-hasura-user-id: 1</strong>, en Provisa leest die claim als de sessiewaarde <strong>hasura_user_id</strong>, waarmee de geïmporteerde rijregels vergelijken. De rolkiezer staat nu op <strong>ana</strong>. De bestelgeschiedenis-query van de webwinkel draait precies zoals de app hem naar Hasura stuurde: het rootveld <strong>orders</strong>, de kolomnamen van Hasura, zijn order_by en de relaties <strong>items</strong> en <strong>product</strong>. Als Ana uitgevoerd antwoordt hij met haar vier bestellingen en die van niemand anders."
+        "description": "Ana is klant. Haar token bevatte <strong>x-hasura-user-id: 1</strong>, en Provisa leest die claim als de sessiewaarde <strong>hasura_user_id</strong>, waarmee de gemigreerde rijregels vergelijken. De rolkiezer staat nu op <strong>ana</strong>. De bestelgeschiedenis-query van de webwinkel draait precies zoals de app hem naar Hasura stuurde: het rootveld <strong>orders</strong>, de kolomnamen van Hasura, zijn order_by en de relaties <strong>items</strong> en <strong>product</strong>. Als Ana uitgevoerd antwoordt hij met haar vier bestellingen en die van niemand anders."
       },
       "hasuramigrationProfile": {
         "title": "Een lezing op sleutel",
-        "description": "Hasura's <strong>customers_by_pk</strong> draait zoals voorheen, met de eigen namen <strong>givenName</strong> en <strong>familyName</strong>. Alleen het berekende veld <strong>full_name</strong> ontbreekt: het is de twee namen die het scherm samenvoegt, en de import noemde het als iets om met de hand opnieuw te doen. De rijregel beperkt Ana nog steeds tot de eigen rij."
+        "description": "Hasura's <strong>customers_by_pk</strong> draait zoals voorheen, met de eigen namen <strong>givenName</strong> en <strong>familyName</strong>. Alleen het berekende veld <strong>full_name</strong> ontbreekt: het is de twee namen die het scherm samenvoegt, en de migratie noemde het als iets om met de hand opnieuw te doen. De rijregel beperkt Ana nog steeds tot de eigen rij."
       },
       "hasuramigrationSalesforce": {
         "title": "Salesforce koppelen",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "Nog één relatie",
-        "description": "<strong>BUYS_FOR</strong> koppelt een klant aan zijn Salesforce-account, goedgekeurd zoals de relaties die de import meebracht. Vanaf hier is het account één veld verwijderd van elke klant, in elke interface, onder de regels van elke rol."
+        "description": "<strong>BUYS_FOR</strong> koppelt een klant aan zijn Salesforce-account, goedgekeurd zoals de relaties die de migratie meebracht. Vanaf hier is het account één veld verwijderd van elke klant, in elke interface, onder de regels van elke rol."
       },
       "hasuramigrationSupportScreen": {
         "title": "Bestellingen met hun accounts",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "Omzet per branche",
-        "description": "Analisten kunnen besteltotalen en accountkoppelingen lezen, maar geen namen of e-mails, en nooit geannuleerde bestellingen. Dat zijn de rijregel en de kolomlijsten die de import overnam. De SQL-verkenner draait nu als <strong>analyst</strong>. Eén SQL-statement over de winkel en Salesforce: omzet per branche van het account achter elke bestelling. De regels van de analist gelden zoals in GraphQL: geannuleerde bestellingen blijven buiten beschouwing en er wordt geen naam of e-mailadres gelezen."
+        "description": "Analisten kunnen besteltotalen en accountkoppelingen lezen, maar geen namen of e-mails, en nooit geannuleerde bestellingen. Dat zijn de rijregel en de kolomlijsten die de migratie overnam. De SQL-verkenner draait nu als <strong>analyst</strong>. Eén SQL-statement over de winkel en Salesforce: omzet per branche van het account achter elke bestelling. De regels van de analist gelden zoals in GraphQL: geannuleerde bestellingen blijven buiten beschouwing en er wordt geen naam of e-mailadres gelezen."
       },
       "hasuramigrationRecap": {
         "title": "Wat je zag",
-        "description": "De Hasura-app werd in één stap geïmporteerd en werkte meteen, met de tabellen, namen, relaties, rollen, rijregels, schrijfrechten, de actie en de triggers. De query's draaiden ongewijzigd, en de regels ook. Eén relatie later leest de app de Salesforce-accounts naast de bestellingen, zonder iets synchroon te hoeven houden."
+        "description": "De Hasura-app werd in één stap gemigreerd en werkte meteen, met de tabellen, namen, relaties, rollen, rijregels, schrijfrechten, de actie en de triggers. De query's draaiden ongewijzigd, en de regels ook. Eén relatie later leest de app de Salesforce-accounts naast de bestellingen, zonder iets synchroon te hoeven houden."
       },
       "reproduceScenario": {
         "title": "Waar deze demo over gaat",
@@ -1647,7 +1647,7 @@
       },
       "bankingScenario": {
         "title": "Dagafsluitingsrapportage, grootboek blijft waar het is",
-        "description": "Een bank rapporteert de totalen bij de afsluiting van 18:00 op elke werkdag, en herziet een eerdere dag als er later een correctie binnenkomt. De gebruikelijke aanpak kopieert eerst het grootboek naar het datawarehouse, en deze demo doet dat niet. Let onderweg op wat de rapportage kost om te berekenen, hoeveel data het datawarehouse bevat en moet beheren, of het dashboard, BI en een agent hetzelfde antwoord geven, en wat het kost om de beslissing later te veranderen."
+        "description": "Een bank rapporteert de totalen bij de afsluiting van 18:00 op elke werkdag, en herziet een eerdere dag als er later een correctie binnenkomt. De gebruikelijke aanpak kopieert eerst het grootboek naar het datawarehouse, en deze demo doet dat niet. Let onderweg op wat de rapportage kost om te berekenen, hoeveel data het datawarehouse bevat en moet beheren, of het dashboard, BI en een AI-client hetzelfde antwoord geven, en wat het kost om de beslissing later te veranderen."
       },
       "bankingJoin": {
         "title": "Van een totaal naar zijn boekingen",
@@ -1655,7 +1655,7 @@
       },
       "bankingRecap": {
         "title": "Wat u zag",
-        "description": "De dagafsluitingstotalen werden bij het grootboek berekend, en het datawarehouse betaalde alleen voor wat het bewaart. Het datawarehouse bevat totalen en nooit boekingen, dus er is geen tweede kopie van het grootboek om te beheren. Het dashboard, BI en de agent lazen één gedeclareerde relatie en gaven dezelfde cijfers. Blijkt het verkeerd om het grootboek thuis te houden, dan verplaatst een plaatsingswijziging van twee regels het, terwijl niets wat het leest verandert."
+        "description": "De dagafsluitingstotalen werden bij het grootboek berekend, en het datawarehouse betaalde alleen voor wat het bewaart. Het datawarehouse bevat totalen en nooit boekingen, dus er is geen tweede kopie van het grootboek om te beheren. Het dashboard, BI en Polly lazen één gedeclareerde relatie en gaven dezelfde cijfers. Blijkt het verkeerd om het grootboek thuis te houden, dan verplaatst een plaatsingswijziging van twee regels het, terwijl niets wat het leest verandert."
       },
       "bankingLedger": {
         "title": "Het grootboek blijft thuis",
@@ -1698,12 +1698,12 @@
         "description": "De zakelijke GBP-boekingen van Londen voor 1 oktober, live uit het grootboek gelezen. De teruggeroepen betaling verschijnt in haar laatste versie, teruggedraaid. Haar tegenpartij is verborgen, zoals elke andere, en een boeking op een personeelsrekening zou niet verschijnen. De regels van het grootboek gelden voor de drill-down, waar die ook gelezen wordt."
       },
       "bankingAgent": {
-        "title": "Het antwoord van de agent",
-        "description": "Een agent die via MCP verbonden is, leest hetzelfde model. Polly beantwoordt deze vraag uit dezelfde dagafsluitingstotalen die het dashboard en BI lezen, en noemt dus dezelfde vestiging."
+        "title": "Het antwoord van Polly",
+        "description": "Een AI-client die via MCP verbonden is, leest hetzelfde model. Polly beantwoordt deze vraag uit dezelfde dagafsluitingstotalen die het dashboard en BI lezen, en noemt dus dezelfde vestiging."
       },
       "bankingChange": {
         "title": "Van gedachten veranderen kost twee regels",
-        "description": "Stel dat de volumes de rekenkracht van het grootboek ontgroeien. Zet de regio van deze tabel op warehouse en de replicatie-instelling op Altijd, en het grootboek wordt naar het datawarehouse gerepliceerd. Dat is een plaatsingswijziging van twee regels, en elke query, elk dashboard, elke BI-view en elke agent antwoordt als voorheen. Met de hand gebouwd betekent dezelfde stap nieuwe pipelines, een backfill, herschreven aggregatie en versiebeheer, omgezette rapporten en een tweede set toegangsregels. Dan volgen aansluitingstests, audit- en lineagecontroles, architectuur- en beveiligingsreview en een change board. Hier is de wijziging een beoordeelde diff van twee regels, en die diff is wat testen, audit en architectuur beoordelen."
+        "description": "Stel dat de volumes de rekenkracht van het grootboek ontgroeien. Zet de regio van deze tabel op warehouse en de replicatie-instelling op Altijd, en het grootboek wordt naar het datawarehouse gerepliceerd. Dat is een plaatsingswijziging van twee regels, en elke query, elk dashboard, elke BI-view en elke AI-client antwoordt als voorheen. Met de hand gebouwd betekent dezelfde stap nieuwe pipelines, een backfill, herschreven aggregatie en versiebeheer, omgezette rapporten en een tweede set toegangsregels. Dan volgen aansluitingstests, audit- en lineagecontroles, architectuur- en beveiligingsreview en een change board. Hier is de wijziging een beoordeelde diff van twee regels, en die diff is wat testen, audit en architectuur beoordelen."
       },
       "bankingAsAdmin": {
         "title": "Weer als beheerder",
@@ -1754,8 +1754,8 @@
         "description": "Het leningenboek van een verzonnen bank en openbare linked data uit Wikidata, via LEI gekoppeld in één beheerst model. De eigendomsketens uit Wikidata maken van veel kleine leningen een paar grote groepsblootstellingen, en het antwoord wordt geleverd in SQL, GraphQL en REST."
       },
       "agentdataScenario": {
-        "title": "Geef een agent je data",
-        "description": "Een retailer wil een AI-agent op zijn orderdata, beperkt tot wat de persoon voor wie hij handelt mag zien. De agent bereikt de data via de MCP-server van Provisa. De MCP-verkenner, zo meteen, toont precies wat zo'n externe agent ziet. Polly is daarentegen de assistent voor het werken in Provisa zelf. Dit is de orderdatabase van de retailer, live gelezen."
+        "title": "Geef een AI-client je data",
+        "description": "Een retailer wil een AI-client op zijn orderdata, beperkt tot wat de persoon voor wie hij handelt mag zien. De client bereikt de data via de MCP-server van Provisa. De MCP-verkenner, zo meteen, toont precies wat zo'n externe client ziet. Polly is daarentegen de assistent voor het werken in Provisa zelf. Dit is de orderdatabase van de retailer, live gelezen."
       },
       "agentdataCustomers": {
         "title": "Wie welke klanten mag zien",
@@ -1763,27 +1763,27 @@
       },
       "agentdataSupportAsks": {
         "title": "De vraag van de supportmedewerker",
-        "description": "De agent handelt als de rol in de kopregel, nu de supportmedewerker West, zodat elke toolaanroep die hij doet als die rol draait. De agent vindt de tabellen, schrijft SQL en voert het uit met MCP-tools, die tijdens het draaien worden getoond. Alleen de klanten in het westen komen terug, en hun e-mailadressen komen gemaskeerd binnen: meer krijgt de rol niet."
+        "description": "De assistent handelt als de rol in de kopregel, nu de supportmedewerker West, zodat elke toolaanroep die hij doet als die rol draait. De assistent vindt de tabellen, schrijft SQL en voert het uit met MCP-tools, die tijdens het draaien worden getoond. Alleen de klanten in het westen komen terug, en hun e-mailadressen komen gemaskeerd binnen: meer krijgt de rol niet."
       },
       "agentdataExplain": {
         "title": "Wat er draaide",
-        "description": "Het openen van de run_sql-aanroep van de agent toont het statement dat hij stuurde, en daarna het statement dat voor zijn rol werd uitgevoerd. Provisa voegde het rijfilter voor West en het e-mailmasker toe. De agent schreef geen van beide, en krijgt er nooit iets over te horen."
+        "description": "Het openen van de run_sql-aanroep van de assistent toont het statement dat hij stuurde, en daarna het statement dat voor zijn rol werd uitgevoerd. Provisa voegde het rijfilter voor West en het e-mailmasker toe. De assistent schreef geen van beide, en krijgt er nooit iets over te horen."
       },
       "agentdataOutOfReach": {
         "title": "Een vraag buiten bereik",
-        "description": "Gevraagd waar de bestellingen van elke klant op uitkwamen, vindt de agent geen prijzen in de tabellen die zijn rol kan lezen, en zegt dat. Hij kan niet om de rol heen, omdat bij elke toolaanroep dezelfde regels gelden."
+        "description": "Gevraagd waar de bestellingen van elke klant op uitkwamen, vindt de assistent geen prijzen in de tabellen die zijn rol kan lezen, en zegt dat. Hij kan niet om de rol heen, omdat bij elke toolaanroep dezelfde regels gelden."
       },
       "agentdataAnalystRole": {
         "title": "Nu als BI-analist",
-        "description": "Volgende zet de kopregel op de BI-analist. De agent is dezelfde; de rol is anders."
+        "description": "Volgende zet de kopregel op de BI-analist. De assistent is dezelfde; de rol is anders."
       },
       "agentdataAnalystAsks": {
         "title": "Dezelfde vraag, een andere rol",
-        "description": "Gevraagd als de analist komt elke regio terug, is er helemaal geen e-mailkolom, en staat de omzetview tussen de tabellen. Andere tabellen, rijen en kolommen, van dezelfde agent en dezelfde server."
+        "description": "Gevraagd als de analist komt elke regio terug, is er helemaal geen e-mailkolom, en staat de omzetview tussen de tabellen. Andere tabellen, rijen en kolommen, van dezelfde assistent en dezelfde server."
       },
       "agentdataConnect": {
-        "title": "Je eigen agent, dezelfde server",
-        "description": "Dit is de server die de agent van de verkenner gebruikte. Plak deze configuratie in Claude Desktop, of richt een willekeurige MCP-client op de URL, en je eigen agent krijgt dezelfde beheerde tools, gebonden aan dezelfde regels."
+        "title": "Je eigen AI-client, dezelfde server",
+        "description": "Dit is de server die de assistent van de verkenner gebruikte. Plak deze configuratie in Claude Desktop, of richt een willekeurige MCP-client op de URL, en je eigen AI-client krijgt dezelfde beheerde tools, gebonden aan dezelfde regels."
       },
       "auditScenario": {
         "title": "Waar deze demo over gaat",
@@ -2052,11 +2052,11 @@
       },
       "affirmationExplore": {
         "title": "Dezelfde vraag, in Explore",
-        "description": "De agent van de explorer antwoordt live via de MCP-server van Provisa, als de rol uit de kopregel, en je ziet elke query die hij uitvoert."
+        "description": "De assistent van de explorer antwoordt live via de MCP-server van Provisa, als de rol uit de kopregel, en je ziet elke query die hij uitvoert."
       },
       "affirmationExplain": {
         "title": "De query die hij uitvoerde",
-        "description": "De opdracht die de agent stuurde, naast die welke Provisa voor de rol uitvoerde. De agent las dezelfde beheerde views en tabellen als jij zojuist."
+        "description": "De opdracht die de assistent stuurde, naast die welke Provisa voor de rol uitvoerde. De assistent las dezelfde beheerde views en tabellen als jij zojuist."
       },
       "affirmationRecap": {
         "title": "Wat je hebt gezien",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "Een Hasura-app verhuizen",
-        "summary": "Een Hasura v2-webwinkel in één stap geïmporteerd, de query's ongewijzigd uitgevoerd, daarna gekoppeld aan de Salesforce-accounts van het verkoopteam onder dezelfde regels."
+        "summary": "Een Hasura v2-webwinkel in één stap gemigreerd, de query's ongewijzigd uitgevoerd, daarna gekoppeld aan de Salesforce-accounts van het verkoopteam onder dezelfde regels."
       },
       "reproduce": {
         "title": "Een rapport reproduceren",
@@ -2325,15 +2325,15 @@
       },
       "banking": {
         "title": "Dagafsluitingsrapportage zonder het grootboek te kopiëren",
-        "summary": "De dagafsluitingstotalen van een bank, bij elke afsluiting rechtstreeks berekend uit een grootboek dat nooit naar het warehouse wordt gekopieerd, gelezen zoals gerapporteerd en zoals sindsdien gecorrigeerd, met hetzelfde antwoord via GraphQL, SQL en een agent."
+        "summary": "De dagafsluitingstotalen van een bank, bij elke afsluiting rechtstreeks berekend uit een grootboek dat nooit naar het warehouse wordt gekopieerd, gelezen zoals gerapporteerd en zoals sindsdien gecorrigeerd, met hetzelfde antwoord via GraphQL, SQL en een AI-client."
       },
       "groupexposure": {
         "title": "Groepsblootstelling via Wikidata",
         "summary": "Bij welke concerns gaat een bank over haar grens voor grote blootstellingen? Haar leningenportefeuille, via de LEI van de eigenaar van elke kredietnemer en SPARQL gekoppeld aan de ketens van moederorganisaties in Wikidata, brengt elke kredietnemer onder bij zijn concern. De bank en haar kredietnemers zijn verzonnen; de concerns zijn echt."
       },
       "agentdata": {
-        "title": "Geef een agent je data",
-        "summary": "Kan een AI-agent de orderdata van een retailer krijgen en beperkt worden tot wat zijn gebruiker mag zien? De MCP-verkenner toont de agent als supportmedewerker en als analist: andere rijen en kolommen, gemaskeerde e-mails en de beheerde SQL achter elk antwoord."
+        "title": "Geef een AI-client je data",
+        "summary": "Kan een AI-client de orderdata van een retailer krijgen en beperkt worden tot wat zijn gebruiker mag zien? De MCP-verkenner toont zijn assistent als supportmedewerker en als analist: andere rijen en kolommen, gemaskeerde e-mails en de beheerde SQL achter elk antwoord."
       },
       "audit": {
         "title": "Gereedheid voor de Single Audit",

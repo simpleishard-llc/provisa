@@ -200,7 +200,7 @@ def test_the_module_outside_paths_the_archive_takes_are_the_ones_it_reads():
     outside = {p for p in linked if not p.is_relative_to(tf) and p.is_relative_to(_REPO)}
     assert outside
     read |= {p.relative_to(_REPO).as_posix() for p in outside}
-    archived = re.search(r'archive "refs/tags/\$tag" (.*) \\$', _function("release_module"), re.M)
+    archived = re.search(r'archive "\$ref" (.*) \\$', _function("release_module"), re.M)
     assert archived is not None
     paths = archived.group(1).split()
     for name in read:
@@ -293,6 +293,7 @@ _ARM_FUNCTIONS = (
     "release_set",
     "phase_index",
     "phase_reached",
+    "rollback_reached",
     "slot_coordinator",
     "slot_sandbox",
     "slot_coordinator_address",
@@ -317,13 +318,16 @@ _ARM_STAND_INS = (
     "verify_api",
     "require_gone",
     "delete_test_copy",
+    "front_door_refresh",
 )
 
 
 def _arm(deployment: _Deployment, call: str, phase: str, **env: str):
     """The release arms' steps as written, on a deployment whose new slot is ``phase``."""
-    names = re.findall(r'^RELEASE_(?:KEYS|PHASES)="[^"]*"$', _SCRIPT.read_text(), re.M)
-    assert len(names) == 2
+    names = re.findall(
+        r'^(?:RELEASE_KEYS|RELEASE_PHASES|ROLLBACK_PHASES)="[^"]*"$', _SCRIPT.read_text(), re.M
+    )
+    assert len(names) == 3
     active = "base" if phase == "live" else "new"
     slots = {
         "coordinator_slots": {"base": {}, "new": {"provisa_version": _TAG}},
@@ -400,5 +404,7 @@ def test_a_resume_at_live_records_with_the_module_its_preflight_prepared(deploym
     assert {c[2] for c in deployment.calls()} == {"tagged"}
     assert "PHASE=recorded" in (deployment.tmp / "state").read_text()
     # In the arm the preflight's result reaches the steps: no subshell around either call.
-    assert re.search(r"^  release_terraform_ready \|\| ", _function("release_preflight"), re.M)
+    assert re.search(
+        r"^  release_terraform_ready \|\| ", _function("release_deployment_ready"), re.M
+    )
     assert re.search(r"^    release_preflight; release_begin$", _SCRIPT.read_text(), re.M)

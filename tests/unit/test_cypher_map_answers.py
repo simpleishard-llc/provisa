@@ -80,6 +80,11 @@ def test_maps_in_a_list_answer_as_maps(answer, returned):
 
 
 def test_a_map_an_engine_hands_back_as_json_text_answers_the_same():
-    """Snowflake's OBJECT_CONSTRUCT comes back as the object's JSON text."""
-    rows = assemble_rows([{"m": '{"id": "1", "name": "\\"ab\\""}'}], {"m": GraphVarKind.JSON_MAP})
-    assert to_serializable(rows[0]) == {"m": {"id": 1, "name": "ab"}}
+    """A returned map is answered as its JSON (GraphVarKind.JSON_VALUE): an engine hands it back
+    as the map's JSON text (DuckDB, Trino) or decoded (PostgreSQL's jsonb), decoded once."""
+    lm = CypherLabelMap(nodes={"GlossaryTerm": _term_node()}, relationships={})
+    _, _, graph_vars = cypher_to_sql(parse_cypher("RETURN {id: 1, name: 'ab'} AS m"), lm, {})
+    assert graph_vars == {"m": GraphVarKind.JSON_VALUE}
+    for handed in ('{"id": 1, "name": "ab"}', {"id": 1, "name": "ab"}):
+        rows = assemble_rows([{"m": handed}], graph_vars)
+        assert to_serializable(rows[0]) == {"m": {"id": 1, "name": "ab"}}

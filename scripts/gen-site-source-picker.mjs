@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 // Generates the marketing site's rendering of the product's source-type picker and writes it into
-// site/why/sources.html between the `source-picker` marker comments, a short row of it into
-// site/index.html between the `source-row` marker comments, and writes
-// the counts it makes ("65 connectors", "80+ kinds of source") wherever a page or document states
-// them (COUNTED).
+// site/why/sources.html between the `source-picker` marker comments, and a short row of it into
+// site/index.html between the `source-row` marker comments. No page states how many there are.
 //
-//   node scripts/gen-site-source-picker.mjs            write the fragment and every stated count
-//   node scripts/gen-site-source-picker.mjs --check    exit 1 when a page or a count is out of step
+//   node scripts/gen-site-source-picker.mjs            write the fragments
+//   node scripts/gen-site-source-picker.mjs --check    exit 1 when a page is out of step
 //
 // Source of truth: provisa-ui/src/generated/sourceTypes.json (the SOURCE_TYPES constants.ts reads: order, labels,
 // categories, the hosted Postgres services in `managed`) and provisa-ui/src/components/sourceLogoMarks.ts
@@ -32,8 +30,6 @@ export const SUB_ITEMS = {
   files: {
     from: "docs/sources.md (File Crawler formats table)",
     items: ["CSV", "TSV", "JSON", "YAML", "Excel (XLS, XLSX)", "Parquet", "Arrow", "HTML", "Markdown", "DOCX", "PPTX"],
-    // Formats that are also tiles of their own, so they are not counted twice.
-    alsoTiles: ["CSV", "Parquet"],
   },
 };
 
@@ -140,24 +136,18 @@ export async function renderPicker() {
       : `<span class="picker-tile" style="background:${tones[cat] ?? "#6b7280"}" aria-hidden="true">${esc(initials(s.label))}</span>`;
   };
   const out = [];
-  let total = 0;
-  let extra = 0; // kinds of source shown under a tile that are not connectors of their own
   for (const cat of cats) {
     const rows = [];
     for (const s of types.filter((t) => t.category === cat)) {
-      total += 1;
       const name = plainName(s);
       const logo = logoFor(s, cat);
       const subs = s.managed ? s.managed.split(/,\s*/) : (SUB_ITEMS[s.value]?.items ?? []);
-      extra += s.managed ? subs.length : subs.filter((x) => !(SUB_ITEMS[s.value]?.alsoTiles ?? []).includes(x)).length;
       const sub = subs.length ? `<ul class="picker-sub">${subs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
       rows.push(`<li class="picker-row">${logo}<span class="picker-name">${esc(name)}</span>${sub}</li>`);
     }
     if (!labels[cat]) throw new Error(`no English label for source category ${cat} in sourceTypePicker.json`);
     out.push(`<section class="picker-cat" data-category="${esc(cat)}"><h3>${esc(labels[cat])}</h3><ul>${rows.join("")}</ul></section>`);
   }
-  // The larger number is a floor to the nearest five: connectors plus the kinds shown under tiles.
-  const kinds = Math.floor((total + extra) / 5) * 5;
   const rowItems = HOME_ROW.map((value) => {
     const s = types.find((t) => t.value === value);
     if (!s) throw new Error(`HOME_ROW names ${value}, which the picker does not list`);
@@ -165,9 +155,7 @@ export async function renderPicker() {
   });
   return {
     row: `<ul class="source-row">${rowItems.join("")}</ul>`,
-    html: `<div class="picker" data-count="${total}" data-kinds="${kinds}">${out.join("")}</div>`,
-    total,
-    kinds,
+    html: `<div class="picker">${out.join("")}</div>`,
     sprite,
     logoFiles: [...logoFiles.values()],
   };
@@ -186,56 +174,6 @@ export function splice(page, html, marker = "source-picker") {
   const b = page.indexOf(`<!-- ${marker}:end -->`);
   if (a === -1 || b === -1 || b < a) throw new Error(`${marker} markers missing`);
   return page.slice(0, a + start.length) + "\n" + html + "\n" + page.slice(b);
-}
-
-// Every file that states the number of connectors or of kinds of source.
-export const COUNTED = [
-  "README.md",
-  "mkdocs.yml",
-  "site/index.html",
-  "site/vs/hasura.html",
-  "site/why/data-mesh.html",
-  "site/why/one-model.html",
-  "site/why/sources.html",
-];
-
-const ONES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
-const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
-const ORDINAL_ONES = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"];
-const ORDINAL_TENS = ["", "", "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth", "seventieth", "eightieth", "ninetieth"];
-function inRange(n) {
-  if (n < 20 || n > 99) throw new Error(`the site writes counts of 20 to 99 in words, not ${n}`);
-}
-/** A number from 20 to 99 in words, as the site writes it ("sixty-four"). */
-const inWords = (n) => (inRange(n), TENS[Math.floor(n / 10)] + (n % 10 ? "-" + ONES[n % 10] : ""));
-/** Its ordinal ("sixty-fourth"). */
-const inOrdinal = (n) =>
-  (inRange(n), n % 10 ? TENS[Math.floor(n / 10)] + "-" + ORDINAL_ONES[n % 10] : ORDINAL_TENS[n / 10]);
-const capital = (s) => s[0].toUpperCase() + s.slice(1);
-
-/** `text` with every stated count made the picker's: the connectors, the kinds of source, the
-    anchor and heading of the full list, "the other N" beside the one connector set apart, and the
-    counts the Sources page spells out ("Seventy-two connectors, and one of them …", "Seventy-one
-    of them connect to …", "The seventy-second is a crawler"). */
-export function withCounts(text, total, kinds) {
-  return text
-    .replace(/\b[A-Z][a-z]+(?:-[a-z]+)? connectors, and one of them\b/g, `${capital(inWords(total))} connectors, and one of them`)
-    .replace(/\b[A-Z][a-z]+(?:-[a-z]+)? of them connect to\b/g, `${capital(inWords(total - 1))} of them connect to`)
-    .replace(/\bThe [a-z]+(?:-[a-z]+)?(\s+)is a crawler\b/g, (_m, gap) => `The ${inOrdinal(total)}${gap}is a crawler`)
-    .replace(/\b\d+(\s+)connectors\b/g, (_m, gap) => `${total}${gap}connectors`)
-    .replace(/\b\d+\+ kinds of source\b/g, `${kinds}+ kinds of source`)
-    .replace(/#the-\d+"/g, `#the-${total}"`)
-    .replace(/id="the-\d+">The \d+</g, `id="the-${total}">The ${total}<`)
-    .replace(/unlike the other [a-z]+(-[a-z]+)?/g, `unlike the other ${inWords(total - 1)}`);
-}
-
-/** The files of COUNTED whose stated counts are not the picker's. */
-export async function staleCounts() {
-  const { total, kinds } = await renderPicker();
-  return COUNTED.filter((f) => {
-    const cur = fs.readFileSync(path.join(ROOT, f), "utf8");
-    return withCounts(cur, total, kinds) !== cur;
-  });
 }
 
 const ASSETS = path.join(ROOT, "site/assets");
@@ -264,14 +202,14 @@ export async function stalePages() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const rendered = await renderPicker();
-  const { total, kinds, sprite, logoFiles } = rendered;
+  const { sprite, logoFiles } = rendered;
   if (process.argv.includes("--check")) {
-    const stale = [...(await stalePages()), ...(await staleCounts())];
+    const stale = await stalePages();
     if (stale.length) {
       console.error(`out of step with constants.ts: ${stale.join(", ")} (run scripts/gen-site-source-picker.mjs)`);
       process.exit(1);
     }
-    console.log(`site source picker in step (${total} tiles)`);
+    console.log("site source picker in step");
   } else {
     for (const f of spritesOnDisk()) fs.unlinkSync(path.join(ASSETS, f));
     fs.writeFileSync(path.join(ASSETS, sprite.name), sprite.svg);
@@ -281,10 +219,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const file = path.join(ROOT, page);
       fs.writeFileSync(file, splice(fs.readFileSync(file, "utf8"), rendered[fragment], marker));
     }
-    for (const f of COUNTED) {
-      const file = path.join(ROOT, f);
-      fs.writeFileSync(file, withCounts(fs.readFileSync(file, "utf8"), total, kinds));
-    }
-    console.log(`wrote ${total} tiles (${kinds}+ kinds) into ${PAGES.map((p) => p.page).join(", ")}`);
+    console.log(`wrote the source picker into ${PAGES.map((p) => p.page).join(", ")}`);
   }
 }

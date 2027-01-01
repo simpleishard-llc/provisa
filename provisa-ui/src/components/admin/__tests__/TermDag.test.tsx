@@ -76,6 +76,7 @@ const term: GlossaryTermDetail = {
   ],
   edges_in: [{ term_id: 2, rel_type: "KIND_OF", name: "Buyer", domains: [] }],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   edges_out: [{ term_id: 3, rel_type: "PART_OF", name: "Party", domains: [] }],
   experts: [],
@@ -87,6 +88,7 @@ const term: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 };
 
 /** ``term`` as the ontology's query reads it around the term: its neighbours, its column and

@@ -51,6 +51,7 @@ CARRIED: frozenset[str] = frozenset(
         "erd_layout_domains",
         "erd_layout_tables",
         "metrics",
+        "agents",  # REQ-2465: an agent travels with the domains, roles and commands it names
         # ``roles`` and ``user_role_assignments`` are additionally SEEDED_AT_CREATION: CARRIED,
         # but only by a creation. See that class for why no later copy touches them.
         "roles",
@@ -78,6 +79,7 @@ CARRIED: frozenset[str] = frozenset(
         "glossary_term_value_refs",  # REQ-2385: a term bound to one value of a column
         "glossary_term_edges",
         "glossary_term_experts",
+        "glossary_term_commands",  # REQ-2178: the commands that carry a term out
         "glossary_term_statements",  # REQ-2237: what an imported ontology stated about a term
         "glossary_term_sources",  # REQ-2247: the catalogs a term was sourced from
         "glossary_term_domains",
@@ -171,6 +173,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "mv_refresh_log",
         "mv_delta_ledger",
         "relationship_candidates",
+        # REQ-2495: what this environment's BI sources proposed, until a person decides on each.
+        "bi_proposals",
         # REQ-413: this environment's discovery runs and their progress.
         "discovery_runs",
         # REQ-413: what each of those runs read, shown and left out.
@@ -195,7 +199,9 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "replica_state",
         "session_temp_schemas",  # REQ-1926: the schemas sessions hold temporary tables in
         "graph_sessions",  # REQ-2176: each principal's ephemeral graph session
+        "graph_session_statements",  # REQ-2446: the write statements that built those sessions
         "graph_projections",  # REQ-2448: the graphs projected in those sessions
+        "paused_agent_answers",  # REQ-2469: agents' answers waiting for a person's browser
         "replica_build_log",  # the builds that ended, of those replicas
         # REQ-1923: where this environment's replicas of a mail source were read to.
         "mail_sync_state",
@@ -211,6 +217,11 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "access_review_rows",
         # REQ-2425: each person's favorites in this environment, naming its own tables and metrics.
         "favorites",
+        # REQ-2465: each person's own values for the settings of this environment's agents.
+        "agent_setting_values",
+        # REQ-2471: what each person approved this environment's agents to do, and what they did.
+        "agent_approvals",
+        "agent_own_actions",
         # REQ-2411: this environment's shared channels: members, invitations and posts.
         "channels",
         "channel_members",
@@ -222,6 +233,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "code_source_llm_usage",
         # REQ-1174: what this environment's roles spent of their LLM budgets.
         "role_llm_usage",
+        # REQ-2478: what the calls of this environment's commands took.
+        "command_usage",
         # REQ-2106: what this environment's code sources cached and indexed for themselves.
         "code_source_cache",
         "code_source_vectors",
@@ -275,6 +288,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "object_versions",
         # REQ-1914: the workers reading this environment's model.
         "source_watchers",
+        # REQ-231: the writes made in this environment, as its own workers find them.
+        "table_write_marks",
         # REQ-1914: what this environment's engine catalogs were made of.
         "engine_attaches",
         # The layout this environment's schema was given: its own DDL's, which no copy changes.
@@ -326,7 +341,12 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # (exclusions, text edges and their log, the names the statistical model found) stay with
         # the environment whose data produced them.
         "entity_exclusions",
+        # REQ-2375: and what its stewards decided of its held hub rows, by its own hub keys.
+        "entity_held_decisions",
         "entity_edge_exclusions",
+        # REQ-2394: its own hub rows' keys, which those name, and its linked rows'.
+        "entity_hub_keys",
+        "entity_row_keys",
         # REQ-2281: its own stewards' bulk accepts, undone where they were made (term ids are the
         # environment's own).
         "term_edge_change_sets",

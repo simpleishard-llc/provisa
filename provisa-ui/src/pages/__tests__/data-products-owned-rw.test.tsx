@@ -42,6 +42,7 @@ vi.mock("../../components/graph3d/OntologyGraph", () => ({
 // pet_health's owners, not workforce_ops's.
 vi.mock("../../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: [],
     userId: "vera",
     role: { id: "vet_lead", capabilities: [] },
     selectedRoles: [

@@ -20,7 +20,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import sqlglot
 
+from provisa.compiler import walk_checks
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 from tests.sql_text import validate_sql
@@ -172,6 +174,43 @@ def test_a_trail_check_a_client_writes_is_held_to_the_rule():
         "WHERE POSITION('|' || CAST(v.id AS TEXT) || '|' IN w.trail) = 0) SELECT * FROM w"
     )
     assert said
+
+
+def test_a_recorded_trail_check_relates_no_subquery_to_the_rows_around_it():
+    """A subquery another condition ties to the rows around it may hold a walk's check too; one
+    the check alone ties to them is combined with them by nothing."""
+    text = "STRPOS(o.region, '|' || v.id || '|') = 0"
+    walk_checks.record(sqlglot.parse_one(text, read="postgres"))
+    outer = "SELECT c.name FROM customers c JOIN visits o ON c.id = o.customer_id"
+    read = text.replace("o.region", "o.id")
+    walk_checks.record(sqlglot.parse_one(read, read="postgres"))
+    tied = f"{outer} WHERE EXISTS (SELECT 1 FROM visits v WHERE v.customer_id = c.id AND {read})"
+    assert _v002(tied) == []
+    alone = f"SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM visits v WHERE {text})"
+    (said,) = _v002(alone)
+    assert "combined with no condition relating them" in said
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # tied to another query than the one the check reads
+        "SELECT (SELECT MAX(c.name) FROM customers c WHERE EXISTS (SELECT 1 FROM visits v "
+        "WHERE v.customer_id = c.id AND {check})) FROM orders o",
+        # tied to a meta table, which relates nothing it is read beside
+        "SELECT o.id FROM orders o JOIN registered_tables_meta m ON TRUE WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.id = m.id AND {check})",
+    ],
+)
+def test_a_recorded_trail_check_is_held_to_the_rule_where_no_relationship_reaches(statement):
+    ctx, gov = _model()
+    ctx.tables["registered_tables_meta"] = _meta(4, "registered_tables_meta", domain="meta")
+    gov.table_map["registered_tables_meta"] = 4
+    check = "STRPOS(o.region, '|' || v.id || '|') = 0"
+    walk_checks.record(sqlglot.parse_one(check, read="postgres"))
+    found = validate_sql(statement.format(check=check), ctx, gov, _ROLE, [])
+    (said,) = [v.message for v in found if v.code == "V002"]
+    assert "orders and visits are combined with no condition relating them" in said, said
 
 
 @pytest.mark.parametrize("shape", list(_OUTSIDE))
@@ -688,18 +727,24 @@ def test_sql_written_as_the_computed_relationship_is_registered_passes_and_any_o
     assert said("SELECT c.name FROM customers c JOIN regions r ON TRUE")
 
 
-def test_a_pattern_whose_type_does_not_connect_its_labels_is_refused_saying_so():
-    """A registered relationship type named between two labels it does not connect lowers to a
-    join that is never true; the refusal says no relationship of that type connects them."""
+def test_a_pattern_whose_type_does_not_connect_its_labels_answers_none():
+    """A registered relationship type named between two labels it does not connect matches no
+    node, as in Cypher: its far end is read where no row comes out, which relates nothing. SQL
+    that joins the two tables on a condition never true is refused, by name."""
+    import sqlglot
+
     from provisa.cypher.parser import parse_cypher
     from provisa.gql.translator import cypher_to_sql
 
     ctx, gov, label_map = _computed_model()
     cypher = "MATCH (o:Orders)-[:HOME]->(r:Regions) RETURN o.id, r.name"
     sql_tree, _, _ = cypher_to_sql(parse_cypher(cypher), label_map, {})
-    assert _guard(sql_tree, ctx, gov) == [
+    assert _guard(sql_tree, ctx, gov) == [], sql_tree.sql(dialect="postgres")
+    assert "WHERE FALSE" in sql_tree.sql(dialect="postgres")
+    joined = "SELECT o.id, r.id FROM orders o JOIN regions r ON FALSE"
+    assert _guard(sqlglot.parse_one(joined, read="postgres"), ctx, gov) == [
         "Invalid JOIN: no approved relationship of the type named connects orders and regions"
-    ], sql_tree.sql(dialect="postgres")
+    ]
 
 
 def test_a_lowering_that_is_not_the_relationships_own_condition_is_refused():
@@ -1375,3 +1420,70 @@ def test_a_subquery_related_to_a_view_with_no_relationship_is_refused():
     """The same subquery of d, which no relationship joins to the view, is refused."""
     sql = f"SELECT m.k FROM {_DIMENSION} AS m WHERE EXISTS (SELECT 1 FROM d WHERE d.k = m.k)"
     assert _marked_check(sql, _TO_DIMENSION)
+
+
+#: Statements in which one name means two things, by what a trace kept for one would say wrongly of
+#: the other: each statement, and the two sides of the condition it is refused for. In every one a
+#: condition the relationship allows comes first.
+_ONE_NAME_TWO_COLUMNS = {
+    "an alias of two union branches": (
+        "SELECT w.id FROM customers w JOIN visits v ON w.id = v.customer_id "
+        "UNION ALL SELECT w.id FROM orders w JOIN visits v ON w.id = v.customer_id",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "an alias of two derived tables": (
+        "SELECT x.id FROM (SELECT w.id FROM customers w) x JOIN visits v ON x.id = v.customer_id "
+        "JOIN (SELECT w.id FROM orders w) y ON y.id = v.customer_id",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "one subquery under two parents": (
+        "SELECT p.id FROM customers p WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.customer_id = p.id) "
+        "UNION ALL SELECT p.id FROM orders p WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.customer_id = p.id)",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "a CTE inside another of its name": (
+        "WITH x AS (SELECT id FROM customers) SELECT x.id FROM x "
+        "JOIN visits v ON x.id = v.customer_id WHERE v.id IN "
+        "(WITH x AS (SELECT id FROM orders) SELECT v.id FROM x JOIN visits v ON x.id = v.customer_id)",
+        ("orders.id", "visits.customer_id"),
+    ),
+    "a bare name and a qualified one": (
+        "SELECT c.id FROM customers c WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.customer_id = c.id AND id = c.id)",
+        ("customers.id", "visits.id"),
+    ),
+    "a star and a named column": (
+        "SELECT w.cid FROM (SELECT v.*, c.id AS cid FROM customers c JOIN visits v "
+        "ON c.id = v.customer_id AND c.id > 0) w JOIN customers d ON d.id = w.id",
+        ("customers.id", "visits.id"),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_ONE_NAME_TWO_COLUMNS))
+def test_a_kept_trace_answers_only_for_the_column_it_was_made_of(case):
+    sql, sides = _ONE_NAME_TWO_COLUMNS[case]
+    said = _v002(sql)
+    assert any(all(side in one for side in sides) for one in said), said
+
+
+def test_a_table_read_twice_is_two_reads_to_a_kept_trace():
+    """The second read of customers is related to nothing, though the first is to visits."""
+    joined = "SELECT a.id FROM customers a JOIN visits v ON a.id = v.customer_id"
+    assert _v002(joined) == []
+    assert _v002(f"{joined} JOIN customers b ON b.id > 0")
+
+
+@pytest.mark.parametrize("first", ["r.q > 0 AND {}", "{} AND r.q > 0"])
+def test_a_trace_a_recursive_cte_cut_short_is_not_kept(first):
+    """``p`` and ``q`` are each the other a step earlier, so ``p`` is an orders id as well. Traced
+    from ``q``, ``p`` stops where it comes back to ``q``, and has customers' id alone."""
+    sql = (
+        "WITH RECURSIVE r AS (SELECT c.id AS p, 7 AS q FROM customers c "
+        "UNION ALL SELECT 7 AS p, o.id AS q FROM orders o "
+        "UNION ALL SELECT r.q AS p, r.p AS q FROM r JOIN visits v ON {}) SELECT r.p FROM r"
+    ).format(first.format("r.p = v.customer_id"))
+    said = _v002(sql)
+    assert any("orders.id" in one and "visits.customer_id" in one for one in said), said

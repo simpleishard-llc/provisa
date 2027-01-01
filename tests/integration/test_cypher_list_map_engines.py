@@ -160,3 +160,30 @@ def test_a_map_is_read_by_its_keys(server):
     keys = _cypher(server, "WITH {a: 1, b: 'x'} AS m RETURN keys(m) AS ks, size(keys(m)) AS n")
     ((ks, n),) = _rows(keys)
     assert (sorted(ks), n) == (["a", "b"], 2)
+
+
+def test_rows_of_maps_keep_each_keys_type(server):
+    rows = [{"k": 1, "n": "7", "b": True, "l": [1, 2], "x": 1}, {"k": 2, "n": "x", "x": "1"}]
+    written = "[{k: 1, n: '7', b: true, l: [1, 2], x: 1}, {k: 2, n: 'x', b: null, l: null, x: '1'}]"
+    for source, params in (("$rows", {"rows": rows}), (written, {})):
+        lead = f"UNWIND {source} AS row "
+
+        def asked(rest, lead=lead, params=params):
+            resp = httpx.post(
+                f"{server.base_url}/data/cypher",
+                json={"query": lead + rest, "params": params},
+                headers={"x-provisa-role": _ROLE},
+                timeout=server.request_timeout + 30,
+            )
+            assert resp.status_code == 200, resp.text
+            return [tuple(row.values()) for row in resp.json()["rows"]]
+
+        assert asked("RETURN row.k + 1 AS k, row.n AS n, row.b AS b, row.l AS l ORDER BY k") == [
+            (2, "7", True, [1, 2]),
+            (3, "x", None, None),
+        ]
+        assert asked("WITH row WHERE row.k = 2 RETURN row.x AS x") == [("1",)]
+        assert asked("WITH row WHERE row.x = 1 RETURN row.k AS k") == [(1,)]
+        assert asked("WITH row WHERE row.k = row.n RETURN row.k AS k") == []
+        ((first,), _) = asked("WITH row ORDER BY row.k RETURN row")
+        assert {k: first[k] for k in ("k", "n", "b", "l", "x")} == rows[0]

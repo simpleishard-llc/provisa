@@ -53,6 +53,10 @@
     "deleteConsequence": "該表的註冊將被刪除。",
     "withdrawConsequence": "任何角色都無法透過任何介面讀取它，任何引擎都不會掛載它，其副本將被移除。其定義、授權和關係保留不變，「恢復」會將其回復原狀。",
     "withdrawnNote": "已撤回：在恢復之前，任何角色都無法讀取此數據表。其預覽仍可讀取。",
-    "sourceWithdrawnNote": "其數據來源 {{source}} 已撤回：在數據來源恢復之前，任何角色都無法讀取此數據表。"
+    "sourceWithdrawnNote": "其數據來源 {{source}} 已撤回：在數據來源恢復之前，任何角色都無法讀取此數據表。",
+    "generatedFrom": "SQL 產生自",
+    "generatedFromEntities": "組織的實體",
+    "generatedFromLibrary": "參考資料庫",
+    "generatedFromMetrics": "其指標和維度"
   }
 }

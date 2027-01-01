@@ -29,6 +29,7 @@ COPY pyproject.toml MANIFEST.in README.md ./
 COPY rust/encoders/ ./rust/encoders/
 COPY rust/pgwire/ ./rust/pgwire/
 COPY rust/ops/ ./rust/ops/
+COPY rust/connectors/ ./rust/connectors/
 COPY vendor/buenavista/ ./vendor/buenavista/
 COPY provisa/ ./provisa/
 # --plat-name names the wheel's platform; a cross-compiled module is named _encoders.so, which
@@ -125,7 +126,8 @@ COPY --from=provisa-wheel-build /wheels/ /tmp/provisa-wheel/
 RUN pip install --no-cache-dir --no-deps /tmp/provisa-wheel/provisa-*.whl \
  && python -c "import provisa._encoders.pgwire" \
  && mkdir -p /encoders \
- && mv /usr/local/lib/python3.12/site-packages/provisa/_encoders.* /encoders/ \
+ && mv /usr/local/lib/python3.12/site-packages/provisa/_encoders.* \
+      /usr/local/lib/python3.12/site-packages/provisa/provisa-connectors /encoders/ \
  && rm -rf /usr/local/lib/python3.12/site-packages/provisa /tmp/provisa-wheel
 
 # Stage 3: render_graph's renderer (REQ-1990) — the UI's own Cytoscape stylesheet and layouts,
@@ -140,6 +142,7 @@ COPY provisa-ui/graph-render/src ./graph-render/src
 COPY provisa-ui/src/components/graph ./src/components/graph
 COPY provisa-ui/src/components/provisa-graph ./src/components/provisa-graph
 COPY provisa-ui/src/theme/palette.ts ./src/theme/palette.ts
+COPY provisa-ui/src/pages/nl/bars.ts ./src/pages/nl/bars.ts
 RUN cd graph-render && npm run build && npm prune --omit=dev
 
 # Stage 4: the React SPA the UI server serves from static/, built here so an image built from a
@@ -187,16 +190,24 @@ RUN apt-get update \
 # engine registry could not import them and every Sources page answered 500. Microsoft publishes
 # the driver only from its own apt repository; the same install as CI's mssql-odbc action. Its
 # Debian 13 repository is signed with the 2025 key (EE4D7792F748182B), so the keyring holds both.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl gnupg ca-certificates \
+# Every fetch carries that action's retry and timeout options: packages.microsoft.com answered 429
+# to a single request for each key and failed the packaging build (run 53144037487). Each key goes
+# to a file first, so one that never arrives fails the step: this shell reports only a pipeline's
+# last command.
+RUN curl_opts="--fail --silent --show-error --location --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors" \
+ && apt_opts="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30" \
+ && apt-get $apt_opts update \
+ && apt-get $apt_opts install -y --no-install-recommends curl gnupg ca-certificates \
  && . /etc/os-release \
- && { curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --batch --dearmor; \
-      curl -fsSL https://packages.microsoft.com/keys/microsoft-2025.asc | gpg --batch --dearmor; } \
-      > /usr/share/keyrings/microsoft-prod.gpg \
- && curl -fsSL "https://packages.microsoft.com/config/debian/${VERSION_ID}/prod.list" \
-      > /etc/apt/sources.list.d/mssql-release.list \
- && apt-get update \
- && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 unixodbc \
+ && curl $curl_opts -o /tmp/microsoft.asc https://packages.microsoft.com/keys/microsoft.asc \
+ && curl $curl_opts -o /tmp/microsoft-2025.asc https://packages.microsoft.com/keys/microsoft-2025.asc \
+ && gpg --batch --dearmor < /tmp/microsoft.asc > /usr/share/keyrings/microsoft-prod.gpg \
+ && gpg --batch --dearmor < /tmp/microsoft-2025.asc >> /usr/share/keyrings/microsoft-prod.gpg \
+ && rm /tmp/microsoft.asc /tmp/microsoft-2025.asc \
+ && curl $curl_opts -o /etc/apt/sources.list.d/mssql-release.list \
+      "https://packages.microsoft.com/config/debian/${VERSION_ID}/prod.list" \
+ && apt-get $apt_opts update \
+ && ACCEPT_EULA=Y apt-get $apt_opts install -y --no-install-recommends msodbcsql18 unixodbc \
  && odbcinst -q -d -n "ODBC Driver 18 for SQL Server" \
  && apt-get purge -y curl gnupg && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
@@ -204,9 +215,10 @@ COPY --from=installer /usr/local/lib/python3.12/site-packages /usr/local/lib/pyt
 COPY --from=installer /usr/local/bin /usr/local/bin
 COPY main.py pyproject.toml ./
 COPY provisa/ ./provisa/
-# REQ-2194: provisa's compiled encoders and their notices, from provisa's wheel (stage 2).
+# REQ-2194, REQ-2267: provisa's compiled encoders, its connectors' worker and their notices, from
+# provisa's wheel (stage 2).
 COPY --from=installer /encoders/ ./provisa/
-RUN python -c "import provisa._encoders.pgwire"
+RUN python -c "import provisa._encoders.pgwire" && test -x provisa/provisa-connectors
 # REQ-1993: code sources build with the uv wheel's executable; no image is built without it.
 RUN python -c "from uv import find_uv_bin; find_uv_bin()"
 # REQ-294: the image is built with its assets inside it: every DuckDB extension and connector bundle
@@ -215,7 +227,7 @@ RUN python -c "from uv import find_uv_bin; find_uv_bin()"
 # is the one source of provisa here (/app, not site-packages), so this runs without -I.
 ENV PROVISA_DUCKDB_EXT_DIR=/opt/provisa/duckdb-ext
 ENV PROVISA_RUNTIME_DEPS_CACHE=/opt/provisa/runtime-deps
-# The third-party duckdb-extension-* wheels come from the index pip is configured for in every build.
+# Where that directory is empty, the index pip is configured for serves them.
 # Neither source holding a wheel stops the build by name (stage_duckdb_extensions.pip_download).
 RUN --mount=type=bind,from=duckdb-ext-wheels,target=/duckdb-ext-wheels \
     --mount=type=bind,from=pgwire-bundles,target=/pgwire-bundles \
@@ -285,4 +297,4 @@ COPY trino/etc/resource-groups.json ./trino/etc/resource-groups.json
 
 EXPOSE 8000 3000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "620"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-keep-alive", "620", "--timeout-graceful-shutdown", "10"]

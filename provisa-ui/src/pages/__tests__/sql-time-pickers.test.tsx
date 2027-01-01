@@ -15,6 +15,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "../../test-utils/render";
 import { Fragment } from "react";
 
+vi.mock("../../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/favorites")>()),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] })),
+}));
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
   useSearchParams: () => [new URLSearchParams(), vi.fn()],
@@ -36,9 +40,10 @@ vi.mock("@uiw/react-codemirror", () => ({
   ),
 }));
 vi.mock("@codemirror/lang-sql", () => ({ sql: () => [], PostgreSQL: {} }));
+vi.mock("../../components/semanticSql", () => ({ semanticSql: () => [], SemanticSQL: {} }));
 vi.mock("@codemirror/theme-one-dark", () => ({ oneDark: [] }));
 vi.mock("@codemirror/view", () => ({
-  EditorView: { lineWrapping: [], decorations: { of: () => [] } },
+  EditorView: { lineWrapping: [], decorations: { of: () => [] }, domEventHandlers: () => [] },
 }));
 // One Set for every render, as the provider's state is: a new one each render re-runs every
 // effect that depends on it, and one whose answer re-renders the page then runs without end.

@@ -4,7 +4,10 @@
     "toggleColumn": "列 {{columnName}} の選択を切り替え",
     "connectColumn": "{{columnName}} からリレーションシップを開始",
     "allColumns": "すべての列（{{total}} 件中 {{selected}} 件）",
+    "aliasTitle": "SQL での別名: {{alias}}",
     "unjoined": "{{tables}} は他のテーブルと結合されていません",
-    "joinsUnavailable": "このロールが記述できる結合を読み込めませんでした: {{reason}}"
+    "joinsUnavailable": "このロールが記述できる結合を読み込めませんでした: {{reason}}",
+    "notConnected": "未接続",
+    "notConnectedMeans": "結合されるまで、このテーブルのすべての行が他のテーブルのすべての行と組み合わされます。"
   }
 }

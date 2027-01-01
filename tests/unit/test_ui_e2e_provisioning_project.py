@@ -264,23 +264,31 @@ def test_each_core_job_starts_only_the_demo_sources_its_project_reads():
     project's: started for both, they held about 5 GB of the "core" runner for nothing (run
     38050265191)."""
     resolver = (UI / "e2e" / "resolve-needed-sources.ts").read_text()
-    assert (
-        'projects[0] === "core"' in resolver and 'projects[0] === "core-provisioning"' in resolver
-    )
+    assert 'projects[0] === "core-provisioning") return { sources: [] };' in resolver
+    assert "return needsOf(Object.keys(FIXED_FILE_NEEDS));" in resolver
     # What the resolver assumes about where each container-reading file runs.
     provisioning = _list("PROVISIONING_SPECS")
     assert "source-to-query.spec.ts" in provisioning
     assert "hasura-import.spec.ts" not in provisioning
     assert "hasura-import.spec.ts" in resolver
-    # Each job of the lane names exactly one project, so the resolver decides by it.
+    # Each job's Playwright run names exactly one project, so the resolver, which reads that
+    # process's own arguments, decides by it. The line-target check before it names the lane's two
+    # projects, and only lists: no global setup, so no demo source (require-line-targets.sh).
     workflow = yaml.safe_load((REPO / ".github/workflows/ui-e2e-core.yml").read_text())
     runs = {
         job: body["with"]["run"]
         for job, body in workflow["jobs"].items()
         if job != "pgwire-bundles"  # the priming job runs no project
     }
-    assert re.findall(r"--project=([\w-]+)", runs["playwright"]) == ["core"]
-    assert re.findall(r"--project=([\w-]+)", runs["provisioning"]) == ["core-provisioning"]
+    for job, project in (("playwright", "core"), ("provisioning", "core-provisioning")):
+        naming = [c.strip() for c in runs[job].split(";") if "--project" in c]
+        check, run = naming
+        assert check.startswith("bash ../scripts/ci/lanes/require-line-targets.sh "), check
+        assert RUNNER in run, run
+        assert re.findall(r"--project=([\w-]+)", run) == [project]
+    lists = (REPO / "scripts/ci/lanes/require-line-targets.sh").read_text()
+    started = [ln for ln in lists.splitlines() if RUNNER in ln and not ln.startswith("#")]
+    assert started and all(f"{RUNNER} --list " in ln for ln in started), started
 
 
 # --- The provisioning runner's memory (run 44574663250: "The hosted runner lost communication") ---
@@ -317,3 +325,55 @@ def test_a_failed_table_retirement_never_skips_a_container_teardown():
             retire, down = body.index("retireTestSourcesTables()"), body.index('"down"')
             assert "try {" in body[:retire] and "} finally {" in body[retire:down], (name, body)
     assert checked >= 6, checked
+
+
+def test_source_to_query_holds_up_one_demo_source_at_a_time():
+    """Run 52308773230 lost the runner of the shard this file is most of. Its eight demo sources were
+    up together from its first case to its last container-free one, about 4 GB of a 16 GB runner
+    (run 51940763419: 11.3 GB used, 7.2 GB once they were gone). Each is now up for its own cases."""
+    text = (UI / "e2e" / "source-to-query.spec.ts").read_text()
+    # One start and one removal, of one name, both in the helper a describe calls.
+    helper = text[text.index("function readsDemoSource(") :]
+    helper = helper[: helper.index("\n}\n")]
+    assert re.findall(r"(?:start|remove)DemoSources\([^)]*\)", text) == [
+        "startDemoSources([name])",
+        "removeDemoSources([name])",
+    ]
+    assert "startDemoSources([name])" in helper and "removeDemoSources([name])" in helper
+    # Every case that reads one is in that source's describe, and nothing else is.
+    listed = (UI / "e2e" / "demo-source-containers.ts").read_text()
+    listed = listed[listed.index("export const DEMO_SOURCES = [") :]
+    sources = set(re.findall(r'^  "(\w+)",', listed[: listed.index("] as const")], re.M))
+    grouped = {}
+    for m in re.finditer(
+        r'^  test\.describe\("(\w+)", \(\) => \{\n(.*?)^  \}\);', text, re.S | re.M
+    ):
+        name, body = m.groups()
+        assert re.findall(r"readsDemoSource\((.*?)\);", body) == [f'"{name}"']
+        cases = re.findall(r'\btest\("(\w+):', body)
+        assert cases and set(cases) == {name}, (name, cases)
+        grouped[name] = len(cases)
+    assert set(grouped) == sources - {"chinook"}  # the Hasura import's, in the "core" project
+    for name in grouped:
+        assert len(re.findall(rf'\btest\("{name}:', text)) == grouped[name], name
+
+
+def test_global_setup_never_starts_the_sources_source_to_query_starts_itself():
+    """A run that named the file had all eight started by global setup and held up to its end, under
+    the mysql and trino cases too: 14.0 of 15.7 GB used (run 52310367840)."""
+    resolver = (UI / "e2e" / "resolve-needed-sources.ts").read_text()
+    code = "\n".join(ln for ln in resolver.splitlines() if not ln.startswith("//"))
+    assert "source-to-query" not in code
+    assert "[...DEMO_SOURCES]" not in code
+    needs = re.search(r"FIXED_FILE_NEEDS[^=]*= \{(.*?)\};", code, re.S)
+    assert needs and needs.group(1).split() == ['"hasura-import.spec.ts":', '["chinook"],']
+
+
+def test_a_container_that_does_not_come_down_fails_the_spec_that_started_it():
+    """A `down` whose failure is swallowed leaves its container holding the runner's memory unsaid."""
+    containers = (UI / "e2e" / "demo-source-containers.ts").read_text()
+    remove = containers[containers.index("export function removeDemoSources(") :]
+    assert "catch" not in remove
+    spec = (UI / "e2e" / "source-to-query.spec.ts").read_text()
+    extra = spec[spec.index("function provisionExtraSources(") :]
+    assert "catch" not in extra[: extra.index("\n}\n")]

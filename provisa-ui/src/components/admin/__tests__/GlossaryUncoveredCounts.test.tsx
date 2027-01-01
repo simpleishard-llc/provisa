@@ -28,7 +28,6 @@ const t = i18n.getFixedT("en");
 const edge: GlossaryEdge = {
   term_id: 2,
   rel_type: "RELATED_TO",
-  alias: null,
   status: "proposed",
   name: "customer",
   domains: ["sales"],
@@ -41,6 +40,7 @@ const detail = (uncovered: UncoveredWith[]) =>
     domains: ["sales"],
     edges_out: [edge],
     edges_in: [],
+    table_relationships: [],
     edges_rejected: [],
     uncovered,
   }) as unknown as GlossaryTermDetail;

@@ -15,6 +15,8 @@
 
 import { dataGraphql, metaReader, rootQuery } from "../../api/metaGraph";
 import { INTERNAL_DOMAIN_IDS } from "../../lib/internalDomains";
+import { centredOn, EVERY_TABLE, PARAMETERIZED, type Included } from "./included";
+import { PASSES_THROUGH } from "./tableViews";
 
 /** A single hop the graph serves from a term (or a table) to a meta element: its relationship
  * type, and the label of the element it reaches. */
@@ -60,12 +62,18 @@ function propertyOf(graph: TermsGraph, label: string, column: string): string {
  * term's tables, under Columns each column a term is and the column's table, under Data the data
  * products holding the tables drawn, under Domains the terms' domains; ``within``, the domains
  * the view keeps (every domain, when none), which the tables and domains drawn are in. */
-export interface Shown {
+export interface Drawn {
   tables: boolean;
   columns: boolean;
   products: boolean;
   domains: boolean;
   within: string[];
+}
+
+/** What the view draws, by its Include options too (REQ-2174): with one off, no parameterized
+ * table, or no view passing base columns through and no such column, is drawn or answered. */
+export interface Shown extends Drawn {
+  include: Included;
 }
 
 /** Nothing but the terms and their links. */
@@ -75,6 +83,7 @@ export const TERMS_ONLY: Shown = {
   products: false,
   domains: false,
   within: [],
+  include: EVERY_TABLE,
 };
 
 /** The tables the terms and their meta elements are rows of, by domain and registered name. */
@@ -236,21 +245,54 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
   // domain, and is in the domains the view keeps (every one, when none).
   const domainOf = (endLabel: string) => propertyOf(graph, endLabel, "domain_id");
   const listed = (ids: readonly string[]) => `[${[...ids].sort().map(quoted).join(", ")}]`;
-  // Each end is a variable and the property its domain is read by.
-  const within = (...ends: [string, string][]) =>
+  // Each end is a variable and the property its domain is read by; ``drawn``, the Include options'
+  // conditions on what the hop passes through.
+  const within = (ends: [string, string][], drawn: string[] = []) =>
     " WHERE " +
-    ends
-      .flatMap(([v, key]) => [
+    [
+      ...ends.flatMap(([v, key]) => [
         `NOT ${v}.${key} IN ${listed(INTERNAL_DOMAIN_IDS)}`,
         ...(shown.within.length === 0 ? [] : [`${v}.${key} IN ${listed(shown.within)}`]),
-      ])
-      .join(" AND ");
+      ]),
+      ...drawn,
+    ].join(" AND ");
+  // REQ-2174: what an Include option off leaves out, by the property meta serves for it, which is
+  // never null; a table or a column the graph is centred on is always kept.
+  const { include } = shown;
+  const centred = centredOn(include.centres);
+  const unless = (flag: string, kept: string[]) =>
+    kept.length === 0
+      ? `${flag} = false`
+      : `NOT (${flag} = true AND ${kept.map((k) => `NOT ${k}`).join(" AND ")})`;
+  const isCentre = (v: string, label: string, key: string) =>
+    centred.tables.length === 0
+      ? []
+      : [`${v}.${propertyOf(graph, label, key)} IN [${centred.tables.join(", ")}]`];
+  const tableDrawn = (v: string, label: string): string[] =>
+    [
+      ...(include.parameterized ? [] : [PARAMETERIZED]),
+      ...(include.views ? [] : [PASSES_THROUGH]),
+    ].map((p) => unless(`${v}.${propertyOf(graph, label, p)}`, isCentre(v, label, "id")));
+  const columnDrawn = (c: string, label: string): string[] =>
+    include.views
+      ? []
+      : [
+          unless(`${c}.${propertyOf(graph, label, PASSES_THROUGH)}`, [
+            ...isCentre(c, label, "table_id"),
+            ...(centred.columns.length === 0
+              ? []
+              : [`${c}.${propertyOf(graph, label, "column_key")} IN ${listed(centred.columns)}`]),
+          ]),
+        ];
   if (shown.columns) {
     const col = served(graph.columns, "a term's columns");
     const tab = served(graph.columnTable, "a column's table");
     matches.push(
       `OPTIONAL MATCH (a)-[rc:${col.type}]->(c:${col.label})<-[rt:${tab.type}]-(ct:${tab.label})` +
-        within(["ct", domainOf(tab.label)]),
+        within(
+          [["ct", domainOf(tab.label)]],
+          [...columnDrawn("c", col.label), ...tableDrawn("ct", tab.label)],
+        ),
     );
     vars.push("rc", "c", "rt", "ct");
     if (shown.products) {
@@ -258,7 +300,13 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
       matches.push(
         `OPTIONAL MATCH (a)-[:${col.type}]->(pc:${col.label})<-[:${tab.type}]-(pt:${tab.label})` +
           `-[rp:${prod.type}]->(p:${prod.label})` +
-          within(["pt", domainOf(tab.label)], ["p", domainOf(prod.label)]),
+          within(
+            [
+              ["pt", domainOf(tab.label)],
+              ["p", domainOf(prod.label)],
+            ],
+            [...columnDrawn("pc", col.label), ...tableDrawn("pt", tab.label)],
+          ),
       );
       vars.push("pt", "rp", "p");
     }
@@ -266,21 +314,28 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
   if (shown.tables) {
     const tab = served(graph.tables, "a class term's tables");
     matches.push(
-      `OPTIONAL MATCH (a)-[rg:${tab.type}]->(g:${tab.label})` + within(["g", domainOf(tab.label)]),
+      `OPTIONAL MATCH (a)-[rg:${tab.type}]->(g:${tab.label})` +
+        within([["g", domainOf(tab.label)]], tableDrawn("g", tab.label)),
     );
     vars.push("rg", "g");
     if (shown.products) {
       const prod = served(graph.products, "a table's data products");
       matches.push(
         `OPTIONAL MATCH (a)-[:${tab.type}]->(gt:${tab.label})-[rgp:${prod.type}]->(gp:${prod.label})` +
-          within(["gt", domainOf(tab.label)], ["gp", domainOf(prod.label)]),
+          within(
+            [
+              ["gt", domainOf(tab.label)],
+              ["gp", domainOf(prod.label)],
+            ],
+            tableDrawn("gt", tab.label),
+          ),
       );
       vars.push("gt", "rgp", "gp");
     }
   }
   if (shown.domains) {
     const dom = served(graph.domains, "a term's domains");
-    matches.push(`OPTIONAL MATCH (a)-[rd:${dom.type}]->(d:${dom.label})` + within(["d", "id"]));
+    matches.push(`OPTIONAL MATCH (a)-[rd:${dom.type}]->(d:${dom.label})` + within([["d", "id"]]));
     vars.push("rd", "d");
   }
   return { matches, vars };

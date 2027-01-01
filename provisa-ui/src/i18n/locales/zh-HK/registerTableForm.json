@@ -131,6 +131,8 @@
     "errorSparqlQuery": "請輸入產生表格各行的 SPARQL 查詢。",
     "errorQueryPreviewFirst": "請先預覽查詢，以便得知欄位及其類型。",
     "previewFailed": "預覽失敗：{{error}}",
-    "previewNoRows": "預覽沒有傳回任何行。"
+    "previewNoRows": "預覽沒有傳回任何行。",
+    "modeListed": "從清單選擇",
+    "modeDefined": "在此定義"
   }
 }

@@ -52,7 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockBranches.mockResolvedValue(["prod", "retired-branch"]);
   mockHistory.mockResolvedValue([
-    { sha: SHA, author: "sam", message: "add orders", committed_at: 1 },
+    { sha: SHA, author: "sam", message: "add orders", committed_at: 1, requests: [7, 9] },
   ]);
   mockFiles.mockResolvedValue(["domains/sales.yaml"]);
   mockFile.mockResolvedValue("name: sales\n");
@@ -111,6 +111,13 @@ describe("RepoBrowser", () => {
     render(<RepoBrowser orgId="acme" />);
     fireEvent.click(await screen.findByTestId(`repo-commit-${SHA.slice(0, 8)}`));
     await waitFor(() => expect(mockFiles).toHaveBeenCalledWith("acme", SHA));
+  });
+
+  it("names the requests a change answered (REQ-2467)", async () => {
+    render(<RepoBrowser orgId="acme" />);
+    expect(await screen.findByTestId(`repo-commit-${SHA.slice(0, 8)}`)).toHaveTextContent(
+      "sam, for #7, #9",
+    );
   });
 
   it("asks for a second ref only once comparing is turned on", async () => {

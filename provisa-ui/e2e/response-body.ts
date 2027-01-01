@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import type { Page, Response, Route } from "@playwright/test";
+import type { Page, Request, Response, Route } from "@playwright/test";
 
 /**
  * A response with its body, read the moment the response arrives. Chromium evicts a response body
@@ -29,8 +29,17 @@ export function withBody(arrival: Promise<Response>): Promise<ResponseWithBody> 
   });
 }
 
-/** An answer read in the test process: its status and its body. */
+/** What the server answered each statement of a graph frame's query with, where that is a refusal: the
+ * frame's own answer is a 200 whatever its statements come to ("results": "each"). */
+export function refusedStatements(text: string): unknown[] {
+  const { results } = JSON.parse(text) as { results: { status: number }[] };
+  if (results.length === 0) throw new Error("the frame's query was answered with no statement");
+  return results.filter((r) => r.status !== 200);
+}
+
+/** An answer read in the test process: the request it answers, its status and its body. */
 export interface Answer {
+  request: Request;
   ok: boolean;
   status: number;
   text: string;
@@ -71,7 +80,7 @@ export async function answersTo(page: Page, suffix: string): Promise<Answers> {
     // No timeout of its own: the test's own deadline bounds the wait, as it bounds the page's.
     const response = await route.fetch({ timeout: 0 });
     const text = await response.text();
-    const answer = { ok: response.ok(), status: response.status(), text };
+    const answer = { request, ok: response.ok(), status: response.status(), text };
     const waiter = waiting.shift();
     if (waiter) waiter(answer);
     else arrived.push(answer);

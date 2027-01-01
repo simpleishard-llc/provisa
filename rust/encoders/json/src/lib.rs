@@ -5,52 +5,32 @@
 //! the nesting (one-to-many and many-to-one), the values on REQ-1867's exact-values contract
 //! (a DECIMAL as a string of its digits, `infinity`, JSON only from json/jsonb columns, integers
 //! by engine type, JSON numbers with their digits) and the surface's envelope. They share one value
-//! model (`pyval`), conversion (`convert`) and writer (`pywrite`).
+//! model (`pyval`), conversion (`convert`) and writer (`pywrite`); the model, its readers and the
+//! graph shapes are the cells crate's (rust/encoders/cells), which the PackStream encoder reads too.
 
 mod convert;
 mod field;
-mod fmt;
-mod json;
+pub mod graph;
 pub mod kept;
-mod myraw;
 mod nest;
 mod odata;
-mod pgraw;
-mod printable;
-mod pyrows;
-mod pywrite;
-mod pyval;
-mod rows;
+pub mod sparql;
 mod surfaces;
-mod text;
+mod value;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use arrow::array::RecordBatch;
-use arrow::pyarrow::PyArrowType;
-use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyModule};
 
 use convert::{JsonPaths, Mode};
+use encoder_cells::python::{py_err, EncodeError, ODataRefused, ResponseRefused, ValueRefused};
+use encoder_cells::source::{RowBatches, Source};
+use encoder_cells::{fmt, json, myraw, pgraw, pyrows, pyval, pywrite, rows, text};
 use nest::Col;
-use pyval::{Error, Res, P};
-
-create_exception!(json, EncodeError, PyValueError, "The answer cannot be written (a 500).");
-create_exception!(json, ValueRefused, EncodeError, "JsonValueRefused(field, reason).");
-create_exception!(json, ResponseRefused, EncodeError, "JsonResponseRefused(reason).");
-create_exception!(json, ODataRefused, EncodeError, "QueryOptionRefused(status, code, message).");
-
-fn py_err(e: Error) -> PyErr {
-    match e {
-        Error::Value(m) => EncodeError::new_err(m),
-        Error::ValueRefused(f, r) => ValueRefused::new_err((f, r)),
-        Error::ResponseRefused(r) => ResponseRefused::new_err((r,)),
-        Error::ODataRefused(s, c, m) => ODataRefused::new_err((s, c, m)),
-    }
-}
+use pyval::Res;
 
 /// One column: `(field_name, nested_in, cardinality, is_agg, json, json_text, integer, number,
 /// row_id, exact_decimals, json_decimals, built)`; `built` is None for a value that is parsed, else
@@ -109,105 +89,33 @@ fn run<'py>(py: Python<'py>, f: impl FnOnce() -> Res<Vec<u8>> + Send) -> PyResul
     }
 }
 
-/// A row result's batches handed to an encoder (REQ-2195): `RowBatches(batches, kinds=None)`,
-/// each batch a list of rows (each a sequence of its cells), `kinds` each column's engine type
-/// name (or None). The encoder reads the cells as they are, never through Arrow.
-#[pyclass(frozen, module = "provisa._encoders.json")]
-struct RowBatches {
-    batches: Py<PyAny>,
-    kinds: Vec<Option<String>>,
-}
-
-#[pymethods]
-impl RowBatches {
-    #[new]
-    #[pyo3(signature = (batches, kinds=None))]
-    fn new(batches: Py<PyAny>, kinds: Option<Vec<Option<String>>>) -> Self {
-        RowBatches { batches, kinds: kinds.unwrap_or_default() }
-    }
-
-    /// The rows the batches hold.
-    fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
-        let mut n = 0;
-        for batch in self.batches.bind(py).try_iter()? {
-            n += batch?.len()?;
-        }
-        Ok(n)
-    }
-}
-
-/// What an encoder reads: a result's Arrow batches, or a row result's cells.
-enum Source {
-    Arrow(Vec<RecordBatch>),
-    /// Each batch's columns' cells.
-    Rows(Vec<Vec<Vec<P<'static>>>>),
-    /// A PostgreSQL result read from libpq's buffer (REQ-2194), read when prepared: with the GIL
-    /// released, its cells as the row reader gives them, so prepared as rows are. It borrows the
-    /// PgBatches argument, which the call holds until it returns.
-    Pg(pgraw::PgRead),
-    /// REQ-2415: a MySQL result as the Rust driver holds it, its cells as the row reader gives
-    /// them, so prepared as rows are. It borrows the MyBatches argument, which the call holds.
-    My(myraw::MyRead),
-}
-
-impl<'py> FromPyObject<'py> for Source {
-    fn extract_bound(ob: &Bound<'py, PyAny>) -> PyResult<Self> {
-        if let Ok(pg) = ob.downcast::<pgraw::PgBatches>() {
-            // REQ-2194: a PostgreSQL result read from libpq's buffer, cells as the row reader
-            // gives them, so it is prepared as rows are.
-            return Ok(Source::Pg(pg.get().read(ob.py())?));
-        }
-        if let Ok(my) = ob.downcast::<myraw::MyBatches>() {
-            return Ok(Source::My(my.get().read()));
-        }
-        let Ok(rows) = ob.downcast::<RowBatches>() else {
-            let batches: Vec<PyArrowType<RecordBatch>> = ob.extract()?;
-            return Ok(Source::Arrow(batches.into_iter().map(|b| b.0).collect()));
-        };
-        let rows = rows.get();
-        let cells = pyrows::Cells::new(ob.py())?;
-        let mut out = Vec::new();
-        for batch in rows.batches.bind(ob.py()).try_iter()? {
-            let batch = batch?;
-            let width = match batch.try_iter()?.next() {
-                Some(row) => row?.len()?,
-                None => continue,
-            };
-            out.push(cells.columns(&batch, width, &rows.kinds)?);
-        }
-        Ok(Source::Rows(out))
-    }
-}
-
-impl Source {
-    /// The batches' cells, as the surfaces read them.
-    fn prepare(self, spec: &[Col]) -> Res<Vec<nest::Batch>> {
-        match self {
-            Source::Arrow(batches) => nest::prepare(&batches, spec),
-            Source::Pg(read) => {
-                let mut kept = Vec::new();
-                for (columns, arena) in read.columns()? {
-                    let mut batches = Source::Rows(vec![columns]).prepare(spec)?;
-                    if let Some(b) = batches.first_mut() {
-                        b.keep = arena.into_vec();
-                    }
-                    kept.append(&mut batches);
+/// The cells of a source's batches, as the surfaces read them.
+fn prepare(source: Source, spec: &[Col]) -> Res<Vec<nest::Batch>> {
+    match source {
+        Source::Arrow(batches) => nest::prepare(&batches, spec),
+        Source::Pg(read) => {
+            let mut kept = Vec::new();
+            for (columns, arena) in read.columns()? {
+                let mut batches = prepare(Source::Rows(vec![columns]), spec)?;
+                if let Some(b) = batches.first_mut() {
+                    b.keep = arena.into_vec();
                 }
-                Ok(kept)
+                kept.append(&mut batches);
             }
-            Source::My(read) => Source::Rows(read.columns()?).prepare(spec),
-            Source::Rows(batches) => {
-                let mut kept = Vec::with_capacity(batches.len());
-                for mut columns in batches {
-                    // The plan's columns are the statement's first (as `prepare` reads a batch).
-                    if columns.len() < spec.len() {
-                        return pyval::err(format!("the row has {} columns, the plan {}", columns.len(), spec.len()));
-                    }
-                    columns.truncate(spec.len());
-                    kept.push(columns);
+            Ok(kept)
+        }
+        Source::My(read) => prepare(Source::Rows(read.columns()?), spec),
+        Source::Rows(batches) => {
+            let mut kept = Vec::with_capacity(batches.len());
+            for mut columns in batches {
+                // The plan's columns are the statement's first (as `nest::prepare` reads a batch).
+                if columns.len() < spec.len() {
+                    return pyval::err(format!("the row has {} columns, the plan {}", columns.len(), spec.len()));
                 }
-                nest::prepare_rows(kept, spec)
+                columns.truncate(spec.len());
+                kept.push(columns);
             }
+            nest::prepare_rows(kept, spec)
         }
     }
 }
@@ -228,7 +136,7 @@ fn encode_field<'py>(
 ) -> PyResult<FieldAnswer<'py>> {
     let spec = spec_of(columns);
     let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::graphql_field(&b, &spec, result_limit)
     });
     let (body, w) = r.map_err(py_err)?;
@@ -250,7 +158,7 @@ impl FieldWriter {
     fn push<'py>(&mut self, py: Python<'py>, batches: Source) -> PyResult<Bound<'py, PyBytes>> {
         let inner = &mut self.inner;
         run(py, || {
-            let b = batches.prepare(inner.spec())?;
+            let b = prepare(batches, inner.spec())?;
             inner.push(&b)
         })
     }
@@ -273,6 +181,14 @@ fn open_field(columns: Vec<ColumnTuple>, result_limit: Option<usize>) -> FieldWr
     FieldWriter { inner: field::FieldWriter::open(spec_of(columns), result_limit) }
 }
 
+/// `graphql.open_statement(columns, exact) -> FieldWriter` (REQ-2404): the rows of a data route's
+/// statement written in steps, each column by its name, whether its values are written as integers and
+/// whether as the JSON their text holds, as `json_response.dumps` writes them (`kept::statement_columns`).
+#[pyfunction]
+fn open_statement(columns: Vec<(String, bool, bool)>, exact: bool) -> FieldWriter {
+    FieldWriter { inner: field::FieldWriter::open(kept::statement_columns(columns, exact), None) }
+}
+
 /// `graphql.encode_aggregate(batches, columns, aggregate_alias) -> bytes`: an aggregate root
 /// field's answer, `{aggregate_alias: {...}, "nodes": [...]}`.
 #[pyfunction]
@@ -284,7 +200,7 @@ fn encode_aggregate<'py>(
 ) -> PyResult<Bound<'py, PyBytes>> {
     let spec = spec_of(columns);
     run(py, || {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::graphql_aggregate(&b, &spec, &aggregate_alias)
     })
 }
@@ -301,7 +217,7 @@ fn encode_rest<'py>(
 ) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
     let spec = spec_of(columns);
     let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::rest(&b, &spec, aggregate_alias.as_deref())
     });
     let (body, w) = r.map_err(py_err)?;
@@ -318,26 +234,47 @@ fn encode_rest_csv<'py>(
 ) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
     let spec = spec_of(columns);
     let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
+        let b = prepare(batches, &spec)?;
         surfaces::rest_csv(&b, &spec)
     });
     let (body, truncated) = r.map_err(py_err)?;
     Ok((PyBytes::new(py, &body), truncated))
 }
 
-/// `jsonapi.encode(...) -> (bytes, [truncated path])`: a JSON:API table read's compound document;
-/// `truncation` is `(code, message)` of the warning a truncated to-one path raises, `{path}` in
-/// the message where its path goes.
+/// What a document's rows make of it, and the to-one paths that matched several rows.
+pub(crate) type Writes = dyn Fn(&[nest::Batch], &[Col]) -> Res<(Vec<u8>, Vec<String>)> + Send + Sync;
+
+/// A document as its router planned it, all but the rows: written from a read's batches here, and
+/// from a kept read's by the compiled HTTP adapter (`kept::KeptField::of_document`, REQ-2404).
+#[pyclass(frozen, module = "provisa._encoders.json")]
+pub struct Document {
+    pub(crate) spec: Vec<Col>,
+    pub(crate) writes: Arc<Writes>,
+    /// Whether it is of one row, which its router answers otherwise when there is none.
+    pub(crate) of_one: bool,
+}
+
+#[pymethods]
+impl Document {
+    /// `write(batches) -> (bytes, [truncated path])`.
+    fn write<'py>(&self, py: Python<'py>, batches: Source) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
+        let written = py.allow_threads(|| (self.writes)(&prepare(batches, &self.spec)?, &self.spec));
+        let (body, truncated) = written.map_err(py_err)?;
+        Ok((PyBytes::new(py, &body), truncated))
+    }
+}
+
+/// `jsonapi.document(...) -> Document`: a JSON:API table read's compound document; `truncation` is
+/// `(code, message)` of the warning a truncated to-one path raises, `{path}` in the message where
+/// its path goes.
 #[pyfunction]
 #[pyo3(signature = (
-    batches, columns, *, resource_type, page_size, page_number, probe, total, id_columns,
+    columns, *, resource_type, page_size, page_number, probe, total, id_columns,
     scalar_names, rel_names, rel_links, asked, rel_scalar_names, includes, include_keys, base_path,
     link_params, truncation, warnings=None, include_fields=None, include_names=None, single=false
 ))]
 #[allow(clippy::too_many_arguments)]
-fn encode_jsonapi<'py>(
-    py: Python<'py>,
-    batches: Source,
+fn jsonapi_document(
     columns: Vec<ColumnTuple>,
     resource_type: String,
     page_size: usize,
@@ -359,8 +296,7 @@ fn encode_jsonapi<'py>(
     include_fields: Option<HashMap<String, Vec<String>>>,
     include_names: Option<HashMap<String, surfaces::IncludeNames>>,
     single: bool,
-) -> PyResult<(Bound<'py, PyBytes>, Vec<String>)> {
-    let spec = spec_of(columns);
+) -> Document {
     let a = surfaces::JsonApi {
         single,
         include_fields: include_fields.unwrap_or_default(),
@@ -383,51 +319,35 @@ fn encode_jsonapi<'py>(
         warnings,
         truncation,
     };
-    let r = py.allow_threads(|| {
-        let b = batches.prepare(&spec)?;
-        surfaces::jsonapi(&b, &spec, &a)
-    });
-    let (body, truncated) = r.map_err(py_err)?;
-    Ok((PyBytes::new(py, &body), truncated))
+    Document { spec: spec_of(columns), writes: Arc::new(move |batches, spec| surfaces::jsonapi(batches, spec, &a)), of_one: single }
 }
 
-/// `jsonapi.encode_group_by(...) -> bytes`: JSON:API `?groupBy=`.
+/// `jsonapi.group_by_document(...) -> Document`: JSON:API `?groupBy=`.
 #[pyfunction]
-#[pyo3(signature = (batches, columns, *, resource_type, scalar_names, rel_names, rel_scalar_names))]
-fn encode_jsonapi_group_by<'py>(
-    py: Python<'py>,
-    batches: Source,
+#[pyo3(signature = (columns, *, resource_type, scalar_names, rel_names, rel_scalar_names))]
+fn jsonapi_group_by_document(
     columns: Vec<ColumnTuple>,
     resource_type: String,
     scalar_names: HashMap<String, String>,
     rel_names: Vec<(String, String)>,
     rel_scalar_names: HashMap<String, HashMap<String, String>>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let spec = spec_of(columns);
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        surfaces::jsonapi_group_by(&b, &spec, &resource_type, &scalar_names, &rel_names, &rel_scalar_names)
-    })
+) -> Document {
+    let writes = move |batches: &[nest::Batch], spec: &[Col]| {
+        let body = surfaces::jsonapi_group_by(batches, spec, &resource_type, &scalar_names, &rel_names, &rel_scalar_names)?;
+        Ok((body, Vec::new()))
+    };
+    Document { spec: spec_of(columns), writes: Arc::new(writes), of_one: false }
 }
 
-/// `jsonapi.encode_aggregate(batches, columns, aggregate_alias) -> bytes`: JSON:API `?aggregate`.
+/// `jsonapi.aggregate_document(columns, aggregate_alias) -> Document`: JSON:API `?aggregate`.
 #[pyfunction]
-fn encode_jsonapi_aggregate<'py>(
-    py: Python<'py>,
-    batches: Source,
-    columns: Vec<ColumnTuple>,
-    aggregate_alias: String,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let spec = spec_of(columns);
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        surfaces::jsonapi_aggregate(&b, &spec, &aggregate_alias)
-    })
+fn jsonapi_aggregate_document(columns: Vec<ColumnTuple>, aggregate_alias: String) -> Document {
+    let writes = move |batches: &[nest::Batch], spec: &[Col]| Ok((surfaces::jsonapi_aggregate(batches, spec, &aggregate_alias)?, Vec::new()));
+    Document { spec: spec_of(columns), writes: Arc::new(writes), of_one: false }
 }
 
 /// An OData entity level: `(set name, {property: edm name}, fields, [navigation])`; a
 /// navigation: `(name, collection, page, parent_key, link_query, target entity)`.
-
 fn entity_of(t: &Bound<'_, PyAny>) -> PyResult<odata::Entity> {
     let (name, types, fields, plans): (String, HashMap<String, String>, Vec<String>, Vec<Bound<'_, PyAny>>) = t.extract()?;
     let mut tm = HashMap::new();
@@ -442,32 +362,47 @@ fn entity_of(t: &Bound<'_, PyAny>) -> PyResult<odata::Entity> {
     Ok(odata::Entity::new(name, tm, fields, navs))
 }
 
-/// `odata.encode(batches, names, entity, *, context, count, page, next_link, root, warnings=None)`:
-/// an entity set read's document.
+/// Each of `names` as an OData read's row has it: converted, nested in nothing.
+fn plain_columns(names: &[String]) -> Vec<Col> {
+    let column = |n: &String| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None };
+    names.iter().map(column).collect()
+}
+
+/// `odata.document(names, entity, *, context, count, page, next_link, root, warnings=None) ->
+/// Document`: an entity set read's.
 #[pyfunction]
-#[pyo3(signature = (batches, names, entity, *, context, count, page, next_link, root, warnings=None))]
+#[pyo3(signature = (names, entity, *, context, count, page, next_link, root, warnings=None))]
 #[allow(clippy::too_many_arguments)]
-fn encode_odata<'py>(
-    py: Python<'py>,
-    batches: Source,
+fn odata_document(
     names: Vec<String>,
-    entity: Bound<'py, PyAny>,
+    entity: Bound<'_, PyAny>,
     context: String,
     count: Option<i64>,
     page: usize,
     next_link: String,
     root: String,
     warnings: Option<Vec<u8>>,
-) -> PyResult<Bound<'py, PyBytes>> {
+) -> PyResult<Document> {
     let r = odata::Read { context, count, warnings, page, next_link, root, entity: entity_of(&entity)? };
-    let spec: Vec<Col> = names
-        .iter()
-        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None })
-        .collect();
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        odata::read(&b, &names, &r)
-    })
+    let spec = plain_columns(&names);
+    Ok(Document { spec, writes: Arc::new(move |batches, _| Ok((odata::read(batches, &names, &r)?, Vec::new()))), of_one: false })
+}
+
+/// `odata.navigation_document(names, entity, *, context, name, root, warnings=None) -> Document`: a
+/// navigation read's, the first row's `name` list as its value.
+#[pyfunction]
+#[pyo3(signature = (names, entity, *, context, name, root, warnings=None))]
+fn odata_navigation_document(
+    names: Vec<String>,
+    entity: Bound<'_, PyAny>,
+    context: String,
+    name: String,
+    root: String,
+    warnings: Option<Vec<u8>>,
+) -> PyResult<Document> {
+    let n = odata::Navigate { context, warnings, root, entity: entity_of(&entity)?, name };
+    let spec = plain_columns(&names);
+    Ok(Document { spec, writes: Arc::new(move |batches, _| Ok((odata::navigation(batches, &names, &n)?, Vec::new()))), of_one: true })
 }
 
 /// `f` in `m` as `name`.
@@ -475,37 +410,29 @@ fn add_as<'py>(m: &Bound<'py, PyModule>, f: Bound<'py, pyo3::types::PyCFunction>
     m.add(name, f)
 }
 
-/// `odata.encode_navigation(batches, names, entity, *, context, name, root, warnings=None)`: a
-/// navigation read's document, the first row's `name` list as its value.
-#[pyfunction]
-#[pyo3(signature = (batches, names, entity, *, context, name, root, warnings=None))]
-#[allow(clippy::too_many_arguments)]
-fn encode_odata_navigation<'py>(
-    py: Python<'py>,
-    batches: Source,
-    names: Vec<String>,
-    entity: Bound<'py, PyAny>,
-    context: String,
-    name: String,
-    root: String,
-    warnings: Option<Vec<u8>>,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let n = odata::Navigate { context, warnings, root, entity: entity_of(&entity)?, name };
-    let spec: Vec<Col> = names
-        .iter()
-        .map(|n| Col { field: n.clone(), nested_in: None, one_to_many: false, is_agg: false, mode: Mode::Convert, row_id: None })
-        .collect();
-    run(py, || {
-        let b = batches.prepare(&spec)?;
-        odata::navigation(&b, &names, &n)
-    })
-}
-
 /// `holds_list_of(text, n) -> bool`: whether JSON text holds a list of exactly `n` entries, at any
 /// depth (`json::holds_list_of`).
 #[pyfunction]
 fn holds_list_of(text: &str, n: usize) -> bool {
     json::holds_list_of(text.as_bytes(), n)
+}
+
+/// `sparql.written(form, format, base, variables, columns, rows) -> bytes | None`: the answer of a
+/// SELECT or an ASK to `variables` of `rows` (each a list of cells by column, the JSON text of an RDF
+/// term or None) as the compiled adapter writes it (`sparql::written`); None where Python writes it.
+#[pyfunction]
+fn sparql_written<'py>(
+    py: Python<'py>,
+    form: &str,
+    format: &str,
+    base: String,
+    variables: Vec<String>,
+    columns: Vec<String>,
+    rows: Vec<Vec<Option<String>>>,
+) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    let form = sparql::Form::named(form).ok_or_else(|| PyValueError::new_err(format!("no form {form:?}")))?;
+    let format = sparql::Format::named(format).ok_or_else(|| PyValueError::new_err(format!("no format {format:?}")))?;
+    Ok(sparql::written(form, format, base, variables, columns, rows).map(|out| PyBytes::new(py, &out)))
 }
 
 /// A submodule of `parent` named `name`, registered in sys.modules under its qualified name: the
@@ -530,6 +457,8 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     m.add("ResponseRefused", py.get_type::<ResponseRefused>())?;
     m.add("ODataRefused", py.get_type::<ODataRefused>())?;
     m.add_class::<RowBatches>()?;
+    m.add_class::<Document>()?;
+    m.add_class::<value::ValueWriter>()?;
     m.add_function(wrap_pyfunction!(holds_list_of, &m)?)?;
     m.add_function(wrap_pyfunction!(pyrows::prepare, &m)?)?;
     m.add_class::<pgraw::PgBatches>()?;
@@ -543,16 +472,19 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     add_as(&graphql, wrap_pyfunction!(encode_field, &graphql)?, "encode_field")?;
     add_as(&graphql, wrap_pyfunction!(encode_aggregate, &graphql)?, "encode_aggregate")?;
     add_as(&graphql, wrap_pyfunction!(open_field, &graphql)?, "open_field")?;
+    add_as(&graphql, wrap_pyfunction!(open_statement, &graphql)?, "open_statement")?;
     graphql.add_class::<FieldWriter>()?;
     let rest = submodule(&m, "rest")?;
     add_as(&rest, wrap_pyfunction!(encode_rest, &rest)?, "encode")?;
     add_as(&rest, wrap_pyfunction!(encode_rest_csv, &rest)?, "encode_csv")?;
     let jsonapi = submodule(&m, "jsonapi")?;
-    add_as(&jsonapi, wrap_pyfunction!(encode_jsonapi, &jsonapi)?, "encode")?;
-    add_as(&jsonapi, wrap_pyfunction!(encode_jsonapi_group_by, &jsonapi)?, "encode_group_by")?;
-    add_as(&jsonapi, wrap_pyfunction!(encode_jsonapi_aggregate, &jsonapi)?, "encode_aggregate")?;
+    add_as(&jsonapi, wrap_pyfunction!(jsonapi_document, &jsonapi)?, "document")?;
+    add_as(&jsonapi, wrap_pyfunction!(jsonapi_group_by_document, &jsonapi)?, "group_by_document")?;
+    add_as(&jsonapi, wrap_pyfunction!(jsonapi_aggregate_document, &jsonapi)?, "aggregate_document")?;
     let odata = submodule(&m, "odata")?;
-    add_as(&odata, wrap_pyfunction!(encode_odata, &odata)?, "encode")?;
-    add_as(&odata, wrap_pyfunction!(encode_odata_navigation, &odata)?, "encode_navigation")?;
+    add_as(&odata, wrap_pyfunction!(odata_document, &odata)?, "document")?;
+    add_as(&odata, wrap_pyfunction!(odata_navigation_document, &odata)?, "navigation_document")?;
+    let sparql = submodule(&m, "sparql")?;
+    add_as(&sparql, wrap_pyfunction!(sparql_written, &sparql)?, "written")?;
     Ok(m)
 }

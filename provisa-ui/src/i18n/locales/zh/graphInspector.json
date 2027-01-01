@@ -23,6 +23,7 @@
     "copyValue": "复制值",
     "resizePanel": "调整检查器面板大小",
     "junctionTable": "来自 {{table}} 的属性",
+    "virtual": "虚拟：由此查询生成，不存储在任何位置",
     "openTable": "打开其表",
     "openRelationship": "打开其关系"
   }

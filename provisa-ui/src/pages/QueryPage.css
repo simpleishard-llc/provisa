@@ -810,40 +810,6 @@ body .graphiql-dialog {
   background: var(--surface);
 }
 
-.array-badge {
-  font-size: 0.75em;
-  color: var(--primary);
-  background: var(--surface);
-  border: 1px solid var(--surface-alt);
-  border-radius: 3px;
-  padding: 1px 5px;
-  cursor: default;
-}
-
-.sub-table-label {
-  font-size: 0.7em;
-  font-weight: 600;
-  color: var(--primary);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 4px;
-}
-
-.sub-table {
-  margin: 0;
-  font-size: 0.85em;
-  border: 1px solid var(--surface);
-}
-
-.sub-table th {
-  background: var(--bg);
-  font-size: 0.85em;
-}
-
-.sub-table td {
-  background: var(--bg);
-}
-
 /* Hide GraphiQL branding */
 .graphiql-container .graphiql-logo {
   display: none;

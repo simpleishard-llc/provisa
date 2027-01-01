@@ -91,16 +91,23 @@ async def test_prometheus_catalog_created_and_queryable():
         schemas = {r[0] for r in cur.fetchall()}
         assert "default" in schemas
 
-        # The 'up' metric appears once Prometheus has completed its first self-scrape; querying it
-        # proves data flows through. Retry to absorb the initial scrape interval on a fresh stack.
+        # The 'up' metric appears once Prometheus has completed its first scrape; querying it
+        # proves data flows through. Retry to absorb the initial scrape interval on a fresh stack:
+        # until the first scrape lands, 'up' is not among the server's metric names, so Trino's
+        # connector answers TABLE_NOT_FOUND, and it keeps that list for its cache TTL (30 s by
+        # default) on top of the 15 s scrape interval (observability/prometheus.yml).
         rows: list = []
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             try:
                 cur.execute(f"SELECT value FROM {catalog}.default.up LIMIT 1")
                 rows = cur.fetchall()
             except trino.exceptions.TrinoExternalError:
                 rows = []  # PROMETHEUS_UNKNOWN_ERROR before the first scrape lands
+            except trino.exceptions.TrinoUserError as exc:
+                if exc.error_name != "TABLE_NOT_FOUND":
+                    raise
+                rows = []  # 'up' not yet among the metric names: no scrape has landed
             if rows:
                 break
             time.sleep(3)

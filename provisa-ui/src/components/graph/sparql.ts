@@ -189,15 +189,26 @@ function longestPrefix(iri: string, prefixes: Record<string, string>): [string, 
   return best;
 }
 
-/** An IRI as a result cell or a graph label shows it: compacted by the longest prefix whose
- * namespace starts it, even where the rest could not stand in a query (``sales:orders#total``,
+/** A name as a reader reads it: its percent escapes decoded (``personnel%20record`` is ``personnel
+ * record``). An IRI of someone else's may escape bytes that are no text; those stay as written. */
+function decodedName(name: string): string {
+  return name.replace(/(?:%[0-9A-Fa-f]{2})+/g, (escapes) => {
+    const text = new TextDecoder().decode(
+      Uint8Array.from(escapes.slice(1).split("%"), (hex) => parseInt(hex, 16)),
+    );
+    return text.includes("\uFFFD") ? escapes : text;
+  });
+}
+
+/** An IRI as a pill, a result cell or a graph label shows it, its escapes decoded: compacted by the
+ * longest prefix whose namespace starts it, even where the rest could not stand in a query (``sales:orders#total``,
  * ``id:sales/orders/1``); the whole IRI, in angle brackets, where no prefix does. compactIri is what
  * a query or a Turtle document is written with. */
 export function shownIri(iri: string, prefixes: Record<string, string>): string {
   const best = longestPrefix(iri, prefixes);
   if (!best) return `<${iri}>`;
   const local = iri.slice(best[1].length);
-  return local === "" || /\s/.test(local) ? `<${iri}>` : `${best[0]}:${local}`;
+  return local === "" || /\s/.test(local) ? `<${iri}>` : `${best[0]}:${decodedName(local)}`;
 }
 
 const XSD = "http://www.w3.org/2001/XMLSchema#";
@@ -618,7 +629,7 @@ export const iriLocal = (iri: string): string =>
 /** A resource or class named for the drawing: its compacted name where the vocabulary has a prefix
  * for it, else the tail of its IRI; a blank node by its label. */
 const resourceName = (c: RdfCell): string =>
-  c.rdfTerm === "iri" && !isPrefixedName(c) ? iriTail(c.value) : c.shown;
+  c.rdfTerm === "iri" && !isPrefixedName(c) ? decodedName(iriTail(c.value)) : c.shown;
 
 /** The label a class's nodes are drawn with, which what is kept per class goes by. */
 export const classLabel = (iri: string, prefixes: Record<string, string>): string =>
@@ -626,7 +637,7 @@ export const classLabel = (iri: string, prefixes: Record<string, string>): strin
 
 /** Whether an IRI's shown form is a prefix and a plain local name: not the whole IRI, and not a
  * shortened path such as ``id:sales/orders/1``, which says nothing a label could. */
-const isPrefixedName = (c: RdfCell): boolean => !c.shown.startsWith("<") && !/[/#%]/.test(c.shown);
+const isPrefixedName = (c: RdfCell): boolean => !c.shown.startsWith("<") && !/[/#]/.test(c.shown);
 
 /** Predicates that name what they are said of, in the order they are preferred: a predicate's
  * local name, lower-cased (``rdfs:label`` and a column's ``name`` both read so). */
@@ -804,7 +815,7 @@ export function triplesGraph(
         propertyValues: {},
         propertyDatatypes: {},
         properties: classValues.has(c.value)
-          ? { name: iriLocal(c.value), class: resourceName(c), ...identity }
+          ? { name: decodedName(iriLocal(c.value)), class: resourceName(c), ...identity }
           : { name: captionOf(c, literals), ...identity },
       };
       resources.set(key, add(n));

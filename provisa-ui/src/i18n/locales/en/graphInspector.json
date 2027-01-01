@@ -23,6 +23,7 @@
     "copyValue": "Copy value",
     "resizePanel": "Resize inspector panel",
     "junctionTable": "properties from {{table}}",
+    "virtual": "Virtual: made by this query, stored nowhere",
     "openTable": "Open its table",
     "openRelationship": "Open its relationship"
   }

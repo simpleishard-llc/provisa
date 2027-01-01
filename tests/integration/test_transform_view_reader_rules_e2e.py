@@ -284,6 +284,14 @@ def view(server):
             f"columns: [{', '.join(_column(n, t) for n, t in columns)}]}})",
         )
         _refresh(server, name)
+    # The rows of the command's call are held to a reader's rule on the table it is given through
+    # that table's relationship to the view (REQ-2131); ranks has none.
+    _admin(
+        server,
+        'createRelationship(input: {id: "suppliers-ranked", sourceTableId: "suppliers", '
+        'targetTableId: "ranked_suppliers", sourceColumn: "id", targetColumn: "id", '
+        'cardinality: "one-to-one"})',
+    )
     deadline = time.monotonic() + 300
     while True:
         rows = _http(server, _ADMIN)

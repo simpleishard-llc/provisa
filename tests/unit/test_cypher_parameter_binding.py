@@ -12,7 +12,7 @@
 
 The pet-store shape (REQ-1986): get_pet_by_id is read by its path parameter ``petId``, held as
 the column ``_nf_petId`` and published by graph-schema as ``petId``. A Cypher property naming the
-parameter -- by its name, its column or another spelling of its name -- reads that column, so the
+parameter -- by its name or another spelling of it, never ``_nf_`` (REQ-2518) -- reads that column, so the
 statement's one binding step assigns it by equality or IN and refuses any other condition by
 name, as for SQL and GraphQL. A relationship joined on a parameter is not written: a parameter is
 bound to a value for the source's call, never a column a row holds.
@@ -56,11 +56,17 @@ def _sql(graph: CypherLabelMap, cypher: str) -> str:  # noqa: F811
     return tree.sql(dialect="postgres")
 
 
-@pytest.mark.parametrize("name", ["petId", "_nf_petId", "pet_id", "_petId"])
+@pytest.mark.parametrize("name", ["petId", "pet_id", "_petId"])
 def test_a_parameters_property_reads_its_column(graph, name):  # noqa: F811
     sql = _sql(graph, f"MATCH (b:PetById) WHERE b.{name} = 3 RETURN b.name AS name")
     assert 'b."_nf_petId" = 3' in sql
     assert "NULL" not in sql
+
+
+def test_the_columns_stored_name_is_an_unknown_property(graph):  # noqa: F811
+    sql = _sql(graph, "MATCH (b:PetById) WHERE b._nf_petId = 3 RETURN b._nf_petId AS asked")
+    assert "_nf_" not in sql
+    assert "NULL AS asked" in sql
 
 
 @pytest.mark.parametrize(

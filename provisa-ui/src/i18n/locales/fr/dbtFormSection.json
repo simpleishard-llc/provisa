@@ -22,6 +22,8 @@
     "warehouseHost": "Compte ou hôte",
     "warehouseUser": "Nom d'utilisateur",
     "warehouseCredential": "Identifiant",
-    "adapterUnknown": "L'adaptateur {{adapter}} n'a pas de type de source correspondant. Enregistrez d'abord son entrepôt de données, puis ajoutez cette source."
+    "adapterUnknown": "L'adaptateur {{adapter}} n'a pas de type de source correspondant. Enregistrez d'abord son entrepôt de données, puis ajoutez cette source.",
+    "warehousesCreated": "Sources d'entrepôt créées avec {{source}}",
+    "warehousesCreatedOpen": "Ouvrez-en une pour enregistrer ses tables :"
   }
 }

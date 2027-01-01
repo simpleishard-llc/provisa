@@ -282,7 +282,7 @@ async def test_set_table_region_refuses_a_change_the_grant_does_not_cover(
     node, monkeypatch, control_plane
 ):
     """The admin mutation answers the refusal by name and changes nothing."""
-    from unittest.mock import AsyncMock, patch
+    from unittest.mock import patch
 
     from sqlalchemy import select, update
 
@@ -290,7 +290,7 @@ async def test_set_table_region_refuses_a_change_the_grant_does_not_cover(
     from provisa.api.admin.schema_mutation import Mutation
     from provisa.api.app import state
     from provisa.core.schema_org import registered_tables
-    from tests.unit.test_landing_ttl_admin import _db, _Pool
+    from tests.unit.test_landing_ttl_admin import _db
 
     node("eu")
     monkeypatch.setattr(
@@ -307,13 +307,8 @@ async def test_set_table_region_refuses_a_change_the_grant_does_not_cover(
         async with db.acquire() as conn:
             await conn.execute_core(update(registered_tables).values(region="eu"))
             (table_id,) = (await conn.execute_core(select(registered_tables.c.id))).one()
-        with (
-            patch(
-                "provisa.api.admin.schema_mutation._get_pool",
-                new=AsyncMock(return_value=_Pool(db)),
-            ),
-            patch("provisa.api.admin.schema_mutation.require_capability", return_value=None),
-        ):
+        monkeypatch.setattr(state, "model_db", db)
+        with patch("provisa.api.admin.schema_mutation.require_capability", return_value=None):
             result = await Mutation().set_table_region(info, table_id=table_id, region="us")
         assert result.success is False
         assert result.code == "security.data_residency_refused"
@@ -330,7 +325,6 @@ async def test_set_table_region_runs_the_real_capability_gate(node, monkeypatch,
     capability gate, before the residency check ever runs; adding table_registration carries the
     call through to the residency refusal that names the region. The gate is deliberately NOT
     patched out here — the point is that it runs first, so patching it would prove nothing."""
-    from unittest.mock import AsyncMock, patch
 
     from sqlalchemy import select, update
 
@@ -338,7 +332,7 @@ async def test_set_table_region_runs_the_real_capability_gate(node, monkeypatch,
     from provisa.api.admin.schema_mutation import Mutation
     from provisa.api.app import state
     from provisa.core.schema_org import registered_tables
-    from tests.unit.test_landing_ttl_admin import _db, _Pool
+    from tests.unit.test_landing_ttl_admin import _db
 
     node("eu")
     monkeypatch.setattr(
@@ -365,28 +359,21 @@ async def test_set_table_region_runs_the_real_capability_gate(node, monkeypatch,
         async with db.acquire() as conn:
             await conn.execute_core(update(registered_tables).values(region="eu"))
             (table_id,) = (await conn.execute_core(select(registered_tables.c.id))).one()
-        with patch(
-            "provisa.api.admin.schema_mutation._get_pool",
-            new=AsyncMock(return_value=_Pool(db)),
-        ):
-            # data_residency alone: refused at the capability gate, before the residency check.
-            info_only = SimpleNamespace(
-                identity=SimpleNamespace(
-                    user_id="u1", roles=["res_only"], acting_roles=["res_only"]
-                )
-            )
-            with pytest.raises(PermissionError, match="table_registration"):
-                await Mutation().set_table_region(info_only, table_id=table_id, region="us")
-            # owns the object too: carried through to the residency refusal naming the region.
-            info_owner = SimpleNamespace(
-                identity=SimpleNamespace(
-                    user_id="u2", roles=["res_owner"], acting_roles=["res_owner"]
-                )
-            )
-            result = await Mutation().set_table_region(info_owner, table_id=table_id, region="us")
-            assert result.success is False
-            assert result.code == "security.data_residency_refused"
-            assert result.params == {"object": "table orders", "value": "us"}
+        monkeypatch.setattr(state, "model_db", db)
+        # data_residency alone: refused at the capability gate, before the residency check.
+        info_only = SimpleNamespace(
+            identity=SimpleNamespace(user_id="u1", roles=["res_only"], acting_roles=["res_only"])
+        )
+        with pytest.raises(PermissionError, match="table_registration"):
+            await Mutation().set_table_region(info_only, table_id=table_id, region="us")
+        # owns the object too: carried through to the residency refusal naming the region.
+        info_owner = SimpleNamespace(
+            identity=SimpleNamespace(user_id="u2", roles=["res_owner"], acting_roles=["res_owner"])
+        )
+        result = await Mutation().set_table_region(info_owner, table_id=table_id, region="us")
+        assert result.success is False
+        assert result.code == "security.data_residency_refused"
+        assert result.params == {"object": "table orders", "value": "us"}
         async with db.acquire() as conn:
             assert (
                 await conn.execute_core(select(registered_tables.c.region))

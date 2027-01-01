@@ -517,7 +517,7 @@ impl Reader {
                 // 24:00:00 is a time PostgreSQL holds, and a row holds as its text
                 // (duckdb_arrow._time).
                 if !(0..=DAY_US).contains(&us) {
-                    return Err(EncErr::Value(format!("time {us}us is out of range")));
+                    return Err(EncErr::Value("time is out of range".into()));
                 }
                 V::Time(Clock { us, sub_ns: 0 })
             }
@@ -528,7 +528,7 @@ impl Reader {
                 let t = ns.signum() * (ns.abs() / 1000);
                 let (lo, hi) = (-999_999_999i128 * DAY_US as i128, 1_000_000_000i128 * DAY_US as i128 - 1);
                 if t < lo || t > hi {
-                    return Err(EncErr::Overflow(format!("duration {t}us is out of timedelta's range")));
+                    return Err(EncErr::Overflow("duration is out of timedelta's range".into()));
                 }
                 let a = t.abs();
                 let (days, us) = ((a / DAY_US as i128) as i64, (a % DAY_US as i128) as i64);
@@ -671,9 +671,9 @@ fn text_of<'a>(v: &V<'a>) -> R<&'a str> {
     }
 }
 
-/// float(value). A finite value whose double is infinite is refused by name, as PostgreSQL
-/// refuses it (J502b): a numeric past a double's range is never sent as an infinity.
-fn to_float(f: &FieldDesc, v: &V) -> R<f64> {
+/// float(value). A finite value whose double is infinite is refused, as PostgreSQL refuses it
+/// (J502b): a numeric past a double's range is never sent as an infinity.
+fn to_float(v: &V) -> R<f64> {
     let (x, finite_source) = match v {
         V::Int(x) => (*x as f64, true),
         V::BigInt(d) => (d.parse::<f64>().unwrap(), true),
@@ -689,49 +689,16 @@ fn to_float(f: &FieldDesc, v: &V) -> R<f64> {
         _ => return type_err("float() argument must be a string or a real number, not", v),
     };
     if finite_source && x.is_infinite() {
-        let mut shown = Vec::new();
-        match v {
-            V::Dec(d) => d.write(&mut shown),
-            V::Str(_) | V::Bin(_) => shown_number(text_of(v)?.trim(), &mut shown),
-            V::Int(i) => pyfmt::int_str(*i, &mut shown),
-            V::BigInt(d) => shown.extend_from_slice(d.as_bytes()),
-            _ => unreachable!(),
-        }
-        return Err(EncErr::Value(format!(
-            "column \"{}\": value {} is out of range for type double precision",
-            f.name,
-            String::from_utf8_lossy(&shown)
-        )));
+        return Err(EncErr::Value("value is out of range for type double precision".into()));
     }
     Ok(x)
-}
-
-/// A number's text as a refusal names it: numeric_out's long run of integer digits (a numeric past
-/// a double's range, as ir_arrow.row_batch holds it) in Decimal's exponent form, 1E+400.
-fn shown_number(text: &str, out: &mut Vec<u8>) {
-    let (sign, digits) = match text.strip_prefix('-') {
-        Some(d) => ("-", d),
-        None => ("", text),
-    };
-    if digits.len() <= 20 || !digits.bytes().all(|c| c.is_ascii_digit()) || digits.starts_with('0') {
-        out.extend_from_slice(text.as_bytes());
-        return;
-    }
-    let significant = digits.trim_end_matches('0');
-    out.extend_from_slice(sign.as_bytes());
-    out.push(significant.as_bytes()[0]);
-    if significant.len() > 1 {
-        out.push(b'.');
-        out.extend_from_slice(&significant.as_bytes()[1..]);
-    }
-    out.extend_from_slice(format!("E+{}", digits.len() - 1).as_bytes());
 }
 
 /// int(value.toordinal()) for a date or datetime, else int(value).
 fn to_int(v: &V) -> R<i128> {
     Ok(match v {
         V::Int(x) => *x,
-        V::BigInt(d) => return Err(EncErr::Value(format!("Value out of range: {d}"))),
+        V::BigInt(_) => return Err(EncErr::Value("Value out of range".into())),
         V::Bool(b) => *b as i128,
         V::Float(x) => {
             if x.is_nan() {
@@ -860,9 +827,9 @@ fn write_json(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) -> R
             if !x.is_finite() {
                 let mut shown = Vec::new();
                 pyfmt::float_str(*x, &mut shown);
+                // NaN or an infinity is named, as a JSON column's refusal names it (REQ-1867)
                 return Err(EncErr::Value(format!(
-                    "column \"{}\": {} is not a number JSON can hold",
-                    f.name,
+                    "{} is not a number JSON can hold",
                     String::from_utf8_lossy(&shown)
                 )));
             }
@@ -1210,24 +1177,18 @@ fn write_scalar(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) ->
     let n = f.number;
     match f.ftype {
         T_DOUBLE => {
-            let x = to_float(f, v)?;
+            let x = to_float(v)?;
             if f.presence || x.to_bits() != 0 {
                 tag(n, 1, out);
                 out.extend_from_slice(&x.to_le_bytes());
             }
         }
         T_FLOAT => {
-            let x = to_float(f, v)?;
+            let x = to_float(v)?;
             let y = x as f32;
             if x.is_finite() && y.is_infinite() {
                 // as PostgreSQL refuses a real out of range (protobuf would send an infinity)
-                let mut shown = Vec::new();
-                pyfmt::float_repr(x, &mut shown);
-                return Err(EncErr::Value(format!(
-                    "column \"{}\": value {} is out of range for type real",
-                    f.name,
-                    String::from_utf8_lossy(&shown)
-                )));
+                return Err(EncErr::Value("value is out of range for type real".into()));
             }
             if f.presence || y.to_bits() != 0 {
                 tag(n, 5, out);
@@ -1243,7 +1204,7 @@ fn write_scalar(f: &FieldDesc, v: &V, mask: Option<&Mask>, out: &mut Vec<u8>) ->
                 _ => u64::try_from(x).is_ok(),
             };
             if !ok {
-                return Err(EncErr::Value(format!("Value out of range: {x}")));
+                return Err(EncErr::Value("Value out of range".into()));
             }
             if f.presence || x != 0 {
                 tag(n, 0, out);
@@ -1286,6 +1247,8 @@ enum Kind {
 }
 
 struct Col {
+    /// The result column's name, as its refusals name it.
+    name: String,
     nulls: Option<NullBuffer>,
     reader: Reader,
     kind: Kind,
@@ -1325,7 +1288,7 @@ impl Plan {
                 ),
                 Some(f) => (Kind::Scalar(f.clone()), f.number),
             };
-            cols.push(Col { nulls, reader, kind, mask, number });
+            cols.push(Col { name, nulls, reader, kind, mask, number });
         }
         // the fields in number order, as upb writes them (a stable sort keeps columns' order)
         cols.sort_by_key(|c| c.number);
@@ -1362,26 +1325,68 @@ impl Plan {
     fn write(&self, c: &Col, i: usize, out: &mut Vec<u8>) -> R<()> {
         let mask = c.mask.as_deref();
         match &c.kind {
-            Kind::Scalar(f) => {
-                let v = c.reader.get(i)?;
-                match (mask, v) {
-                    // query_ir.restrict_json: JSON text is read, restricted and written back
-                    // as json.dumps writes it
-                    (Some(m), V::Str(s)) => {
-                        let mut text = Vec::new();
-                        json::dumps(&json::restrict(json::loads(s)?, m), &mut text);
-                        let text = String::from_utf8(text).unwrap();
-                        write_scalar(f, &V::Str(&text), None, out)
-                    }
-                    (_, v) => write_scalar(f, &v, mask, out),
-                }
+            Kind::Scalar(f) => self.write_scalar(c, f, mask, i, out).map_err(named(&c.name, proto_type(f.ftype))),
+            Kind::Timestamp(n) => {
+                c.reader.get(i).and_then(|v| write_timestamp(*n, &v, out)).map_err(named(&c.name, TIMESTAMP))
             }
-            Kind::Timestamp(n) => write_timestamp(*n, &c.reader.get(i)?, out),
             Kind::Fails(e) => {
                 c.reader.check(i)?;
                 Err(e.clone())
             }
         }
+    }
+
+    fn write_scalar(&self, c: &Col, f: &FieldDesc, mask: Option<&Mask>, i: usize, out: &mut Vec<u8>) -> R<()> {
+        match (mask, c.reader.get(i)?) {
+            // query_ir.restrict_json: JSON text is read, restricted and written back as
+            // json.dumps writes it
+            (Some(m), V::Str(s)) => {
+                let mut text = Vec::new();
+                json::dumps(&json::restrict(json::loads(s)?, m), &mut text);
+                let text = String::from_utf8(text).unwrap();
+                write_scalar(f, &V::Str(&text), None, out)
+            }
+            (_, v) => write_scalar(f, &v, mask, out),
+        }
+    }
+}
+
+/// A column's refusal as it is told: the column and its field's type ahead of what was refused,
+/// in words that never hold the value, for the message reaches the client and the log (REQ-2087).
+fn named<'a>(column: &'a str, field_type: &'static str) -> impl Fn(EncErr) -> EncErr + 'a {
+    move |e| {
+        let say = |m: String| format!("column \"{column}\" ({field_type}): {m}");
+        match e {
+            EncErr::Overflow(m) => EncErr::Overflow(say(m)),
+            EncErr::Value(m) => EncErr::Value(say(m)),
+            EncErr::Type(m) => EncErr::Type(say(m)),
+            EncErr::Unsupported(m) => EncErr::Unsupported(say(m)),
+        }
+    }
+}
+
+/// A field's proto type (`FieldDescriptorProto.Type`), as a refusal names it.
+fn proto_type(ftype: i32) -> &'static str {
+    match ftype {
+        T_DOUBLE => "double",
+        T_FLOAT => "float",
+        T_INT64 => "int64",
+        T_UINT64 => "uint64",
+        T_INT32 => "int32",
+        6 => "fixed64",
+        7 => "fixed32",
+        T_BOOL => "bool",
+        T_STRING => "string",
+        10 => "group",
+        T_MESSAGE => "message",
+        T_BYTES => "bytes",
+        T_UINT32 => "uint32",
+        14 => "enum",
+        15 => "sfixed32",
+        16 => "sfixed64",
+        17 => "sint32",
+        18 => "sint64",
+        other => unreachable!("descriptor.proto declares no field type {other}"),
     }
 }
 
@@ -1422,9 +1427,9 @@ fn node_message(pool: &Pool, msg: &MsgDesc, entries: &[(String, J)], out: &mut V
             return type_err(&format!("field \"{}\" is repeated, a node gives", f.name), &value);
         }
         if f.ftype == T_MESSAGE {
-            write_timestamp(f.number, &value, out)?;
+            write_timestamp(f.number, &value, out).map_err(named(&f.name, TIMESTAMP))?;
         } else {
-            write_scalar(f, &value, None, out)?;
+            write_scalar(f, &value, None, out).map_err(named(&f.name, proto_type(f.ftype)))?;
         }
     }
     Ok(())

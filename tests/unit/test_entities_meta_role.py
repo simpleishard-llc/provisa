@@ -78,6 +78,7 @@ def _tables() -> list[dict]:
             "schema_name": "crm",
             "table_name": "customers",
             "columns": [col("id", "integer"), col("region"), col("email")],
+            "computed_columns": [],
         },
         {
             "id": _LINK,
@@ -86,6 +87,7 @@ def _tables() -> list[dict]:
             "schema_name": "crm",
             "table_name": "entity_links",
             "columns": [col("entity"), col("source_ref"), col("raw_value")],
+            "computed_columns": [],
         },
     ]
 

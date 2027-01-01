@@ -20,7 +20,8 @@ The moments recorded:
 
     start      at Guaranteed, before the statement runs (REQ-2410, provisa/audit/start.py)
     denial     governance refused the statement (403), written before the PermissionError leaves
-               the planner — this is what ``policy_denials`` reports on
+               the planner — this is what ``policy_denials`` reports on. A write is refused at more
+               stages than a read is; each is wrapped in :func:`write_refusals_recorded`
     completion  the statement reached a terminal, with the real status and wall-clock duration
 
 The row lands in the ORG's tenant database (``query_audit_log`` lives in ``org_<id>``, created by
@@ -34,10 +35,15 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass, field, replace
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
-from provisa.audit.context import AuditIdentity, current_audit_identity
+from provisa.audit.context import (
+    AuditIdentity,
+    current_audit_identity,
+    refusal_recorded_above,
+)
 from provisa.audit.level import query_log_on
 from provisa.audit.start import open_start
 from provisa.core.read_refusal import ReadRefused
@@ -503,6 +509,10 @@ async def write_denial(
     table_ids = list(named)
     if tree is not None and gov_ctx is not None:
         table_ids = resolve_table_ids(tree, gov_ctx)
+    if refusal_recorded_above(table_ids):
+        # One refusal is one row: the statement this is a step of, or the request it is part of
+        # (``/data/graphql``), records it on its own row as a 403.
+        return
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
     text, language = _audited_text(identity, query_text, language)
@@ -525,3 +535,53 @@ async def write_denial(
         403,
         state,
     )
+
+
+@contextmanager
+def write_refusals_recorded(
+    query_text: str,
+    role_id: str,
+    tree: "exp.Expr",
+    gov_ctx: "GovernanceContext | None",
+    state: Any,
+) -> Iterator[None]:
+    """Record the refusal of the write ``tree`` that leaves the block, as a refused read's is
+    (:func:`write_denial`). Every refusal of what a role may write is a ``PermissionError``; a
+    write its table's source cannot take is none, whatever the role holds, and is not recorded as
+    one. A read is not recorded here: its refusals are recorded where they are found, except the
+    one a write shares a stage with, a table outside the selected domains (REQ-2253).
+
+    Not put round a stage that records its own refusals (the approval hook's, the validator's):
+    one refusal is one row."""
+    from provisa.compiler.write_admission import is_write
+    from provisa.pgwire.statement_shape import now
+    from provisa.security.selected_domains import OutsideSelectedDomains
+
+    try:
+        yield
+    except PermissionError as refused:
+        if isinstance(refused, OutsideSelectedDomains) or is_write(tree):  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+            # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
+            now(write_denial(query_text, role_id, tree, gov_ctx, state))
+        raise
+
+
+def failed_status(exc: BaseException) -> int:
+    """The status a statement that ended with ``exc`` while it ran is recorded with: a ceiling of
+    its tier is the tier's refusal (402, REQ-1044), a ``PermissionError`` a refusal (403,
+    REQ-1386), and anything else the server's failure (500)."""
+    if getattr(exc, "status_code", None) == 402:  # noqa: PLR2004 - HTTP Payment Required
+        return 402
+    if isinstance(exc, PermissionError):
+        return 403
+    return 500
+
+
+def outcome_recorded_above(pending: PendingAudit, status_code: int) -> bool:
+    """Whether a statement's refusal (403) is recorded by the record above it, not on its own row
+    (:func:`provisa.audit.context.refusal_recorded_above`). A statement whose start is in the log
+    (REQ-2410) writes its outcome whatever is above it."""
+    if status_code != 403 or pending.start is not None:  # noqa: PLR2004 - HTTP Forbidden
+        return False
+    tables = () if callable(pending.table_ids) else pending.table_ids
+    return refusal_recorded_above(tables)

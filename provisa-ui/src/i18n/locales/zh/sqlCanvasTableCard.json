@@ -4,7 +4,10 @@
     "toggleColumn": "切换列 {{columnName}} 的选中状态",
     "connectColumn": "从 {{columnName}} 开始创建关系",
     "allColumns": "所有列（{{selected}}/{{total}}）",
+    "aliasTitle": "SQL 中的别名：{{alias}}",
     "unjoined": "{{tables}} 未与其他表连接",
-    "joinsUnavailable": "无法读取此角色可编写的连接：{{reason}}"
+    "joinsUnavailable": "无法读取此角色可编写的连接：{{reason}}",
+    "notConnected": "未连接",
+    "notConnectedMeans": "在连接之前，此表的每一行都会与其他表的每一行配对。"
   }
 }

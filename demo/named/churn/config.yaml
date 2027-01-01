@@ -37,7 +37,7 @@ roles:
 - id: churn_analyst
   parents: [analyst]
   description: "The data scientist: reads the customers and their usage, with email addresses masked."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - churn
 server:

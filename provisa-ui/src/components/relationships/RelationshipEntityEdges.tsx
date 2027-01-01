@@ -22,7 +22,7 @@ type Read = Awaited<ReturnType<typeof fetchRelationshipEdges>>;
  * is an entity edge by itself, under its own name (amended 2026-12-23). Read again whenever the relationship (or its kind) is, so a changed kind shows what it
  * re-derived.
  */
-export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: string }) {
+export function RelationshipEntityEdges({ id, kind }: { id: string; kind?: string | null }) {
   const { t } = useTranslation();
   const [read, setRead] = useState<Read | null>(null);
   const [problem, setProblem] = useState("");

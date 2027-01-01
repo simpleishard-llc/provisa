@@ -316,6 +316,7 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
               label={t("writeGrants.addGrant")}
             />
             <Button
+              data-changes="true"
               size="xs"
               loading={saving}
               onClick={async () => {

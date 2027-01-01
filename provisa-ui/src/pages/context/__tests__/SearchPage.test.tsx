@@ -307,7 +307,7 @@ describe("the Search page (REQ-2282)", () => {
     const [first] = await screen.findAllByTestId("search-hit");
     const links = within(first).getAllByTestId("search-mention");
     expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
-      ["Acme Corp", "/context/entities?tab=map&of=supplier&row=acme"],
+      ["Acme Corp", "/context/entities?entity=supplier&record=acme"],
       ["Delivery", "/context/ontology?term=3"],
     ]);
   });

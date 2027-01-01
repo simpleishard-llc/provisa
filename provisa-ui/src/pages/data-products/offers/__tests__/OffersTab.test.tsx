@@ -277,7 +277,7 @@ describe("a product's offers", () => {
     const options = (await screen.findAllByRole("option", { hidden: true })).map(
       (o) => o.textContent,
     );
-    expect(options).toEqual(["A person", "A team", "Another data product", "An agent"]);
+    expect(options).toEqual(["A person", "A team", "Another data product", "An AI client"]);
   });
 
   it("names the authority the request hook reaches as the approver", async () => {

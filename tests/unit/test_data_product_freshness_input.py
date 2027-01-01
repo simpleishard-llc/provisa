@@ -35,13 +35,9 @@ async def plane(monkeypatch, control_plane) -> Database:
     async with db.acquire() as conn:
         await conn.execute_core(insert(domains).values(id="sales", description="Sales"))
 
-    async def _pool():
-        return db
-
     from provisa.api.admin import capabilities
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     monkeypatch.setattr(schema_query, "_resolve_admin_context", lambda *_: None)
     monkeypatch.setattr(capabilities, "require_capability", lambda *_: None)
     monkeypatch.setattr(capabilities, "require_right_in_domains", lambda *_: None)

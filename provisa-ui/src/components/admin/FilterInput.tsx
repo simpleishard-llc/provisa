@@ -15,32 +15,13 @@ import { ActionIcon, Group, TextInput } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { CopyButton } from "../CopyButton";
 import { Tip } from "../Tip";
-import { getStored, removeStored, setStored } from "../../lib/browserStorage";
-
-// What a list's search box last held, per viewer, per page: a list reopens filtered as it was left.
-// Remembering is a convenience only, so blocked or unavailable storage means nothing is remembered.
-function readRemembered(key: string): string | null {
-  try {
-    return getStored(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeRemembered(key: string, value: string): void {
-  try {
-    if (value) setStored(key, value);
-    else removeStored(key);
-  } catch {
-    // Blocked storage: the filter holds while the page is open and is not kept.
-  }
-}
+import { DEFAULT_TEST_ID, keyOf, readRemembered, writeRemembered } from "./rememberedFilter";
 
 export function FilterInput({
   value,
   onChange,
   placeholder,
-  testId = "filter-input",
+  testId = DEFAULT_TEST_ID,
   remember,
   inputRef,
 }: {
@@ -56,8 +37,7 @@ export function FilterInput({
   inputRef?: Ref<HTMLInputElement>;
 }) {
   const { t } = useTranslation();
-  const key =
-    remember === false ? null : `filter.${window.location.pathname}.${remember ?? testId}`;
+  const key = remember === false ? null : keyOf(remember ?? testId);
   // Only the reader's own changes are saved. A deep link -- a value the page opened with, or any
   // other query in the URL, which may name a row this filter would hide -- decides that visit and
   // leaves what is remembered alone. Before paint, so a remembered filter never flashes empty.

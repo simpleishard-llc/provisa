@@ -15,9 +15,8 @@ pipeline statements of its own that hold such names, each written from a stateme
 
 - a client's catalog statement, addressed to the meta domain (``catalog_route.address``), whose
   forms of PostgreSQL's functions read relations of their own;
-- the read of a parameter's values (``api.data.materialization``) and the reads of a kept mutation
-  (``kept_mutations``), cut out of a governed statement: a view's own rules stand in it under
-  governance's names.
+- the reads of a kept mutation (``kept_mutations``), cut out of a governed statement: a view's own
+  rules stand in it under governance's names.
 
 Such a statement is handed on as its tree, each reserved name in it marked as Provisa's
 (:func:`own_tree`), and is never judged again as a client's text would be. Every other rule holds
@@ -27,7 +26,7 @@ on it as on any statement."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -120,14 +119,24 @@ def hint_lines(shown: str) -> str | None:  # REQ-030, REQ-544, REQ-1910
     return "".join(lines) if lines else None
 
 
-async def refuse_reserved_names(tree: exp.Expr, text: str, role_id: str, state: Any) -> None:
+async def refuse_reserved_names(
+    tree: exp.Expr,
+    text: str,
+    role_id: str,
+    state: Any,
+    names_written: Collection[str] = (),
+) -> None:
     """Refuse a client's statement (``tree``, read from ``text``) that uses one of Provisa's own
-    names, before Provisa writes a statement of its own from it: V008, recorded as a denial, as
-    the pipeline refuses it."""
+    names, or calls a function its role may not, before Provisa writes a statement of its own from
+    it: V008 and V009, recorded as a denial, as the pipeline refuses it. ``names_written``: the
+    functions Provisa wrote calls of into it before (``ClientStatement.names_written``)."""
     from provisa.audit.pipeline import write_denial
     from provisa.compiler.sql_validator import GovernanceRefused, reserved_name_violations
+    from provisa.pgwire.call_rights import refuse_calls
 
     violations = reserved_name_violations(tree)
     if violations:
         await write_denial(text, role_id, None, None, state)
         raise GovernanceRefused(violations)
+    # REQ-870: nor is what it calls judged again once it is Provisa's.
+    await refuse_calls(tree, text, role_id, state, names_written=names_written)

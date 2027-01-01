@@ -23,14 +23,15 @@ graph into a Neo4j server.
 """
 
 # Requirements: REQ-027, REQ-219, REQ-222, REQ-331, REQ-345, REQ-414, REQ-536, REQ-537, REQ-539,
-# Requirements: REQ-594, REQ-598, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750, REQ-777,
-# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2448
+# Requirements: REQ-594, REQ-598, REQ-603, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750,
+# Requirements: REQ-348, REQ-751, REQ-777, REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2168, REQ-2448
 
 from __future__ import annotations
 
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,6 +40,7 @@ from typing import Any
 import httpx
 import pytest
 
+from tests import demo_walk
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import Instance
 
@@ -68,6 +70,22 @@ def _cypher_ok(inst: Instance, query: str) -> dict:
     assert "error" not in body, body
     assert "columns" in body, body
     return body
+
+
+#: How long the demo's entities may take to be built first, on a machine shared with other lanes.
+_FIRST_BUILDS_SECONDS = 180
+
+
+def _walk_of_entities(inst: Instance, query: str) -> dict:
+    """``query``'s answer once the entity views it reads are built: they are built after the
+    instance is ready (REQ-2281), and a read is refused by name until they are (REQ-1920)."""
+    deadline = time.monotonic() + _FIRST_BUILDS_SECONDS
+    while time.monotonic() < deadline:
+        resp = _cypher(inst, query)
+        if resp.status_code == 200 or "their build has no completion time" not in resp.text:
+            break
+        time.sleep(1)
+    return _cypher_ok(inst, query)
 
 
 def _admin_gql(inst: Instance, query: str) -> dict:
@@ -119,26 +137,69 @@ LIMIT 25""",
 
 
 def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
-    """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops.
+    """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops, and
+    Inquiries -> Users -> Party (or its golden record) -> EmployeeDirectory -> Employees.
 
-    65 unique nodes since J750 removed the pets<->assignments breed_name relationships: an
-    inquiry's pet reaches the employees through animal_breeds (BREED_INFO, then ASSIGNMENT_BREED
-    and ASSIGNMENT_EMPLOYEE). Observed alike in CI (run 42187604573) and a local core-lane run; not
-    derived independently of the engine."""
-    body = _cypher_ok(
-        instance,
-        "MATCH r = (n:PetStore:Inquiries)-[*..5]-(mEmployees:Shelter:Employees) RETURN r LIMIT 2500",
+    REQ-348, REQ-751: a walk taken either way is every path of the data within its bound, no
+    relationship twice, not the shortest routes of the model alone: an inquiry also reaches an
+    employee by another inquiry about the same pet, or by the user who made another. How many
+    paths, by which labels and through how many nodes is counted from the demo's own rows, with no
+    part of the engine (tests/demo_walk.py)."""
+    walk = "(n:PetStore:Inquiries)-[*..5]-(mEmployees:Shelter:Employees)"
+    paths = [
+        row["r"]
+        for row in _walk_of_entities(instance, f"MATCH r = {walk} RETURN r LIMIT 2500")["rows"]
+    ]
+    # Fewer than the limit: every path, not the first of them.
+    assert len(paths) == demo_walk.INQUIRY_TO_EMPLOYEE_PATHS < 2500
+    held = Counter(
+        name for name, _ in {(n["tableLabel"], n["id"]) for path in paths for n in path["nodes"]}
     )
-    nodes = {
-        f"{node['label']}:{node['id']}"
-        for row in body["rows"]
-        for node in (row.get("r") or {}).get("nodes", [])
-    }
-    assert len(nodes) == 65, sorted(nodes)
+    assert held == demo_walk.INQUIRY_TO_EMPLOYEE_NODES
+    counted = demo_walk.paths("Inquiries", "Employees", 5)
+    assert Counter(tuple(n["tableLabel"] for n in path["nodes"]) for path in paths) == Counter(
+        tuple(name for name, _ in nodes) for nodes in counted
+    )
+    for path in paths:
+        nodes, edges = path["nodes"], path["edges"]
+        assert (nodes[0]["tableLabel"], nodes[-1]["tableLabel"]) == ("Inquiries", "Employees")
+        assert len(edges) == len(nodes) - 1 <= 5, path
+        assert len({e["identity"] for e in edges}) == len(edges), path
+        for i, edge in enumerate(edges):
+            met = {(n["label"], n["id"]) for n in (edge["startNode"], edge["endNode"])}
+            assert met == {(n["label"], n["id"]) for n in nodes[i : i + 2]}, path
+
+    def pairs(pattern: str) -> set[tuple]:
+        read = f"MATCH {pattern} RETURN DISTINCT n.id AS n, mEmployees.id AS e"
+        return {(row["n"], row["e"]) for row in _cypher_ok(instance, read)["rows"]}
+
+    reached = pairs(walk)
+    by_pet = pairs(
+        "(n:PetStore:Inquiries)-[:HAS_PETS]->(:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()"
+        "-[:ASSIGNMENT_EMPLOYEE]->(mEmployees:Shelter:Employees)"
+    )
+    assert by_pet and by_pet <= reached, by_pet - reached
+    # Through a party (REQ-2475): Robert, whom the user Bob is suggested for, has no assignment.
+    assert {e for _, e in reached} - {e for _, e in by_pet}, reached
+
+
+def test_a_role_held_to_the_relationships_walks_from_a_user_to_the_pets_it_reads(instance):
+    """REQ-603: a walk over nodes of several types is checked hop by hop from a start whose table
+    registers its primary key, as the demo's users do. The role reads only the pets on sale."""
+    walk = "MATCH (u:PetStore:Users)-[*..2]-(p:PetStore:Pets) RETURN DISTINCT p.id AS id"
+    resp = httpx.post(
+        f"{instance.url}/data/cypher",
+        json={"query": walk},
+        headers={"X-Provisa-Role": smoke.RESTRICTED},
+        timeout=_TIMEOUT,
+    )
+    assert resp.status_code == 200, resp.text[:2000]
+    on_sale = {pet["id"] for pet in demo_walk.demo_rows()["pets"] if pet["available"]}
+    assert {row["id"] for row in resp.json()["rows"]} == on_sale
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):
-    body = _cypher_ok(
+    body = _walk_of_entities(
         instance,
         "MATCH r = ((a:PetStore:Inquiries)-[*..5]-(b:Shelter:Employees)) RETURN a, b LIMIT 5",
     )
@@ -181,6 +242,71 @@ def test_a_path_is_answered_with_its_nodes_and_edges(instance):
     assert set(path) == {"nodes", "edges"}, path
     assert len(path["nodes"]) == len(path["edges"]) + 1, path
     assert all(e["type"] == "HAS_PETS" for e in path["edges"]), path
+
+
+def test_a_path_collapsed_to_one_virtual_edge(instance):
+    """REQ-2168: from a pet through its breed and an assignment to the employee, one edge, over
+    HTTP and Bolt; it is the pets' and employees' own values, and no write."""
+    from neo4j import GraphDatabase
+
+    # The statement docs/commands.md gives.
+    path = (
+        "MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->"
+        "(e:Employees) "
+    )
+    query = path + "RETURN DISTINCT p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r"
+    wanted = {
+        (row["p"], row["e"])
+        for row in _cypher_ok(instance, path + "RETURN p.id AS p, e.id AS e")["rows"]
+    }
+    assert wanted
+    rows = _cypher_ok(instance, query)["rows"]
+    assert len(rows) == len(wanted)
+    for row in rows:
+        edge = row["r"]
+        assert (edge["type"], edge["virtual"], edge["properties"]) == ("CARED_FOR_BY", True, {})
+        assert (edge["start"], edge["end"]) == (row["p"]["id"], row["e"]["id"]), row
+    assert {(r["p"]["properties"]["id"], r["e"]["properties"]["id"]) for r in rows} == wanted
+    assert len({r["r"]["identity"] for r in rows}) == len(rows)
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{instance.bolt}", auth=("org_admin", "")
+    ) as driver:
+        with driver.session() as session:
+            records = list(session.run(query))
+    assert {(r["p"]["id"], r["e"]["id"]) for r in records} == wanted
+    for record in records:
+        assert record["r"].type == "CARED_FOR_BY"
+        assert record["r"].start_node.element_id == record["p"].element_id
+        assert record["r"].end_node.element_id == record["e"].element_id
+
+
+def test_a_label_dropped_on_a_collapsed_path_keeps_its_virtual_edges(instance):
+    """REQ-2135, REQ-2168: the statement the Graph page writes for AnimalBreeds dropped on the
+    collapsed path (provisa-ui/src/__tests__/GraphDropShortLabels.test.ts) answers the same virtual
+    relationships, each pet joined to its breed beside them."""
+    call = "apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e)"
+    path = "MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->"
+    before = _cypher_ok(instance, f"{path}(e:Employees) RETURN p, e, {call}")
+    dropped = _cypher_ok(
+        instance,
+        "MATCH (p:PetStore:Pets)-[:BREED_INFO]->(:Shelter:AnimalBreeds)"
+        "-[:BREED_ASSIGNMENTS]->(:Shelter:Assignments)"
+        "-[:ASSIGNMENT_EMPLOYEE]->(e:Shelter:Employees)\n"
+        "OPTIONAL MATCH (p)-[rAnimalBreeds:BREED_INFO]-(mAnimalBreeds:Shelter:AnimalBreeds)\n"
+        f"RETURN p, e, {call}, rAnimalBreeds, mAnimalBreeds",
+    )
+
+    def virtual(body: dict) -> set[int]:
+        edges = [row[body["columns"][2]] for row in body["rows"]]
+        assert all(e["virtual"] and e["type"] == "CARED_FOR_BY" for e in edges), edges
+        return {e["identity"] for e in edges}
+
+    assert virtual(before)
+    assert virtual(dropped) == virtual(before)
+    for row in dropped["rows"]:
+        assert row["mAnimalBreeds"]["label"] == "Shelter:AnimalBreeds"
+        assert row["rAnimalBreeds"]["start"] == row["p"]["id"]
+        assert row["rAnimalBreeds"]["end"] == row["mAnimalBreeds"]["id"]
 
 
 @pytest.mark.parametrize(
@@ -264,15 +390,27 @@ def test_a_class_is_read_without_its_parameterized_table(instance):
 def test_the_graph_analytics_example_in_the_docs_answers_what_the_page_says(instance):
     """REQ-2448: the statements of docs/cypher.md's Graph Analytics section, sent as written."""
     page = (Path(__file__).resolve().parents[2] / "docs" / "cypher.md").read_text(encoding="utf-8")
-    section = page.split("\n### Graph Analytics\n", 1)[1].split("\n---\n", 1)[0]
+    section = page.split("\n## Graph Analytics\n", 1)[1].split("\n---\n", 1)[0]
     statements = re.findall(r"```cypher\n(.*?)```", section, re.DOTALL)
-    project, stream, read_back, drop = (_cypher_ok(instance, s)["rows"] for s in statements)
+    try:
+        project, stream, read_back, write, kept, drop = (
+            _cypher_ok(instance, s)["rows"] for s in statements
+        )
+    finally:
+        cleared = httpx.delete(
+            f"{instance.url}/data/cypher/session", headers=_ADMIN, timeout=_TIMEOUT
+        )
+    assert cleared.status_code == 200, cleared.text
     assert project == [{"graphName": "companions", "nodeCount": 7, "relationshipCount": 6}]
     assert all(type(r["nodeId"]) is int for r in stream)
     assert len({r["nodeId"] for r in stream}) == 7
     answered = [f"| {r['name']} | {r['score']:.3f} |" for r in read_back]
     assert "\n".join(["| name | score |", "| --- | --- |", *answered]) in section
     assert len(answered) == 3
+    assert write == [{"nodePropertiesWritten": 7}]
+    assert [(r["name"], r["score"]) for r in kept] == [
+        (r["name"], pytest.approx(r["score"])) for r in read_back
+    ]
     assert drop == [{"graphName": "companions"}]
 
 
@@ -586,24 +724,25 @@ def _rows_or_none(inst: Instance, query: str) -> list[dict] | None:
     return None if "error" in body else body["rows"]
 
 
-def _collect(rows: list[dict], nodes: dict[Any, dict], edges: dict[tuple, dict]) -> None:
+def _collect(rows: list[dict], nodes: dict[Any, dict], edges: dict[Any, dict]) -> None:
     def node(n: dict) -> None:
-        nodes.setdefault(
-            n["id"], {"id": n["id"], "tableLabel": n["tableLabel"], "properties": n["properties"]}
-        )
+        nodes.setdefault(n["id"], {k: n[k] for k in ("id", "label", "tableLabel", "properties")})
 
     for row in rows:
         for value in row.values():
             if not isinstance(value, dict):
                 continue
             if {"identity", "startNode", "endNode"} <= value.keys():
-                # Keyed as Neo4j's MERGE deduplicates: (start, end, type).
-                edges[(value["start"], value["end"], value["type"])] = {
+                edges[value["identity"]] = {
+                    "id": value["identity"],
                     "start": value["start"],
                     "end": value["end"],
                     "type": value["type"],
                     "startNodeLabel": value["startNode"]["tableLabel"],
                     "endNodeLabel": value["endNode"]["tableLabel"],
+                    "startLabel": value["startNode"]["label"],
+                    "endLabel": value["endNode"]["label"],
+                    "properties": value["properties"],
                 }
                 node(value["startNode"])
                 node(value["endNode"])
@@ -639,7 +778,7 @@ def test_the_demo_graph_exports_into_a_neo4j_server(instance):
     labels = [n["label"].split(":")[1] for n in schema.json()["node_labels"]]
     assert labels, schema.json()
     nodes: dict[Any, dict] = {}
-    edges: dict[tuple, dict] = {}
+    edges: dict[Any, dict] = {}
     with ThreadPoolExecutor(_DISCOVERY_CONCURRENCY) as pool:
         for rows in pool.map(
             lambda label: _rows_or_none(

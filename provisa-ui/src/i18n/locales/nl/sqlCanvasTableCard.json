@@ -4,7 +4,10 @@
     "toggleColumn": "Selectie van kolom {{columnName}} in-/uitschakelen",
     "connectColumn": "Relatie starten vanaf {{columnName}}",
     "allColumns": "Alle kolommen ({{selected}} van {{total}})",
+    "aliasTitle": "Alias in de SQL: {{alias}}",
     "unjoined": "{{tables}} is niet gekoppeld aan de andere tabellen",
-    "joinsUnavailable": "De joins die deze rol mag schrijven, konden niet worden gelezen: {{reason}}"
+    "joinsUnavailable": "De joins die deze rol mag schrijven, konden niet worden gelezen: {{reason}}",
+    "notConnected": "Niet verbonden",
+    "notConnectedMeans": "Elke rij van deze tabel wordt met elke rij van de andere gecombineerd totdat ze is gekoppeld."
   }
 }

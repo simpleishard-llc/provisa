@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("no_other_workers")
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _VARIABLES_TF = _REPO_ROOT / "terraform/gcp/variables.tf"
 

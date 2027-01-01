@@ -21,6 +21,7 @@ import type { MaskEntry } from "../lib/masks";
 import type { ResultRedirect } from "../types/resultRedirect";
 import { columnKeys, rowByKeys } from "../lib/columnKeys";
 import { selectedDomainsQuery, withSelectedDomains } from "./selectedDomains";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -681,6 +682,33 @@ export interface TextProposal {
   suggestedTimestamp: string | null;
 }
 
+/** REQ-2282 (amended 2026-12-12, ESTIMATE): what one column of a table would have embedded. */
+export interface EmbeddingColumnEstimate {
+  name: string;
+  /** Its texts that hold a character. */
+  texts: number;
+  /** About how many input tokens they make. */
+  tokens: number;
+}
+
+/** REQ-2282 (ESTIMATE): what embedding a table's columns would take with the org's model. */
+export interface EmbeddingEstimate {
+  /** counted: every row was; estimated: the source's own estimate of its rows, since counting them
+   * would be slow; more_than: more rows than `bound` and the source keeps no estimate; not_read:
+   * nothing counts the table; no_model: the org has no embedding model. */
+  status: "counted" | "estimated" | "more_than" | "not_read" | "no_model";
+  columns: EmbeddingColumnEstimate[];
+  bound: number | null;
+  /** Texts a second: measured by the model's refreshes, or the stated assumption before any. */
+  perSecond: number | null;
+  rateMeasured: boolean;
+  /** USD a million input tokens; null: no price is set. */
+  pricePerMillionTokens: number | null;
+  model: string | null;
+  service: string | null;
+  serviceHost: string | null;
+}
+
 export async function fetchSdl(roleId: string): Promise<string> {
   const resp = await fetch(`${API_BASE}/data/sdl`, {
     // X-Provisa-Role is the role header the server validates; X-Role names no role.
@@ -753,11 +781,13 @@ export interface DiscoveryScope {
   threshold: number;
   /** The distinct sample values read and shown to the model of each compared column. */
   samples_per_column: number;
-  /** Key value overlap's settings, given while it is chosen, else null: its measure cutoff (0 to
-   *  1), its sample size (the most non-null values read of each column), the share of a source's
-   *  values in a key target at which a pair is a key relationship (0 to 1), and the most a pair
-   *  scores when neither side is a key (0 to 1). */
+  /** Key value overlap's measure cutoff (0 to 1), given while it is chosen, else null. */
   measure_cutoff: number | null;
+  /** How a pair is measured, sent with every run, since every run measures what would start
+   *  selected (REQ-413, amended 2026-12-23): the sample size (the most non-null values read of
+   *  each column), the share of a source's values in a key target at which a pair is a key
+   *  relationship (0 to 1), and the most a pair scores when neither side is a key (0 to 1). Null
+   *  only in a run recorded without them, and in the review's start, which reads none. */
   sample_size: number | null;
   contained_at: number | null;
   shared_ceiling: number | null;
@@ -894,7 +924,7 @@ export interface MeasuredSide {
   values: number | null;
   more: boolean;
   distinct: boolean | null;
-  unmeasured: "not_read" | "not_readable" | null;
+  unmeasured: "not_read" | "not_readable" | "unreadable" | "stopped" | null;
 }
 
 /** REQ-413: a proposed pair's values measured against each other, at most `bound` distinct values
@@ -905,7 +935,13 @@ export interface PairMeasure {
   target: MeasuredSide;
   source_in_target: number | null;
   target_in_source: number | null;
+  /** Why the pair's query could not be read (each side `unreadable`); null where it was. */
+  unreadable: string | null;
 }
+
+/** REQ-413 (amended 2026-12-23): what the data said of a proposal. Passed: the target is a key and
+ *  holds the run's share of the source's values. Not checked: no values were compared. */
+export type ProposalCheck = "passed" | "failed" | "not_checked";
 
 /** REQ-413: a proposal a run read. `reason` null: one of the run's suggestions. One that named no
  *  two compared columns has no tables or confidence, and `answer` is the element as the model
@@ -927,6 +963,8 @@ export interface RunProposal {
   key_match: number | null;
   measured: boolean;
   measure: PairMeasure | null;
+  /** Only a proposal that passed starts selected; a junction's is its two legs'. */
+  check: ProposalCheck;
   /** The model's confidence (a rule's, for a constraint or name match); null where none was
    *  stated, never shown as 0. */
   confidence: number | null;
@@ -1089,6 +1127,114 @@ export async function stopDiscoveryRun(id: number): Promise<DiscoveryRun> {
   ).run;
 }
 
+/** REQ-2371: how one location's rows of an external MDM's crosswalk read as a registered table's
+ *  keys, as the server gave it: chosen here, never written here. */
+export type MdmRule = { table_id: number } & Record<string, unknown>;
+
+/** What one view into the canonical MDM crosswalk table translates. */
+export type MdmMappingRules = { entity: string; rules: MdmRule[] } & Record<string, unknown>;
+
+/** One reading of a location's rows: the table, how many different values are keys of it, and how
+ *  many of the records it pairs agree. `reads`: the example as that table's key columns. */
+export interface MdmOption {
+  rule: MdmRule;
+  table: string;
+  found: number;
+  of: number;
+  agree: number;
+  compared: number;
+  reads: [string, string][] | null;
+}
+
+/** One location's rows: the values that name it, the text before its keys, and its readings. More
+ *  than one reading is left for the person to choose. */
+export interface MdmPlace {
+  column: string;
+  where: [string, string | null][];
+  prefix: string;
+  rows: number;
+  example: string;
+  options: MdmOption[];
+}
+
+/** What a view gives: the rows of each registered table it names and how many find their record,
+ *  the rows of each location it leaves out, and the rows naming another entity. */
+export interface MdmPreview {
+  lines: {
+    source: string | null;
+    table: string | null;
+    rows: number;
+    found: number;
+    refused: { reason: string; rows: number; samples: string[] }[];
+  }[];
+  uncovered: { location: string; rows: number; samples: string[] }[];
+  other_entities: { entity: string | null; rows: number }[];
+}
+
+/** The view's SQL and what it gives; both null while no reading is chosen. */
+export type MdmView = { sql: string; preview: MdmPreview } | { sql: null; preview: null };
+
+/** A table that looks like an external MDM's crosswalk, with the view that would translate it. */
+export type MdmSuggestion = MdmView & {
+  mapping: MdmMappingRules;
+  table: string;
+  domain_id: string;
+  name: string;
+  places: MdmPlace[];
+  checks: {
+    tables: string[];
+    once: number;
+    agreeing: number;
+    compared: number;
+    /** Records the crosswalk pairs, as each is called, and whether they agree. */
+    pairs: [string, string, boolean][];
+  };
+};
+
+/** What was looked at for an external MDM's crosswalk: what looks like one, and the tables that
+ *  could not be read, with why. */
+export interface MdmFound {
+  suggestions: MdmSuggestion[];
+  unread: { table: string; reason: string }[];
+}
+
+/** The tables of an ended run's sets that look like an external MDM's crosswalk, read now as the
+ *  signed-in person: a run keeps no row it read. */
+export function fetchMdmMappings(
+  runId: number,
+  domains: ReadonlySet<string> | null,
+): Promise<MdmFound> {
+  return discoveryRequest(
+    `/runs/${runId}/mdm-mappings${selectedDomainsQuery(domains)}`,
+    "MDM mappings",
+  );
+}
+
+/** The view for the readings chosen, and what it gives. */
+export function chooseMdmReadings(mapping: MdmMappingRules): Promise<MdmView> {
+  return discoveryRequest("/mdm-mappings/sql", "MDM mapping", postJson(mapping));
+}
+
+/** What a view's SQL gives, as the person edited it. */
+export async function previewMdmMapping(entity: string, sql: string): Promise<MdmPreview> {
+  return (
+    await discoveryRequest<{ preview: MdmPreview }>(
+      "/mdm-mappings/preview",
+      "MDM mapping counts",
+      postJson({ entity, sql }),
+    )
+  ).preview;
+}
+
+/** Create the view, marked as an MDM mapping. `queued`: it waits for approval. */
+export function acceptMdmMapping(view: {
+  name: string;
+  domain_id: string;
+  sql: string;
+}): Promise<{ name: string; status: "created" | "queued" }> {
+  return changesTables(discoveryRequest("/mdm-mappings", "MDM mapping", postJson(view)));
+}
+
 /** Every proposal of a run no reviewer has decided, the highest score first, and the score from
  *  which a row starts ticked. */
 export interface RunProposals {
@@ -1161,10 +1307,12 @@ export async function applyRunDecisions(
   decisions: RunDecisions,
 ): Promise<DecisionResult[]> {
   return (
-    await discoveryRequest<{ results: DecisionResult[] }>(
-      `/runs/${runId}/apply`,
-      "Apply",
-      postJson(decisions),
+    await changesTables(
+      discoveryRequest<{ results: DecisionResult[] }>(
+        `/runs/${runId}/apply`,
+        "Apply",
+        postJson(decisions),
+      ),
     )
   ).results;
 }
@@ -1227,6 +1375,32 @@ export async function discoverSourceSchema(
     throw new Error(serverMessage(body, requestFailed("discoverSourceSchema", resp.status)));
   }
   return resp.json();
+}
+
+/** REQ-2234: a table defined on a Redis, Elasticsearch or Prometheus source, each type's fields. */
+export interface DefinedTableInput {
+  name: string;
+  columns: { name: string; data_type: string; path?: string }[];
+  key_pattern?: string;
+  key_column?: string;
+  value_type?: string;
+  index?: string;
+  metric?: string;
+  value_column?: string;
+  default_range?: string;
+}
+
+// REQ-2234: write a defined table to its source's mapping, so that it can be registered and read.
+export async function defineSourceTable(sourceId: string, table: DefinedTableInput): Promise<void> {
+  const resp = await fetch(`${API_BASE_RAW}/admin/schema-discovery/tables/${sourceId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(table),
+  });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({ detail: resp.statusText }));
+    throw new Error(serverMessage(body, requestFailed("defineSourceTable", resp.status)));
+  }
 }
 
 // REQ-1093: introspect declared UNIQUE constraints for one (schema, table) to seed the
@@ -1321,11 +1495,13 @@ export type ConfigUploaded =
   | { success: false; message: string };
 
 export async function uploadConfig(yaml: string): Promise<ConfigUploaded> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/config`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/x-yaml" },
-    body: yaml,
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/x-yaml" },
+      body: yaml,
+    }),
+  );
   if (!resp.ok) throw httpError("Config upload", resp.status);
   return resp.json();
 }
@@ -1542,10 +1718,16 @@ export interface EngineRegistryEntry {
   /** The part of `dev_live_source_types` whose built sources the engine refuses by name for want
    *  of the identity directory shared with its server (a Postgres engine). */
   identity_gated_source_types?: string[];
+  /** REQ-2492: every type this engine reaches, by its reach label, as the server computes it. */
+  source_type_reach?: Record<string, SourceTypeReach>;
   /** What this install could not load for the engine (its driver library), or null: an
    *  unavailable engine reaches nothing and cannot be selected. */
   unavailable?: string | null;
 }
+
+/** REQ-2492: a type's reach on an engine: read in place (live; in dev mode alone for a code
+ *  type), written by its own process (push), or a copy Provisa refreshes (pull). */
+export type SourceTypeReach = "live" | "live_dev" | "live_dev_identity" | "push" | "pull";
 
 export interface FederationEngineState {
   /** The engine the service is actually running (resolved at boot), not the persisted selection. */
@@ -1568,7 +1750,7 @@ export interface FederationEngineState {
  *  none of the engine settings, which are the platform's. */
 export interface SourceReach {
   engine: string;
-  engines: Pick<
+  engines: (Pick<
     EngineRegistryEntry,
     | "key"
     | "label"
@@ -1577,7 +1759,8 @@ export interface SourceReach {
     | "identity_gated_source_types"
     | "reachable_source_types"
     | "unavailable"
-  >[];
+  > &
+    Required<Pick<EngineRegistryEntry, "source_type_reach">>)[];
 }
 
 export async function fetchSourceReach(): Promise<SourceReach> {
@@ -2043,11 +2226,13 @@ export async function setAuthConfig(body: {
 export async function updateSettings(
   settings: Partial<PlatformSettings>,
 ): Promise<{ success: boolean; updated: string[]; restart_required: boolean }> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/settings`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(settings),
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/settings`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(settings),
+    }),
+  );
   if (!resp.ok) {
     // A 400 names the offending field in its error `params`; the error carries them so the surface
     // can show the message on that field.
@@ -2074,11 +2259,13 @@ export async function setDomainPolicy(body: {
   /** REQ-2400: set when domains were turned off -- the one domain every table is stored under. */
   default_domain?: string;
 }> {
-  const resp = await fetch(`${API_BASE_RAW}/admin/domain-policy`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE_RAW}/admin/domain-policy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
   if (!resp.ok) {
     const data = await resp.json().catch(() => ({ detail: resp.statusText }));
     throw new Error(serverMessage(data, requestFailed("Domain policy update", resp.status)));
@@ -2274,6 +2461,143 @@ export async function fetchApprovedJoins(): Promise<ApprovedJoin[]> {
   return ((await resp.json()) as { joins: ApprovedJoin[] }).joins;
 }
 
+/** REQ-2429: what the SQL page's Canvas draws of a statement, as the server parses it. */
+/** The join types the Canvas offers. */
+export type SqlJoinType = "inner" | "left" | "right" | "full";
+
+export interface SqlCanvasModel {
+  /** Tables of one ``group`` are joined to each other; ``unjoined``: no join ties it to the rest. */
+  tables: { alias: string; tableId: number; group: number; unjoined: boolean }[];
+  joins: {
+    fromAlias: string;
+    fromColumn: string;
+    toAlias: string;
+    toColumn: string;
+    approved: boolean;
+    /** The alias of the table this line's join brings in, and that join's type: null for a kind
+     * the Canvas does not offer. Every line of a composite key is of the one join. */
+    joined: string;
+    type: SqlJoinType | null;
+  }[];
+  /** Each type the statement's joins have, once. */
+  joinTypes: SqlJoinType[];
+  columns: { alias: string; column: string }[];
+  /** Each select item that is no plain column and reads one table alone, on that table's card:
+   * its name in the result (null when it has none), the columns it reads and its SQL. */
+  expressions: { alias: string; name: string | null; reads: string; sql: string }[];
+  metric: { name: string; dimensions: string[] } | null;
+  /** What the Canvas cannot draw, read only: its kind (where, cte, select ...) and its SQL. */
+  also: { kind: string; sql: string }[];
+  editable: boolean;
+  /** The statement does not parse: the parser's message and position. */
+  error: { message: string; line: number | null; col: number | null } | null;
+}
+
+/** REQ-2429: one Canvas edit of the statement. */
+export type SqlCanvasEdit =
+  | { op: "addTable"; tableId: number; type: SqlJoinType }
+  | { op: "removeTable"; alias: string }
+  | { op: "toggleColumn"; alias: string; column: string }
+  | { op: "removeExpression"; alias: string; sql: string }
+  | {
+      op: "removeJoin";
+      fromAlias: string;
+      fromColumn: string;
+      toAlias: string;
+      toColumn: string;
+    }
+  | {
+      op: "addJoin";
+      fromAlias: string;
+      fromColumn: string;
+      toAlias: string;
+      toColumn: string;
+      type: SqlJoinType;
+    }
+  // REQ-2506: every join's type at once; a route's new tables and joins.
+  | { op: "setJoinTypes"; type: SqlJoinType }
+  | {
+      op: "addRoute";
+      tables: { tableId: number; alias: string | null }[];
+      steps: Pick<TableRouteStep, "from" | "to" | "fromColumns" | "toColumns">[];
+      type: SqlJoinType;
+    }
+  | { op: "setJoinType"; alias: string; type: SqlJoinType }
+  // REQ-1322: a metric query's dimension chosen or not; the drawn statement removed.
+  | { op: "toggleDimension"; dimension: string }
+  | { op: "removeStatement" };
+
+/** REQ-2429: what the Canvas draws of ``sql`` (POST /data/sql/canvas). The UI parses no SQL. */
+export async function fetchSqlCanvas(sql: string, signal?: AbortSignal): Promise<SqlCanvasModel> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas`, {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "fetchSqlCanvas"));
+  return (await resp.json()) as SqlCanvasModel;
+}
+
+/** REQ-2429: ``sql`` with one Canvas edit applied by the server to its FROM/JOIN clauses and
+ * select list, everything else as written (POST /data/sql/canvas/edit). */
+export async function editSqlCanvas(
+  sql: string,
+  edit: SqlCanvasEdit,
+): Promise<{ sql: string; canvas: SqlCanvasModel }> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/canvas/edit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ sql, edit }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "editSqlCanvas"));
+  return (await resp.json()) as { sql: string; canvas: SqlCanvasModel };
+}
+
+/** One join of a route, between two of its tables by place. */
+export interface TableRouteStep {
+  from: number;
+  to: number;
+  fromColumns: string[];
+  toColumns: string[];
+  condition: string;
+  cardinality: "many-to-one" | "one-to-many" | "one-to-one";
+  relationships: string[];
+}
+
+/** REQ-1955: a way tables connect. ``asked`` is a table's place among the asked, null in between. */
+export interface TableRoute {
+  tables: { tableId: number; name: string; alias: string; asked: number | null }[];
+  steps: TableRouteStep[];
+}
+
+export interface TableRoutes {
+  routes: TableRoute[];
+  /** A bound cut the answer short: there may be routes it does not list. */
+  cut: boolean;
+  /** The most in-between tables a route is looked for with. */
+  maxBetween: number;
+}
+
+/** REQ-1955: how registered tables connect, fewest in-between tables first
+ * (GET /data/table-routes). Read from the model: no query runs. */
+export async function fetchTableRoutes(
+  ask: { tables: number[]; domains: string[] | null; joined: number[][] },
+  signal?: AbortSignal,
+): Promise<TableRoutes> {
+  const query = new URLSearchParams(ask.tables.map((id) => ["tables", String(id)]));
+  // No domain at all is said by one empty name: left out, every domain is meant.
+  if (ask.domains !== null)
+    (ask.domains.length === 0 ? [""] : ask.domains).forEach((d) => query.append("domains", d));
+  ask.joined.forEach((places) => query.append("joined", places.join(",")));
+  const resp = await fetch(`${API_BASE_RAW}/data/table-routes?${query.toString()}`, {
+    signal,
+    headers: { Accept: "application/json" },
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "fetchTableRoutes"));
+  return (await resp.json()) as TableRoutes;
+}
+
 /** The statements of a batch, as /data/sql splits it (a `;` in a string, a comment or a
  * dollar-quoted block does not split). Nothing is run. */
 export async function splitSql(sql: string, signal?: AbortSignal): Promise<string[]> {
@@ -2400,11 +2724,36 @@ export async function explainSql(
 }
 
 /** REQ-2377: one surface's equivalent of a SQL statement: its query (text, or a gRPC or MCP
- * call), or the clause of the statement with none there and why. */
+ * call), or why it has none there, with the part of the statement to blame. ``clause`` is null
+ * where no part of it is: the statement lacks something, or is refused as a whole. */
 export interface SqlEquivalent<Q = string> {
   query: Q | null;
   clause: string | null;
   reason: string | null;
+}
+
+/** REQ-2377: a JSON:API request reads a page. ``first_page`` is set where the statement reads more
+ * rows than one holds: the request reads its first ``rows``. The rest are at the answer's
+ * ``links.next`` where it is ``linked``, else at the next ``page[number]``, up to the statement's
+ * own ``limit`` where it has one. */
+export interface JsonApiEquivalent extends SqlEquivalent {
+  first_page: { rows: number; limit: number | null; linked: boolean } | null;
+}
+
+/** REQ-2377: a relationship a statement joins along that is not registered: the two tables, their
+ * columns in pairs, and how many rows meet, null where the tables' keys do not settle it. */
+export interface MissingRelationship {
+  source_table_id: number;
+  source_columns: string[];
+  target_table_id: number;
+  target_columns: string[];
+  cardinality: string | null;
+}
+
+/** REQ-2377: where the statement has no GraphQL form only because relationships are missing,
+ * ``missing`` is them; else it is empty. */
+export interface GraphqlEquivalent extends SqlEquivalent {
+  missing: MissingRelationship[];
 }
 
 /** A gRPC call as the server writes it: the root field its method is named from, the method's
@@ -2423,9 +2772,9 @@ export interface McpCall {
 
 /** REQ-2377: a SQL statement's equivalent on each other API (POST /data/sql/convert). */
 export interface SqlConversion {
-  graphql: SqlEquivalent;
+  graphql: GraphqlEquivalent;
   rest: SqlEquivalent;
-  jsonapi: SqlEquivalent;
+  jsonapi: JsonApiEquivalent;
   grpc: SqlEquivalent<GrpcCall>;
   mcp: SqlEquivalent<McpCall>;
   cypher: SqlEquivalent;
@@ -2668,9 +3017,12 @@ export interface ScheduledTask {
   /** change | error | quarantine. */
   onEvent: string | null;
   webhookUrl: string | null;
-  kind: "webhook" | "sql" | "command";
+  kind: "webhook" | "sql" | "command" | "agent";
   sql: string | null;
   command: string | null;
+  /** The agent it starts, and the person it acts for (REQ-2471). */
+  agent: string | null;
+  person: string | null;
   role: string | null;
   enabled: boolean;
   lastRunAt: string | null;
@@ -3208,107 +3560,27 @@ export async function recomputeSchemaClusters(): Promise<{
   return res.json();
 }
 
-export async function submitNlQuery(
-  q: string,
+/** REQ-2427 (3): the example questions the language model wrote for what `role` reaches in
+ * `domains` (null: every domain), in `language`. None when no language model is set up. */
+export async function fetchNlExamples(
   role: string,
-  strict: boolean,
   domains: ReadonlySet<string> | null,
-): Promise<{ job_id: string }> {
-  const res = await fetch(`${API_BASE}/query/nl`, {
+  language: string,
+): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/query/nl/examples`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
-    body: JSON.stringify({ q, strict, ...selectedDomainsBody(domains) }),
+    body: JSON.stringify({ language, ...selectedDomainsBody(domains) }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(serverMessage(data, data.error || requestFailed("NL submit", res.status)));
+    throw new Error(serverMessage(data, data.error || requestFailed("NL examples", res.status)));
   }
-  return res.json();
+  return (await res.json()).examples;
 }
 
-/** Whether `role` may run non-strict NL: only a role that may bypass the relationship guard, by the
- * server's one bypass rule (REQ-603). The NL page holds its Strict switch on for any other. */
-export async function fetchNlMode(role: string): Promise<{ non_strict: boolean }> {
-  const res = await fetch(`${API_BASE}/query/nl/mode`, { headers: { "X-Provisa-Role": role } });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(serverMessage(data, data.error || requestFailed("NL mode", res.status)));
-  }
-  return res.json();
-}
-
-export interface NlBranchEvent {
-  target: "sql" | "graphql" | "cypher";
-  query: string | null;
-  result: unknown | null;
-  error: string | null;
-}
-
-export function streamNlResult(
-  jobId: string,
-  onBranch: (event: NlBranchEvent) => void,
-  onDone: (state: string) => void,
-  onError: (msg: string) => void,
-): () => void {
-  // REQ-1349: read the SSE stream with fetch, not EventSource. EventSource cannot carry headers
-  // and is not routed through the window.fetch interceptor (REQ-1267/REQ-1317) that attaches the
-  // bearer token and X-Org-Provisa, so on an authenticated deployment every NL stream answered 401
-  // and the results never arrived.
-  const controller = new AbortController();
-
-  const dispatch = (event: string, data: string) => {
-    if (event === "branch") {
-      onBranch(JSON.parse(data) as NlBranchEvent);
-    } else if (event === "done") {
-      const payload = JSON.parse(data) as { state: string };
-      onDone(payload.state);
-    } else if (event === "timeout") {
-      onError("NL query timed out");
-    }
-  };
-
-  void (async () => {
-    let res: Response;
-    try {
-      res = await fetch(`${API_BASE}/query/nl/${jobId}/stream`, { signal: controller.signal });
-    } catch (err) {
-      if (!controller.signal.aborted) onError(String(err));
-      return;
-    }
-    if (!res.ok || !res.body) {
-      onError(`NL stream failed: ${res.status}`);
-      return;
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        // SSE frames are separated by a blank line; a partial trailing frame stays in the buffer.
-        const frames = buffer.split("\n\n");
-        buffer = frames.pop() ?? "";
-        for (const frame of frames) {
-          let event = "message";
-          const dataLines: string[] = [];
-          for (const line of frame.split("\n")) {
-            if (line.startsWith("event:")) event = line.slice(6).trim();
-            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-          }
-          if (dataLines.length > 0) dispatch(event, dataLines.join("\n"));
-        }
-      }
-    } catch (err) {
-      // A read or parse failure ends the stream — surface it rather than leaving the caller
-      // waiting on a "done" that will never arrive.
-      if (!controller.signal.aborted) onError(String(err));
-    }
-  })();
-
-  return () => controller.abort();
-}
+/** REQ-2427 (5): how an NL answer was reached, as its job recorded it (the chat's format states it). */
+export type { HowAnswered as NlHowAnswered } from "../../packages/agent-react/src/index";
 
 // --- Apache Ossie semantic interchange (REQ-1316) ---
 
@@ -3631,4 +3903,45 @@ export async function checkMasks(masks: MaskEntry[], roles?: string[]): Promise<
     throw new Error(serverMessage(data, requestFailed("check masks", res.status)));
   }
   return res.json();
+}
+
+// --- Admin Dashboard Use cards (REQ-2428 (4)) ---
+
+/** The dashboard's period switch: every card that reports change or use reads this period. */
+export const DASHBOARD_PERIODS = ["24h", "7d", "30d"] as const;
+export type DashboardPeriod = (typeof DASHBOARD_PERIODS)[number];
+
+/** How the org was used over the period and the period before it (provisa/audit/usage_summary.py).
+ *  A rate or percentile is null over a period with no queries: none, never 0. */
+export interface DashboardUsage {
+  period: DashboardPeriod;
+  window_start: string;
+  window_end: string;
+  queries: { count: number; prior_count: number; per_hour: { hour: string; count: number }[] };
+  cache: {
+    hit_rate: number | null;
+    prior_hit_rate: number | null;
+    most_missed: { query_hash: string; misses: number; audit_id: number } | null;
+  };
+  latency: {
+    p95_ms: number | null;
+    prior_p95_ms: number | null;
+    slowest_source: { source: string; p95_ms: number } | null;
+  };
+}
+
+/** The usage, or "audit_log_off" while the query audit log records no statements (REQ-596): the
+ *  measures then have no data, which an empty answer would hide. */
+export async function fetchDashboardUsage(
+  period: DashboardPeriod,
+): Promise<DashboardUsage | "audit_log_off"> {
+  const resp = await fetch(
+    `${API_BASE_RAW}/admin/dashboard/usage?period=${encodeURIComponent(period)}`,
+  );
+  if (resp.status === 409) {
+    const body: { code?: string } = await resp.json();
+    if (body.code === "query.audit_log_off") return "audit_log_off";
+  }
+  if (!resp.ok) throw httpError("Dashboard usage fetch", resp.status);
+  return resp.json();
 }

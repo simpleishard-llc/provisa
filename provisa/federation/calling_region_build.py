@@ -126,6 +126,13 @@ class CallingRegionRules:
         return governed.cast(pa.schema([batch.schema.field(name) for name in names]))
 
 
+def served_columns(state: Any, table: Any, columns: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Those of ``columns`` the organisation administrator is served of ``table``: what a calling
+    region's replica of it lands, and what a read there finds it by."""
+    served = admin_governance(state).visible_columns.get(table.id)
+    return [(name, ir) for name, ir in columns if served is None or name in served]
+
+
 def rules_for(
     state: Any, table: Any, region: str, columns: list[tuple[str, str]]
 ) -> CallingRegionRules:
@@ -140,9 +147,8 @@ def rules_for(
 
     admin = admin_governance(state)
     tid = table.id
-    served = admin.visible_columns.get(tid)
     names = [name for name, _ in columns]
-    landed = [(name, ir) for name, ir in columns if served is None or name in served]
+    landed = served_columns(state, table, columns)
     if not landed:
         raise CallingRegionSeesNoColumn(table.table_name, region)
     gov = GovernanceContext(role_id=region_admin.ROLE)
@@ -206,6 +212,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     from provisa.events.land_lock import land_lock
     from provisa.events.source_loader import SourceRowLoader
     from provisa.federation import replica_builds
+    from provisa.federation.bundled_duckdb import refuse_brotli_read_by
     from provisa.federation.data_replicator import data_replicator
     from provisa.federation.pgwire_replica import serve_for_build
     from provisa.federation.replica_converge import definition_hash, whole_copy
@@ -253,6 +260,7 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
     )
     async with org_vault(state, sources):
         await asyncio.to_thread(serve_for_build, source)
+        await asyncio.to_thread(refuse_brotli_read_by, state.federation_engine.engine, source)
         await replica_builds.refuse_moved_source(read, source.id)  # it may have waited long
         reader = GovernedRows(loader.replica_source(state, source, table, args.columns), rules)
         engine_party = backend.replica_engine(state, source, table, address=address, args=landed)
@@ -272,6 +280,10 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
             batch_rows=BATCH_ROWS,
             still_wanted=still_wanted,
             prior_hash=replica_builds._prior_hash(state, record, definition),
+            # REQ-926: an empty answer is believed the second time, as for every copy.
+            keep_if_empty=not replica_state.believes_no_rows(
+                record, replica_builds.store_identity(state)
+            ),
         )
         async with state.tenant_db.acquire() as conn:
             await replica_state.record_started(
@@ -282,6 +294,8 @@ async def build_for_calling_region(state: Any, key: ReplicaKey, progress: Any) -
         if outcome.changed:
             forget_ensured(address.schema, address.table)
         await replica_builds.confirm_source_stayed(read, source.id)
+    if outcome.no_rows_kept:
+        return outcome
     return replace(
         outcome,
         definition_hash=definition,

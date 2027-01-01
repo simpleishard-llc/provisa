@@ -19,11 +19,12 @@
 // the editor cannot read is kept in its place, unnamed, and may be removed. Amended 2026-12-09:
 // no picker offers a parameterized table (REQ-1986, a parameter column) or any of its columns.
 
-import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { useMemo, useState, type ReactNode } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { ActionIcon, Button, Code, Group, List, NumberInput, Text, TextInput } from "@mantine/core";
 import { X } from "lucide-react";
-import type { EntityAlias } from "../../api/entities";
+import type { EntityAlias, EntityAliasListStored } from "../../api/entities";
+import { EntityLink } from "../EntityLink";
 import { useTables } from "../../hooks/useAdminQueries";
 import { isInternalDomain } from "../../lib/internalDomains";
 import { isParameterized } from "../nativeParams";
@@ -339,20 +340,48 @@ function TypedAliasAdder({
 export function AliasListLabel({
   place,
   cutoff,
+  list,
 }: {
   place: { canonical: string; alias: string; score: string | null };
   cutoff: number | null;
+  /** The list as stored, where its columns are shown as links. */
+  list?: EntityAliasListStored;
 }) {
+  const linked = (column: string | undefined, name: ReactNode) =>
+    list === undefined || column === undefined ? (
+      name
+    ) : (
+      <EntityLink kind="column" id={column} table={list.table_id}>
+        {name}
+      </EntityLink>
+    );
   const { t } = useTranslation();
   return (
     <Text fz="sm" component="span">
-      <Code>{place.alias}</Code> {t("entitiesPage.aliasListMapsTo")} <Code>{place.canonical}</Code>
+      {linked(list?.alias_column, <Code>{place.alias}</Code>)} {t("entitiesPage.aliasListMapsTo")}{" "}
+      {linked(list?.canonical_column, <Code>{place.canonical}</Code>)}
       {place.score !== null && (
         <>
           {" "}
-          {cutoff === null
-            ? t("entitiesPage.aliasListScored", { score: place.score })
-            : t("entitiesPage.aliasListScoredCutoff", { score: place.score, cutoff })}
+          <Trans
+            i18nKey={
+              cutoff === null
+                ? "entitiesPage.aliasListScored"
+                : "entitiesPage.aliasListScoredCutoff"
+            }
+            values={{ score: place.score, cutoff }}
+            components={{
+              // Trans fills the element itself: the link where the column is one, else its words.
+              column:
+                list !== undefined && list.score_column !== null ? (
+                  <EntityLink kind="column" id={list.score_column} table={list.table_id}>
+                    {null}
+                  </EntityLink>
+                ) : (
+                  <span />
+                ),
+            }}
+          />
         </>
       )}
     </Text>

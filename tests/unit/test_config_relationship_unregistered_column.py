@@ -211,9 +211,9 @@ async def test_an_import_answers_the_refusal_by_name(
     from provisa.api import app_loaders
     from provisa.api.app import state
 
-    async def _apply(config: Any, *, applied_by: str) -> None:
+    async def _apply(config: Any, *, applied_by: str, contract_right: Any) -> None:
         async with db.acquire() as conn:
-            await apply_config(config, conn, naming_by=applied_by)
+            await apply_config(config, conn, naming_by=applied_by, contract_right=contract_right)
 
     monkeypatch.setattr(app_loaders, "apply_configuration", _apply)
     monkeypatch.setattr(state, "model_db", db, raising=False)
@@ -340,14 +340,11 @@ async def gate(db: Database, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace
         await seed_config(parse_config_dict(raw), conn)
     env = SimpleNamespace(may_create=True, queued=[])
 
-    async def _pool() -> Database:
-        return db
-
     async def _queue(_info: Any, kind: str, asked: Any) -> Any:
         env.queued.append((kind, asked))
         return SimpleNamespace(success=True, code="queued")
 
-    monkeypatch.setattr(schema_mutation_ops, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     monkeypatch.setattr(schema_mutation_ops, "_queue_creation_request", _queue)
     monkeypatch.setattr(capabilities, "has_capability", lambda _info, _right: env.may_create)
 

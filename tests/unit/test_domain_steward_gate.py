@@ -65,9 +65,6 @@ async def plane(monkeypatch, control_plane):
                 insert(user_role_assignments).values(user_id=user, role_id=role, domain_id="*")
             )
 
-    async def _pool():
-        return db
-
     async def _rebuild():
         return None
 
@@ -75,7 +72,7 @@ async def plane(monkeypatch, control_plane):
     monkeypatch.setattr(appmod.state, "names_table", None, raising=False)
     monkeypatch.setattr(appmod.state, "held_entitlements", {}, raising=False)
     monkeypatch.setattr(appmod.state, "data_product_refs", (), raising=False)
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     return db
 
@@ -190,13 +187,10 @@ async def test_the_domains_query_reports_own_and_inherited_stewards(plane, monke
     await _set(plane, "retail", [BU])
     scope = types.SimpleNamespace(lists_domain=lambda _domain, _holding: True)
 
-    async def _pool():
-        return plane
-
     async def _no_tables(_conn, _scope):
         return []
 
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_query, "catalog_scope", lambda _info: scope)
     monkeypatch.setattr(schema_query, "_listed_tables", _no_tables)
     monkeypatch.setattr(schema_query, "_resolve_admin_context", lambda _info: None)

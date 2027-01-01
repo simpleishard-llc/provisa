@@ -269,3 +269,25 @@ def test_governance_keeps_the_link_columns_in_a_projection_and_a_join():
         "_name_",
         "_domain_",
     }
+
+
+@pytest.mark.parametrize("domain_column", ["domain_id", "area"])
+def test_the_links_target_side_is_one_tree_however_many_tables_link(ctx, domain_column):
+    """The target side names every table of the model, so a copy of it for each table that links
+    to its registration is a tree per table squared: a model of 300 tables took a Cypher
+    statement past its 60 s limit, and 2 million objects (run 51836559534). The label map's
+    relationships share it, as the context's do, whatever its columns are published as."""
+    from provisa.gql.label_map import CypherLabelMap
+
+    ctx.physical_to_sql[(3, "domain_id")] = domain_column
+    links = [
+        rel
+        for rel in CypherLabelMap.from_schema(
+            ctx, domain_access=["*", "meta"]
+        ).relationships.values()
+        if rel.rel_type == "HAS_TABLE"
+    ]
+    assert len(links) == 2
+    first, second = (link.target_expr for link in links)
+    assert first is not None and first is second
+    assert first.expressions[0].name == domain_column

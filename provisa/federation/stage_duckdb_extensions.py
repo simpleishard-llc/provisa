@@ -6,9 +6,8 @@
 
 """Stage the DuckDB extensions from the machine's configured package index (REQ-294).
 
-The core extensions come from the third-party ``duckdb-extension-*`` projects and the rest from the
-version parts of ``provisa-duckdb-ext``, all on PyPI and fetched from the one index pip is configured
-for (PyPI by default; ``pip.conf`` or ``PIP_INDEX_URL`` for an enterprise Artifactory proxy of it).
+Every extension comes from the version parts of ``provisa-duckdb-ext``, on PyPI and fetched from the
+one index pip is configured for (PyPI by default; ``pip.conf`` or ``PIP_INDEX_URL`` for an enterprise Artifactory proxy of it).
 No other index is added (maintainer 2026-12-01). Run once at install or first launch, through
 ``python -m provisa.runtime_deps.stage_assets``. A directory already filled is used
 without fetching anything; the runtime only LOADs, and refuses by name what is missing.

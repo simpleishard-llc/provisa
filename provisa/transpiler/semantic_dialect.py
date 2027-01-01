@@ -55,6 +55,34 @@ from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
 
 
 Postgres.Generator.TRANSFORMS[exp.TryCast] = Generator.trycast_sql
+# REQ-2474: semantic SQL has PIVOT and UNPIVOT, which PostgreSQL has not (compiler/pivot.py). SQLGlot's
+# writer leaves one out of the text, and the statement read again would answer without it.
+Postgres.Generator.TRANSFORMS[exp.Pivot] = Generator.pivot_sql
+
+
+def _kept(write: Any, said: str) -> Any:
+    """A form PostgreSQL has none of, which sqlglot writes in its dialect as nothing: written as
+    SQL Server, Snowflake and DuckDB write it, so what reads the text (a view's lineage, a shape
+    digest) reads the statement as written. It is still unsupported, as before: whoever asks
+    whether PostgreSQL can write a statement (``unsupported_level=RAISE``) is told it cannot."""
+
+    def sql(self: Generator, expression: exp.Expr) -> str:
+        self.unsupported(said)
+        return write(self, expression)
+
+    return sql
+
+
+Postgres.Generator.TRANSFORMS[exp.Pivot] = _kept(Generator.pivot_sql, "PIVOT unsupported")
+Postgres.Generator.TRANSFORMS[exp.IgnoreNulls] = _kept(
+    Generator.ignorenulls_sql, "PostgreSQL does not support IGNORE NULLS."
+)
+Postgres.Generator.TRANSFORMS[exp.RespectNulls] = _kept(
+    Generator.respectnulls_sql, "PostgreSQL does not support RESPECT NULLS."
+)
+Postgres.Generator.TRANSFORMS[exp.MapFromEntries] = _kept(
+    rename_func("MAP_FROM_ENTRIES"), "MAP_FROM_ENTRIES unsupported"
+)
 
 
 def _flagged_regex(self: Generator, expression: exp.RegexpILike) -> str:
@@ -436,6 +464,7 @@ Postgres.Generator.TRANSFORMS[exp.JSONExtract] = _json_arrow_read_back
 
 from provisa.transpiler import xml_syntax as _xml_syntax  # noqa: E402, F401 -- PostgreSQL's XML
 from provisa.transpiler import json_standard as _json_standard  # noqa: E402, F401 -- REQ-2320
+from provisa.transpiler import graph_table as _graph_table  # noqa: E402, F401 -- REQ-2515
 from provisa.transpiler import pg_syntax as _pg_syntax  # noqa: E402, F401 -- what sqlglot misreads
 
 #: REQ-2167: ClickHouse has no inet type: an inet is held as its text there, as a cidr is

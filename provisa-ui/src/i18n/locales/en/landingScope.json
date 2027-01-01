@@ -15,6 +15,11 @@
     "readWaitTimed": "Wait up to a set time",
     "readWaitNoRows": "Answer no rows and start the landing",
     "readWaitSeconds": "Wait (seconds)",
-    "readWaitUpTo": "Waits up to {{seconds}}s"
+    "readWaitUpTo": "Waits up to {{seconds}}s",
+    "guaranteeHelp": "What a read does when this table's copy is past its freshness. Guaranteed: it waits for the refresh. Not guaranteed: it is answered from the current copy, and the refresh runs in the background. By default the table follows its source.",
+    "guaranteeOn": "Guaranteed",
+    "guaranteeOff": "Not guaranteed",
+    "guaranteeSourceOn": "As its source: guaranteed",
+    "guaranteeSourceOff": "As its source: not guaranteed"
   }
 }

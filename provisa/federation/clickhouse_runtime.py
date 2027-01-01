@@ -57,7 +57,9 @@ from sqlglot.dialects.clickhouse import ClickHouse
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
     connection_mark,
+    connection_marked,
     is_prods,
+    mark_at,
     one_at_a_time,
     refuse_moved_on,
 )
@@ -70,19 +72,28 @@ from provisa.federation.clickhouse_answer_types import (
     typed_table,
 )
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
-from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
+from provisa.federation.clickhouse_store import (
+    deletes_by_its_own_row,
+    drop_table_ddl,
+    exchange_tables_ddl,
+    existing_columns,
+    kept_rows,
+    system_rows,
+    table_like_ddl,
+    updated_rows,
+)
 from provisa.federation.execution_auth import kept_write, write_held
 from provisa.federation.file_locks import ReadersWriterGate
 from provisa.federation.sql_nodes import insert_select, select_all
 from provisa.federation.sql_nodes import table as table_node
 from provisa.federation.land_guard import LandGuard
-from provisa.federation import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache, clickhouse_outer_joins
 from provisa.executor.drivers.clickhouse import read_rows
 from provisa.executor.result import QueryResult, ResultStream
 
 if TYPE_CHECKING:
     from clickhouse_driver.errors import ServerException
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     import pyarrow as pa
 
@@ -93,6 +104,7 @@ from provisa.federation.runtime_support import (
     run_async_materialized,
     stream_rows_from_arrow,
 )
+from provisa.security.source_errors import SaidByDatabase
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import Statement, clickhouse_typed
 from provisa.transpiler.sqlglot_nodes import StatementSettings
@@ -228,6 +240,11 @@ class _CHBackend(Protocol):
         its server-side parameters by name (:data:`TYPED_PARAMETERS`)."""
         ...
 
+    def write(self, sql: str, params: dict | None = None) -> None:
+        """:meth:`command` of a statement a request sent the engine: in the request's zone and
+        held to its deadline, as its :meth:`query` is, where the backend takes them."""
+        ...
+
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
         """Run a query, returning ``(rows, column_names)``."""
         ...
@@ -257,14 +274,19 @@ class _CHBackend(Protocol):
 MAX_QUERY_SIZE = 64 * 1024 * 1024
 
 
-def _settings(qid: str, sql: str) -> dict[str, str]:
+def _request_settings(sql: str) -> dict[str, str]:
     """A statement's settings. ``session_timezone`` is a setting of this request alone, so nothing
     keeps it (REQ-2171). It is what timezone() and an instant read without a zone go by, and no
     more: what a statement reads of a stored column has the zone written into it
     (transpiler.zoned_instants). ``max_query_size`` is read before the statement is parsed."""
-    settings = {"query_id": qid, "max_query_size": str(MAX_QUERY_SIZE)}
+    settings = {"max_query_size": str(MAX_QUERY_SIZE)}
     zone = told_as(sql, clickhouse_spelling, "ClickHouse")
     return settings if zone is None else {**settings, "session_timezone": zone}
+
+
+def _settings(qid: str, sql: str) -> dict[str, str]:
+    """:func:`_request_settings` and the statement's id, which the HTTP client takes among them."""
+    return {"query_id": qid, **_request_settings(sql)}
 
 
 def _with_setting(tree: exp.Expr, name: str, value: str) -> exp.Expr:
@@ -317,7 +339,10 @@ class _ServerBackend:
             "password": password,
             "autogenerate_session_id": False,
         }
-        self._client = clickhouse_connect.get_client(**self._conn_args)
+        self._client = clickhouse_connect.get_client(
+            **self._conn_args,
+            settings={clickhouse_outer_joins.SETTING: clickhouse_outer_joins.ON},
+        )
         clickhouse_condition_cache.turn_off(self._client)
 
     def _kill(self, query_id: str) -> None:
@@ -333,8 +358,16 @@ class _ServerBackend:
 
     # Values travel as the server's typed query parameters ({pN:Type}, TYPED_PARAMETERS):
     # clickhouse-connect sends them as param_pN, never in the SQL text.
+    # A landing, its DDL and an exchange run here whichever request asked for them: in no request's
+    # zone, which a timestamp with none is read in, and past its deadline, which would leave a
+    # table emptied and not yet filled.
     def command(self, sql: str, params: dict | None = None) -> None:
         self._client.command(sql, parameters=params or None)
+
+    def write(self, sql: str, params: dict | None = None) -> None:
+        qid = str(uuid.uuid4())
+        with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
+            self._client.command(sql, parameters=params or None, settings=_settings(qid, sql))
 
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
         # Read as Arrow, its values those the row read gives (read_rows): clickhouse-connect's row
@@ -446,7 +479,7 @@ class _NativeBackend:
     Lower framing overhead than HTTP on large transfers; needs the native port (9000/9440) open.
     """
 
-    zone_in_statement = False  # sent among the request's settings (_settings)
+    zone_in_statement = False  # sent among the request's settings (_request_settings)
 
     def __init__(self, *, host: str, port: int, username: str, password: str) -> None:
         from clickhouse_driver import Client
@@ -454,11 +487,15 @@ class _NativeBackend:
         self._conn_args = {"host": host, "port": port, "user": username, "password": password}
         # server_side_params: the driver sends {pN:Type} values to the server as typed query
         # parameters instead of formatting them into the SQL text itself.
-        # The condition cache's setting goes with every statement. The driver does not mark it
+        # These settings go with every statement. The driver does not mark the condition cache's
         # important, and a server that has no such setting (before 25.3) passes over one so sent.
         self._client = Client(
             **self._conn_args,
-            settings={"server_side_params": True, clickhouse_condition_cache.SETTING: 0},
+            settings={
+                "server_side_params": True,
+                clickhouse_condition_cache.SETTING: 0,
+                clickhouse_outer_joins.SETTING: clickhouse_outer_joins.ON,
+            },
         )
         _engine_text_connections(self._client)
 
@@ -476,13 +513,24 @@ class _NativeBackend:
     def command(self, sql: str, params: dict | None = None) -> None:
         self._client.execute(sql, _native_values(params))
 
+    def write(self, sql: str, params: dict | None = None) -> None:
+        qid = str(uuid.uuid4())
+        with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
+            self._client.execute(
+                sql, _native_values(params), query_id=qid, settings=_request_settings(sql)
+            )
+
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
         # with_column_types=True → (rows, [(name, type), ...]); the driver stub types execute() as a
         # union (row-count int for DDL), so narrow it explicitly.
         qid = str(uuid.uuid4())
         with request_deadline.cancel_on_deadline(lambda: self._kill(qid)):
             result = self._client.execute(
-                sql, _native_values(params), with_column_types=True, query_id=qid
+                sql,
+                _native_values(params),
+                with_column_types=True,
+                query_id=qid,
+                settings=_request_settings(sql),
             )
         rows, cols = cast("tuple[list[tuple], list[tuple[str, str]]]", result)
         return [tuple(r) for r in rows], [c[0] for c in cols]
@@ -534,7 +582,7 @@ def _answer_of(raw: bytes) -> pa.Table:
     return table
 
 
-class ChdbRefused(RuntimeError):
+class ChdbRefused(SaidByDatabase, RuntimeError):
     """chdb refused a statement. chdb raises a bare RuntimeError, which says nothing of who did."""
 
 
@@ -555,6 +603,19 @@ def _engine_text() -> Iterator[None]:
         raise ChdbRefused(str(refused)) from refused
 
 
+def _require_unicode(*texts: str) -> None:
+    """Refuse text with a lone surrogate, which has no UTF-8. chdb takes it for an argument of
+    another type and repeats every argument in its error: the statement, and the rows an INSERT
+    writes in it (REQ-2087)."""
+    try:
+        for text in texts:
+            text.encode()
+        return
+    except UnicodeEncodeError:
+        pass  # refused below: the encoder's own error holds the whole text
+    raise ValueError("the statement holds text that is not Unicode (a lone surrogate)")
+
+
 class _EmbeddedBackend:
     """chdb — the ClickHouse engine in-process. ``path`` persists the store; None is in-memory."""
 
@@ -567,6 +628,7 @@ class _EmbeddedBackend:
         self._session = session.Session(path) if path else session.Session()
         # Read before a statement is parsed, so a setting of the session, not of the statement.
         self._set("max_query_size", str(MAX_QUERY_SIZE))
+        self._set(clickhouse_outer_joins.SETTING, clickhouse_outer_joins.ON)
         # A chdb older than the setting refuses its name. This process owns the engine, so nothing
         # keeps it from being changed.
         known = clickhouse_condition_cache.held("value").sql("clickhouse")
@@ -582,14 +644,22 @@ class _EmbeddedBackend:
     # its escaped form, so each value is formatted the way clickhouse-connect formats one for the
     # server (a backslash or a tab in a string survives as itself).
     def command(self, sql: str, params: dict | None = None) -> None:
+        self._ask(sql, params=params)
+
+    def _ask(self, sql: str, *form: str, params: dict | None) -> Any:
+        """chdb's answer of ``sql``, in the format ``form`` names."""
+        given = _server_text(params)
+        _require_unicode(sql, *(given or {}).values())
         with _engine_text():
-            self._session.query(sql, params=_server_text(params))
+            return self._session.query(sql, *form, params=given)
+
+    #: The request's zone is in the statement (:attr:`zone_in_statement`); chdb takes no cancel.
+    write = command
 
     # chdb runs the query in-process inside one blocking C call and exposes no cancel/interrupt API
     # (chdb/session/state.py: query/send_query only), so the request deadline cannot pre-empt it.
     def query(self, sql: str, params: dict | None = None) -> tuple[list[tuple], list[str]]:
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             return [], []
         table = _answer_of(raw)
@@ -600,8 +670,7 @@ class _EmbeddedBackend:
     def query_arrow(self, sql: str, params: dict | None = None) -> pa.Table:
         import pyarrow as pa
 
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             return pa.table({})
         return _answer_of(raw)
@@ -614,8 +683,7 @@ class _EmbeddedBackend:
         # Flight ARROW_STREAM transport is uniform across backends (REQ-986).
         import pyarrow as pa
 
-        with _engine_text():
-            raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
+        raw = self._ask(sql, "ArrowStream", params=params).bytes()
         if not raw:
             empty = pa.table({})
             return empty.schema, iter(())
@@ -835,10 +903,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                 # directly — the DATABASE name IS the live-view schema, no VIEW needed.
                 from provisa.federation.clickhouse_connectors import database_ddl
 
-                self._own(source, "database", (schema,))
+                endpoint = details["endpoint"]
+                self._own(source, "database", (schema,), endpoint)
                 self._backend.command(
                     _marked(
-                        database_ddl(schema, details["database_engine"]), connection_mark(source)
+                        database_ddl(schema, details["database_engine"]),
+                        mark_at(connection_mark(source), endpoint),
                     )
                 )
                 return
@@ -880,17 +950,24 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         self._backend.command(_create_view(schema, source.table_name, staged_node))
         self._made_for(source, "view", (schema, source.table_name))
 
-    def _own(self, source: Any, kind: str, parts: tuple[str, ...]) -> None:
+    def _own(
+        self, source: Any, kind: str, parts: tuple[str, ...], endpoint: str | None = None
+    ) -> None:
         """REQ-1914: leave ``parts`` (a database or a staged table) only if it was made of
         ``source``'s connection. It outlives the process that made it, and its DDL makes only what
         is not there: one made of another connection is dropped first. Each carries its
-        connection's mark as its comment; one with none was made of an unknown connection."""
+        connection's mark as its comment; one with none was made of an unknown connection.
+
+        ``endpoint``: where the server of this process's own listens that the source is read
+        through (a code source's sidecar). One left by a process that has gone dials where nothing
+        listens now, or another source's server does: it is made again, once in each process."""
         with self._made_lock:
             if (kind, parts) in self._made.get((source.id, source.catalog), ()):
                 return
         held = self._mark_held(kind, parts)
-        if held is not None and held != connection_mark(source):
-            if is_prods(source.catalog):
+        mark = connection_mark(source)
+        if held is not None and held != mark_at(mark, endpoint):
+            if connection_marked(held) != mark and is_prods(source.catalog):
                 raise AttachedElsewhere(source.id)
             self._drop(kind, parts)
         self._made_for(source, kind, parts)
@@ -934,7 +1011,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             with self._made_lock:
                 made, mark = set(self._made.get(key, ())), self._marks.get(key)
             mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
-            if any(held is not None and held != mark for held in mounted):
+            if any(held is not None and connection_marked(held) != mark for held in mounted):
                 self._forget_made(key)
                 return
             self._drop_made(key)
@@ -1081,10 +1158,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         ``{column_name: clickhouse_type_name}``. This is the ClickHouse implementation of the
         engine-introspection seam (REQ-825/840); callers reach it via EngineRuntime."""
         from provisa.compiler.naming import live_view_schema
+        from provisa.federation.pgwire_replica import asked_read_of
 
         self.attach_source(source)
         phys = ch_ident(live_view_schema(source.catalog, source.schema_name), source.table_name)
-        rows, _ = self._backend.query(f"DESCRIBE TABLE {phys}")
+        with asked_read_of(source):  # REQ-788: a file's columns are what it names
+            rows, _ = self._backend.query(f"DESCRIBE TABLE {phys}")
         # DESCRIBE columns: name, type, default_type, default_expression, ...
         return columns_from_describe(rows)
 
@@ -1133,7 +1212,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         ask = kept_write()
         if ask is not None:
             with write_held(self._attach_gate, ask):
-                return self._whole(statement, self._driven(statement))
+                return self._whole(statement, self._driven(statement), ask)
         schema, batches = self.run_arrow_stream(statement)
         return stream_rows_from_arrow(
             *bytes_stream(schema, batches),
@@ -1141,11 +1220,72 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             declared=schema,
         )
 
-    def _whole(self, statement: BoundStatement, driven: tuple[str, dict | None]) -> ResultStream:
+    def _write(
+        self,
+        statement: BoundStatement,
+        driven: tuple[str, dict | None],
+        ask: Callable[[], None] | None,
+    ) -> bool:
+        """Run ``statement`` (as ``driven``) for its effect if it changes the database, which its
+        tree says (REQ-913), and say whether it did. ClickHouse answers such a statement no
+        columns, not even an empty Arrow stream: a server's answer to one read as Arrow holds no
+        schema and raised ArrowInvalid. ``ask`` is the governed write under way
+        (:func:`kept_write`), None for the system's own statement."""
+        tree = statement.lowered
+        if isinstance(tree, exp.Command) and tree.name.upper() == "SHOW":
+            return False  # sqlglot reads ClickHouse's SHOW as a Command; it answers rows
+        if not statement.writes:
+            return False
+        if ask is not None or not self._written_whole(statement):
+            self._backend.write(*driven)
+        return True
+
+    def _written_whole(self, statement: BoundStatement) -> bool:
+        """Run ``statement`` as the table's rows written again where it is an UPDATE of a table in
+        a replicas schema, or a DELETE from one by a subquery of the row itself, and say whether it
+        did. ClickHouse updates no row of a table made without row numbers, and neither updates nor
+        deletes one by a subquery of the row itself, as an entity's hub is written (REQ-2281,
+        REQ-2394); any other DELETE it runs as written, for its table may have another writer. The
+        rows as the statement leaves them are written beside the table
+        and the two exchanged, so a reader is served the rows before or the rows after. What else
+        wrote the table meanwhile would be lost, so it is the system's own statement alone, on the
+        tables Provisa writes: an entity's hub has one writer, the refresh that holds its view's
+        claim (``mv.coordination.claim_refresh``)."""
+        from provisa.federation.replica_address import is_replicas_schema
+        from provisa.federation.replica_target import build_table_name
+
+        tree = statement.lowered
+        if isinstance(tree, exp.Update):
+            left = updated_rows
+        elif isinstance(tree, exp.Delete) and deletes_by_its_own_row(tree):
+            left = kept_rows
+        else:
+            return False
+        if not is_replicas_schema(tree.this.db):
+            return False
+        database, name = tree.this.db, tree.this.name
+        table, beside = (database, name), (database, build_table_name(name))
+        self._backend.command(drop_table_ddl(beside))
+        self._backend.command(table_like_ddl(beside, table))
+        columns = existing_columns(self._backend, beside)
+        rows = statement.wrapped(lambda written: left(written, columns, beside))
+        self._backend.write(*self._driven(rows))
+        self._backend.command(exchange_tables_ddl(beside, table))
+        self._backend.command(drop_table_ddl(beside))
+        return True
+
+    def _whole(
+        self,
+        statement: BoundStatement,
+        driven: tuple[str, dict | None],
+        ask: Callable[[], None] | None,
+    ) -> ResultStream:
         """The answer of ``statement`` (run as ``driven``) read whole, so a String column is text
         or bytes in all of it."""
         import pyarrow as pa
 
+        if self._write(statement, driven, ask):
+            return stream_rows_from_arrow(pa.schema([]), iter(()))
         schema, batches = self._backend.query_arrow_stream(*driven)
         table = pa.Table.from_batches(batches, schema=schema)
         typed = typed_table(table, self._retypes(statement, schema))
@@ -1170,7 +1310,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         def _held(sql: str, params: dict | None) -> ResultStream:
             # REQ-1895: a governed write is asked again once it has its turn on the executor.
             with write_held(self._attach_gate, ask):
-                return self._whole(statement, (sql, params))
+                return self._whole(statement, (sql, params), ask)
 
         return await run_async_materialized(_held, sql, params)
 
@@ -1179,8 +1319,13 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         ARROW terminal the Flight server calls (REQ-986). Mirrors run_sync but keeps results
         columnar end-to-end; its values go as typed server-side parameters
         (:data:`TYPED_PARAMETERS`), by name."""
-        with write_held(self._attach_gate, kept_write()):
+        import pyarrow as pa
+
+        ask = kept_write()
+        with write_held(self._attach_gate, ask):
             driven = self._driven(statement)
+            if self._write(statement, driven, ask):
+                return pa.table({})
             table = self._backend.query_arrow(*driven)
             return typed_table(table, self._retypes(statement, table.schema))
 
@@ -1190,12 +1335,18 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         """Execute a ClickHouse-dialect statement and return ``(schema, lazy RecordBatch
         iterator)`` — the ENGINE ARROW_STREAM terminal for the Flight server (REQ-986). A
         governed write is read whole, inside its hold (``write_held``)."""
+        import pyarrow as pa
+
         ask = kept_write()
         driven = self._driven(statement)
         if ask is None:
+            if self._write(statement, driven, None):
+                return pa.schema([]), iter(())
             schema, batches = self._backend.query_arrow_stream(*driven)
             return typed_stream(schema, batches, self._retypes(statement, schema))
         with write_held(self._attach_gate, ask):
+            if self._write(statement, driven, ask):
+                return pa.schema([]), iter(())
             table = self._backend.query_arrow(*driven)
             table = typed_table(table, self._retypes(statement, table.schema))
         return table.schema, iter(table.to_batches())

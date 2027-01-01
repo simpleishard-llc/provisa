@@ -31,7 +31,7 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import require_org_settings
+from provisa.api.admin._platform_guard import require_org_wide_settings
 from provisa.api.errors import ApiError
 from provisa.security.redaction import note_live_credential
 
@@ -52,7 +52,7 @@ def _admin_db():
 
 @router.get("/admin/org-files")
 async def get_org_files(request: Request) -> dict:
-    require_org_settings(request)
+    await require_org_wide_settings(request)
     from provisa.core.org_folder_crypt import read_settings
 
     org_id = require_active_org_id(request)
@@ -66,7 +66,7 @@ async def get_org_files(request: Request) -> dict:
 
 @router.put("/admin/org-files")
 async def put_org_files(body: OrgFilesBody, request: Request) -> dict:
-    require_org_settings(request)
+    await require_org_wide_settings(request)
     from provisa.core.org_folder_crypt import (
         FolderSettings,
         InvalidKeyReference,
@@ -94,7 +94,7 @@ async def put_org_files(body: OrgFilesBody, request: Request) -> dict:
 async def generate_key(request: Request, response: Response) -> dict:
     """A new random key, for the admin to put in the org's vault. Answered once, kept nowhere,
     and never cached on its way."""
-    require_org_settings(request)
+    await require_org_wide_settings(request)
     require_active_org_id(request)
     response.headers["Cache-Control"] = "no-store"
     key = base64.b64encode(secrets.token_bytes(32)).decode()

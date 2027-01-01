@@ -31,7 +31,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import insert, select
 
 import provisa.api.app as appmod
-from provisa.api.admin import schema_common, schema_helpers, schema_mutation
+from provisa.api.admin import schema_mutation
 from provisa.api.admin.creation_requests_router import router
 from provisa.api.errors import ApiError
 from provisa.core.database import Database, create_engine_from_url
@@ -236,14 +236,9 @@ async def plane(monkeypatch):
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _pool():
-        return db
-
     async def _noop() -> None:
         return None
 
-    for module in (schema_mutation, schema_helpers, schema_common):
-        monkeypatch.setattr(module, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _noop)
     monkeypatch.setattr(appmod, "_rebuild_schemas", _noop)
     transport = httpx.ASGITransport(app=_api())

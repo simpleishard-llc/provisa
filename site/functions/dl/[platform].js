@@ -21,8 +21,6 @@ const REPO = "simpleishard-llc/provisa";
 // and the version-less stable aliases (Provisa-macOS.dmg) the release workflow uploads.
 const MATCHERS = {
   macos: (n) => /macOS\.dmg$/i.test(n) && !/(obs|demo|container)/i.test(n),
-  "macos-obs": (n) => /Obs.*macOS\.dmg$/i.test(n),
-  "macos-demo": (n) => /Demo.*macOS\.dmg$/i.test(n),
   linux: (n) => /linux.*\.AppImage$/i.test(n),
   windows: (n) => /windows-x64\.exe$/i.test(n) && !/container/i.test(n),
   "windows-container": (n) => /Container.*windows-x64\.exe$/i.test(n),

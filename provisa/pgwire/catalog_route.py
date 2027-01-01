@@ -34,6 +34,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
+from provisa.compiler.join_groups import joins_kept, put_in_place
 from provisa.compiler.result_shape import _pg_column_name, name_as_postgres
 from provisa.core.pg_enum import SourceEnum
 from provisa.pgwire.cast_types import record_text
@@ -47,6 +48,7 @@ from provisa.pgwire.ext_surfaces import extension_rows, surface_pg_type_rows
 from provisa.transpiler.metadata_arguments import read_oid_literals, strict_null
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import expand
+from provisa.transpiler.metadata_server_forms import marked_state
 from provisa.transpiler.metadata_views import catalog_view_name
 
 if TYPE_CHECKING:
@@ -368,7 +370,7 @@ def _required(lookup: exp.Expr, reg: str, written: str) -> exp.Expr:
     # REQ-913: template -- a catalog form authored once, its holes take argument nodes
     form = (
         "COALESCE(:lookup, CAST(CASE WHEN TRUE THEN "
-        f"provisa_raise({_literal(_UNDEFINED[reg])}, :message) END AS OID))"
+        f"provisa_raise({_literal(marked_state(_UNDEFINED[reg]))}, :message) END AS OID))"
     )
     message = _string(f'{_KIND[reg]} "{written}" does not exist')
     return _fill(form, lookup=lookup, message=message)
@@ -556,7 +558,7 @@ def _computed_oid(reg: str, operand: exp.Expr) -> exp.Expr:
     lookup, said = _computed_form(reg)
     opening, closing = _literal(f'{_KIND[reg]} "'), _literal('" does not exist')
     # REQ-913: template -- a catalog form authored once, its holes take argument nodes
-    missing = f"provisa_raise({_literal(_UNDEFINED[reg])}, {opening} || {said} || {closing})"
+    missing = f"provisa_raise({_literal(marked_state(_UNDEFINED[reg]))}, {opening} || {said} || {closing})"
     # REQ-913: template -- a catalog form authored once, its holes take argument nodes
     form = (
         "CASE WHEN :text ~ '^[0-9]+$' THEN CAST(:text AS OID) "
@@ -1023,6 +1025,7 @@ def _input_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:
 def _rewriter(request: CatalogRequest, cte_names: frozenset[str]):
     extra = _surface_rows()
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Table) and isinstance(node.this, (exp.Identifier, str)):
             return _addressed(node, cte_names, extra)
@@ -1091,11 +1094,12 @@ def _server_state(tree: exp.Expr, extra: Mapping) -> exp.Expr:
             and table.alias.startswith("_")
         ):
             relation = views[table.name]
-            table.replace(
+            put_in_place(
+                table,
                 exp.Subquery(
                     this=_with_rows(relation, table.name, extra[relation]),
                     alias=table.args.get("alias"),
-                )
+                ),
             )
     return tree
 
@@ -1120,7 +1124,7 @@ def address(
         # REQ-2204: a one-column set-returning function's alias names its column on every engine;
         # a scalar function in FROM is its one row.
         routed = routed.transform(
-            lambda node: one_column_function(node) or scalar_function_row(node) or node
+            joins_kept(lambda node: one_column_function(node) or scalar_function_row(node) or node)
         )
         asked = asked_relations(routed)
         narrow_kinds(routed)

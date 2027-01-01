@@ -83,6 +83,11 @@ _KEY = GovernanceKey("acme", "analyst", (("region", "us"),))
 _REF = '"sales"."orders"'
 
 
+def _key_now() -> GovernanceKey:
+    """The subscriber's key, as each change is read back."""
+    return _KEY
+
+
 async def _events(*events):
     for event in events:
         yield event
@@ -119,7 +124,7 @@ class TestGovernedChanges:
         what the subscriber receives is that read, not the event."""
         calls = _governed(monkeypatch, {1: [{"id": 1, "region": "us", "ssn": "XXX-XX"}]})
         events = _events(("INSERT", {"id": 1, "region": "us", "ssn": "123-45", "secret": "s"}))
-        chunks = await _collect(_governed_changes(events, _KEY, _REF, ["id"]))
+        chunks = await _collect(_governed_changes(events, _key_now, _REF, ["id"]))
         assert chunks[0] == ": connected\n\n"
         assert _data(chunks) == [
             {"op": "INSERT", "row": {"id": 1, "region": "us", "ssn": "XXX-XX"}}
@@ -134,7 +139,7 @@ class TestGovernedChanges:
         events = _events(
             ("INSERT", {"id": 1, "region": "jp"}), ("INSERT", {"id": 2, "region": "us"})
         )
-        assert _data(await _collect(_governed_changes(events, _KEY, _REF, ["id"]))) == [
+        assert _data(await _collect(_governed_changes(events, _key_now, _REF, ["id"]))) == [
             {"op": "INSERT", "row": {"id": 2, "region": "us"}}
         ]
 
@@ -146,7 +151,7 @@ class TestGovernedChanges:
             ("INSERT", {"id": 1}),
             ("DELETE", {"id": 1}),
         )
-        assert _data(await _collect(_governed_changes(events, _KEY, _REF, ["id"]))) == [
+        assert _data(await _collect(_governed_changes(events, _key_now, _REF, ["id"]))) == [
             {"op": "INSERT", "row": {"id": 1}},
             {"op": "DELETE", "row": {"id": 1}},
         ]
@@ -165,7 +170,7 @@ class TestGovernedChanges:
         events = _events(
             ("INSERT", {"id": 1, "region": "us"}), ("UPDATE", {"id": 1, "region": "jp"})
         )
-        assert _data(await _collect(_governed_changes(events, _KEY, _REF, ["id"]))) == [
+        assert _data(await _collect(_governed_changes(events, _key_now, _REF, ["id"]))) == [
             {"op": "INSERT", "row": {"id": 1, "region": "us"}},
             {"op": "DELETE", "row": {"id": 1}},
         ]
@@ -174,13 +179,13 @@ class TestGovernedChanges:
     async def test_an_event_without_its_key_is_dropped(self, monkeypatch):
         calls = _governed(monkeypatch, {})
         events = _events(("INSERT", {"region": "us"}))
-        assert _data(await _collect(_governed_changes(events, _KEY, _REF, ["id"]))) == []
+        assert _data(await _collect(_governed_changes(events, _key_now, _REF, ["id"]))) == []
         assert calls == []
 
     @pytest.mark.asyncio
     async def test_a_keepalive_tick_is_a_comment(self, monkeypatch):
         _governed(monkeypatch, {})
-        chunks = await _collect(_governed_changes(_events((None, None)), _KEY, _REF, ["id"]))
+        chunks = await _collect(_governed_changes(_events((None, None)), _key_now, _REF, ["id"]))
         assert chunks == [": connected\n\n", ": keepalive\n\n"]
 
 
@@ -237,7 +242,7 @@ class TestSSEGenerator:
         _governed(monkeypatch, {2: [{"id": 2, "region": "us"}]})  # the key reads id 2 only
 
         stream = _governed_changes(
-            _sse_generator(pool, f"{CHANNEL_PREFIX}orders", disconnect), _KEY, _REF, ["id"]
+            _sse_generator(pool, f"{CHANNEL_PREFIX}orders", disconnect), _key_now, _REF, ["id"]
         )
         assert await stream.__anext__() == ": connected\n\n"
         pending = asyncio.ensure_future(stream.__anext__())
@@ -260,7 +265,7 @@ class TestSSEGenerator:
         _governed(monkeypatch, {1: [{"id": 1, "ssn": "XXX-XX", "salary": "REDACTED"}]})
 
         stream = _governed_changes(
-            _sse_generator(pool, f"{CHANNEL_PREFIX}orders", disconnect), _KEY, _REF, ["id"]
+            _sse_generator(pool, f"{CHANNEL_PREFIX}orders", disconnect), _key_now, _REF, ["id"]
         )
         await stream.__anext__()  # connected
         pending = asyncio.ensure_future(stream.__anext__())
@@ -318,6 +323,18 @@ class TestSSEGenerator:
 # ---------------------------------------------------------------------------
 
 
+def _subscriber():
+    """A request as the auth middleware leaves it: its role, identity and bound org."""
+    from types import SimpleNamespace
+
+    from provisa.auth.models import AuthIdentity
+
+    identity = AuthIdentity(user_id="alice", email=None, display_name="alice", roles=["analyst"])
+    return SimpleNamespace(
+        state=SimpleNamespace(role="analyst", identity=identity, active_org_id="acme")
+    )
+
+
 class TestSubscribeEndpoint:
     @pytest.mark.asyncio
     async def test_returns_503_without_pool(self, monkeypatch):
@@ -343,7 +360,7 @@ class TestSubscribeEndpoint:
         token = set_current_org("acme")
         try:
             with pytest.raises(ApiError) as err:
-                await subscribe("orders", SimpleNamespace(state=SimpleNamespace(role="analyst")))
+                await subscribe("orders", _subscriber())
         finally:
             reset_current_org(token)
         assert err.value.status_code == 503

@@ -101,12 +101,7 @@ export const SCOPE: DiscoveryScope = {
   either_way: false,
 };
 /** The scope with Key value overlap not chosen. */
-export const UNMEASURED = {
-  measure_cutoff: null,
-  sample_size: null,
-  contained_at: null,
-  shared_ceiling: null,
-};
+export const UNMEASURED = { measure_cutoff: null };
 export const runOf = (over: Partial<DiscoveryRun>): DiscoveryRun => ({
   id: 7,
   status: "running",
@@ -182,8 +177,8 @@ export const hybridScore = (...numbers: (number | null)[]): number => {
 };
 
 /** A proposal as a run lists it. Unless given, its Score is the hybrid of its key match,
- *  confidence and Jev's (no values compared: no key match), and it can be accepted where it can
- *  be decided. */
+ *  confidence and Jev's, it passed its check against the data (REQ-413, amended 2026-12-23), and
+ *  it can be accepted where it can be decided. */
 export const proposal = (over: Partial<RunProposal>): RunProposal => ({
   score: hybridScore(
     over.key_match ?? null,
@@ -194,6 +189,7 @@ export const proposal = (over: Partial<RunProposal>): RunProposal => ({
   likely_coincidence: false,
   measured: false,
   measure: null,
+  check: "passed",
   acceptable: over.decidable ?? true,
   id: 501,
   run_id: 7,
@@ -371,8 +367,8 @@ export const LAST: DiscoveryScope = {
   samples_per_column: 5,
   // That run did not choose Key value overlap.
   measure_cutoff: null,
-  sample_size: null,
-  contained_at: null,
-  shared_ceiling: null,
+  sample_size: 10000,
+  contained_at: 0.95,
+  shared_ceiling: 0.6,
   either_way: false,
 };

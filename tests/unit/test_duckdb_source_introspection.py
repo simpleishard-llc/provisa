@@ -71,7 +71,7 @@ def test_backend_seams_answer_for_an_attach_source_and_decline_otherwise(sqlite_
     cols = backend.introspect_columns(None, sqlite_source, "main", "orders")
     assert set(cols) == {"id", "sku", "qty"}
     # An adapter-fetched source has no database to attach: no seam, the caller falls through.
-    api = SimpleNamespace(**{**vars(sqlite_source), "type": SourceType.grpc_remote})
+    api = SimpleNamespace(**{**vars(sqlite_source), "type": SourceType.rss})
     assert backend.introspect_schemas(None, api) is None
 
 
@@ -81,9 +81,10 @@ def test_backend_seams_answer_for_an_attach_source_and_decline_otherwise(sqlite_
 def test_extension_connectors_attach_under_a_private_alias(source_type):
     """The attach alias must differ from the source id: the runtime creates the physical catalog
     under the id, and DuckDB refuses a second database of that name."""
-    from provisa.federation.engine import build_engine
+    from provisa.federation.engine import duckdb_engine_connectors
 
-    engine = build_engine()
+    # The connector itself: whether its extension has a build for this DuckDB is another question.
+    (connector,) = [c for c in duckdb_engine_connectors() if c.source_type == source_type]
     src = SimpleNamespace(
         id="shop",
         type=SimpleNamespace(value=source_type),
@@ -95,14 +96,14 @@ def test_extension_connectors_attach_under_a_private_alias(source_type):
         # A firebird source names its database file in `path` (the Sources form routes it there);
         # the connector refuses one without it.
         path="/data/d.fdb" if source_type == "firebird" else None,
-        base_url="grpc://h:1",
+        base_url="https://h/feed.xml",
         federation_hints={"project": "proj"},
         mapping={},
         max_live_concurrency=None,  # REQ-1909: a source always carries its cap
         pool_max=10,  # REQ-1909: a source always carries its pool
         download_from=None,  # REQ-1997: a source always carries it
     )
-    details = engine.connector_for(source_type).details(src)
+    details = connector.details(src)
     assert details["raw_alias"] == "_src_shop"
     assert 'AS "_src_shop"' in details["attach"]
     assert 'AS "shop"' not in details["attach"]

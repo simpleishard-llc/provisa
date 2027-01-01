@@ -223,6 +223,19 @@ def test_no_requirement_id_in_any_output(repo: Fixture):
         assert not re.search(r"REQ-?\d", path.read_text(), re.IGNORECASE), path
 
 
+def test_a_requirement_id_in_lower_case_is_taken_out_and_cites_its_requirement():
+    # The notes of alpha.524 stopped on "feat(agents): req-2479 fixed plan checks, ...".
+    assert gen._change("feat(agents): req-2479 fixed plan checks") == (
+        "agents",
+        "Fixed plan checks",
+    )
+    assert gen._change("feat(agents): a plan is kept (req-2479)") == (
+        "agents",
+        "A plan is kept",
+    )
+    assert gen.cited("feat(agents): req-2479 fixed plan") == {"REQ-2479"}
+
+
 def test_a_requirement_id_the_generator_cannot_remove_fails_the_run(repo: Fixture):
     # A requirement that becomes complete in v3, its description citing one in a spelling the
     # generator does not remove.

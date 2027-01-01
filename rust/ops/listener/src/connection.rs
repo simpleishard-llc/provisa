@@ -97,6 +97,7 @@ where
                 return carry(client, &mut socket, held, &shop.scratch).await;
             }
         };
+        let mut told = false;
         if let (true, Some(adapter)) = (ask, &shop.adapter) {
             let Ok(size) = usize::try_from(length) else { return };
             while held.len() < size {
@@ -106,7 +107,8 @@ where
             }
             let mut next = held.split_off(size);
             let mut owed = Owed::new(client, &mut next, &shop.scratch);
-            let outcome = adapter.answer(&held, (peer, local), close, &mut owed).await;
+            let scheme = if shop.tls.is_some() { "https" } else { "http" };
+            let outcome = adapter.answer(&held, (peer, local, scheme), close, &mut owed).await;
             match outcome {
                 Outcome::Answer(answer) => {
                     if client.write_all(&answer.bytes).await.is_err() || client.flush().await.is_err() {
@@ -122,7 +124,8 @@ where
                     continue;
                 }
                 Outcome::Python => {}
-                Outcome::Failed(header) => {
+                Outcome::Failed { header, left } => {
+                    told = left;
                     // After the request's first line, which a head always has.
                     let at = held.windows(2).position(|w| w == b"\r\n").map_or(0, |at| at + 2);
                     held.splice(at..at, header.into_bytes());
@@ -138,7 +141,7 @@ where
                 None => return,
             },
         };
-        if !exchange(client, &mut socket, &mut held, length, head_only, &shop.scratch).await {
+        if !exchange(client, &mut socket, &mut held, (length, head_only), told, &shop.scratch).await {
             return;
         }
         python = Some(Python { socket, answered: Instant::now() });

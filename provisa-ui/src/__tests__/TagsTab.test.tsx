@@ -113,6 +113,7 @@ const SYSTEM_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -129,6 +130,7 @@ const USER_TAG: Tag = {
   reasonPolicy: "required",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -146,6 +148,7 @@ const DERIVED_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -163,6 +166,7 @@ const ENTITY_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "required",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -182,6 +186,7 @@ const COMMAND_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -368,8 +373,24 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        false,
       ),
     );
+  });
+
+  // REQ-1375: a tag of the org's own may be made for domains, as technical is.
+  it("creates a tag for domains from the Domain tab, and lists it there", async () => {
+    mockTags = [...mockTags, { ...USER_TAG, id: "restricted", appliesTo: ["domain"] }];
+    render(<TagsTab title="Tags" />);
+    fireEvent.click(screen.getByTestId("tags-scope-domain"));
+    expect(screen.getByTestId("tags-row-restricted")).toHaveTextContent("Domain");
+    expect(screen.queryByTestId("tags-row-finance")).toBeNull();
+    fireEvent.click(screen.getByTestId("tags-create-button"));
+    fireEvent.change(idInput(), { target: { value: "audited" } });
+    expect(screen.getByRole("checkbox", { name: "Domain" })).toBeChecked();
+    fireEvent.click(screen.getByTestId("tags-save"));
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
+    expect(upsertSpy.mock.calls[0].slice(0, 3)).toEqual(["audited", "", ["domain"]]);
   });
 
   // REQ-1968: Save is never disabled by a missing id; pressing it marks the id and saves nothing.
@@ -649,6 +670,7 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        false,
       ),
     );
   });
@@ -751,8 +773,24 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        false,
       ),
     );
+  });
+
+  it("shows a tag's Sensitive data option and saves it as it is, or as it is set", async () => {
+    const held = mockTags;
+    mockTags = held.map((tag) => (tag.id === "finance" ? { ...tag, sensitive: true } : tag));
+    try {
+      render(<TagsTab title="Tags" />);
+      openEdit("finance");
+      expect(screen.getByTestId("tags-sensitive")).toBeChecked();
+      fireEvent.click(screen.getByTestId("tags-save"));
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+      expect(updateSpy.mock.calls[0][10]).toBe(true);
+    } finally {
+      mockTags = held;
+    }
   });
 
   it("duplicates a tag into the create form under a new id", async () => {

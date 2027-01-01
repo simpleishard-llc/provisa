@@ -125,5 +125,7 @@ async def test_a_session_written_and_read_on_the_pg_engine_is_cleared_at_once(se
     assert await _call(server, "GET", "/data/cypher/session") == {
         "labels": [],
         "types": [],
+        # REQ-2446: the statements kept for the session's script are cleared with it.
+        "statements": 0,
         "empty": True,
     }

@@ -27,6 +27,7 @@ other placement of the same :class:`~provisa.entities.text.matcher.Detector`, an
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -84,6 +85,7 @@ async def load_settings(conn: "Connection") -> TextScanSettings:
 
     from provisa.core.schema_org import org_settings
     from provisa.entities import store
+    from provisa.entities.text import type_entities
     from provisa.entities.text.ner import SETTINGS_KEY, parse_settings
 
     row = (
@@ -92,7 +94,14 @@ async def load_settings(conn: "Connection") -> TextScanSettings:
         )
     ).fetchone()
     names = [e["name"] for e in await store.list_entities(conn)]
-    return parse_settings(None if row is None else row.value, names)
+    settings = parse_settings(None if row is None else row.value, names)
+    against = {name for s in settings.types.values() for name in s.resolve_against}
+    listed = [await store.entity_for_build(conn, name) for name in sorted(against)]
+    return replace(
+        settings,
+        open=frozenset(e.name for e in listed if not e.mints_from_canonical),
+        own=await type_entities.in_service(conn),
+    )
 
 
 async def _hub_rows(
@@ -152,10 +161,52 @@ async def _hub_rows(
     return listed, tuple((str(k), str(v)) for k, v in names)
 
 
+async def _guessed(state: Any, conn: "Connection", name: str) -> frozenset[str]:
+    """REQ-2282 (amended 2026-12-27, SCANNING): the normalized names entity ``name`` holds only
+    because a scan added them: no steward decided one, and no source but the text holds it."""
+    from provisa.api._entity_tables import entity_store
+    from provisa.entities import store
+    from provisa.entities.build import FOUND_SOURCE
+    from provisa.entities.served import values_table
+    from provisa.entities.sql_tree import and_all, c, eq, is_not_null, lit, neq, select
+    from provisa.entities.text.found import guessed_names
+
+    by_scan, by_steward = await guessed_names(conn, name)
+    if not by_scan:
+        return frozenset()
+    rules = (await store.entity_for_build(conn, name)).name_rules
+
+    async def folded(names: list[str]) -> set[str]:
+        read = [await store.normalize_value(conn, rules, n) for n in names]
+        return {n for n in read if n is not None}
+
+    guesses = await folded(by_scan) - await folded(by_steward)
+    writer = entity_store(state, f"sources of the names of {name}")
+    values = values_table(name)
+    if guesses and await writer.exists(values):
+        rows = await writer.read(
+            select(
+                [c("value")],
+                writer.node(values),
+                where=and_all(
+                    [
+                        eq(c("role"), lit("name")),
+                        is_not_null(c("value")),
+                        neq(c("source_ref"), lit(FOUND_SOURCE)),
+                    ]
+                ),
+                distinct=True,
+            )
+        )
+        guesses -= {str(r[0]) for r in rows}
+    return frozenset(guesses)
+
+
 async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
-    """This cycle's pattern list: every entity's hub values and aliases (the built-in text
-    entities' among them), every term's name and synonyms, every registered table's and column's
-    name and alias."""
+    """This cycle's pattern list: every entity's hub values and aliases, every term's name and
+    synonyms, every registered table's and column's name and alias. The name of a term created for
+    a type of name found in text is an ordinary word, so neither it nor its entity's own tables are
+    searched for (REQ-2282, amended 2026-12-27, SCANNING); the names it holds are."""
     from sqlalchemy import or_, select
 
     from provisa.core.schema_org import (
@@ -165,17 +216,21 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
         table_columns,
     )
     from provisa.api._entity_tables import entity_store
-    from provisa.entities import store
+    from provisa.entities import hub_keys, store
     from provisa.entities.build import vocabulary_aliases
     from provisa.entities.groundings import entity_sources
     from provisa.entities.runner import read_column_aliases
+    from provisa.entities.served import hub_table, values_table
     from provisa.entities.text import patterns as pl
 
     fed: dict[str, set[str]] = {}
     for s in await entity_sources(conn):
         fed.setdefault(s["entity"], set()).add(s["domain_id"])
     entities = []
+    created: dict[int, str] = {}
     for e in await store.list_entities(conn):
+        if e["text_term"]:
+            created[e["term_id"]] = e["name"]
         built = await store.entity_for_build(conn, e["name"])
         rows, names = await _hub_rows(state, e["name"])
         # REQ-2281 (amended 2026-12-03): column aliases join the vocabulary as steward aliases do.
@@ -184,22 +239,20 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
             e["name"],
             sorted(fed.get(e["name"], set())),
         )
+        aliases = vocabulary_aliases(built, column)
         entities.append(
             pl.EntityValues(
                 name=e["name"],
                 rows=rows,
                 names=names,
-                aliases=vocabulary_aliases(built, column),
+                aliases=aliases,
                 negative_aliases=built.negative_aliases,
+                unheld=await hub_keys.of_names(
+                    conn, e["name"], pl.unheld_names(rows, names, aliases)
+                ),
+                guessed=await _guessed(state, conn, e["name"]),
             )
         )
-    # REQ-2282 (amended 2026-12-02): each built-in text entity's hub rows are names like any
-    # entity's, so an approved name links wherever it is mentioned.
-    from provisa.entities.text.builtin import TYPES
-
-    for t in TYPES:
-        hub_rows, hub_names = await _hub_rows(state, t.entity)
-        entities.append(pl.EntityValues(name=t.entity, rows=hub_rows, names=hub_names))
     names = {
         r.id: r.name
         for r in (
@@ -209,6 +262,7 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
                 )
             )
         ).fetchall()
+        if r.id not in created
     }
     synonyms: dict[int, set[str]] = {i: set() for i in names}
     for r in (
@@ -231,6 +285,7 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
         )
     ).fetchall():
         columns.setdefault(r.table_id, []).append((r.column_name, r.alias))
+    own = {t.table_name for n in created.values() for t in (hub_table(n), values_table(n))}
     tables = [
         pl.SchemaTable(r.id, r.table_name, r.alias, tuple(columns.get(r.id, [])))
         for r in (
@@ -242,6 +297,7 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
                 ).order_by(registered_tables.c.id)
             )
         ).fetchall()
+        if r.table_name not in own
     ]
     return pl.build(entities, terms, tables)
 
@@ -286,12 +342,17 @@ class EngineTextSource:
     def __init__(self, state: Any) -> None:
         self._state = state
         self._runtime = state.federation_engine
-        #: The text entities that gained an approved name: their hubs are refreshed after the scan.
+        #: The entities that gained a name: their hubs are refreshed after the scan.
         self.added: set[str] = set()
+        #: Whether an entity gained a text as its names' source, or was made for them, which the
+        #: schema's rules do not read yet (REQ-2282, amended 2026-12-27).
+        self.gave = False
+        #: Whether a term was made or restored for a type's names.
+        self.termed = False
+        #: The hub key of each name (normalized) each entity given one held as the scan began.
+        self._held_names: dict[str, dict[str, str]] = {}
         #: The text columns names were found in, each recorded as their source (REQ-2281).
         self.found_in: set[tuple[int, str]] = set()
-        #: Whether a name held with no text known was found in one.
-        self.told = False
         #: Whether an item's mentions were written: the MENTIONS edges follow from them.
         self.wrote = False
 
@@ -389,14 +450,21 @@ class EngineTextSource:
         return await self._section_rows(target, f"AND LENGTH(s.body) > 0 AND s.id IN ({named})")
 
     async def settle(self, target: ScanTarget, proposals: list[Proposal]) -> list[Mention]:
-        from provisa.entities.store import normalize_value
+        from provisa.entities import hub_keys
+        from provisa.entities.store import entity_for_build, normalize_value, row_name
+        from provisa.core import model_change
+        from provisa.entities.text import type_entities
         from provisa.entities.text.builtin import BY_ENTITY
         from provisa.entities.text.found import record_proposals
-        from provisa.entities.text.ner import added_mentions
+        from provisa.entities.text.ner import added_mentions, added_names
 
         if not proposals:
             return []
-        async with self._state.model_db.acquire() as conn:
+        # A type's first name makes its term (REQ-2282, amended 2026-12-27): a change of the model.
+        async with (
+            model_change.scope("names found in text"),
+            self._state.model_db.acquire() as conn,
+        ):
             normalized: dict[tuple[str, str], str | None] = {}
             for p in proposals:
                 # REQ-2282 (amended 2026-12-02): a found name is normalized by its type's
@@ -405,10 +473,45 @@ class EngineTextSource:
                 normalized[(p.entity, p.surface)] = await normalize_value(conn, rules, p.surface)
             # Before any is recorded: a recording that fails partway keeps what it wrote.
             self.found_in.add((target.table_id, target.column_name))
+            held = await type_entities.in_service(conn)
             recorded = await record_proposals(conn, proposals, normalized, target)
+            self.gave |= recorded.sourced
+            self.termed |= held != await type_entities.in_service(conn)
+            linking: list[Proposal] = []
+            for p in proposals:
+                norm = normalized[(p.entity, p.surface)]
+                # REQ-2282: a name links as a row of the entity it was given to (amended
+                # 2026-12-26), else of the one its type's names are rows of (amended 2026-12-27).
+                entity = p.given or recorded.own.get(p.entity)
+                if norm is None or entity is None or (p.entity, norm) in recorded.rejected:
+                    continue
+                linking.append(replace(p, entity=entity))
+                norm = await row_name(conn, entity, p.surface)
+                built = await entity_for_build(conn, entity)
+                # A name that is an alias links as the one it stands for.
+                normalized[(entity, p.surface)] = (
+                    None if norm is None else built.aliases.get(norm, norm)
+                )
+                if entity not in self._held_names:
+                    rows, names = await _hub_rows(self._state, entity)
+                    self._held_names[entity] = {
+                        **{name: key for key, name in names},
+                        **{name: key for key, name, _display in rows},
+                    }
+            keys: dict[tuple[str, str], str] = {}
+            linked = added_names(linking, normalized)
+            for entity in sorted(linked):
+                # A name the rules fold onto one the entity holds joins that row, whose key may be
+                # of an identifier; any other is a row of its own, keyed by its name.
+                known = self._held_names.get(entity, {})
+                own = {name for name in linked[entity] if name not in known}
+                keyed = {
+                    **known,
+                    **(await hub_keys.of_names(conn, entity, own) if own else {}),
+                }
+                keys.update(((entity, name), keyed[name]) for name in linked[entity])
         self.added |= recorded.added
-        self.told |= recorded.told
-        return added_mentions(proposals, normalized, recorded.rejected)
+        return added_mentions(linking, normalized, keys)
 
     async def write(self, target: ScanTarget, found: list[tuple[TextRow, list[Mention]]]) -> None:
         from provisa.api._entity_tables import entity_store
@@ -461,17 +564,47 @@ class EngineTextSource:
 # -- runs -----------------------------------------------------------------------------------------
 
 
+async def terms_changed() -> None:
+    """After a term was made or restored for a type's names: its embedding and the metadata
+    exports follow, as after a curator's own save of one."""
+    from provisa.api.admin.reference_library_router import embed_terms
+    from provisa.api.metadata_export.publishing import notify_model_changed
+
+    org_id, _env = _bound()
+    await embed_terms(org_id)
+    await notify_model_changed(org_id, reason="glossary term created")
+
+
 async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]:
+    from provisa.api._entity_tables import refresh_entities
+    from provisa.api.app import _rebuild_schemas
+    from provisa.core import model_change
+    from provisa.entities.text import decisions, type_entities
     from provisa.entities.text.analyzer import Analyzer
     from provisa.entities.text.matcher import model_fingerprint
     from provisa.entities.text.scanner import ScanContext
     from provisa.entities.text.scope import load_targets
 
-    async with state.model_db.acquire() as conn:
+    async with (
+        model_change.scope("names found in text follow their types"),
+        state.model_db.acquire() as conn,
+    ):
         targets = await load_targets(conn)
         settings = await load_settings(conn)
         if not targets:
             return targets, settings, None
+        async with conn.transaction():
+            followed = await decisions.follow(conn, settings)
+        own = await type_entities.in_service(conn)
+    if own != settings.own:
+        settings = replace(settings, own=own)
+        await terms_changed()
+    if followed:
+        # The schema first, so a name's new entity is judged by the texts it came from before it
+        # holds it (REQ-2281); then the hubs, so this scan matches the names where they now are.
+        await _rebuild_schemas()
+        await refresh_entities(followed)
+    async with state.model_db.acquire() as conn:
         patterns = await load_patterns(state, conn)
     detector = detector_for(settings)
     analyzer = Analyzer(patterns, detector, settings)
@@ -484,8 +617,7 @@ async def _prepare(state: Any) -> tuple[list[ScanTarget], TextScanSettings, Any]
 
 
 async def _after_scan(state: Any, source: "EngineTextSource") -> None:
-    """REQ-2282 (amended 2026-12-02): the hubs of the text entities that gained an approved name
-    are refreshed, so the name is a hub row (and a pattern of the next cycle), and with them
+    """REQ-2282: the hubs of the entities that gained a name are refreshed, so the name is a hub row (and a pattern of the next cycle), and with them
     (REQ-2281 rule 13) the MENTIONS edges where a document's text is scanned; then the schema
     serves any hub, link or edge table that now stands and any pair of entities a mention now
     relates.
@@ -500,7 +632,9 @@ async def _after_scan(state: Any, source: "EngineTextSource") -> None:
     if source.found_in:
         async with state.model_db.acquire() as conn:
             scanned = {(t.table_id, t.column_name) for t in await load_targets(conn)}
-        if source.found_in - scanned:
+        # A name may be the first its entity holds of this text, or the entity made for it
+        # (REQ-2282, amended 2026-12-27), so its hub and values rules are read before it holds it.
+        if source.gave or source.found_in - scanned:
             from provisa.api.app import _rebuild_schemas
 
             await _rebuild_schemas()
@@ -512,27 +646,26 @@ async def _after_scan(state: Any, source: "EngineTextSource") -> None:
         from provisa.api._entity_tables import refresh_entities
 
         await refresh_entities(set(source.added), edges=bool(documents))
-    if source.told:
-        # After the hubs hold the names as their text writes them, never before.
-        from provisa.api.app import _rebuild_schemas
-
-        await _rebuild_schemas()
+    if source.termed:
+        await terms_changed()
     await _serve_new_link_tables(state)
 
 
 async def _serve_new_link_tables(state: Any) -> bool:
     """Rebuild the schema when an entity view the model now declares is not registered as it
-    declares it (REQ-2281, amended 2026-12-01: a text entity's first name registers its views),
-    or a text of an entity's documents mentions an entity the build relates it to by no MENTIONS
-    edge (REQ-2281 rule 13)."""
+    declares it (REQ-2281, amended 2026-12-01: an entity's first name registers its views),
+    or a scanned text mentions an entity the build does not relate it to by MENTIONS (REQ-2281
+    rule 13)."""
     from provisa.api.app import _rebuild_schemas
     from provisa.entities import served, views
-    from provisa.entities.mention_edges import stating_mentions
+    from provisa.entities.mention_edges import stating_mentions, text_mentions
 
     async with state.model_db.acquire() as conn:
         async with conn.transaction():
             changed = await views.sync(conn)
-        mentions = served.mention_keys(await stating_mentions(conn))
+        mentions = served.mention_keys(await stating_mentions(conn)) | served.text_mention_keys(
+            await text_mentions(conn)
+        )
     if not changed and mentions == served.served_mentions(*_bound()):
         return False
     await _rebuild_schemas()

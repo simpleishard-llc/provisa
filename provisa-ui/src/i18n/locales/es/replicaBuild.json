@@ -54,6 +54,7 @@
       "mailboxes_failed": "Buzones cuya lectura falló a mitad: {{total}}. Lo que se leyó de ellos se conserva y su lectura continúa en la próxima actualización. Son: {{accounts}}",
       "place_not_kept": "Esta réplica está completa, pero no se pudo guardar hasta dónde llegó su lectura, así que la próxima comprobación de cambios volverá a pedir la lectura: {{reason}}",
       "indexes_not_planned": "Esta réplica está completa y es legible, pero no se pudieron planificar sus índices, así que se lee sin ellos hasta que se vuelva a construir: {{reason}}",
+      "source_answered_no_rows": "La fuente respondió a esta actualización sin filas mientras la copia contiene algunas, así que la copia se conserva. Si la siguiente actualización también se responde sin filas, la copia se vacía. Para vaciarla ahora, vuelva a construir la copia desde esta página.",
       "andMore": "{{ids}} y {{more}} más",
       "other": "La última compilación anotó: {{code}}"
     },

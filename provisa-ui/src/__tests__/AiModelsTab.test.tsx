@@ -108,6 +108,7 @@ function state(overrides: Partial<AiModelsState> = {}): AiModelsState {
         batch_texts: null,
         batch_tokens: null,
         concurrent_requests: 4,
+        price_per_million_tokens: null,
       },
     ],
     ai_endpoints: [],
@@ -231,6 +232,30 @@ describe("AiModelsTab", () => {
       batch_tokens: null,
       concurrent_requests: 8,
     });
+  });
+
+  it("saves a vector model's price, and none when it is cleared", async () => {
+    // REQ-2282 (ESTIMATE): the price the registration form costs a first run at; none, no cost.
+    mockFetch.mockResolvedValue(state());
+    mockSet.mockResolvedValue({
+      success: true,
+      updated: ["vector_models"],
+      restart_required: false,
+    });
+    render(<AiModelsTab />);
+
+    const price = await screen.findByRole("textbox", { name: "Price (USD per million tokens)" });
+    expect(price).toHaveValue("");
+    expect(price).toHaveAttribute("placeholder", "none");
+    fireEvent.change(price, { target: { value: "$0.02" } });
+    fireEvent.click(screen.getByTestId("ai-models-save"));
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
+    expect(mockSet.mock.calls[0][0].vector_models?.[0].price_per_million_tokens).toBe(0.02);
+
+    fireEvent.change(price, { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("ai-models-save"));
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(2));
+    expect(mockSet.mock.calls[1][0].vector_models?.[0].price_per_million_tokens).toBeNull();
   });
 
   it("changing a role vendor away from anthropic saves the full vendor/model object", async () => {

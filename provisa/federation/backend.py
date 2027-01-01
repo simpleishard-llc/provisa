@@ -57,10 +57,14 @@ _PASSWORD = re.compile(r"(?i)\b(password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s;,]+)
 
 class SourceNotAttached(RuntimeError):
     """A statement reads a table the engine could not attach: the table, its source and why, in
-    place of the engine's own "table does not exist", which says none of them."""
+    place of the engine's own "table does not exist", which says none of them. ``moved_on``: the
+    cause is the source's connection rows, which this worker reads again (``attach_connection``)."""
 
-    def __init__(self, engine: str, source_id: str, table: str, cause: str) -> None:
+    def __init__(
+        self, engine: str, source_id: str, table: str, cause: str, *, moved_on: bool = False
+    ) -> None:
         self.source_id = source_id
+        self.moved_on = moved_on
         self.table = table
         said = _DIALLED.sub("", _PASSWORD.sub(r"\1=...", cause)).strip()
         super().__init__(
@@ -119,6 +123,12 @@ class EngineBackend:
     #: REQ-1494: whether the engine holds Provisa's fake functions (provisa_digest and the rest).
     #: A statement reading a faked column is refused, by the column's name, on one that does not.
     computes_fakes = False
+
+    #: REQ-2404: whether the compiled adapter keeps the reads of a front it serves on this engine,
+    #: run by the engine's own driver (:meth:`keeps`) or on a connection it lends (:meth:`lends`).
+    keeps_reads = False
+    #: REQ-2404: whether it keeps them on connections the engine lends (:meth:`lends`).
+    lends_reads = False
     #: REQ-2281 MATCHING: whether the engine computes edit distance (``levenshtein``), which an
     #: entity's fuzzy candidates are scored by. An engine's SQL holds it as a built-in function;
     #: the PostgreSQL engine's only through fuzzystrmatch, proven when it comes up (``PgBackend``).
@@ -425,6 +435,34 @@ class EngineBackend:
 
         await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed)
 
+    def store_commit(self, state: Any) -> Callable[[Sequence[exp.Expr]], None] | None:
+        """What runs statements that read and write this engine's store alone in one transaction
+        (blocking), or None for an engine that commits each statement alone."""
+        del state
+        return None
+
+    async def write_store(
+        self,
+        state: Any,
+        runtime: Any,
+        statements: Sequence[exp.Expr],
+        placed: Sequence[PlacedRows],
+        *,
+        reason: str,
+    ) -> None:
+        """Run ``statements`` (PostgreSQL trees that read and write this engine's store alone), then
+        put ``placed`` in place (:meth:`place_rows`), as the system's own work for ``reason``. The
+        base engine writes its store itself: each statement is one of its own."""
+        del state
+        from provisa.federation.execution_auth import run_as_system
+
+        for statement in statements:
+            # Off the event loop: one may hold a batch of rows (REQ-2404).
+            physical = await asyncio.to_thread(runtime.engine_physical, statement)
+            await run_as_system(runtime, physical, reason)
+        if placed:
+            await runtime.place_rows(placed, reason=reason)
+
     async def lays_out_placed_rows(self, state: Any, *, schema: str, table: str) -> bool:
         """Whether the standing table ``schema.table`` is laid out as :meth:`place_rows` replaces
         rows in it. True for a store that replaces them in any table."""
@@ -467,6 +505,13 @@ class EngineBackend:
         """What this engine must do once a new replica stands in its store. Nothing for an
         engine that reads its store's tables as they are."""
         del state
+
+    async def republish_replica(
+        self, state: Any, *, source_id: str, schema_name: str, table_name: str
+    ) -> None:
+        """Make again what this engine's store publishes over a replica (``export_view_address``)
+        once a build has given the replica other columns. Nothing for a store that publishes none."""
+        del state, source_id, schema_name, table_name
 
     def replica_read_catalog(self, state: Any) -> str | None:
         """The catalog a statement names this engine's store by when it reads a replica, or None
@@ -927,6 +972,14 @@ class EngineBackend:
         store. Generic across every engine: it always resolves through ``_materialize_store_ref``."""
         return self._materialize_store_ref(state)
 
+    def names_its_store(self, state: Any, catalog: str) -> bool:
+        """Whether ``catalog``, which no registered source is read through, is the one this engine
+        names its own store by, where an API source's kept copy is read. False on an engine whose
+        store has a fixed name the pipeline knows (``mat_store``, ``provisa_admin``) or is a
+        source's catalog too (a warehouse's one database)."""
+        del state, catalog
+        return False
+
     def materialize_store_target(self, state: Any, org_id: str) -> tuple[str, str]:
         """The (catalog, schema) an MV materializes into for THIS engine.
 
@@ -1052,10 +1105,18 @@ class EngineBackend:
         if self.engine.native_store != "duckdb":
             return None
         try:
-            mechanism = self.engine.connector_for_source(source).mechanism
+            connector = self.engine.connector_for_source(source)
         except UnreachableSource:
             return None  # only its own reader reads it
-        if mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+        if connector.mechanism in (Mechanism.DIRECT, Mechanism.FETCH):
+            return None
+        from provisa.codesource.builtin import TABLE_WRITTEN_TYPES
+        from provisa.federation.codehost_connectors import CodeHost
+
+        source_type = getattr(source.type, "value", source.type)
+        if isinstance(connector, CodeHost) and source_type in TABLE_WRITTEN_TYPES:
+            # REQ-2489, REQ-2491: its code is written from its registered tables at the schema
+            # build, so a table not registered yet has no attach: only its own reader reads it.
             return None
         from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
@@ -1104,17 +1165,20 @@ class EngineBackend:
             ):
                 return {}
         if self.engine.native_store == "duckdb":
-            from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+            from provisa.federation.listing_attach import listing_runtime
 
             merged = self._merged_source(source, schema_name, table_name)
             import duckdb
 
-            runtime = DuckDBFederationRuntime()
+            from provisa.file_source.files_glob import FileOutsideSourceGlob
+
             try:
-                return runtime.introspect_columns(merged)
-            except duckdb.Error:
+                with listing_runtime() as runtime:
+                    return runtime.introspect_columns(merged)
+            except (duckdb.Error, FileOutsideSourceGlob):
                 # Engine can't reach the source right now (e.g. offline extension install,
-                # source down): keep declared types. Introspection only augments — logged.
+                # source down), or the table's stored file pattern is refused (REQ-788: the save
+                # that puts it right is made through here): keep declared types. Introspection only augments — logged.
                 _log.warning(
                     "duckdb introspection of %s.%s failed; keeping declared types",
                     schema_name,
@@ -1122,8 +1186,6 @@ class EngineBackend:
                     exc_info=True,
                 )
                 return {}
-            finally:
-                runtime.close()
         if self.engine.native_store == "clickhouse":  # REQ-909 / REQ-912
             from types import SimpleNamespace
 
@@ -1243,12 +1305,17 @@ class EngineBackend:
             f"live ENGINE-terminal execution for engine {self.engine.name!r} is not wired"
         )
 
-    def lends(self, state: Any, statement: BoundStatement) -> bool:
+    def lends(self, state: Any, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """REQ-2404: whether ``statement`` is read on a connection lent as a direct PostgreSQL
         source's is (:meth:`lent_read`), which the compiled adapter can be lent too. Only
         PostgreSQL's engine lends one."""
-        del state, statement
+        del state, statement, streamed
         return False
+
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: whether ``statement`` (one :meth:`lends`) may call what the engine's database
+        defines under a name of the engine's own, so is lent no connection. Waits for the engine."""
+        raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
 
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) as a ``DirectResultStream``."""
@@ -1257,6 +1324,32 @@ class EngineBackend:
     def lent_pool(self, state: Any) -> Any:
         """REQ-2404: the ``PostgreSQLDriver`` whose lender lends a read's connections."""
         raise NotImplementedError(f"engine {self.engine.name!r} lends no connection")
+
+    def kept_line(self, state: Any) -> Any | None:
+        """REQ-2404: what the compiled adapter's line of this engine is made for, when the
+        engine's own driver runs the reads it keeps (:meth:`kept_read`); None where it does not.
+        One object for as long as those runs are made alike: a new one, and the last no longer
+        ``is_connected``, once they are not."""
+        del state
+        return None
+
+    def keeps(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether the engine's driver runs a kept read of the lowered ``tree``: it
+        has a :meth:`kept_line`, and nothing is refreshed for the statement before each read."""
+        del state, tree
+        return False
+
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether all the lowered ``tree`` calls is the engine's own, or Provisa's. An
+        engine that keeps no read answers for none."""
+        del state, tree
+        return False
+
+    def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
+        """REQ-2404: ``statement`` (one the engine :meth:`keeps`) run for the compiled adapter on
+        a thread of its line, as :meth:`execute_sync` runs it for a request. None when something
+        is to be done for it first that takes a request of Python's."""
+        raise NotImplementedError(f"engine {self.engine.name!r} runs no kept read itself")
 
     def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """Describe a statement's result shape without running it (REQ-589). ``None``: this
@@ -1326,6 +1419,32 @@ class TrinoBackend(EngineBackend):
         from provisa.federation.replica_target import copy_batch
 
         await asyncio.to_thread(copy_batch, self.engine.materialize_store(), schema, table, batch)
+
+    async def write_store(
+        self,
+        state: Any,
+        runtime: Any,
+        statements: Sequence[exp.Expr],
+        placed: Sequence[PlacedRows],
+        *,
+        reason: str,
+    ) -> None:
+        """Written in the store, in one transaction on a connection to it: Trino's connector makes
+        a merge of an UPDATE or DELETE it cannot send whole to the store, refuses one on a table
+        with no primary key, and commits each statement alone. A table is made before it, by Trino:
+        two transactions that each make one they share (two entities' of one domain) see no table
+        of the other's, and the second to commit fails."""
+        import sqlglot.expressions as exp
+
+        from provisa.federation.placed_rows import commit_in_store
+
+        made: list[exp.Expr] = []
+        rest: list[exp.Expr] = []
+        for statement in statements:
+            plain = isinstance(statement, exp.Create) and statement.expression is None
+            (made if plain else rest).append(statement)
+        await super().write_store(state, runtime, made, (), reason=reason)
+        await asyncio.to_thread(commit_in_store, self.engine.materialize_store(), placed, rest)
 
     def session_rows(self, state: Any) -> Any:
         """REQ-2176: Trino's session tables are in its PostgreSQL materialization store, written
@@ -1521,15 +1640,21 @@ class TrinoBackend(EngineBackend):
         Trino reads replicas from, in its replicas schema (REQ-1912)."""
         from provisa.federation import store_writer
         from provisa.federation.native_backend import rebuild_emptied
-        from provisa.federation.replica_routing import landing_worklist
+        from provisa.federation.replica_routing import landing_worklist, standing_replicas
 
         reconciled: list[tuple[str, str]] = []
-        for src, schema_name, table_name, columns, pk_columns, _filter in await landing_worklist(
-            self.engine, state
-        ):
+        worklist = await landing_worklist(self.engine, state)
+        standing = await standing_replicas(state) if worklist else {}
+        for src, schema_name, table_name, columns, pk_columns, _filter in worklist:
+            key = (src.id, schema_name, table_name)
             address = self.replica_address(
                 state, source_id=src.id, schema_name=schema_name, table_name=table_name
             )
+            if key in standing and await self.landed_table_exists(
+                state, schema=address.schema, table=address.table
+            ):
+                reconciled.append((src.id, table_name))
+                continue
             outcome = await store_writer.reconcile_table(
                 self.engine.materialize_store(),
                 schema=address.schema,
@@ -1538,10 +1663,10 @@ class TrinoBackend(EngineBackend):
                 pk_columns=pk_columns,
                 key_after_landing=True,
             )
-            if outcome == "recreated":
-                # The table's rows were dropped with it: its record no longer describes it, and a
-                # build is asked for (a TTL -1 replica is never refreshed otherwise).
-                await rebuild_emptied(state, (src.id, schema_name, table_name))
+            if outcome == "recreated" or (outcome == "created" and key in standing):
+                # The table's rows were dropped with it, or a landed one was gone from the store: its
+                # record no longer describes it, and a build is asked for.
+                await rebuild_emptied(state, key)
             reconciled.append((src.id, table_name))
         return reconciled
 
@@ -1674,6 +1799,11 @@ class TrinoBackend(EngineBackend):
         if isinstance(exc, SourceNotAttached):
             return "connection"
         return trino_lifecycle.classify_error(exc)
+
+    def refusal_of(self, exc: Exception) -> ReadRefused | None:
+        from provisa.federation import trino_lifecycle
+
+        return trino_lifecycle.refusal_of(exc)
 
     def write_config(self, state: Any, config_path: str) -> None:
         from provisa.federation import trino_lifecycle
@@ -1877,6 +2007,7 @@ class TrinoBackend(EngineBackend):
         from provisa.core.operator_floor import floor_setting
         from provisa.federation.attach_connection import catalog_mark
         from provisa.federation.attach_record import Made
+        from provisa.federation.bundled_duckdb import refuse_brotli_read_by
         from provisa.jdbc_source.attach import attach_type, attach_view
 
         record = attach_record_of(state)
@@ -1894,6 +2025,7 @@ class TrinoBackend(EngineBackend):
                 named = attach_type(source, self.engine)
                 if named is not None:
                     source = attach_view(source, named)
+                refuse_brotli_read_by(self.engine, source)
                 held = None if record is None else record.held(name)
                 if held is not None and held.made_at > made_at:
                     return  # made since from newer rows: never pointed back

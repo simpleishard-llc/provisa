@@ -16,7 +16,10 @@
 //   click (useRequiredFields). It is disabled only when there is nothing to act on (`.length === 0`).
 // - (REQ-2277 rule 2, maintainer 2026-11-26: a one-field prompt is a form too.) No button, in a
 //   form or not, primary or not, is disabled by an empty typed value (`!x.trim()`,
-//   `x.trim() === ""`, or `!x` / `x === ""` on a field's own value): its press checks it.
+//   `x.trim() === ""`, or `!x` / `x === ""` on a field's own value): its press checks it. The same
+//   holds when the disabled state arrives through a component's prop: `<Star target={x.trim() ? q :
+//   null} />` whose button is `disabled={target === null}`, or a wrapper that passes `disabled` on
+//   (disablingProps reads which props of which components do so).
 // - A field that blocks submit carries the required marker: a field a submit handler refuses while
 //   empty is `required`, every field named to useRequiredFields is spread onto its control, and a
 //   native select given `.native(...)` draws <RequiredMark /> in its label.
@@ -91,6 +94,12 @@ const isEmptyLiteral = (e: ts.Expression) => {
   return (ts.isStringLiteralLike(x) && x.text === "") || x.kind === ts.SyntaxKind.NullKeyword;
 };
 
+/** `""`, `null` or `undefined`. */
+const isNothing = (e: ts.Expression) => {
+  const x = strip(e);
+  return isEmptyLiteral(x) || (ts.isIdentifier(x) && x.text === "undefined");
+};
+
 /** `x.trim()` → `x`. */
 function trimmed(e: ts.Expression): ts.Expression | undefined {
   const x = strip(e);
@@ -107,8 +116,138 @@ function trimmed(e: ts.Expression): ts.Expression | undefined {
 const isName = (e: ts.Expression) =>
   ts.isIdentifier(e) || ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e);
 
-export function checkRequiredRules(fileName: string, source: string): RequiredViolation[] {
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const parse = (fileName: string, source: string) =>
+  ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+/** The buttons a `disabled` reaches directly. */
+const BUTTONS = ["Button", "DestructiveConfirmButton", "ActionIcon"];
+
+/** When a component's prop disables a button inside it: while it is set (`disabled={disabled}`), or
+ *  while it is empty (`disabled={target === null}`). */
+type DisablesWhen = "set" | "empty";
+/** Each component's props that disable a button inside it, by component name. */
+export type DisablingProps = ReadonlyMap<string, ReadonlyMap<string, DisablesWhen>>;
+
+interface ComponentSource {
+  name: string;
+  /** Each destructured prop, by its name in the body. */
+  props: Map<string, string>;
+  /** The name the other props are gathered under (`...rest`). */
+  rest?: string;
+  body: ts.Node;
+}
+
+/** The components of a file whose props are destructured in their parameter. */
+function componentsOf(sf: ts.SourceFile): ComponentSource[] {
+  const found: ComponentSource[] = [];
+  const add = (
+    name: string,
+    fn: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction,
+  ) => {
+    const param = fn.parameters[0]?.name;
+    if (!/^[A-Z]/.test(name) || !param || !ts.isObjectBindingPattern(param) || !fn.body) return;
+    const component: ComponentSource = { name, props: new Map(), body: fn.body };
+    for (const b of param.elements) {
+      if (!ts.isIdentifier(b.name)) continue;
+      if (b.dotDotDotToken) component.rest = b.name.text;
+      else
+        component.props.set(b.name.text, (b.propertyName ?? b.name).getText().replace(/["']/g, ""));
+    }
+    found.push(component);
+  };
+  const look = (n: ts.Node) => {
+    if (ts.isFunctionDeclaration(n) && n.name) add(n.name.text, n);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+      // `const X = (…) => …`, and the same inside memo(…) or forwardRef(…).
+      let fn: ts.Expression = n.initializer;
+      while (ts.isCallExpression(fn) && fn.arguments[0]) fn = fn.arguments[0];
+      if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) add(n.name.text, fn);
+    }
+    ts.forEachChild(n, look);
+  };
+  look(sf);
+  return found;
+}
+
+/** The props that disable a button inside each component of these sources, followed through the
+ *  components that hand them on. */
+export function disablingProps(sources: readonly string[]): DisablingProps {
+  const components = sources.flatMap((source) => componentsOf(parse("component.tsx", source)));
+  const known = new Map<string, Map<string, DisablesWhen>>(
+    BUTTONS.map((tag) => [tag, new Map<string, DisablesWhen>([["disabled", "set"]])]),
+  );
+  let grew = true;
+  const learn = (component: string, prop: string, when: DisablesWhen) => {
+    const props = known.get(component) ?? new Map<string, DisablesWhen>();
+    if (props.has(prop)) return;
+    known.set(component, props.set(prop, when));
+    grew = true;
+  };
+
+  const read = ({ name, props, rest, body }: ComponentSource) => {
+    const propOf = (e: ts.Expression): string | undefined => {
+      const x = strip(e);
+      return ts.isIdentifier(x) ? props.get(x.text) : undefined;
+    };
+    /** The props a `disabled` expression turns on. */
+    const disabledBy = (e: ts.Expression) => {
+      const x = strip(e);
+      const set = propOf(x);
+      if (set) learn(name, set, "set");
+      if (ts.isPrefixUnaryExpression(x) && x.operator === ts.SyntaxKind.ExclamationToken) {
+        const empty = propOf(trimmed(x.operand) ?? x.operand);
+        if (empty) learn(name, empty, "empty");
+      }
+      if (!ts.isBinaryExpression(x)) return;
+      const op = x.operatorToken.kind;
+      if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.AmpersandAmpersandToken) {
+        disabledBy(x.left);
+        disabledBy(x.right);
+      } else if (
+        (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken) &&
+        isNothing(x.right)
+      ) {
+        const empty = propOf(trimmed(x.left) ?? x.left);
+        if (empty) learn(name, empty, "empty");
+      }
+    };
+    const look = (n: ts.Node) => {
+      if (isJsxEl(n)) {
+        for (const [prop, when] of [...(known.get(tagOf(n)) ?? [])]) {
+          const e = attrExpr(n, prop);
+          if (e && when === "set") disabledBy(e);
+          else if (e) {
+            const handed = propOf(e);
+            if (handed) learn(name, handed, "empty");
+          } else if (
+            rest !== undefined &&
+            attrNode(n, prop) === undefined &&
+            ![...props.values()].includes(prop) &&
+            opening(n).attributes.properties.some(
+              (a) => ts.isJsxSpreadAttribute(a) && a.expression.getText() === rest,
+            )
+          ) {
+            learn(name, prop, when);
+          }
+        }
+      }
+      ts.forEachChild(n, look);
+    };
+    look(body);
+  };
+  while (grew) {
+    grew = false;
+    components.forEach(read);
+  }
+  return known;
+}
+
+export function checkRequiredRules(
+  fileName: string,
+  source: string,
+  disabling: DisablingProps = new Map(),
+): RequiredViolation[] {
+  const sf = parse(fileName, source);
   const violations: RequiredViolation[] = [];
   const report = (rule: RequiredRule, node: ts.Node, detail: string) =>
     violations.push({
@@ -209,6 +348,39 @@ export function checkRequiredRules(fileName: string, source: string): RequiredVi
     return found;
   };
 
+  /** The typed values whose emptiness makes an expression nothing: `x.trim() ? q : null`,
+   *  `x.trim() === "" ? null : q`, `x.trim() || null`, `x.trim() && q`, and `x.trim()` itself. */
+  const nothingWhenEmpty = (e: ts.Expression): string[] => {
+    const x = strip(e);
+    /** The values a condition holds to be typed: `x.trim()`, `x` (a field), `x.trim() !== ""`. */
+    const typed = (c: ts.Expression): string[] => {
+      const y = strip(c);
+      const trim = trimmed(y);
+      if (trim) return isName(trim) ? [trim.getText()] : [];
+      if (isName(y)) return fields.has(y.getText()) ? [y.getText()] : [];
+      if (!ts.isBinaryExpression(y)) return [];
+      const op = y.operatorToken.kind;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken)
+        return [...typed(y.left), ...typed(y.right)];
+      const differs =
+        op === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        op === ts.SyntaxKind.ExclamationEqualsToken;
+      return differs && isNothing(y.right) ? typed(y.left) : [];
+    };
+    if (ts.isConditionalExpression(x)) {
+      if (isNothing(x.whenFalse)) return typed(x.condition);
+      if (isNothing(x.whenTrue)) return emptyValues(x.condition);
+      return [];
+    }
+    if (ts.isBinaryExpression(x)) {
+      const op = x.operatorToken.kind;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken) return typed(x.left);
+      if (op === ts.SyntaxKind.BarBarToken && isNothing(x.right)) return typed(x.left);
+      return [];
+    }
+    return typed(x);
+  };
+
   const checkDisabled = (what: string, node: ts.Node, e: ts.Expression | undefined) => {
     if (!e) return;
     const missing = missingFields(e);
@@ -305,7 +477,7 @@ export function checkRequiredRules(fileName: string, source: string): RequiredVi
       const tag = tagOf(n);
       if (tag === "SaveButton") checkDisabled("<SaveButton>", n, attrExpr(n, "disabled"));
       if (isPrimaryButton(n)) checkDisabled("the primary <Button>", n, attrExpr(n, "disabled"));
-      else if (["Button", "DestructiveConfirmButton", "ActionIcon"].includes(tag)) {
+      else if (BUTTONS.includes(tag)) {
         const disabled = attrExpr(n, "disabled");
         const empty = disabled ? emptyValues(disabled) : [];
         if (empty.length > 0) {
@@ -314,6 +486,20 @@ export function checkRequiredRules(fileName: string, source: string): RequiredVi
             n,
             `<${tag}> disabled by empty ${empty.join(", ")}: check it on the press (useRequiredFields)`,
           );
+        }
+      }
+      // A component that disables a button inside it by this prop (SaveButton has its own check).
+      if (!BUTTONS.includes(tag) && tag !== "SaveButton") {
+        for (const [prop, when] of disabling.get(tag) ?? []) {
+          const e = attrExpr(n, prop);
+          const empty = !e ? [] : when === "set" ? emptyValues(e) : nothingWhenEmpty(e);
+          if (empty.length > 0) {
+            report(
+              "action-disabled-by-empty-value",
+              n,
+              `<${tag}> disabled through its ${prop} by empty ${empty.join(", ")}: check it on the press (useRequiredFields)`,
+            );
+          }
         }
       }
       if (tag === "FormFooter") {

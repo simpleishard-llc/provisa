@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -403,7 +404,8 @@ class TestKafkaProvider:
         fake_module = MagicMock()
         fake_module.AIOKafkaConsumer = lambda *a, **kw: consumer
 
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = []
             async for ev in provider.watch("orders"):
                 events.append(ev)
@@ -426,7 +428,8 @@ class TestKafkaProvider:
         fake_module = MagicMock()
         fake_module.AIOKafkaConsumer = lambda *a, **kw: consumer
 
-        with patch.dict("sys.modules", {"aiokafka": fake_module}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aiokafka", fake_module)
             events = []
             async for ev in provider.watch("topic"):
                 events.append(ev)

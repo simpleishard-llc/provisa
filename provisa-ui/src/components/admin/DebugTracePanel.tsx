@@ -226,7 +226,12 @@ export function DebugTracePanel({ orgId: ownOrg }: { orgId?: string }) {
               data-testid="debug-trace-minutes"
             />
           </FormField>
-          <Button onClick={start} disabled={busy || !canStart} data-testid="debug-trace-start">
+          <Button
+            data-changes="true"
+            onClick={start}
+            disabled={busy || !canStart}
+            data-testid="debug-trace-start"
+          >
             {t("debugTracePanel.start")}
           </Button>
         </FieldGroup>
@@ -263,6 +268,7 @@ export function DebugTracePanel({ orgId: ownOrg }: { orgId?: string }) {
                 <Table.Td>
                   {(platform || w.scope !== "org") && (
                     <Button
+                      data-changes="true"
                       size="xs"
                       variant="default"
                       disabled={busy}
@@ -297,6 +303,7 @@ export function DebugTracePanel({ orgId: ownOrg }: { orgId?: string }) {
                 />
               </FormField>
               <Button
+                data-changes="true"
                 onClick={permit}
                 disabled={busy || trimmedHintRole === ""}
                 data-testid="debug-trace-hint-permit"
@@ -324,6 +331,7 @@ export function DebugTracePanel({ orgId: ownOrg }: { orgId?: string }) {
                     <Table.Td>{r.role_id}</Table.Td>
                     <Table.Td>
                       <Button
+                        data-changes="true"
                         size="xs"
                         variant="default"
                         disabled={busy}

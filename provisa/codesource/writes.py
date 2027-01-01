@@ -93,7 +93,7 @@ async def plan(state: Any, table_id: int, tree: exp.Expr, params: list | None) -
     primary key."""
     from provisa.api.org_runtime import sources_of
     from provisa.codesource.names import name_tables
-    from provisa.codesource.table import export_of
+    from provisa.codesource.table import table_export
     from provisa.compiler.sql_rewrite import split_read
 
     table = _table(state, table_id)
@@ -101,7 +101,10 @@ async def plan(state: Any, table_id: int, tree: exp.Expr, params: list | None) -
     name = table["table_name"]
     operation = operation_of(tree)
     prepared = await _prepared(state, table, sources_of(state))
-    function = export_of(table)
+    export = table_export(prepared.manifest, table)
+    if export is None:
+        raise MutationRefused(name, "its source's code has no @table function of that name")
+    function = export.name
     forms = name_tables(prepared.manifest).get(function, {}).get("columns", [])
     declared = {f["sql"]: f["name"] for f in forms} | {f["name"]: f["name"] for f in forms}
     registered_key = [c["column_name"] for c in table["columns"] if c.get("is_primary_key")]

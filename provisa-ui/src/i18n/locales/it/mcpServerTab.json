@@ -1,6 +1,6 @@
 {
   "mcpServerTab": {
-    "intro": "Il server Model Context Protocol (MCP) espone agli agenti IA esterni l'individuazione governata del catalogo e l'esecuzione SQL. Ogni chiamata è governata dal ruolo del chiamante, e il server non ricade mai su admin per impostazione predefinita.",
+    "intro": "Il server Model Context Protocol (MCP) espone ai client IA l'individuazione governata del catalogo e l'esecuzione SQL. Ogni chiamata è governata dal ruolo del chiamante, e il server non ricade mai su admin per impostazione predefinita.",
     "loading": "Caricamento…",
     "statusLabel": "Stato",
     "statusEnabled": "Abilitato",

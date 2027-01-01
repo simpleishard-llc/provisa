@@ -181,6 +181,8 @@ class Reader:
     """Whose rights a request runs under: the caller's own surface, role and masks."""
 
     surface: RoleSurface
+    #: The surface's schema as the caller is served it (``api.person_schema``, REQ-2478).
+    schema: GraphQLSchema
     role_id: str
     # (table id, role) -> {column: (rule, data type)}, as the governed read holds them.
     masks: Mapping[tuple[int, str], Mapping[str, tuple[MaskingRule, str]]]
@@ -190,7 +192,7 @@ class Reader:
     def types(self) -> dict[str, EntityType]:
         """The types the caller can be answered by key. One whose key the caller reads masked on
         every row is not among them: a condition on a masked column is refused (V005)."""
-        return entity_types(self.surface.schema, self.surface.context, self._in_clear)
+        return entity_types(self.schema, self.surface.context, self._in_clear)
 
     def _in_clear(self, table_id: int, column: str) -> bool | None:
         """Whether the caller reads ``column`` in clear, None where it depends on the row: by the
@@ -202,10 +204,11 @@ class Reader:
         return None if own and table_id in self.views else own
 
 
-def reader(state: Any, surface: RoleSurface, role_id: str) -> Reader:
+def reader(state: Any, surface: RoleSurface, role_id: str, schema: GraphQLSchema) -> Reader:
     # What governs a surface is the model it was built for (RoleSurface.model).
     model = state if surface.model is None else surface.model
-    return Reader(surface, role_id, model.masking_rules, _views(surface, model.view_sql_map))
+    views = _views(surface, model.view_sql_map)
+    return Reader(surface, schema, role_id, model.masking_rules, views)
 
 
 def _views(surface: RoleSurface, view_sql_map: Mapping[str, str]) -> frozenset[int]:
@@ -230,20 +233,26 @@ class Federated:
     schema: GraphQLSchema
     sdl: str
     types: dict[str, EntityType]
+    #: The role's schema as the caller is served it (REQ-2478), which this was made from.
+    base: GraphQLSchema
 
 
 # (org, role) -> the federated form of that role's surface. A surface is replaced whole at each
-# build (role_surface.install_surface), so a kept form is reused only for the very surface it was
-# made from. The surface is held weakly: once the runtime drops it, it and its form are freed.
+# build (role_surface.install_surface), so a kept form is reused only for the very surface, and the
+# very schema of it the caller is served, it was made from. The surface is held weakly: once the
+# runtime drops it, it and its form are freed.
 _federated: dict[tuple[str | None, str], tuple[weakref.ref[RoleSurface], Federated]] = {}
 
 
-def federated(surface: RoleSurface, org_id: str | None, role_id: str) -> Federated:
+def federated(
+    surface: RoleSurface, org_id: str | None, role_id: str, base: GraphQLSchema
+) -> Federated:
+    """The federated form of ``surface``, of ``role_id`` in ``org_id``, made from ``base``: the
+    role's schema as the caller is served it (``api.person_schema.served_schema``, REQ-2478)."""
     of = (org_id, role_id)
     kept = _federated.get(of)
-    if kept is not None and kept[0]() is surface:
+    if kept is not None and kept[0]() is surface and kept[1].base is base:
         return kept[1]
-    base = surface.schema
     if base.query_type is None:
         raise ApiError(
             400,
@@ -258,6 +267,7 @@ def federated(surface: RoleSurface, org_id: str | None, role_id: str) -> Federat
         build_federation_schema(base, tables, keys),
         generate_federation_sdl(base, {t.type_name: " ".join(t.keys) for t in types.values()}),
         types,
+        base,
     )
 
     def freed(gone: weakref.ref[RoleSurface]) -> None:
@@ -579,9 +589,14 @@ class FieldsRead:
 
 
 def routed_read(
-    state: Any, surface: Any, role_id: str, query: str, variables: dict | None
+    state: Any,
+    surface: Any,
+    role_id: str,
+    schema: GraphQLSchema,
+    query: str,
+    variables: dict | None,
 ) -> tuple[DocumentNode, EntitiesRead | FieldsRead] | None:
-    """A request the caller's own schema refused, read by the schema the subgraph publishes: the
+    """A request the caller's own ``schema`` refused, read by the schema the subgraph publishes: the
     document, and the governed read it comes to under the caller's ``surface``. None when it is no
     router's read, so the caller's own refusal stands: no subgraph is served, the published schema
     refuses it too, it is not one query, it asks for ``_service`` (its SDL names what the declared
@@ -607,13 +622,13 @@ def routed_read(
     if published.schema.query_type is None:
         return None  # it reads nothing: nothing is published, and that is not this caller's error
     org_id = state.active_org_id
-    fed = federated(published, org_id, declared.sdl_role)
+    fed = federated(published, org_id, declared.sdl_role, published.schema)
     try:
         document = parse_query(fed.schema, query, ctx=published.context)
     except UNSEEN:
         return None
     given = coerce_variable_defaults(document, variables)
-    own = reader(state, surface, role_id)
+    own = reader(state, surface, role_id, schema)
     read = federation_read(document, given, fed, own)
     if isinstance(read, ServiceRead):
         return None
@@ -625,9 +640,11 @@ def routed_read(
 def _fields_read(
     document: DocumentNode, variables: dict, fed: Federated, own: Reader
 ) -> FieldsRead | None:
-    schema = own.surface.schema
+    schema = own.schema
     operation = next(d for d in document.definitions if isinstance(d, OperationDefinitionNode))
     seen = _Seen(own.surface, fed.schema, _fragments(document), variables)
+    if schema.query_type is None:
+        return None  # the caller reads nothing, and is told so by its own schema
     published = fed.schema.query_type
     assert published is not None  # build_federation_schema: a subgraph has its query fields
     selections = operation.selection_set.selections
@@ -772,7 +789,7 @@ def _entities_read(
     wheres: list[tuple[EntityType, ObjectValueNode]] = []
     values: dict[str, Any] = {}
     definitions: list[VariableDefinitionNode] = []
-    schema = own.surface.schema
+    schema = own.schema
     seen = _Seen(own.surface, fed.schema, _fragments(document), variables)
     taken = {d.variable.name.value for d in operation.variable_definitions}
     for group in groups.values():
@@ -835,9 +852,9 @@ def _entities_read(
 
 def _key_comparisons(own: Reader, entity: EntityType) -> dict[str, GraphQLInputObjectType]:
     """How the caller's schema compares each key field of ``entity``."""
-    where_type = get_named_type(
-        own.surface.schema.query_type.fields[entity.root_field].args["where"].type
-    )
+    query = own.schema.query_type
+    assert query is not None  # it holds the entity's root field (Reader.types)
+    where_type = get_named_type(query.fields[entity.root_field].args["where"].type)
     assert isinstance(where_type, GraphQLInputObjectType)
     compared = {k: get_named_type(where_type.fields[k].type) for k in entity.keys}
     return {k: t for k, t in compared.items() if isinstance(t, GraphQLInputObjectType)}

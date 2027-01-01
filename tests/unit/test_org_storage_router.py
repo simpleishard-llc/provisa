@@ -64,8 +64,12 @@ def app_state(admin_db, monkeypatch):
         rebuilt=rebuilt,
     )
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+
     # The guard and the acting-org resolution belong to the request pipeline, not to this surface.
-    monkeypatch.setattr(router_mod, "require_org_settings", lambda request: None)
+    async def _admitted(request):
+        return None
+
+    monkeypatch.setattr(router_mod, "require_org_wide_settings", _admitted)
     monkeypatch.setattr(router_mod, "require_deployment_settings", lambda request: None)
     monkeypatch.setattr(router_mod, "require_active_org_id", lambda request: "acme")
 
@@ -126,7 +130,9 @@ def caller(monkeypatch):
     def _as(*rights: str):
         caps.clear()
         caps.update(rights)
-        return SimpleNamespace(state=SimpleNamespace(identity=SimpleNamespace(user_id="alice")))
+        return SimpleNamespace(
+            state=SimpleNamespace(identity=SimpleNamespace(user_id="alice"), active_org_id="acme")
+        )
 
     return _as
 

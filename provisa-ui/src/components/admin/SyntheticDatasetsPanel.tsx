@@ -255,6 +255,7 @@ export function SyntheticDatasetsPanel({
             <Table.Td>
               <Group gap={4}>
                 <Button
+                  data-changes="true"
                   size="xs"
                   loading={busy === `generate:${d.id}`}
                   onClick={() => act(`generate:${d.id}`, () => generateDataset(env, d.id))}
@@ -278,6 +279,7 @@ export function SyntheticDatasetsPanel({
                   {t("syntheticDatasets.report")}
                 </Button>
                 <Button
+                  data-changes="true"
                   size="xs"
                   variant="default"
                   color="red"

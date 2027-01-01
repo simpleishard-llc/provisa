@@ -505,6 +505,19 @@ LIMIT 25`;
     expect(refusal(d)?.key).toBe("graphFrame.sparqlDropNoPath");
   });
 
+  it("adds the links of every class one hop away, each its own OPTIONAL", () => {
+    // Amended 2026-12-26, as in the Cypher view: vets are one hop from ?s (pets) and ?o (inquiries).
+    const both: SparqlVocabulary = {
+      ...vocabulary,
+      edges: [...vocabulary.edges, edge("ANSWERED_BY", "inquiries", "vets")],
+    };
+    const q = queryOf(
+      droppedQuery(FRAME, { kind: "class", iri: iri("vets") }, both, null, [], scopeOf(both)),
+    );
+    expect(q).toContain("OPTIONAL { ?s rel:TREATED_BY ?vets . ?vets a ps:vets . }");
+    expect(q).toContain("OPTIONAL { ?o rel:ANSWERED_BY ?vets2 . ?vets2 a ps:vets . }");
+  });
+
   it("joins along one path when several are as short, from one variable", () => {
     // ?s (pets) and ?o (inquiries) are each two hops from staff, through vets.
     const tied: SparqlVocabulary = {

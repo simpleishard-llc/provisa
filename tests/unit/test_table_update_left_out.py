@@ -22,7 +22,9 @@ import pytest
 from sqlalchemy import select, update
 
 from provisa.api import app as appmod
+from provisa.api.admin.schema import admin_schema  # before ``plane`` replaces the pool it takes
 from provisa.core.schema_org import registered_tables, table_columns
+from provisa.entities.crosswalk import COLUMNS as CROSSWALK_COLUMNS
 from tests.unit.gate_identity import serve_every_column
 from tests.unit.test_data_steward_domain_scope import (  # the real-database harness
     _info,
@@ -48,6 +50,7 @@ TABLE_SETTINGS: dict[str, Any] = {
     "unique_constraints": [{"name": "uq", "columns": ["email"]}],
     "landing_filter": "amount > 0",
     "read_wait": 7,
+    "freshness_gate": True,
     "log": {"kind": "usage", "describes": None, "mapping": {}},
     "load_protected": False,
     "off_peak_window": "01:00-05:00",
@@ -177,14 +180,13 @@ async def _column(editor, name: str = "id") -> dict[str, Any]:
     return dict(row._mapping)
 
 
-async def _save(editor, **given: Any) -> Any:
+async def _save(editor, *, table: str = "orders", **given: Any) -> Any:
     """The answer to the ``updateTable`` a client sends naming the table's address, its columns
     and ``given``, and nothing else."""
-    from provisa.api.admin.schema import admin_schema
     from provisa.api.mcp.table_edit import read_table
 
     sent = {
-        "version": (await read_table(editor.ids["orders"])).version,
+        "version": (await read_table(editor.ids[table])).version,
         "sourceId": "pg",
         "domainId": "sales",
         "schemaName": "public",
@@ -311,6 +313,64 @@ async def test_a_setting_that_takes_no_null_is_refused_by_name(editor):
     )
 
 
+# --- REQ-2281 (amended 2026-12-24): the mark of an MDM mapping -------------------------------------
+
+CANONICAL = [{"name": c, "visibleTo": [], "dataType": "varchar"} for c in CROSSWALK_COLUMNS]
+
+
+async def test_the_mark_is_saved_with_the_table_and_kept_by_an_update_that_leaves_it_out(editor):
+    await _saved(editor, columns=CANONICAL, mdmMapping=True)
+    assert (await _row(editor))["mdm_mapping"] is True
+    await _saved(editor, columns=CANONICAL, description="edited")
+    assert (await _row(editor))["mdm_mapping"] is True
+    await _saved(editor, columns=CANONICAL, mdmMapping=False)
+    assert (await _row(editor))["mdm_mapping"] is False
+
+
+async def test_the_mark_goes_by_the_names_sql_serves(editor):
+    renamed = [{**CANONICAL[0], "name": "entity_type", "alias": "entity"}, *CANONICAL[1:]]
+    await _saved(editor, columns=renamed, mdmMapping=True)
+    assert (await _row(editor))["mdm_mapping"] is True
+
+
+@pytest.mark.parametrize("missing", CROSSWALK_COLUMNS)
+async def test_a_mark_on_a_table_missing_a_column_is_refused_naming_it(editor, missing):
+    result = await _save(
+        editor, columns=[c for c in CANONICAL if c["name"] != missing], mdmMapping=True
+    )
+    assert (result["success"], result["code"]) == (False, "entity.mdm_mapping_missing_column")
+    assert result["params"] == {
+        "table": "sales.orders",
+        "missing": missing,
+        "columns": "entity, master_id, source, table, columns, keys",
+    }
+    assert (await _row(editor))["mdm_mapping"] is False
+
+
+async def test_a_marked_table_does_not_lose_a_canonical_column(editor):
+    await _saved(editor, columns=CANONICAL, mdmMapping=True)
+    result = await _save(editor, columns=CANONICAL[:-1])
+    assert (result["code"], result["params"]["missing"]) == (
+        "entity.mdm_mapping_missing_column",
+        "keys",
+    )
+
+
+async def test_the_mark_takes_no_null(editor):
+    result = await _save(editor, mdmMapping=None)
+    assert (result["code"], result["params"]) == (
+        "schema.table_setting_null",
+        {"setting": "mdmMapping"},
+    )
+
+
+async def test_an_agent_that_edits_a_marked_table_sends_the_mark_back(editor):
+    from provisa.api.mcp.table_edit import read_table
+
+    await _saved(editor, columns=CANONICAL, mdmMapping=True)
+    assert (await read_table(editor.ids["orders"])).mdm_mapping is True
+
+
 # --- a view's definition: its SQL, or the metrics it is composed of -------------------------------
 
 SPEC = {"metrics": ["revenue"], "dimensions": ["email"], "filters": []}
@@ -331,11 +391,13 @@ async def test_an_update_that_leaves_a_views_definition_out_keeps_it(editor, mon
     # The table form sends the SQL the metrics were compiled to, as it read it.
     await _saved(editor, viewSql=SQL)
     assert (await _row(editor))["view_metrics"] == SPEC
-    # SQL of its own replaces the metrics: a view is defined by one or the other (REQ-1318).
+    # SQL of its own is refused: the metrics write the view's (REQ-2281, A GENERATED VIEW'S SQL IS
+    # NOT EDITED; tests/unit/test_generated_view_sql.py).
     other = "SELECT id, email, amount FROM sales.invoices WHERE amount > 1"
-    await _saved(editor, viewSql=other)
+    refused = await _save(editor, viewSql=other)
+    assert (refused["success"], refused["code"]) == (False, "schema.view_sql_from_metrics")
     row = await _row(editor)
-    assert (row["view_sql"], row["view_metrics"]) == (other, None)
+    assert (row["view_sql"], row["view_metrics"]) == (SQL, SPEC)
 
 
 async def test_metrics_given_to_a_view_replace_its_sql_with_what_they_compile_to(

@@ -35,6 +35,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.join_groups import put_in_place
 from provisa.core import identity_caches
 
 #: The command kind a source operation that reads rows is registered as.
@@ -275,5 +276,5 @@ def expand(
         # column of one makes the relation a lateral one.
         if any(isinstance(c, exp.Column) for a in call.expressions for c in a.find_all(exp.Column)):
             subquery = exp.Lateral(this=exp.Subquery(this=relation), alias=alias)
-        table.replace(subquery)
+        put_in_place(table, subquery)
     return True

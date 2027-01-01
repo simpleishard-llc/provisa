@@ -44,9 +44,11 @@ import {
   type VectorModel,
 } from "../../api/aiModels";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
-import { ListTable, ListRow } from "../list/ListTable";
+import { ListPager, ListTable, ListRow } from "../list/ListTable";
+import { useListPage } from "../list/useListSortGroup";
 import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { CreateButton } from "../CreateButton";
+import { useNumberSeparators } from "../../lib/numberSeparators";
 
 // REQ-464, REQ-419, REQ-500, REQ-370, REQ-1790: configure per-operation AI model assignments, the
 // embedding-model registry, custom AI endpoints (openai/anthropic style), and the NL rate limit.
@@ -129,12 +131,6 @@ function shownLimits(
   return { input: loaded.input_tokens, output: loaded.output_tokens, source: loaded.source };
 }
 
-/** The digit-group separator of the page's language, so 32000 reads as 32,000 (or 32.000). */
-function groupSeparator(language: string): string {
-  const part = new Intl.NumberFormat(language).formatToParts(10000).find((p) => p.type === "group");
-  return part?.value ?? ",";
-}
-
 const EMPTY_VECTOR_MODEL: VectorModel = {
   id: "",
   provider: "openai",
@@ -146,6 +142,7 @@ const EMPTY_VECTOR_MODEL: VectorModel = {
   batch_texts: null,
   batch_tokens: null,
   concurrent_requests: 4,
+  price_per_million_tokens: null,
 };
 
 const STYLE_OPTIONS = [
@@ -184,7 +181,7 @@ function Panel({
 }
 
 export function AiModelsTab() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [s, setS] = useState<AiModelsState | null>(null);
   const [saving, setSaving] = useState(false);
   const [restartMsg, setRestartMsg] = useState("");
@@ -207,6 +204,10 @@ export function AiModelsTab() {
   const [limitEdits, setLimitEdits] = useState<Record<string, LimitDraft | null>>({});
   const [limitErrors, setLimitErrors] = useState<Record<string, string>>({});
   const requestedLimits = useRef<Set<string>>(new Set());
+  // REQ-2367: the vector models and the endpoints each draw a page at a time; an edit names a row
+  // by its place among all, and one just added opens its page.
+  const vectorPage = useListPage(s?.vector_models ?? [], "ai-models-vector");
+  const endpointPage = useListPage(s?.ai_endpoints ?? [], "ai-models-endpoints");
 
   useEffect(() => {
     fetchAiModels()
@@ -274,7 +275,8 @@ export function AiModelsTab() {
     });
   };
 
-  const separator = groupSeparator(i18n.language);
+  // 32000 reads as 32,000 (or 32.000, with 0,5 for a half) in the page's language.
+  const separators = useNumberSeparators();
 
   // Vendors named by the five roles right now. Sorted+joined so the effect re-runs only when the
   // SET changes, not on every keystroke in a model field.
@@ -420,10 +422,12 @@ export function AiModelsTab() {
         : prev,
     );
 
-  const addVector = () =>
+  const addVector = () => {
     setS((prev) =>
       prev ? { ...prev, vector_models: [...prev.vector_models, { ...EMPTY_VECTOR_MODEL }] } : prev,
     );
+    vectorPage.showRow(vectorPage.state.items.length);
+  };
 
   const removeVector = (i: number) =>
     setS((prev) =>
@@ -442,10 +446,12 @@ export function AiModelsTab() {
         : prev,
     );
 
-  const addEndpoint = () =>
+  const addEndpoint = () => {
     setS((prev) =>
       prev ? { ...prev, ai_endpoints: [...prev.ai_endpoints, { ...EMPTY_AI_ENDPOINT }] } : prev,
     );
+    endpointPage.showRow(endpointPage.state.items.length);
+  };
 
   const removeEndpoint = (i: number) =>
     setS((prev) =>
@@ -584,7 +590,7 @@ export function AiModelsTab() {
                           min={1}
                           allowDecimal={false}
                           allowNegative={false}
-                          thousandSeparator={separator}
+                          {...separators}
                           onChange={(val) =>
                             editLimit(key, "input_tokens", val === "" ? "" : Number(val))
                           }
@@ -599,7 +605,7 @@ export function AiModelsTab() {
                           min={1}
                           allowDecimal={false}
                           allowNegative={false}
-                          thousandSeparator={separator}
+                          {...separators}
                           onChange={(val) =>
                             editLimit(key, "output_tokens", val === "" ? "" : Number(val))
                           }
@@ -686,118 +692,142 @@ export function AiModelsTab() {
               <Table.Th>{t("aiModelsTab.vectorBatchTexts")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorBatchTokens")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorConcurrentRequests")}</Table.Th>
+              <Table.Th>{t("aiModelsTab.vectorPrice")}</Table.Th>
               <Table.Th>{t("aiModelsTab.vectorEnabled")}</Table.Th>
               <Table.Th />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {s.vector_models.map((vm, i) => (
-              <ListRow key={i}>
-                <Table.Td>
-                  <TextInput
-                    aria-label={t("aiModelsTab.vectorId")}
-                    value={vm.id}
-                    onChange={(e) => setVector(i, { id: e.currentTarget.value })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <Select
-                    aria-label={t("aiModelsTab.vectorProvider")}
-                    data={PROVIDER_OPTIONS}
-                    value={vm.provider}
-                    onChange={(val) => setVector(i, { provider: val ?? "openai" })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <NumberInput
-                    aria-label={t("aiModelsTab.vectorDimensions")}
-                    value={vm.dimensions}
-                    onChange={(val) => setVector(i, { dimensions: Number(val) })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <TextInput
-                    aria-label={t("aiModelsTab.vectorApiKeyEnv")}
-                    placeholder="${secret:my_embedding_key}"
-                    value={vm.api_key_env ?? ""}
-                    onChange={(e) => setVector(i, { api_key_env: e.currentTarget.value || null })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <TextInput
-                    aria-label={t("aiModelsTab.vectorBaseUrl")}
-                    value={vm.base_url ?? ""}
-                    onChange={(e) => setVector(i, { base_url: e.currentTarget.value || null })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <TextInput
-                    aria-label={t("aiModelsTab.vectorVersion")}
-                    placeholder={t("aiModelsTab.vectorVersionPlaceholder")}
-                    value={vm.version ?? ""}
-                    onChange={(e) => setVector(i, { version: e.currentTarget.value || null })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <NumberInput
-                    aria-label={t("aiModelsTab.vectorBatchTexts")}
-                    placeholder={t("aiModelsTab.vectorServiceLimit")}
-                    value={vm.batch_texts ?? ""}
-                    min={1}
-                    allowDecimal={false}
-                    allowNegative={false}
-                    thousandSeparator={separator}
-                    onChange={(val) =>
-                      setVector(i, { batch_texts: val === "" ? null : Number(val) })
-                    }
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <NumberInput
-                    aria-label={t("aiModelsTab.vectorBatchTokens")}
-                    placeholder={t("aiModelsTab.vectorServiceLimit")}
-                    value={vm.batch_tokens ?? ""}
-                    min={1}
-                    allowDecimal={false}
-                    allowNegative={false}
-                    thousandSeparator={separator}
-                    onChange={(val) =>
-                      setVector(i, { batch_tokens: val === "" ? null : Number(val) })
-                    }
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <NumberInput
-                    aria-label={t("aiModelsTab.vectorConcurrentRequests")}
-                    value={vm.concurrent_requests}
-                    min={1}
-                    allowDecimal={false}
-                    allowNegative={false}
-                    thousandSeparator={separator}
-                    onChange={(val) => setVector(i, { concurrent_requests: Number(val) })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <Checkbox
-                    aria-label={t("aiModelsTab.vectorEnabled")}
-                    checked={vm.enabled}
-                    onChange={(e) => setVector(i, { enabled: e.currentTarget.checked })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <ActionIcon
-                    color="red"
-                    variant="subtle"
-                    aria-label={t("aiModelsTab.removeVectorModel")}
-                    onClick={() => removeVector(i)}
-                  >
-                    <Trash2 size={16} />
-                  </ActionIcon>
-                </Table.Td>
-              </ListRow>
-            ))}
+            {vectorPage.rows
+              .map((vm, at) => ({ vm, i: vectorPage.first + at }))
+              .map(({ vm, i }) => (
+                <ListRow key={i}>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={t("aiModelsTab.vectorId")}
+                      value={vm.id}
+                      onChange={(e) => setVector(i, { id: e.currentTarget.value })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <Select
+                      aria-label={t("aiModelsTab.vectorProvider")}
+                      data={PROVIDER_OPTIONS}
+                      value={vm.provider}
+                      onChange={(val) => setVector(i, { provider: val ?? "openai" })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <NumberInput
+                      aria-label={t("aiModelsTab.vectorDimensions")}
+                      value={vm.dimensions}
+                      onChange={(val) => setVector(i, { dimensions: Number(val) })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={t("aiModelsTab.vectorApiKeyEnv")}
+                      placeholder="${secret:my_embedding_key}"
+                      value={vm.api_key_env ?? ""}
+                      onChange={(e) => setVector(i, { api_key_env: e.currentTarget.value || null })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={t("aiModelsTab.vectorBaseUrl")}
+                      value={vm.base_url ?? ""}
+                      onChange={(e) => setVector(i, { base_url: e.currentTarget.value || null })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={t("aiModelsTab.vectorVersion")}
+                      placeholder={t("aiModelsTab.vectorVersionPlaceholder")}
+                      value={vm.version ?? ""}
+                      onChange={(e) => setVector(i, { version: e.currentTarget.value || null })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <NumberInput
+                      aria-label={t("aiModelsTab.vectorBatchTexts")}
+                      data-testid={`ai-models-vector-${i}-batch-texts`}
+                      placeholder={t("aiModelsTab.vectorServiceLimit")}
+                      value={vm.batch_texts ?? ""}
+                      min={1}
+                      allowDecimal={false}
+                      allowNegative={false}
+                      {...separators}
+                      onChange={(val) =>
+                        setVector(i, { batch_texts: val === "" ? null : Number(val) })
+                      }
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <NumberInput
+                      aria-label={t("aiModelsTab.vectorBatchTokens")}
+                      placeholder={t("aiModelsTab.vectorServiceLimit")}
+                      value={vm.batch_tokens ?? ""}
+                      min={1}
+                      allowDecimal={false}
+                      allowNegative={false}
+                      {...separators}
+                      onChange={(val) =>
+                        setVector(i, { batch_tokens: val === "" ? null : Number(val) })
+                      }
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <NumberInput
+                      aria-label={t("aiModelsTab.vectorConcurrentRequests")}
+                      value={vm.concurrent_requests}
+                      min={1}
+                      allowDecimal={false}
+                      allowNegative={false}
+                      {...separators}
+                      onChange={(val) => setVector(i, { concurrent_requests: Number(val) })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    {/* REQ-2282 (ESTIMATE): what the registration form prices a first run at. */}
+                    <NumberInput
+                      aria-label={t("aiModelsTab.vectorPrice")}
+                      data-testid={`ai-models-vector-${i}-price`}
+                      placeholder={t("aiModelsTab.vectorPriceNone")}
+                      value={vm.price_per_million_tokens ?? ""}
+                      min={0}
+                      decimalScale={6}
+                      allowNegative={false}
+                      prefix="$"
+                      {...separators}
+                      onChange={(val) =>
+                        setVector(i, {
+                          price_per_million_tokens: val === "" ? null : Number(val),
+                        })
+                      }
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <Checkbox
+                      aria-label={t("aiModelsTab.vectorEnabled")}
+                      checked={vm.enabled}
+                      onChange={(e) => setVector(i, { enabled: e.currentTarget.checked })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <ActionIcon
+                      color="red"
+                      variant="subtle"
+                      aria-label={t("aiModelsTab.removeVectorModel")}
+                      onClick={() => removeVector(i)}
+                    >
+                      <Trash2 size={16} />
+                    </ActionIcon>
+                  </Table.Td>
+                </ListRow>
+              ))}
           </Table.Tbody>
         </ListTable>
+        <ListPager state={vectorPage.state} />
         <Group>
           <CreateButton
             label={t("aiModelsTab.addVectorModel")}
@@ -824,68 +854,73 @@ export function AiModelsTab() {
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {s.ai_endpoints.map((ep, i) => (
-              <ListRow key={i}>
-                <Table.Td>
-                  <TextInput
-                    aria-label={t("aiModelsTab.endpointId")}
-                    data-testid={`ai-models-endpoint-${i}-id`}
-                    placeholder="openrouter"
-                    value={ep.id}
-                    onChange={(e) => setEndpoint(i, { id: e.currentTarget.value })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <Select
-                    aria-label={t("aiModelsTab.endpointStyle")}
-                    data-testid={`ai-models-endpoint-${i}-style`}
-                    data={STYLE_OPTIONS}
-                    value={ep.style}
-                    onChange={(val) =>
-                      setEndpoint(i, { style: (val as "openai" | "anthropic") ?? "openai" })
-                    }
-                    allowDeselect={false}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <TextInput
-                    aria-label={t("aiModelsTab.endpointBaseUrl")}
-                    data-testid={`ai-models-endpoint-${i}-base-url`}
-                    placeholder="https://openrouter.ai/api/v1"
-                    value={ep.base_url}
-                    onChange={(e) => setEndpoint(i, { base_url: e.currentTarget.value })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <TextInput
-                    aria-label={t("aiModelsTab.endpointApiKeyEnv")}
-                    data-testid={`ai-models-endpoint-${i}-key-env`}
-                    placeholder="${secret:openrouter_key}"
-                    value={ep.api_key_env ?? ""}
-                    onChange={(e) => setEndpoint(i, { api_key_env: e.currentTarget.value || null })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <Checkbox
-                    aria-label={t("aiModelsTab.vectorEnabled")}
-                    checked={ep.enabled}
-                    onChange={(e) => setEndpoint(i, { enabled: e.currentTarget.checked })}
-                  />
-                </Table.Td>
-                <Table.Td>
-                  <ActionIcon
-                    color="red"
-                    variant="subtle"
-                    aria-label={t("aiModelsTab.removeEndpoint")}
-                    onClick={() => removeEndpoint(i)}
-                  >
-                    <Trash2 size={16} />
-                  </ActionIcon>
-                </Table.Td>
-              </ListRow>
-            ))}
+            {endpointPage.rows
+              .map((ep, at) => ({ ep, i: endpointPage.first + at }))
+              .map(({ ep, i }) => (
+                <ListRow key={i}>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={t("aiModelsTab.endpointId")}
+                      data-testid={`ai-models-endpoint-${i}-id`}
+                      placeholder="openrouter"
+                      value={ep.id}
+                      onChange={(e) => setEndpoint(i, { id: e.currentTarget.value })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <Select
+                      aria-label={t("aiModelsTab.endpointStyle")}
+                      data-testid={`ai-models-endpoint-${i}-style`}
+                      data={STYLE_OPTIONS}
+                      value={ep.style}
+                      onChange={(val) =>
+                        setEndpoint(i, { style: (val as "openai" | "anthropic") ?? "openai" })
+                      }
+                      allowDeselect={false}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={t("aiModelsTab.endpointBaseUrl")}
+                      data-testid={`ai-models-endpoint-${i}-base-url`}
+                      placeholder="https://openrouter.ai/api/v1"
+                      value={ep.base_url}
+                      onChange={(e) => setEndpoint(i, { base_url: e.currentTarget.value })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <TextInput
+                      aria-label={t("aiModelsTab.endpointApiKeyEnv")}
+                      data-testid={`ai-models-endpoint-${i}-key-env`}
+                      placeholder="${secret:openrouter_key}"
+                      value={ep.api_key_env ?? ""}
+                      onChange={(e) =>
+                        setEndpoint(i, { api_key_env: e.currentTarget.value || null })
+                      }
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <Checkbox
+                      aria-label={t("aiModelsTab.vectorEnabled")}
+                      checked={ep.enabled}
+                      onChange={(e) => setEndpoint(i, { enabled: e.currentTarget.checked })}
+                    />
+                  </Table.Td>
+                  <Table.Td>
+                    <ActionIcon
+                      color="red"
+                      variant="subtle"
+                      aria-label={t("aiModelsTab.removeEndpoint")}
+                      onClick={() => removeEndpoint(i)}
+                    >
+                      <Trash2 size={16} />
+                    </ActionIcon>
+                  </Table.Td>
+                </ListRow>
+              ))}
           </Table.Tbody>
         </ListTable>
+        <ListPager state={endpointPage.state} />
         <Group>
           <CreateButton
             label={t("aiModelsTab.addEndpoint")}

@@ -84,6 +84,7 @@ import first_compile as fc
 import loadgen
 import mixed_workload as mw
 import nested_index as ni
+from loadgen import data_size
 
 CONCURRENCY = (1, 4, 16, 64)
 WARMUP_S = 2.0
@@ -142,15 +143,6 @@ def request_body(form: cc.Form, product: str, mode: str) -> dict[str, Any]:
     spelling = form.spellings[product]
     query = cv.cached_text(spelling.query) if mode == "cached" else spelling.query
     return {"query": query, "variables": dict(spelling.variables)}
-
-
-def data_size(body: bytes) -> int:
-    """The bytes of an answer before its closing ``extensions`` member, all of them when it has
-    none. Provisa ends every answer with the request's phase timings (REQ-2441,
-    ``extensions.timings``), whose figures change in width from one request to the next; the
-    rows before them do not."""
-    at = body.rfind(b',"extensions":', max(0, len(body) - ERRORS_SCAN))
-    return len(body) if at < 0 else at
 
 
 def answer_failure(status: int, body: bytes, expect_bytes: int) -> str | None:

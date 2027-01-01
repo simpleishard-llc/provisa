@@ -233,6 +233,96 @@ def test_bitemporal_refresh_through_refresh_mv(engine):
     assert _store_rows(engine, 'SELECT count(*) FROM mat_store."org_x"."mv_x"') == [(4,)]
 
 
+@pytest.mark.parametrize(
+    ("mode", "append"),
+    [
+        (None, "refresh"),  # the event loop appends to a history alone
+        ("snapshot", "refresh"),
+        (MODE_DELTA, "refresh"),
+        ("snapshot", "event loop"),
+        (MODE_DELTA, "event loop"),
+    ],
+)
+def test_rows_refused_as_their_stream_ends_reach_no_view(engine, monkeypatch, mode, append):
+    """REQ-788: the files a view reads are asked of again once its rows are read, which the
+    broker's store has staged by then and not yet written."""
+    from provisa.executor.result import AskedAtEnd
+
+    mv = _mv(bitemporal=None if mode is None else BitemporalSpec(key=("id",), mode=mode))
+    registry, read, moved = _registered(mv), engine.execute_engine_read, []
+
+    def _build() -> None:
+        if append == "refresh":
+            asyncio.run(refresh_mv(engine, mv, registry))
+        else:
+            asyncio.run(apply_bitemporal_append(engine, mv, registry))
+
+    def _refused() -> None:
+        if moved:
+            raise RuntimeError("a file was replaced as it was read")
+
+    def _read(statement, **how):
+        result = read(statement, **how)
+        result.read_through(lambda batches: AskedAtEnd(batches, _refused))
+        return result
+
+    def _held() -> list[tuple]:
+        return _store_rows(engine, 'SELECT id, amount FROM mat_store."org_x"."mv_x" ORDER BY ALL')
+
+    monkeypatch.setattr(engine, "execute_engine_read", _read)
+    _build()
+    first, built = _held(), (mv.built, mv.settled, mv.recorded)
+    assert first == [(1, 10), (2, 20)]
+
+    engine.rt.connection.execute("UPDATE src SET amount = 777")
+    moved.append(True)
+    if append == "refresh":
+        _build()
+        assert "replaced as it was read" in str(mv.last_error)
+    else:
+        with pytest.raises(Exception, match="replaced as it was read"):
+            _build()
+    assert _held() == first
+    assert (mv.built, mv.settled, mv.recorded) == built  # the rows stored are still the view's
+
+    engine.rt.connection.execute("UPDATE src SET amount = 30")
+    moved.clear()
+    _build()
+    assert (1, 30) in _held() and (1, 777) not in _held()
+
+
+async def test_the_record_says_since_when_the_log_is_of_the_definition(engine, control_plane):
+    """REQ-2131: the log's first and last recordings are read through the broker."""
+    from provisa.mv.coordination import ensure_mv_row, log_since, record_build
+
+    db, spec = control_plane.org(), BitemporalSpec(key=("id",))
+
+    async def build(mv, month: int, *, whole: bool = False) -> str | None:
+        await ensure_mv_row(db, db, mv)
+        await apply_bitemporal_append(
+            engine,
+            mv,
+            _registered(mv),
+            system_ts=datetime(2026, month, 1),
+            whole=whole,
+            ledger=db,
+        )
+        version = mv.definition.version
+        await record_build(db, mv.id, definition_version=version)
+        return await log_since(db, mv.id, version)
+
+    first, second = (
+        _mv(sql, semantic_sql=sql, bitemporal=spec)
+        for sql in ("SELECT id, amount FROM src", "SELECT id, id AS amount FROM src")
+    )
+    assert await build(first, 1) == "whole"
+    assert await build(first, 2) == "whole"
+    assert await build(second, 3, whole=True) == "2026-03-01T00:00:00"
+    assert await build(second, 4) == "2026-03-01T00:00:00"
+    with pytest.raises(RuntimeError, match="definition has changed"):
+        await build(first, 2, whole=True)
+
+
 def test_reclaim_drops_the_store_table_through_the_broker(engine):
     mv = _mv()
     reg = _refresh(engine, mv)

@@ -43,6 +43,8 @@ import sys
 import time
 from pathlib import Path
 
+from tests.launched_server import launch_server
+
 import pytest
 
 pytestmark = [pytest.mark.integration]
@@ -110,7 +112,7 @@ def airport_server_port():
     logf = tempfile.NamedTemporaryFile(  # noqa: SIM115
         prefix="airport_server_", suffix=".log", delete=False
     )
-    proc = subprocess.Popen(
+    proc = launch_server(
         [sys.executable, "-m", "uvicorn", "main:app", "--host", "0.0.0.0", f"--port={http_port}"],
         cwd=str(_REPO_ROOT),
         env=env,

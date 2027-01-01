@@ -19,7 +19,7 @@
 # Where the tour's "Look around on my own" leaves the visitor: Explore, to ask the desk's questions.
 landing:
   route: /explore
-  capability: query_development
+  capability: chat
 steps:
 - key: affirmationScenario
   route: /sources
@@ -56,7 +56,7 @@ steps:
   polly: Which trade break would accrue the largest penalty a day if it failed to settle?
 - key: affirmationExplore
   route: /explore
-  capability: query_development
+  capability: chat
   mcp: Which of today's trades are not yet affirmed, and what break holds up each one?
 - key: affirmationExplain
   mcp_explain: true

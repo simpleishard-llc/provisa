@@ -170,7 +170,10 @@ class MssqlWarehouseStoreTarget:
             cur.fast_executemany = True
             cur.executemany(
                 self._tsql(insert),
-                [tuple(_coerce(row.get(name), types[name]) for name in names) for row in rows],
+                [
+                    tuple(_coerce(row.get(name), types[name], name) for name in names)
+                    for row in rows
+                ],
             )
             self._conn.commit()
         finally:

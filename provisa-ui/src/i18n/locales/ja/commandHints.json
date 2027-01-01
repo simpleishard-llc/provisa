@@ -1,0 +1,17 @@
+{
+  "commandHints": {
+    "notDeclared": "宣言なし",
+    "notKnown": "まだ不明",
+    "deterministic": "決定的",
+    "deterministicHelp": "同じ入力には同じ答えを返します。",
+    "idempotent": "冪等",
+    "idempotentHelp": "2 回呼び出しても、1 回呼び出した場合と結果は変わりません。",
+    "reversible": "取り消し可能",
+    "reversibleHelp": "変更した内容は元に戻せます。",
+    "reachesOutside": "外部にアクセス",
+    "reachesOutsideHelp": "Provisa が運用していないサービスを呼び出します。",
+    "usesModel": "モデルを使用",
+    "usualTime": "通常の所要時間",
+    "usualCost": "通常のコスト"
+  }
+}

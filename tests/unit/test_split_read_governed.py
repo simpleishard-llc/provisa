@@ -331,7 +331,10 @@ async def test_the_read_of_a_code_tables_write_is_the_statements(
     prepared = AsyncMock(return_value=SimpleNamespace(manifest=None))
     monkeypatch.setattr(writes, "_prepared", prepared)
     monkeypatch.setattr("provisa.codesource.names.name_tables", lambda _manifest: {})
-    monkeypatch.setattr("provisa.codesource.table.export_of", lambda table: table["table_name"])
+    monkeypatch.setattr(
+        "provisa.codesource.table.table_export",
+        lambda _manifest, table: SimpleNamespace(name=table["table_name"]),
+    )
     every = dict.fromkeys(("insert", "update", "delete"), "bound")
     monkeypatch.setattr(writes, "bindings", lambda *_a: every)
     assert _answers(await _read(sql, routed)) == rows
@@ -626,7 +629,10 @@ def _codes(monkeypatch) -> None:
     prepared = AsyncMock(return_value=SimpleNamespace(manifest=None))
     monkeypatch.setattr(writes, "_prepared", prepared)
     monkeypatch.setattr("provisa.codesource.names.name_tables", lambda _manifest: {})
-    monkeypatch.setattr("provisa.codesource.table.export_of", lambda table: table["table_name"])
+    monkeypatch.setattr(
+        "provisa.codesource.table.table_export",
+        lambda _manifest, table: SimpleNamespace(name=table["table_name"]),
+    )
     every = dict.fromkeys(("insert", "update", "delete"), "bound")
     monkeypatch.setattr(writes, "bindings", lambda *_a: every)
 
@@ -860,8 +866,8 @@ async def test_a_table_a_split_brings_in_is_refused(model, routed, monkeypatch, 
     elif path == "keyed":
         real_split = keyed_writes.split
 
-        def split(tree, key=None):
-            two = real_split(tree, key)
+        def split(tree, key=None, types=None):
+            two = real_split(tree, key, types)
             brought(two.read)
             return two
 

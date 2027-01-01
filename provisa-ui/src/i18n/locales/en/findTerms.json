@@ -71,6 +71,7 @@
     "failed": "The scan stopped: {{error}}",
     "summary": "{{passages}} passages read, {{mentions}} mentions, {{candidates}} candidate terms.",
     "leftOut": "Left out: {{count}} not ontology concepts (such as named people or companies), {{misquoted}} not quoted from their passage, {{unresolved}} not resolved into a term.",
+    "leftOutEveryday": "Everyday words used but not explained: {{n}}.",
     "filterToReview": "To review",
     "filterAll": "All",
     "selectAll": "Select every draft to review",

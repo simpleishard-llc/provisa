@@ -355,6 +355,38 @@ async def _bound_definitions(
     return {key: shapes[key][0] for key in keys}
 
 
+async def _outgrown(template_org: str, rows: list[dict]) -> list[str]:
+    """Which of the template's replicas ``rows`` its own convergence would build again for the model
+    as it is (``replica_converge.needs_build``): one is kept through a change its copy still answers,
+    and is a sandbox's as it is the template's."""
+    from provisa.api.app import state
+    from provisa.core.request_context import reset_current_org, set_current_org
+    from provisa.federation.replica_converge import needs_build, wanted_shapes
+
+    token = set_current_org(template_org)
+    try:
+        shapes = await wanted_shapes(state, {_key(row) for row in rows}, address_org=template_org)
+    finally:
+        reset_current_org(token)
+    return [
+        ".".join(_key(row))
+        for row in rows
+        if needs_build(row["definition_hash"], row["built_columns"], *shapes[_key(row)])
+    ]
+
+
+def _carried(rows: list[dict], own: dict, defined: dict) -> dict:
+    """What each of the template's replicas ``rows`` is recorded built from in a sandbox: its
+    model's definition at the template's address is ``own``, at the sandbox's ``defined``
+    (``replica_converge.carried_definition``)."""
+    from provisa.federation.replica_converge import carried_definition
+
+    return {
+        key: carried_definition(row["definition_hash"], own[key], defined[key])
+        for key, row in ((_key(row), row) for row in rows)
+    }
+
+
 def _as_built(
     rows: list[dict], org_id: str, defined: dict, now: datetime, store: str | None = None
 ) -> list[dict]:
@@ -405,15 +437,14 @@ async def copy_to_sandbox(template_org: str, org_id: str) -> None:
         return
     keys = [_key(row) for row in rows]
     own = await definitions(template_org, keys, template_org)
-    for row in rows:
-        if own[_key(row)] != row["definition_hash"]:
-            raise RuntimeError(
-                f"the {template_org} replica of {'.'.join(_key(row))} was not built from the "
-                "template's model; the template is landed again at the sandbox tier's next start"
-            )
-    copied = _as_built(
-        rows, org_id, await definitions(template_org, keys, org_id), datetime.now(UTC)
-    )
+    changed = [row for row in rows if own[_key(row)] != row["definition_hash"]]
+    if changed and (outgrown := await _outgrown(template_org, changed)):
+        raise RuntimeError(
+            f"the {template_org} replica of {', '.join(outgrown)} was not built from the "
+            "template's model; the template is landed again at the sandbox tier's next start"
+        )
+    defined = _carried(rows, own, await definitions(template_org, keys, org_id))
+    copied = _as_built(rows, org_id, defined, datetime.now(UTC))
     async with _state_db(org_id).acquire() as conn:
         await replica_state.record_copied(conn, copied)
 
@@ -455,7 +486,7 @@ async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]
     from provisa.core.schema_org import mv_build_state
     from provisa.core.view_builds import view_build_id
     from provisa.entities import views
-    from provisa.entities.served import VIEW_SCHEMA
+    from provisa.entities.served import VIEW_SCHEMA, stored_view_of
 
     model = Database(
         _pool().engine, name="org-model", search_path=org_schema(template_org), holds="model"
@@ -463,7 +494,9 @@ async def carry_entity_view_builds(template_org: str, org_id: str) -> list[dict]
     async with model.acquire() as conn:
         held = await views.registered(conn)
     wanted = sorted(
-        view_build_id(VIEW_SCHEMA, name) for name, row in held.items() if not row["retired"]
+        view_build_id(VIEW_SCHEMA, name)
+        for name, row in held.items()
+        if not row["retired"] and stored_view_of(row) is not None
     )
     if not wanted:
         raise RuntimeError(f"{template_org} registers none of its demo's entities")
@@ -509,8 +542,9 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[s
     (:func:`land_refreshes`, demo_sandbox): under process-per-sandbox this one is its template's,
     whose telemetry folder the sandbox's own process never reads (REQ-862).
 
-    Each log goes with the template's record of the build that wrote it, when that record holds it
-    built: a view read from its log alone is answered only from rows its region's record says the
+    Each log goes with the template's record of the build that wrote it, when that record names a
+    finished build's definition, whatever the last refresh of it said (:func:`_log_builds`): a view
+    read from its log alone is answered only from rows its region's record says the
     definition of (view_rebuild.settle). A log carried without it was refused by name in every
     sandbox until the sandbox's own first refresh, which for a view reading a live-landed table
     waits on the feed (cloud, 2026-12-18: the provisioning demo's order_margins). The record does
@@ -532,8 +566,10 @@ async def copy_views_to_sandbox(template_org: str, org_id: str, table_of: dict[s
             sorted(table_of.values()),
         )
     )
-    builds = await _fresh_builds(template_org, [i for i, t in table_of.items() if t in copied])
-    await _carry_records(org_id, builds)
+    logs = [i for i, t in table_of.items() if t in copied]
+    if not logs:
+        return
+    await _carry_records(org_id, await _log_builds(_state_db(template_org), logs))
 
 
 def built_view_tables(config: Any) -> dict[str, str]:
@@ -664,26 +700,53 @@ async def copy_built_views_to_sandbox(
     return await _carry_records(org_id, builds)
 
 
-async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
-    """The template's records of those of ``mv_ids`` it holds as built (``mv_build_state``)."""
+async def _recorded(state_db: Any, mv_ids: list[str]) -> list[dict]:
+    """The records of the builds of ``mv_ids`` (``mv_build_state``) in a template's ``state_db``."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import mv_build_state
 
     if not mv_ids:
         return []
-    async with _state_db(template_org).acquire() as conn:
+    async with state_db.acquire() as conn:
         return [
             dict(r._mapping)
             for r in (
                 await conn.execute_core(
-                    select(mv_build_state).where(
-                        mv_build_state.c.mv_id.in_(sorted(mv_ids)),
-                        mv_build_state.c.status == "fresh",
-                    )
+                    select(mv_build_state).where(mv_build_state.c.mv_id.in_(sorted(mv_ids)))
                 )
             ).fetchall()
         ]
+
+
+async def _fresh_builds(template_org: str, mv_ids: list[str]) -> list[dict]:
+    """The template's records of those of ``mv_ids`` it holds as built."""
+    if not mv_ids:
+        return []
+    return [b for b in await _recorded(_state_db(template_org), mv_ids) if b["status"] == "fresh"]
+
+
+async def unbuilt_logs(state_db: Any, config: Any) -> list[str]:
+    """The bitemporal views of a template's configuration no finished build of is recorded in its
+    ``state_db``, by build id: their logs, its bundle's, would reach a sandbox with no record of
+    what they are of, and every read of them be refused (:func:`copy_views_to_sandbox`)."""
+    wanted = bitemporal_view_builds(config)
+    built = {b["mv_id"] for b in await _log_builds(state_db, list(wanted))}
+    return sorted(set(wanted) - built)
+
+
+async def _log_builds(state_db: Any, mv_ids: list[str]) -> list[dict]:
+    """The template's records of those of ``mv_ids`` whose rows a finished build wrote: held as
+    built, or left by a later refresh that wrote nothing (``coordination.names_finished_build``).
+    That refresh is the template's, so neither its error nor its being under way is carried: the
+    view is stale, and the sandbox's own landing refreshes it."""
+    from provisa.mv.coordination import names_finished_build
+
+    return [
+        b if b["status"] == "fresh" else {**b, "status": "stale", "last_error": None}
+        for b in await _recorded(state_db, mv_ids)
+        if b["status"] == "fresh" or names_finished_build(b["materialized_definition_version"])
+    ]
 
 
 async def _carry_records(org_id: str, builds: list[dict]) -> list[dict]:
@@ -977,6 +1040,19 @@ def adopted_rows(
     return out
 
 
+async def read_live(rows: list[dict]) -> frozenset[tuple[str, str, str]]:
+    """Of a seed's replica records ``rows``, the tables the bound template's model reads live from
+    their source, keeping no replica of them (replica_routing.read_in_place). A template reads its
+    own sources live from the stores the tier's node runs (REQ-2006); a seed may still carry a
+    replica of one, built by code that replicated it (an Elasticsearch index before REQ-2487 read
+    it live), as a bundle is published some time after the code that opens it lands
+    (scripts/demo_image.py stage). Such a replica is not adopted: its table is read live."""
+    from provisa.api.app import state
+    from provisa.federation.replica_routing import read_in_place
+
+    return await read_in_place(state, {_key(row) for row in rows})
+
+
 async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
     """Land the template's replicas from the demo's seed, when its bundle carries one: copied into
     the template's store, and recorded as built for it, over anything recorded before. Run within
@@ -997,17 +1073,25 @@ async def adopt_seed(template_org: str, demo_directory: Path) -> bool:
         return False
     seed = json.loads(record.read_text())
     renamed = seed_identities(template_org)
+    seeded = adopted_rows(seed["replicas"], renamed)
+    live = await read_live(seeded)
+    dropped = {
+        replica_table_name(*_key(was))
+        for was, now in zip(seed["replicas"], seeded, strict=True)
+        if _key(now) in live
+    }
     await asyncio.to_thread(
         copy_schema,
         str(store),
         seed["schema"],
         _store_path(template_org),
         _replicas_schema(template_org),
+        [table for table in seed["tables"] if table not in dropped],
         renamed={
             replica_table_name(*was): replica_table_name(*now) for was, now in renamed.items()
         },
     )
-    rows = adopted_rows(seed["replicas"], renamed)
+    rows = [row for row in seeded if _key(row) not in live]
     keys = [_key(row) for row in rows]
     defined = await _bound_definitions(template_org, keys, template_org)
     adopted = _as_built(rows, template_org, defined, datetime.now(UTC))

@@ -79,6 +79,7 @@ def server(home, tmp_path_factory):
         env={"PROVISA_NAMED_DEMO_DIR": str(home), "PROVISA_DATA_DIR": str(data / "provisa")},
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         yield srv
     finally:
@@ -125,4 +126,4 @@ def test_the_org_has_what_each_tour_needs(server, scope):
 def test_the_card_s_statement_joins_the_two_files(server):
     rows = _post(server, "/data/sql", {"sql": ANSWER_SQL})["data"]["sql"]
     assert rows
-    assert sum(r["inquiries"] for r in rows) == 28  # every inquiry in demo/files/inquiries.sqlite
+    assert sum(r["inquiries"] for r in rows) == 30  # every inquiry in demo/files/inquiries.sqlite

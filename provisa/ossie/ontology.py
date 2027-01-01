@@ -135,7 +135,7 @@ def ossie_ontology(snapshot: "MetadataSnapshot", product: "DataProductAsset") ->
         _relate(edge, names, relationships)
     if not kinds:
         raise OssieExportRefused(
-            f"data product {product.id!r} reaches no term an agent may see that Ossie can state"
+            f"data product {product.id!r} reaches no term AI may see that Ossie can state"
         )
     ontology = []
     for term in terms:

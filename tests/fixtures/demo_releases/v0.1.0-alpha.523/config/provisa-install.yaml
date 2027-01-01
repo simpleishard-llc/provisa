@@ -1,0 +1,1906 @@
+auth:
+  assignments_source: provisa
+  default_assignments:
+  - domain_id: '*'
+    role_id: org_admin
+  provider: none
+cache:
+  default_ttl: 300
+  enabled: true
+data_products:
+- purpose: "Pet health records — inventory and referral vets for care history"
+  domain_id: pet-store
+  id: pet_health
+  tables: [pets, pets_quality, vets, vets_quality]
+  commands: [add_pet]
+  name: Pet Health
+  support_contact: support@provisa.dev
+- purpose: "Shelter staffing — employee roster and shift coverage"
+  domain_id: shelter
+  id: workforce_ops
+  tables: [assignments, employees, schedules]
+  name: Workforce Ops
+  support_contact: support@provisa.dev
+discovery:
+  api_key: ${env:ANTHROPIC_API_KEY:-}
+  min_confidence: 0.7
+  sample_size: 20
+glossary_terms:
+- name: referral
+  approve: true
+  definition: "The act of sending a pet to an outside veterinary practice for care\
+    \ beyond in-house capability."
+  domains:
+  - pet-store
+- name: clinic
+  approve: true
+  definition: "The outside veterinary practice a pet is referred to."
+  domains:
+  - pet-store
+  edges:
+  - to: referral
+    rel_type: PART_OF
+- name: specialty
+  approve: true
+  definition: "The area of veterinary care a referral clinic focuses on."
+  domains:
+  - pet-store
+  edges:
+  - to: referral
+    rel_type: PART_OF
+- name: adoption rate
+  approve: true
+  definition: "The share of adoption inquiries that end in an adoption."
+  calculation_method: "The adoption inquiries whose status is converted, divided by every adoption inquiry."
+  domains:
+  - pet-store
+- name: personnel record
+  approve: true
+  definition: "An employee's role and tenure at the shelter, held for staffing and\
+    \ HR reporting."
+  domains:
+  - shelter
+- name: department
+  approve: true
+  definition: "The organizational unit an employee is assigned to."
+  domains:
+  - shelter
+  edges:
+  - to: personnel record
+    rel_type: PART_OF
+- name: hire date
+  approve: true
+  definition: "The date an employee started working at the shelter."
+  domains:
+  - shelter
+  edges:
+  - to: personnel record
+    rel_type: PART_OF
+- name: shift coverage
+  approve: true
+  definition: "The window and place a shelter staff member is scheduled to work,\
+    \ used for weekly coverage and handoff planning."
+  domains:
+  - shelter
+- name: shift start
+  approve: true
+  definition: "The time a scheduled shift begins."
+  domains:
+  - shelter
+  edges:
+  - to: shift coverage
+    rel_type: PART_OF
+- name: shift end
+  approve: true
+  definition: "The time a scheduled shift ends."
+  domains:
+  - shelter
+  edges:
+  - to: shift coverage
+    rel_type: PART_OF
+- name: schedule location
+  approve: true
+  definition: "The place a scheduled shift takes place."
+  domains:
+  - shelter
+  edges:
+  - to: shift coverage
+    rel_type: PART_OF
+# REQ-2281: the demo's entities, each a kind of term. The inventory names a pet, the store's customer
+# list names a customer and the referral list names a vet. One row of its table is one of it.
+- name: pet
+  approve: true
+  definition: "An animal the store holds in inventory, for sale or in permanent care."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: pets, column: name, role: name}
+    canonical:
+    - {table: pets, column: name}
+- name: customer
+  approve: true
+  definition: "A person who has asked the store about a pet, to adopt it or to learn about it."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: users, column: name, role: name}
+    - {table: users, column: email, role: identifier, key_space: email_address, term: customer email}
+    canonical:
+    - {table: users, column: name}
+# REQ-2141: the customer term grounds the users table, so it is a Class and owns no column ref; the
+# email address identifying a customer is a Property of the customer, its own term.
+- name: customer email
+  approve: true
+  definition: "The email address a customer gave the store; one address, one customer."
+  domains:
+  - pet-store
+- name: vet
+  approve: true
+  definition: "A veterinarian the store refers a pet to, at an outside practice."
+  domains:
+  - pet-store
+  entity:
+    groundings:
+    - {table: vets, column: name, role: name}
+    canonical:
+    - {table: vets, column: name}
+domains:
+- description: "Pet store \u2014 Petstore public API (OpenAPI), internal inventory\
+    \ (PG), and customer inquiries (SQLite) federated into one virtual database"
+  id: pet-store
+- description: "Animal shelter staff and breed management \u2014 employees, assignments,\
+    \ schedules from GraphQL demo server"
+  id: shelter
+federation_engine: duckdb
+functions:
+# REQ-2134: the petstore API's addPet operation (POST /pet), called as it is -- a write command
+# for pet_health with no host code.
+- arguments:
+  - name: body
+    type: json
+  description: Add a new pet to inventory
+  domain_id: pet-store
+  function_name: addPet
+  impl_kind: source_operation
+  kind: mutation
+  name: add_pet
+  returns: ''
+  schema_name: openapi
+  source_id: petstore-api
+  visible_to:
+  - data_steward
+- arguments:
+  - arg_kind: result_set
+    columns:
+    - name: id
+      type: integer
+    - name: region
+      type: text
+    name: input
+    type: String
+  binding:
+    method: /provisa.demo.Enrich/EnrichRows
+    target: ${env:DEMO_GRPC_TARGET:-localhost:50071}
+  description: "Demo gRPC command that enriches an input relation \u2014 materializes\
+    \ the referenced result_set (id, region), sends its rows to the service, and returns\
+    \ only its declared output columns: id, a deterministic embedding and a geo marker\
+    \ (REQ-885)"
+  domain_id: pet-store
+  function_name: enrich_grpc_set
+  impl_kind: grpc
+  kind: query
+  name: enrich_grpc_set
+  output_columns:
+  - name: embedding
+    type: text
+  - name: geo
+    type: text
+  - name: id
+    type: integer
+  return_schema:
+    items:
+      properties:
+        embedding:
+          type: string
+        geo:
+          type: string
+        id:
+          type: integer
+      type: object
+    type: array
+  returns: ''
+  source_id: ''
+  visible_to:
+  - data_steward
+- binding:
+    method: /provisa.demo.RandomData/GetRandomSet
+    target: ${env:DEMO_GRPC_TARGET:-localhost:50071}
+  description: Demo gRPC command returning a random-valued dataset (set-returning)
+    via the JSON unary bridge (REQ-885)
+  domain_id: pet-store
+  function_name: random_grpc_set
+  impl_kind: grpc
+  kind: query
+  name: random_grpc_set
+  return_schema:
+    items:
+      properties:
+        active:
+          type: boolean
+        amount:
+          type: number
+        id:
+          type: integer
+        region:
+          type: string
+      type: object
+    type: array
+  returns: ''
+  source_id: ''
+  visible_to:
+  - data_steward
+graphql_remote:
+  max_list_depth: 2
+  max_list_items: 100
+  max_object_depth: 5
+mail:
+  base_url: ${env:PROVISA_MAIL_BASE_URL:-http://localhost:3000}
+  from_address: ${env:PROVISA_MAIL_FROM:-provisa@localhost}
+  provider: ${env:PROVISA_MAIL_PROVIDER:-smtp}
+  # REQ-1576: each transport carries its own credentials, so they no longer share one api_key.
+  # The Email settings page writes these; the env defaults are what a fresh node boots with.
+  resend:
+    api_key: ${env:PROVISA_EMAIL_API_KEY:-}
+  microsoft365:
+    tenant_id: ${env:PROVISA_MAIL_M365_TENANT_ID:-}
+    client_id: ${env:PROVISA_MAIL_M365_CLIENT_ID:-}
+    client_secret: ${env:PROVISA_MAIL_M365_CLIENT_SECRET:-}
+    sender: ${env:PROVISA_MAIL_M365_SENDER:-}
+metrics:
+- datatype: bigint
+  description: Number of customer inquiries, re-grainable by any dim_pet attribute
+  expression: COUNT(fact_pet_inquiries.id)
+  from_fact: fact_pet_inquiries
+  name: fact_pet_inquiries_id_count
+  visible_to:
+  - data_steward
+  - pet_analyst
+- name: adoption_rate
+  expression: SUM(CASE WHEN inquiries.inquiry_type = 'adoption' AND inquiries.status = 'converted' THEN 1 ELSE 0 END) * 1.0 / SUM(CASE WHEN inquiries.inquiry_type = 'adoption' THEN 1 ELSE 0 END)
+  datatype: double
+  description: The share of adoption inquiries that converted to an adoption
+  term: adoption rate
+  visible_to:
+  - data_steward
+  - pet_analyst
+naming:
+  use_domains: true
+  domain_prefix: true
+  rules: []
+observability:
+  endpoint: http://localhost:4319
+  ops_snapshot_retention_hours: 1
+  protocol: http/protobuf
+  sample_rate: 1.0
+  service_name: provisa
+relationships:
+- alias: ABOUT_PET
+  cardinality: many-to-one
+  id: fact_pet_inquiries__pet_id
+  relation_kind: related
+  source_column: pet_id
+  source_table_id: fact_pet_inquiries
+  target_column: id
+  target_table_id: dim_pet
+# dim_pet projects pets' key unchanged: each dim_pet row is the same pet as the pets row with its id
+# (REQ-2141), so the two tables grounding pet are joined as one entity and leave no identity gap.
+- alias: SAME_PET
+  cardinality: one-to-one
+  id: dim-pet-same-as-pets
+  relation_kind: identity
+  same_entity: true
+  source_column: id
+  source_table_id: dim_pet
+  target_column: id
+  target_table_id: pets
+- alias: DETAIL
+  cardinality: many-to-one
+  id: find-pets-by-status-to-get-pet-by-id
+  relation_kind: related
+  source_column: id
+  source_table_id: pet_by_status
+  target_column: _nf_petId
+  target_table_id: pet_by_id
+- alias: HAS_PETS
+  cardinality: many-to-one
+  id: inquiries-to-pets
+  relation_kind: related
+  source_column: pet_id
+  source_table_id: inquiries
+  target_column: id
+  target_table_id: pets
+- alias: SUBMITTED_BY
+  cardinality: many-to-one
+  id: inquiries-to-users
+  relation_kind: related
+  source_column: user_id
+  source_table_id: inquiries
+  target_column: id
+  target_table_id: users
+- alias: FOR_PET
+  cardinality: many-to-one
+  id: order-to-find-pets-by-status
+  relation_kind: related
+  source_column: petId
+  source_table_id: order_by_id
+  target_column: id
+  target_table_id: pet_by_status
+# pet_by_status.name references pets.name (REQ-2141): one pet name is listed by many status rows.
+# pets.name is no unique key: it carries the identifier tag (tag_assignments), and pets.id is the key.
+- alias: LISTED_AS
+  cardinality: one-to-many
+  id: pets-to-find-pets-by-status
+  relation_kind: related
+  source_column: name
+  source_table_id: pets
+  target_column: name
+  target_table_id: pet_by_status
+- alias: HAS_INQUIRY
+  cardinality: one-to-many
+  id: pets-to-inquiries
+  relation_kind: related
+  source_column: id
+  source_table_id: pets
+  target_column: pet_id
+  target_table_id: inquiries
+- alias: BREED_INFO
+  cardinality: many-to-one
+  id: pets-to-shelter-breed
+  relation_kind: related
+  source_column: breed_name
+  source_table_id: pets
+  target_column: name
+  target_table_id: animal_breeds
+# No relationship joins pets to assignments on breed_name. Either direction makes breed_name a
+# replica key (the "one" side holds it), and breed_name repeats on both tables -- several keepers per
+# breed, many pets per breed -- so the replica build failed with "The key (breed_name) could not be
+# built: the source repeats its values". Pets reach assignments through animal_breeds instead:
+# BREED_INFO (pets -> animal_breeds), then BREED_ASSIGNMENTS (animal_breeds -> assignments, keyed on
+# animal_breeds.name as ASSIGNMENT_BREED is) and ASSIGNMENT_EMPLOYEE.
+- alias: ASSIGNMENT_BREED
+  cardinality: many-to-one
+  graphql_alias: breed
+  id: shelter-assignments-to-breeds
+  relation_kind: related
+  source_column: breed_name
+  source_table_id: assignments
+  target_column: name
+  target_table_id: animal_breeds
+- alias: BREED_ASSIGNMENTS
+  cardinality: one-to-many
+  id: shelter-breed-to-assignments
+  relation_kind: related
+  source_column: name
+  source_table_id: animal_breeds
+  target_column: breed_name
+  target_table_id: assignments
+- alias: ASSIGNMENT_EMPLOYEE
+  cardinality: many-to-one
+  id: shelter-assignments-to-employees
+  relation_kind: related
+  source_column: employee_id
+  source_table_id: assignments
+  target_column: id
+  target_table_id: employees
+- alias: PETS_OF_BREED
+  cardinality: one-to-many
+  id: shelter-breed-to-pets
+  relation_kind: related
+  source_column: name
+  source_table_id: animal_breeds
+  target_column: breed_name
+  target_table_id: pets
+- alias: SUBMITTED
+  cardinality: one-to-many
+  id: users-to-inquiries
+  relation_kind: related
+  source_column: id
+  source_table_id: users
+  target_column: user_id
+  target_table_id: inquiries
+- cardinality: one-to-many
+  id: pets-bonded-pair
+  relation_kind: related
+  source_column: id
+  source_table_id: pets
+  target_column: id
+  target_table_id: pets
+  via_table: pet_companions
+  via_source_column: pet_id
+  via_target_column: companion_pet_id
+  via_type_column: relation_type
+  via_type_value: bonded pair
+  via_label_source: column
+- cardinality: one-to-many
+  id: pets-littermate
+  relation_kind: related
+  source_column: id
+  source_table_id: pets
+  target_column: id
+  target_table_id: pets
+  via_table: pet_companions
+  via_source_column: pet_id
+  via_target_column: companion_pet_id
+  via_type_column: relation_type
+  via_type_value: littermate
+  via_label_source: column
+- cardinality: one-to-many
+  id: pets-shares-enclosure
+  relation_kind: related
+  source_column: id
+  source_table_id: pets
+  target_column: id
+  target_table_id: pets
+  via_table: pet_companions
+  via_source_column: pet_id
+  via_target_column: companion_pet_id
+  via_type_column: relation_type
+  via_type_value: shares enclosure
+  via_label_source: column
+- alias: TREATED_BY
+  cardinality: one-to-many
+  id: pets-treated-by-vets
+  relation_kind: related
+  source_column: id
+  source_table_id: pets
+  target_column: id
+  target_table_id: vets
+  via_table: pet_visits
+  via_source_column: pet_id
+  via_target_column: vet_id
+  via_label_source: fixed
+# The pets a customer asked about: each inquiry names its user and its pet.
+- alias: ASKED_ABOUT
+  cardinality: one-to-many
+  id: users-asked-about-pets
+  relation_kind: related
+  source_column: id
+  source_table_id: users
+  target_column: id
+  target_table_id: pets
+  via_table: inquiries
+  via_source_column: user_id
+  via_target_column: pet_id
+  via_label_source: fixed
+- cardinality: one-to-many
+  id: pets-in-playgroups
+  relation_kind: related
+  source_column: id
+  source_table_id: pets
+  target_column: id
+  target_table_id: playgroups
+  via_table: playgroup_members
+  via_source_column: pet_id
+  via_target_column: playgroup_id
+  via_label_source: table
+roles:
+- capabilities: [data_product_read, glossary_read, chat, query_development, usage]
+  domain_access:
+  - pet-store
+  - shelter
+  id: pet_analyst
+  parents: [analyst]
+  description: "Queries the pet store's and the shelter's data."
+server:
+  limits:
+    default_row_limit: 100
+    request_timeout: 60
+    engine_query_timeout: 120
+sources:
+# REQ-1443: the demo's data-quality checker. Great Expectations, not Soda: Apache 2.0 carries no
+# hosted-service bar, so the same demo config is valid in the cloud plane. The checker connects back
+# through Provisa's OWN pgwire endpoint, which is what makes it scan the federated view. Under the
+# demo's auth provider (none) pgwire is in trust mode and the startup user IS the role, so the scan
+# identity is org_admin: a filtered row set must never produce a silently passing check.
+- description: "Great Expectations quality scans \u2014 each results table is one\
+    \ suite's per-check outcomes, kept across scans"
+  id: dq-checker
+  is_system: true
+  mapping:
+    database: provisa
+    host: ${env:PROVISA_DQ_HOST:-localhost}
+    # This config runs with no auth provider, where pgwire's trust mode asks for no password.
+    password: ""
+    port: ${env:PROVISA_PGWIRE_PORT:-5439}
+    user: ${env:PROVISA_DQ_USER:-org_admin}
+  type: great_expectations
+# The second checker, so the demo exercises both contract dialects through the one scan pipeline.
+# soda-core is Elastic License 2.0 and is never installed by the demo default (install.sh picks GX):
+# where the operator has not selected soda, this source's scan reports the pip command that installs
+# it and lands nothing — it never blocks the GX scan or anything else.
+- description: "Soda quality scans \u2014 each results table is one contract's per-check\
+    \ outcomes, kept across scans"
+  id: dq-soda
+  is_system: true
+  mapping:
+    database: provisa
+    host: ${env:PROVISA_DQ_HOST:-localhost}
+    # This config runs with no auth provider, where pgwire's trust mode asks for no password.
+    password: ""
+    port: ${env:PROVISA_PGWIRE_PORT:-5439}
+    user: ${env:PROVISA_DQ_USER:-org_admin}
+  type: soda
+# REQ-1934: the demo's Data Profiler. It profiles the pet store's own tables each night, and Run now
+# on the source (or on a member table) profiles them at once. Its result tables are registered from
+# the source's catalog like any table.
+- description: "Nightly profile of the pet store's tables \u2014 distributions, drift, duplicates,\
+    \ dependence and proposed constraints, one run per night"
+  id: demo-profiler
+  is_system: true
+  mapping:
+    cron: "0 2 * * *"
+    low_cardinality_max: 100
+    drift_window: 7
+    drift_season: none
+    drift_distance: 3.0
+    drift_slope: 3.0
+    drift_ks: 0.2
+    drift_psi: 0.25
+    correlation_max_columns: 20
+    joint_max_distinct: 20
+    category_max_columns: 10
+    classification_sample: 500
+  type: data_profiler
+- description: "Animal shelter GraphQL API \u2014 staff schedules, breed catalogue,\
+    \ and animal assignment records managed by shelter operations"
+  # No engine reads a GraphQL API in place: a table of it with no argument lands whole, and a
+  # landed ttl table re-reads its source on this clock.
+  cache_ttl: 300
+  id: graphql-demo
+  path: ${env:GRAPHQL_DEMO_URL:-http://graphql-demo:4000/graphql}
+  type: graphql_remote
+- description: "Customer adoption inquiry records \u2014 prospective pet owner interest\
+    \ submissions tracked by the front-desk team, including inquiry type, message,\
+    \ and resolution status"
+  # The engine reads SQLite in place where it can (DuckDB); one that cannot (Trino, the cloud
+  # node's) lands the tables, and a landed ttl table re-reads its source on this clock.
+  cache_ttl: 300
+  id: inquiries-sqlite
+  path: ${env:PROVISA_DEMO_DIR:-./demo/files}/inquiries.sqlite
+  type: sqlite
+- description: "Internal pet store inventory \u2014 tracks animals available for sale,\
+    \ pricing, species, and breed assignments managed by the inventory department"
+  # The engine reads SQLite in place where it can (DuckDB); one that cannot (Trino, the cloud
+  # node's) lands the tables, and a landed ttl table re-reads its source on this clock.
+  cache_ttl: 300
+  id: pet-store-sqlite
+  path: ${env:PROVISA_DEMO_DIR:-./demo/files}/pet_store.sqlite
+  type: sqlite
+- auth_config:
+    type: none
+  base_url: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}
+  cache_ttl: 300
+  description: "Petstore e-commerce API \u2014 browse available animals, check inventory\
+    \ levels, retrieve purchase orders, and manage customer accounts through the public\
+    \ storefront"
+  id: petstore-api
+  path: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}/openapi.json
+  type: openapi
+tables:
+- alias: animal_breed
+  columns:
+  - description: Breed name to fetch - sent to the GraphQL query as an argument
+    name: _nf_name
+    data_type: varchar
+    native_filter_type: graphql_arg
+    native_filter_required: true
+    visible_to: [viewer]
+  - description: Typical lifespan of the breed in years
+    name: avg_lifespan_years
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: How much day-to-day care the breed needs
+    name: care_level
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Notes shelter staff keep on the breed
+    name: description
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Breed name, unique across the shelter's catalogue
+    name: name
+    is_primary_key: true
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Species the breed belongs to
+    name: species
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Environment the breed is suited to
+    name: typical_habitat
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Care requirements and placement context for a single breed \u2014\
+    \ use before making a staffing assignment or adoption decision"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: animal breed
+  table: animalBreed
+- alias: animal_breeds
+  columns:
+  - description: Typical lifespan of the breed in years
+    name: avg_lifespan_years
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: How much day-to-day care the breed needs
+    name: care_level
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Notes shelter staff keep on the breed
+    name: description
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Breed name, unique across the shelter's catalogue
+    name: name
+    is_primary_key: true
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Species the breed belongs to
+    name: species
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Environment the breed is suited to
+    name: typical_habitat
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Full breed catalog \u2014 use to answer what care protocols apply\
+    \ and which adopter profiles match each species in custody"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: animal breed
+  # The name a landed table is registered under (REQ-471), which its tag_assignments entry states.
+  table: animal_breeds
+- columns:
+  - description: Breed the employee is assigned to care for
+    name: breed_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee the breed is assigned to
+    name: employee_id
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the assignment ended, null while it is current
+    name: end_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the assignment
+    name: id
+    data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Role the employee holds on that breed
+    name: role
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the assignment started
+    name: start_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Complete accountability map of staff to breeds \u2014 use to spot\
+    \ coverage gaps or single-keeper risk across all species"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: assignment
+  table: assignments
+- alias: assignments_by_breed
+  columns:
+  - description: Breed name to filter on - sent to the GraphQL query as an argument
+    name: _nf_breed_name
+    data_type: varchar
+    native_filter_type: graphql_arg
+    native_filter_required: true
+    visible_to: [viewer]
+  - description: Breed the employee is assigned to care for
+    name: breed_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee the breed is assigned to
+    name: employee_id
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the assignment ended, null while it is current
+    name: end_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the assignment
+    name: id
+    data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Role the employee holds on that breed
+    name: role
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the assignment started
+    name: start_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "All staff responsible for a breed \u2014 use to verify minimum keeper\
+    \ coverage and identify backup gaps"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: assignment
+  table: assignmentsByBreed
+- alias: assignments_by_employee
+  columns:
+  - description: Employee id to filter on - sent to the GraphQL query as an argument
+    name: _nf_employee_id
+    data_type: integer
+    native_filter_type: graphql_arg
+    native_filter_required: true
+    visible_to: [viewer]
+  - description: Breed the employee is assigned to care for
+    name: breed_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee the breed is assigned to
+    name: employee_id
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the assignment ended, null while it is current
+    name: end_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the assignment
+    name: id
+    data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Role the employee holds on that breed
+    name: role
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the assignment started
+    name: start_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "All breeds a given staff member is accountable for \u2014 use to assess\
+    \ workload before adding a new assignment"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: assignment
+  table: assignmentsByEmployee
+- columns:
+  - description: Whether the pet is currently available for purchase
+    name: available
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Breed of the pet
+    name: breed_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the pet record
+    name: id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Name the pet is known by
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Sale price of the pet in USD
+    name: price
+    data_type: double
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Species of the pet (e.g. dog, cat, bird)
+    name: species
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  class_term: pet
+  description: "Pet dimension \u2014 entity projection of the pet inventory (star-schema\
+    \ demo)"
+  domain_id: pet-store
+  materialize: true
+  modeling_role: dimension
+  schema: views
+  source_id: __derived__
+  table: dim_pet
+  view_sql: SELECT "id", "name", "species", "breed_name", "price", "available" FROM
+    "pet_store"."pets"
+- columns:
+  - description: Employee id to fetch - sent to the GraphQL query as an argument
+    name: _nf_id
+    data_type: integer
+    native_filter_type: graphql_arg
+    native_filter_required: true
+    visible_to: [viewer]
+  - data_type: jsonb
+    description: Employee's contact details
+    name: contact
+    object_fields:
+    - name: email
+      type: string
+      visible_to:
+      - data_steward
+      - pet_analyst
+    - name: phone
+      type: string
+      visible_to:
+      - data_steward
+      - pet_analyst
+    - name: ssn
+      type: string
+      visible_to:
+      - data_steward
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Shelter department the employee works in
+    name: department
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee's first name
+    name: first_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the employee joined the shelter
+    name: hire_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the shelter employee
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee's last name
+    name: last_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Contact details and department for a single staff member \u2014 use\
+    \ to route assignment requests or resolve scheduling conflicts"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: employee
+  table: employee
+- columns:
+  - data_type: jsonb
+    description: Employee's contact details
+    name: contact
+    object_fields:
+    - name: email
+      type: string
+      visible_to:
+      - data_steward
+      - pet_analyst
+    - name: phone
+      type: string
+      visible_to:
+      - data_steward
+      - pet_analyst
+    - name: ssn
+      type: string
+      visible_to:
+      - data_steward
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Shelter department the employee works in
+    name: department
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee's first name
+    name: first_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the employee joined the shelter
+    name: hire_date
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the shelter employee
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee's last name
+    name: last_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "All staff eligible for breed assignments \u2014 use to identify who\
+    \ can be assigned or scheduled"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: employee
+  table: employees
+- columns:
+  - description: Identifier of the inquiry
+    name: id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet the inquiry is about
+    name: pet_id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Inquiry fact at pet grain \u2014 inquiry count per pet, linked to\
+    \ dim_pet (star-schema demo)"
+  domain_id: pet-store
+  materialize: true
+  modeling_role: fact
+  schema: views
+  source_id: __derived__
+  table: fact_pet_inquiries
+  view_sql: SELECT "pet_id", COUNT("id") AS "id" FROM "pet_store"."inquiries"
+    GROUP BY "pet_id"
+- alias: pet_by_status
+  columns:
+  - description: Status to filter on - sent to the Petstore API as a query parameter
+    name: _nf_status
+    data_type: varchar
+    native_filter_type: query_param
+    native_filter_required: false
+    visible_to: [viewer]
+  - description: Store category the pet is listed under
+    name: category
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet identifier assigned by the Petstore API
+    name: id
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet's name as listed in the store
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Photo URLs published with the listing
+    name: photoUrls
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Availability status - available, pending, or sold
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Tags the store applies to the pet
+    name: tags
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Pets available for purchase \u2014 filtered by status from Petstore\
+    \ API"
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: pet
+  table: find_pets_by_status
+- alias: pet_by_tags
+  columns:
+  - description: Tags to filter on - sent to the Petstore API as a query parameter
+    name: _nf_tags
+    data_type: json
+    native_filter_type: query_param
+    native_filter_required: false
+    visible_to: [viewer]
+  - description: Store category the pet is listed under
+    name: category
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet identifier assigned by the Petstore API
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet's name as listed in the store
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Photo URLs published with the listing
+    name: photoUrls
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Availability status - available, pending, or sold
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Tags the store applies to the pet
+    name: tags
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: Pets filtered by tag from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: pet
+  table: find_pets_by_tags
+- alias: inventory
+  columns:
+  - description: Number of pets in the store with that status
+    name: count
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Availability status the count is grouped by
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: Pet inventory counts by status from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  table: get_inventory
+- alias: order_by_id
+  columns:
+  - description: Whether the order has been fulfilled
+    name: complete
+    data_type: boolean
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Order identifier assigned by the Petstore API
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Order id to fetch - sent to the Petstore API as a path parameter
+    name: _nf_orderId
+    data_type: integer
+    native_filter_type: path_param
+    native_filter_required: true
+    visible_to: [viewer]
+  - description: Pet the order was placed for
+    name: petId
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Number of animals on the order
+    name: quantity
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: When the order is scheduled to ship
+    name: shipDate
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Order fulfilment status - placed, approved, or delivered
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: Individual purchase order by ID from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: order
+  table: get_order_by_id
+- alias: pet_by_id
+  columns:
+  - description: Pet id to fetch - sent to the Petstore API as a path parameter
+    name: _nf_petId
+    data_type: integer
+    native_filter_type: path_param
+    native_filter_required: true
+    visible_to: [viewer]
+  - description: Store category the pet is listed under
+    name: category
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet identifier assigned by the Petstore API
+    name: id
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet's name as listed in the store
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Photo URLs published with the listing
+    name: photoUrls
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Availability status - available, pending, or sold
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Tags the store applies to the pet
+    name: tags
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: Individual pet record by ID from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: pet
+  table: get_pet_by_id
+- alias: user_by_name
+  columns:
+  - description: Contact email on the account
+    name: email
+    data_type: varchar
+    visible_to:
+    - data_steward
+  - description: Account holder's first name
+    name: firstName
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: User identifier assigned by the Petstore API
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+  - description: Account holder's last name
+    name: lastName
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Contact phone number on the account
+    name: phone
+    data_type: varchar
+    visible_to:
+    - data_steward
+  - description: Account status code returned by the Petstore API
+    name: userStatus
+    data_type: integer
+    visible_to:
+    - data_steward
+  - description: Login name the account was created under
+    name: username
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Login name to fetch - sent to the Petstore API as a path parameter
+    name: _nf_username
+    data_type: varchar
+    native_filter_type: path_param
+    native_filter_required: true
+    visible_to: [viewer]
+  description: User account by username from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: user
+  table: get_user_by_name
+- columns:
+  - description: Identifier of the inquiry
+    name: id
+    is_primary_key: true
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Kind of inquiry - adoption, price, or availability
+    name: inquiry_type
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Free-text message the customer wrote
+    name: message
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet the inquiry is about
+    name: pet_id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Where the inquiry stands - new, contacted, or closed
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: When the inquiry was submitted
+    name: submitted_at
+    data_type: timestamp
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Customer who submitted the inquiry
+    name: user_id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Customer adoption inquiries \u2014 managed by the front-desk/CRM team"
+  domain_id: pet-store
+  enable_aggregates: true
+  enable_group_by: true
+  schema: default
+  profiler_source_id: demo-profiler
+  source_id: inquiries-sqlite
+  class_term: inquiry
+  table: inquiries
+- columns:
+  - description: Whether the pet is currently available for purchase
+    name: available
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Breed of the pet
+    name: breed_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Unique identifier for the pet record
+    name: id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Name of the pet
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Sale price of the pet in USD
+    name: price
+    data_type: double
+    visible_to:
+    - data_steward
+  - description: Species of the pet (e.g. dog, cat, bird)
+    name: species
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  class_term: pet
+  description: "Pet inventory \u2014 managed by the inventory department"
+  domain_id: pet-store
+  enable_aggregates: true
+  enable_group_by: true
+  schema: pet_store
+  profiler_source_id: demo-profiler
+  source_id: pet-store-sqlite
+  table: pets
+- columns:
+  - description: Unique identifier for the companion link
+    name: id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Pet the companion link starts from
+    name: pet_id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Pet the companion link points at
+    name: companion_pet_id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Which kind of companionship this row records
+    name: relation_type
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Date the two pets were first paired
+    name: since
+    data_type: date
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Care note explaining the pairing
+    name: note
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  # REQ-1586: the junction behind PetCompanions' three Cypher edge types. Registered like any
+  # other table so the relationship rows can name it; the Cypher schema drops it from the node
+  # side, so it is an edge in the graph and a table everywhere else.
+  description: "Pet-to-pet companion links \u2014 the junction behind the BONDED_PAIR, LITTERMATE, and SHARES_ENCLOSURE relationships"
+  domain_id: pet-store
+  schema: pet_store
+  source_id: pet-store-sqlite
+  table: pet_companions
+- columns:
+  - description: Unique identifier for the vet
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Vet's name
+    name: name
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Practice the vet works out of
+    name: clinic
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Kind of animal the vet is licensed to treat
+    name: specialty
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  description: "Veterinarians the store refers pets to"
+  domain_id: pet-store
+  schema: pet_store
+  profiler_source_id: demo-profiler
+  source_id: pet-store-sqlite
+  class_term: vet
+  table: vets
+- columns:
+  - description: Unique identifier for the visit
+    name: id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Pet that was seen
+    name: pet_id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Vet who saw the pet
+    name: vet_id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Date of the visit
+    name: visit_date
+    data_type: date
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Why the pet was brought in
+    name: reason
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  # REQ-1586: the junction behind TREATED_BY. Two different entities, so this is the ordinary
+  # many-to-many shape rather than pet_companions' recursive one, and the edge type comes from the
+  # relationship's alias (via_label_source: fixed).
+  description: "Vet visits — the junction behind the TREATED_BY relationship between pets and vets"
+  domain_id: pet-store
+  schema: pet_store
+  profiler_source_id: demo-profiler
+  source_id: pet-store-sqlite
+  table: pet_visits
+- columns:
+  - description: Unique identifier for the playgroup
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Name the playgroup is scheduled under
+    name: name
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Yard the playgroup runs in
+    name: yard
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Most pets the yard takes at once
+    name: max_size
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  description: "Supervised exercise groups run in the store yards"
+  domain_id: pet-store
+  # REQ-653: "how many pets per playgroup / per yard" is the question this table exists to answer,
+  # and without these the schema has no _aggregate/_group_by root field for it, so every surface
+  # can only list rows.
+  enable_aggregates: true
+  enable_group_by: true
+  schema: pet_store
+  source_id: pet-store-sqlite
+  class_term: playgroup
+  table: playgroups
+- columns:
+  - description: Unique identifier for the membership
+    name: id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Pet enrolled in the playgroup
+    name: pet_id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Playgroup the pet is enrolled in
+    name: playgroup_id
+    data_type: integer
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Date the pet joined the playgroup
+    name: joined_on
+    data_type: date
+    visible_to:
+    - pet_analyst
+    - data_steward
+  - description: Handling note for this pet in this group
+    name: note
+    data_type: varchar
+    visible_to:
+    - pet_analyst
+    - data_steward
+  # REQ-1586: the junction behind PLAYGROUP_MEMBERS, and the third way a junction names its edge —
+  # the junction table's own name (via_label_source: table), with no alias and no discriminator.
+  description: "Playgroup enrolment — the junction behind the PLAYGROUP_MEMBERS relationship between pets and playgroups"
+  domain_id: pet-store
+  # REQ-653: the membership count per playgroup lives on the junction, so the count-per-group
+  # question needs the group_by root field here too, not only on playgroups.
+  enable_aggregates: true
+  enable_group_by: true
+  schema: pet_store
+  source_id: pet-store-sqlite
+  table: playgroup_members
+# REQ-1443: one results table per contract. The suite below is the whole registration: the scanned
+# target is read back out of meta.dataset (REQ-939), the 16 shipped result columns replace what is
+# declared here, and each scan (every cache_ttl seconds) appends to the table's relation in the
+# control plane, pets_quality_dq_checker_dq, so the table IS the scan history; pets_quality is its
+# alias. The single declared column exists only to carry visible_to.
+- columns:
+  - description: Placeholder carrying visible_to; replaced by the shipped results schema at parse
+    name: scan_id
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  cache_ttl: 3600
+  description: "Quality scan results for the pet inventory — one row per check\
+    \ per scan, with outcome, metric value and threshold"
+  domain_id: pet-store
+  dq_contract: |
+    name: pets_quality
+    meta:
+      dataset: provisa/pet_store/pets
+    expectations:
+      - type: expect_table_row_count_to_be_between
+        kwargs:
+          min_value: 1
+      - type: expect_column_values_to_not_be_null
+        kwargs:
+          column: name
+      - type: expect_column_values_to_be_between
+        kwargs:
+          column: price
+          min_value: 0
+      - type: expect_column_values_to_not_be_null
+        kwargs:
+          column: species
+  source_id: dq-checker
+  table: pets_quality
+# REQ-1443: the Soda counterpart — same results schema, same scan pipeline, the other contract
+# dialect. Assigned to pet_health as any member is, like pets_quality.
+- columns:
+  - description: Placeholder carrying visible_to; replaced by the shipped results schema at parse
+    name: scan_id
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  cache_ttl: 3600
+  description: "Quality scan results for the referral vets — one row per check per scan,\
+    \ with outcome, metric value and threshold"
+  domain_id: pet-store
+  dq_contract: |
+    dataset: provisa/pet_store/vets
+    columns:
+      - name: name
+        checks:
+          - missing:
+          - duplicate:
+      - name: clinic
+        checks:
+          - missing:
+      - name: specialty
+        checks:
+          - missing:
+    checks:
+      - row_count:
+          must_be_greater_than: 0
+  source_id: dq-soda
+  table: vets_quality
+- alias: schedule_by_employee
+  columns:
+  - description: Employee id to filter on - sent to the GraphQL query as an argument
+    name: _nf_employee_id
+    data_type: integer
+    native_filter_type: graphql_arg
+    native_filter_required: true
+    visible_to: [viewer]
+  - description: Day of the week the shift falls on
+    name: day_of_week
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee the shift belongs to
+    name: employee_id
+    data_type: integer
+    gql_selection: "employee_id: employee { id }"
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the schedule entry
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Shelter location the shift covers
+    name: location
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Time the shift ends
+    name: shift_end
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Time the shift starts
+    name: shift_start
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "A staff member's shift coverage for the week \u2014 use for availability\
+    \ checks before scheduling a new assignment or event"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: schedule
+  table: scheduleByEmployee
+- columns:
+  - description: Day of the week the shift falls on
+    name: day_of_week
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee the shift belongs to
+    name: employee_id
+    data_type: integer
+    gql_selection: "employee_id: employee { id }"
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Identifier of the schedule entry
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Shelter location the shift covers
+    name: location
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Time the shift ends
+    name: shift_end
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Time the shift starts
+    name: shift_start
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Full weekly shift roster \u2014 use for shelter-wide coverage analysis\
+    \ and to surface days where any location is understaffed"
+  domain_id: shelter
+  schema: graphql
+  source_id: graphql-demo
+  class_term: schedule
+  table: schedules
+# REQ-2074: the demo's one writable table. A role writes it only through its write grants, so the
+# org's admin can add, change and remove a prospective adopter (Cypher CREATE / SET / DELETE, SQL
+# INSERT / UPDATE / DELETE). REQ-039: a column a role sets or filters a write on is one it is served,
+# and the admin is served the id it names a row by and the name it changes through data_steward,
+# which it inherits.
+- columns:
+  - description: When the customer record was created
+    name: created_at
+    data_type: timestamp
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Customer's email address
+    name: email
+    data_type: varchar
+    visible_to:
+    - data_steward
+  - description: Identifier of the customer
+    name: id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Customer's full name
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Customer's phone number
+    name: phone
+    data_type: varchar
+    visible_to:
+    - data_steward
+  description: Prospective adopters who have submitted inquiries
+  domain_id: pet-store
+  schema: default
+  source_id: inquiries-sqlite
+  class_term: customer
+  table: users
+  write_grants:
+  - {role: org_admin, operation: insert, columns: [created_at, email, id, name, phone]}
+  - {role: org_admin, operation: update, columns: [created_at, email, id, name, phone]}
+  - {role: org_admin, operation: delete}
+# REQ-1375: the system pii tag on every demo column that carries contact or identity data — the
+# employee contact object holds email, phone and ssn as nested fields, so the tag sits on the column.
+tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.pets
+  column_name: name
+- tag_id: pii
+  object_type: column
+  table_ref: graphql-demo.graphql.employee
+  column_name: contact
+- tag_id: pii
+  object_type: column
+  table_ref: graphql-demo.graphql.employees
+  column_name: contact
+- tag_id: pii
+  object_type: column
+  table_ref: petstore-api.default.get_user_by_name
+  column_name: email
+- tag_id: pii
+  object_type: column
+  table_ref: petstore-api.default.get_user_by_name
+  column_name: phone
+- tag_id: pii
+  object_type: column
+  table_ref: inquiries-sqlite.default.users
+  column_name: email
+- tag_id: pii
+  object_type: column
+  table_ref: inquiries-sqlite.default.users
+  column_name: phone
+# REQ-2282: the columns holding sentences. Context > Text Search finds their rows by meaning and by
+# word, each located by its table's declared key (a breed's name, an inquiry's id).
+- tag_id: natural_language
+  object_type: column
+  table_ref: graphql-demo.graphql.animal_breeds
+  column_name: description
+- tag_id: natural_language
+  object_type: column
+  table_ref: inquiries-sqlite.default.inquiries
+  column_name: message
+vector_models:
+  # REQ-1008: MCP catalog search (search_catalog) needs an enabled embedding model registered
+  # here, or it raises "catalog search requires an enabled embedding model" and the explore
+  # chat falls back to browsing. Local sentence-transformers — no API key, no network at query
+  # time once the model is cached — so the demo works offline (provisa[vector] extra).
+- id: sentence-transformers/all-MiniLM-L6-v2
+  provider: huggingface
+  dimensions: 384
+  enabled: true
+webhooks:
+- arguments:
+  - name: name
+    data_type: varchar
+    type: String
+  - name: status
+    type: String
+  description: Add a new pet to the store via Petstore API
+  domain_id: pet-store
+  kind: mutation
+  method: POST
+  name: petstore_add_pet
+  timeout_ms: 5000
+  url: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}/pet
+  visible_to:
+  - data_steward
+- arguments:
+  - name: petId
+    type: Int
+  - name: quantity
+    type: Int
+  description: Place a purchase order for a pet via Petstore API
+  domain_id: pet-store
+  kind: mutation
+  method: POST
+  name: place_order
+  timeout_ms: 5000
+  url: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}/store/order
+  visible_to:
+  - data_steward

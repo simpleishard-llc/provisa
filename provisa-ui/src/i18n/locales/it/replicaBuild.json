@@ -54,6 +54,7 @@
       "mailboxes_failed": "Caselle di posta la cui lettura è fallita a metà: {{total}}. Ciò che ne è stato letto viene conservato e la lettura riprende al prossimo aggiornamento. Sono: {{accounts}}",
       "place_not_kept": "Questa replica è completa, ma non è stato possibile conservare il punto raggiunto dalla sua lettura, quindi il prossimo controllo delle modifiche richiederà di nuovo la lettura: {{reason}}",
       "indexes_not_planned": "Questa replica è completa e leggibile, ma non è stato possibile pianificarne gli indici, quindi viene letta senza di essi finché non viene ricostruita: {{reason}}",
+      "source_answered_no_rows": "La sorgente ha risposto a questo aggiornamento senza righe mentre la copia ne contiene, quindi la copia viene conservata. Se anche il prossimo aggiornamento riceve una risposta senza righe, la copia viene svuotata. Per svuotarla ora, ricostruisci la copia da questa pagina.",
       "andMore": "{{ids}} e altri {{more}}",
       "other": "L’ultima build ha annotato: {{code}}"
     },

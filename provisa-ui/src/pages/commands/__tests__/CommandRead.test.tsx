@@ -51,6 +51,8 @@ const fn: TrackedFunction = {
   binding: { url: "https://pay.example.com/refund", method: "POST" },
   materialize: true,
   requiresApproval: true,
+  hints: { idempotent: true, reversible: false },
+  known: { usesModel: false, usualSeconds: 1.5, usualCostUsd: null },
   writesTable: "public.orders",
   productIds: ["p1", "p2"],
   outputColumns: [
@@ -109,6 +111,14 @@ describe("a function's read view", () => {
       ["Visible To", "support"],
       ["Writes table", "public.orders"],
       ["Requires approval", "Yes"],
+      // REQ-2478: what its author declared, and what Provisa knows from its calls.
+      ["Deterministic", "Not declared"],
+      ["Idempotent", "Yes"],
+      ["Reversible", "No"],
+      ["Reaches outside", "Not declared"],
+      ["Uses a model", "No"],
+      ["Usual time", "1.5 sec"],
+      ["Usual cost", "Not known yet"],
       ["Description", "Refunds an order"],
       ["Arguments", "order_id: Int (value)"],
     ]);
@@ -171,6 +181,10 @@ describe("a webhook's read view", () => {
       ["Returns (table, optional)", "—"],
       ["Visible To", "No role"],
       ["Requires approval", "No"],
+      ["Deterministic", "Not declared"],
+      ["Idempotent", "Not declared"],
+      ["Reversible", "Not declared"],
+      ["Reaches outside", "Not declared"],
       ["Description", "—"],
       ["Arguments", "—"],
     ]);

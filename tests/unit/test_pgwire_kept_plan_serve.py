@@ -29,6 +29,7 @@ import pytest
 
 from provisa.audit.context import audit_identity_scope
 from provisa.core import model_epochs
+from provisa.core.source_indexes import SourceIndexes
 from provisa.pgwire import _pipeline, governed_plan, served_plan
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.router import Route
@@ -139,14 +140,38 @@ async def test_another_value_or_text_is_planned_in_full(planning):
     assert served_plan.served(kept_at, "u-1", POINT_LOOKUP) is None
 
 
+def _hot_place(*, every_read: bool):  # type: ignore[no-untyped-def]
+    """A place of the hot tier that has just been given a table's rows."""
+    from provisa.cache.hot_tables import HotTableCandidate, HotTableEntry, _Place
+
+    place = _Place(stamp=1)
+    place.candidates[1] = HotTableCandidate(
+        1, "orders", "id", "pg", "public", {}, every_read=every_read
+    )
+    place.put(HotTableEntry(1, "orders", "pg", "public", "id", [{"id": 1}]))
+    return place
+
+
 async def test_any_change_a_plan_rests_on_plans_it_in_full_again(planning):
     await _planned(planning)
     assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
     # The hot tier (and everything else model_epochs stands for): its rows change.
-    from provisa.cache.hot_tables import _Place
-
-    _Place(stamp=1).empty()
+    place = _hot_place(every_read=True)
     assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+    await _planned(planning)
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
+    place.empty()
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+
+
+async def test_rows_held_for_the_engine_leave_a_direct_read_its_plan(planning):
+    """REQ-236: a statement sent straight to its source is given no rows held for the engine's
+    reads alone, so their change plans nothing again."""
+    await _planned(planning)
+    place = _hot_place(every_read=False)
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
+    place.empty()
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
 
 
 async def test_a_new_model_plans_in_full_again(planning):
@@ -171,6 +196,29 @@ async def test_a_change_of_governance_settings_plans_in_full_again(planning, mon
 async def test_the_epoch_moving_plans_in_full_again(planning):
     await _planned(planning)
     model_epochs.moved()
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+
+
+async def test_a_change_of_what_is_known_of_its_source_plans_in_full_again(planning):
+    """REQ-2404: of its own source alone (``source_indexes.turns``)."""
+    planning.source_indexes = SourceIndexes()
+    plan = await _planned(planning)
+    planning.source_indexes = SourceIndexes(turns={"another": 1})
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is not None
+    planning.source_indexes = SourceIndexes(turns={"another": 1, plan.source_id: 1})
+    assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
+
+
+async def test_a_plan_its_source_changed_under_is_not_served(planning):
+    """Planned as what is known of its source changed, it may be by what was known before."""
+    planning.source_indexes = SourceIndexes()
+    kept_at = _slot(planning)
+    with audit_identity_scope("u-1", "pgwire"):
+        plan = await _pipeline.govern_pgwire_plan(
+            ClientStatement(POINT_LOOKUP), "analyst", None, [0], deliver=None
+        )
+    planning.source_indexes = SourceIndexes(turns={plan.source_id: 1})
+    served_plan.keep(kept_at, plan, planning)
     assert served_plan.served(_slot(planning), "u-1", POINT_LOOKUP) is None
 
 
@@ -206,6 +254,7 @@ def _plan(**kw):  # type: ignore[no-untyped-def]
         audit_again=lambda: (None, None),
         stamp=_pipeline._mint_stamp(),
         approval_asked=False,
+        shared=True,
     )
     fields.update(kw)
     return _pipeline._Plan(**fields)
@@ -226,6 +275,7 @@ def _plan(**kw):  # type: ignore[no-untyped-def]
         {"reads_session": True},
         {"audit_again": None},
         {"approval_asked": True},
+        {"shared": False},
     ],
 )
 def test_only_a_plain_read_is_kept(planning, more):

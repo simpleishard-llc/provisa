@@ -68,7 +68,9 @@ def _request(user_id="visitor-1") -> Request:
 def plane(monkeypatch):
     p = types.SimpleNamespace(memberships=[SANDBOX_ORG_ID], calls=[], idp_error=None)
     monkeypatch.setattr(
-        "provisa.api.app.state", types.SimpleNamespace(admin_db=_Db(p)), raising=False
+        "provisa.api.app.state",
+        types.SimpleNamespace(admin_db=_Db(p), auth_middleware_active=False),
+        raising=False,
     )
 
     async def _org_model_db(org_id):

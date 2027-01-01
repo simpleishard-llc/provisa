@@ -839,6 +839,20 @@ async def test_a_host_that_cannot_be_started_is_refused_by_name(monkeypatch, hel
 
 
 @pytest.mark.asyncio
+async def test_a_host_that_cannot_be_started_leaves_no_grant(monkeypatch, held_org):
+    """The worker's grant is issued as its host starts: a host that never starts is a worker the
+    pool never holds, so nothing would revoke it later."""
+    from provisa.mv.preflight_confined import PreflightConfinedUnavailable
+
+    before = set(services_mod._grants)
+    _host(monkeypatch, ["/nonexistent/sandbox-launcher"])
+    with pytest.raises(PreflightConfinedUnavailable, match="sandbox-launcher"):
+        await _at_landed_source(_SAYS_ITS_PROCESS, _ROWS, _ctx())
+    left = [services_mod._grants[t] for t in set(services_mod._grants) - before]
+    assert left == [], "the grant outlived a host that never started"
+
+
+@pytest.mark.asyncio
 async def test_a_launcher_that_refuses_to_confine_is_refused_with_what_it_said(
     monkeypatch, held_org
 ):

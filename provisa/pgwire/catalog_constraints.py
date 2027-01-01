@@ -202,13 +202,12 @@ def _build_fk_constraint_rows(
 ) -> tuple[list[tuple], int]:
     """Emit pg_constraint FK rows, reconstructing composite FKs.
 
-    Provisa's relationship model is single-column: a composite FK is stored as N
-    separate joins with no shared constraint identifier. Grouping data cannot be
-    threaded through without a migration (forbidden in V1), so composite FKs are
-    reconstructed here from the FK→PK invariant: joins between the same table pair
-    whose target columns together cover the target's composite PK are one FK. Any
-    other joins (single-column FKs, partial coverage, independent multi-FKs to the
-    same table) fall through to one single-column row each.
+    A relationship over several columns (each end a comma-separated list) is one FK, its
+    columns in the relationship's order. A composite FK stored as N single-column joins
+    with no shared constraint identifier is reconstructed from the FK→PK invariant:
+    joins between the same table pair whose target columns together cover the target's
+    composite PK are one FK. Any other joins (single-column FKs, partial coverage,
+    independent multi-FKs to the same table) fall through to one single-column row each.
     """
     from provisa.compiler.sql_rewrite import semantic_table_name
     from provisa.compiler.naming import apply_sql_name
@@ -217,6 +216,10 @@ def _build_fk_constraint_rows(
     seen_joins: set[tuple] = set()
     groups: dict[tuple[int, int], list[dict]] = {}
     meta_links: list[tuple] = []
+    # A relationship over several columns: one foreign key, its columns in the relationship's
+    # order (meta.table_keys has it so). Its pairs are no join of one column each.
+    stored: list[dict] = []
+    stored_pairs: set[tuple[int, int, int, int]] = set()
     for (src_type, join_field), jm in ctx.joins.items():
         if not jm.target_column:
             continue
@@ -245,6 +248,23 @@ def _build_fk_constraint_rows(
             or jm.source_expr is not None
             or jm.source_column.startswith("__")
         )
+        composite = None if is_synthetic else _stored_composite(jm, idx, src_toid, tgt_toid)
+        if composite is not None:
+            src_attnums, tgt_attnums = composite
+            stored.append(
+                {
+                    "src_tm": src_tm,
+                    "tgt": jm.target,
+                    "src_toid": src_toid,
+                    "tgt_toid": tgt_toid,
+                    "src_attnums": src_attnums,
+                    "tgt_attnums": tgt_attnums,
+                }
+            )
+            stored_pairs.update(
+                (src_toid, tgt_toid, s, t) for s, t in zip(src_attnums, tgt_attnums, strict=True)
+            )
+            continue
         src_col_sql = apply_sql_name(jm.source_column)
         tgt_col_sql = apply_sql_name(jm.target_column)
         attnum_col = "_name_" if jm.source_column.startswith("__") else src_col_sql
@@ -264,11 +284,37 @@ def _build_fk_constraint_rows(
             }
         )
 
-    # Pass 2: emit composite where the group covers the target PK, else one row each.
+    # Pass 2: emit each relationship over several columns, then of the rest a composite where the
+    # group covers the target PK, else one row each.
     rows: list[tuple] = []
     con_oid = con_oid_start
     used_names: set[str] = set()
-    for (src_toid, tgt_toid), entries in groups.items():
+    for e in stored:
+        base_name = _composite_fk_name(e["src_tm"], e["tgt"])
+        con_name = base_name if base_name not in used_names else f"{base_name}_{con_oid}"
+        used_names.add(con_name)
+        ns_oid_fk = idx.ns_map.get(idx.toid_to_table[e["src_toid"]][1], 2200)
+        rows.append(
+            _fk_row(
+                con_oid,
+                con_name,
+                ns_oid_fk,
+                e["src_toid"],
+                e["tgt_toid"],
+                e["src_attnums"],
+                e["tgt_attnums"],
+            )
+        )
+        con_oid += 1
+    for (src_toid, tgt_toid), joined in groups.items():
+        # A join of one column whose pair a relationship over several columns joins is that key's.
+        entries = [
+            e
+            for e in joined
+            if (src_toid, tgt_toid, e["src_attnum"], e["tgt_attnum"]) not in stored_pairs
+        ]
+        if not entries:
+            continue
         ns_oid_fk = idx.ns_map.get(idx.toid_to_table[src_toid][1], 2200)
         tgt_table_id = entries[0]["tgt_table_id"]
         pk_cols = ctx.pk_columns.get(tgt_table_id, [])
@@ -285,9 +331,7 @@ def _build_fk_constraint_rows(
             # pairs with confkey[i].
             ordered = [by_tgt[c] for c in pk_cols]
             remaining = [e for e in entries if not any(e is k for k in ordered)]
-            src_sem_name = semantic_table_name(entries[0]["src_tm"])
-            tgt_sem_name = semantic_table_name(entries[0]["tgt"])
-            base_name = f"fk_{src_sem_name}__{tgt_sem_name}"
+            base_name = _composite_fk_name(entries[0]["src_tm"], entries[0]["tgt"])
             con_name = base_name if base_name not in used_names else f"{base_name}_{con_oid}"
             used_names.add(con_name)
             rows.append(
@@ -328,6 +372,33 @@ def _build_fk_constraint_rows(
         rows.append(_fk_row(con_oid, con_name, ns_oid_fk, src_toid, tgt_toid, conkey, confkey))
         con_oid += 1
     return rows, con_oid
+
+
+def _composite_fk_name(src_tm, tgt) -> str:
+    """The name of a foreign key over several columns from table ``src_tm`` to table ``tgt``."""
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    return f"fk_{semantic_table_name(src_tm)}__{semantic_table_name(tgt)}"
+
+
+def _stored_composite(
+    jm, idx: CatalogIndex, src_toid: int, tgt_toid: int
+) -> tuple[list[int], list[int]] | None:
+    """The attnums of a relationship over several columns, each end a comma-separated list of as
+    many columns (``key_list``), in its order: None for a relationship of one column, one whose
+    ends list different numbers (one column whose own name holds a comma), or one a column of which
+    the catalog does not list."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.compiler.sql_types import key_list
+
+    sources, targets = key_list(jm.source_column), key_list(jm.target_column)
+    if len(sources) < _MIN_COMPOSITE_KEY_COLS or len(sources) != len(targets):
+        return None
+    src = [idx.col_attnum.get((src_toid, apply_sql_name(c)), 0) for c in sources]
+    tgt = [idx.col_attnum.get((tgt_toid, apply_sql_name(c)), 0) for c in targets]
+    if 0 in src or 0 in tgt:
+        return None
+    return src, tgt
 
 
 #: The source column of a table's synthetic ``_meta`` join (compiler/context.py).

@@ -31,6 +31,9 @@ from tests.deadline_clock import deadline_clock  # noqa: F401
 # No test leaves a request deadline live for the tests after it (tests/live_deadlines.py).
 from tests.live_deadlines import _no_test_leaves_a_request_live  # noqa: F401
 
+# A process holding more descriptors than select() can take (tests/many_descriptors.py).
+from tests.many_descriptors import every_low_descriptor_taken  # noqa: F401
+
 # The one way a test launches the process in a region (tests/region_launch.py).
 from tests.region_launch import region_launch  # noqa: F401
 
@@ -89,10 +92,37 @@ def control_plane_template(embedded_postgres):
 
 
 @pytest.fixture
+async def source_pools():
+    """The source pools a test opens, appended by it: closed when it ends, so their sessions do not
+    stay on the worker's PostgreSQL until its last test."""
+    pools = []
+    yield pools
+    for pool in pools:
+        await pool.close_all()
+
+
+@pytest.fixture
 def no_access_stamps(monkeypatch):
     """A test whose control plane is a stand-in has no access stamps for a wire sign-in to keep.
     What a connection does with them is held in test_wire_standing.py, on a control plane."""
     monkeypatch.setattr("provisa.auth.standing.begin", lambda _state: None)
+
+
+@pytest.fixture
+def no_other_workers(monkeypatch):
+    """Setup on a stand-in control plane, which holds no announcement to other workers and no
+    worker to wait for: that sign-in was announced is appended to what this yields. What the
+    others do with it is held in test_setup_sign_in_every_worker.py, on a control plane."""
+    from provisa.auth import sign_in_turned_on
+
+    announced: list[object] = []
+
+    async def _announce(state) -> None:
+        announced.append(state)
+
+    monkeypatch.setattr(sign_in_turned_on, "announce", _announce)
+    monkeypatch.setattr(sign_in_turned_on, "KNOWN_WITHIN_S", 0.0)
+    return announced
 
 
 @pytest.fixture
@@ -352,21 +382,40 @@ def _redactor_forgets_what_a_test_resolved():
     redaction._state = before
 
 
+#: What a schema build says each entity table was copied from (provisa.api._entity_tables), and what
+#: a runtime no build has served holds of each.
+_NO_ENTITY_INPUTS: dict = {
+    "entity_link_inputs": [],
+    "entity_value_inputs": {},
+    "entity_held_inputs": [],
+    "entity_held_whole": frozenset(),
+}
+
+
 @pytest.fixture(autouse=True)
-def _a_worker_forgets_the_source_versions_of_a_tests_control_plane():
+def _a_worker_forgets_what_a_test_gave_its_runtimes():
     """REQ-1914: a source's version on this worker only rises, as its control plane's does. Each
     test has a control plane of its own and they share the process's runtimes, so a source saved
     in one test would stay ahead of the model of every later one. A test's are forgotten when it
-    ends."""
+    ends.
+
+    So are the entity tables' inputs (REQ-203, REQ-2281) a test's build or the test itself set:
+    they name tables by the ids of that test's control plane, and a later test's table of the same
+    id would be governed as an entity's."""
 
     def _runtimes() -> list:
         app = sys.modules.get("provisa.api.app")
         return [] if app is None else list(app.state.org_registry._runtimes.values())
 
     before = {id(rt): (rt.source_versions_now, rt.sources_watch) for rt in _runtimes()}
+    inputs = {id(rt): {name: getattr(rt, name) for name in _NO_ENTITY_INPUTS} for rt in _runtimes()}
     yield
     for rt in _runtimes():
         rt.source_versions_now, rt.sources_watch = before.get(id(rt), ({}, None))
+        for name, none in _NO_ENTITY_INPUTS.items():
+            held = inputs[id(rt)][name] if id(rt) in inputs else type(none)()
+            if getattr(rt, name) != held:
+                setattr(rt, name, held)
 
 
 @pytest.fixture(autouse=True)
@@ -380,6 +429,7 @@ def _the_one_worker_of_its_control_plane(request):
 
         yield
         source_watch.stop()
+        source_watch.reopen()
         return
 
     class _Alone:

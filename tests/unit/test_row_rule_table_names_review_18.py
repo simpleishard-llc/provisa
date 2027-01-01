@@ -97,4 +97,8 @@ async def test_a_returning_reading_only_the_target_returns_its_own_list(
         "UPDATE sales.orders SET note = 'x' WHERE id > 0 RETURNING id, (SELECT 1) AS one",
     )
     assert plan.keyed_write is not None, plan.route_reason
-    assert plan.keyed_write[0].returned == ["id", "one"], plan.keyed_write[0].returned
+    from provisa.pgwire.keyed_writes import answer
+
+    steps = plan.keyed_write[0]
+    written = [tuple(1 if name == "id" else "x" for name in steps.returned)]
+    assert answer(steps, written, None, None) == (["id", "one"], [(1, 1)])

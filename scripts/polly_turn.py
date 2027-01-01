@@ -74,17 +74,18 @@ def ask(stream: Callable[[list[dict[str, Any]]], Iterable[dict[str, Any]]], ques
     convo: list[dict[str, Any]] = [{"role": "user", "content": question}]
     for _ in range(RESUMES + 1):
         paused = None
+        running: dict[str, dict[str, Any]] = {}
         for event in stream(convo):
             kind = event["type"]
             if kind == "text":
                 text.append(event["text"])
             elif kind == "tool_use":
-                turn.tools.append(
-                    {"name": event["name"], "input": event["input"], "is_error": None}
-                )
+                called = {"name": event["name"], "input": event["input"], "is_error": None}
+                turn.tools.append(called)
+                if not event.get("client"):  # the server's own: it says how each ended, by id
+                    running[event["id"]] = called
             elif kind == "tool_result":
-                called = next(t for t in reversed(turn.tools) if t["name"] == event["name"])
-                called["is_error"] = event["is_error"]
+                running.pop(event["id"])["is_error"] = event["is_error"]
             elif kind == "reasoning":
                 turn.reasoning += event["text"]
             elif kind == "usage":

@@ -243,7 +243,6 @@ def read_logs(tree: exp.Expr, state: Any, ctx: Any, travel: Any) -> exp.Expr:  #
     captured = captured_table_rows(tables)
     if not captured:
         return tree
-    from provisa.compiler.governed_relation import read_name  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
 
     physical = {
@@ -264,9 +263,11 @@ def read_logs(tree: exp.Expr, state: Any, ctx: Any, travel: Any) -> exp.Expr:  #
     if not found:
         return tree
     columns = {row["id"]: [c["column_name"] for c in row.get("columns") or []] for row in tables}
+    from provisa.compiler.join_groups import put_in_place  # noqa: PLC0415
+
     for node, tid in found:
         alias = node.alias or node.name
-        at = travel.at(read_name(node))
+        at = travel.read_at(node)
         if at is None:
             continue  # this reference reads the table as it is
         point = AsOf.from_key(at)
@@ -276,5 +277,7 @@ def read_logs(tree: exp.Expr, state: Any, ctx: Any, travel: Any) -> exp.Expr:  #
         read = exp.select(*(exp.column(c, quoted=True) for c in columns[tid])).from_(
             view_read(mv.stored_table(), mv.bitemporal, point).subquery("_provisa_log")
         )
-        node.replace(exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias))))
+        put_in_place(
+            node, exp.Subquery(this=read, alias=exp.TableAlias(this=exp.to_identifier(alias)))
+        )
     return tree

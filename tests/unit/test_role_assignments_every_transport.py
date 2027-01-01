@@ -42,6 +42,7 @@ def _state(source: str = "provisa"):
             "default_assignments": [],
         },
         contexts={"analyst": object(), "steward": object()},
+        roles={r: {"id": r, "capabilities": []} for r in ("analyst", "steward")},
         multitenancy=False,
         org_id="default",
         user_attributes={},

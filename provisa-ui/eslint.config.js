@@ -17,7 +17,7 @@ import comments from '@eslint-community/eslint-plugin-eslint-comments/configs'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['**/dist']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

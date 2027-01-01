@@ -151,6 +151,31 @@ def test_the_trino_lowering_sets_max_recursion_depth(monkeypatch):
     assert recursion_session_props(tree) == {"max_recursion_depth": "251"}
 
 
+@pytest.mark.parametrize(
+    ("hops", "levels"),
+    [("*..3", 3), ("*2..4", 4), ("*0..4", 5)],
+)
+def test_a_walk_with_a_hop_limit_sets_the_depth_it_needs(hops, levels):
+    """Trino writes the recursion out to the depth it is given, 1001 levels by default, and
+    overflowed its stack on a walk of three hops."""
+    from provisa.compiler.hints import recursion_session_props
+
+    sql, _, _ = cypher_to_sql(
+        parse_cypher(f"MATCH (a:Person)-[:KNOWS{hops}]->(b:Person) RETURN a.name"), _people(), {}
+    )
+    tree = sqlglot.parse_one(sql.sql(dialect="postgres"), read="postgres")
+    assert recursion_session_props(tree) == {"max_recursion_depth": str(levels)}
+
+
+def test_a_recursive_query_that_is_no_walk_takes_the_maximum(monkeypatch):
+    from provisa.compiler.hints import recursion_session_props
+
+    monkeypatch.setenv("PROVISA_GRAPH_DEPTH_LIMIT", "40")
+    counted = "WITH RECURSIVE t AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM t WHERE n < 5) "
+    tree = sqlglot.parse_one(counted + "SELECT n FROM t", read="postgres")
+    assert recursion_session_props(tree) == {"max_recursion_depth": "41"}
+
+
 def test_a_statement_with_no_recursion_sets_no_recursion_depth():
     from provisa.compiler.hints import recursion_session_props
 

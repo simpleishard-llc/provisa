@@ -262,7 +262,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
 
             src_expr, tgt_expr = join_sides(join_meta, root_alias, join_alias, ctx, table.table_id)
             # REQ-1586: a junction-backed relationship reaches its rows through its junction.
-            hop = junction_hop(join_meta, root_alias, join_alias, use_catalog, sources)
+            hop = junction_hop(
+                join_meta, root_alias, join_alias, use_catalog, sources, ctx, table.table_id
+            )
             joined = (
                 hop.joined
                 if hop is not None
@@ -508,6 +510,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 ctx.array_columns,
                 ctx.postgraphile_tables,
                 ctx.where_values,
+                ctx.written,
             )
         )
     where_parts += native_arg_conditions(api_args)
@@ -522,7 +525,9 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
         if root_alias is None:
-            order += _order_items(order_by_val, None, table.table_id, ctx.exposed_to_physical)
+            order += _order_items(
+                order_by_val, None, table.table_id, ctx.exposed_to_physical, written=ctx.written
+            )
         else:
             row_order = RowOrder(ctx, table, root_alias, use_catalog, sources)
             order += row_order.terms(order_by_val)
@@ -534,7 +539,10 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
         if isinstance(distinct_cols, str):
             distinct_cols = [distinct_cols]
         distinct = [
-            col(ctx.exposed_to_physical.get((table.table_id, c), c), root_alias)
+            col(
+                ctx.written(table.table_id, ctx.exposed_to_physical.get((table.table_id, c), c)),
+                root_alias,
+            )
             for c in distinct_cols
         ]
 
@@ -748,11 +756,12 @@ def _compile_connection_field(  # REQ-218
             columns.append(ColumnRef(None, response_key, response_key, None))
             continue
         phys_name = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
-        select_parts.append(col(phys_name))
+        sql_name = ctx.written(table.table_id, phys_name)
+        select_parts.append(col(sql_name))
         columns.append(
             ColumnRef(
                 None,
-                phys_name,
+                sql_name,
                 sel_name,
                 None,
                 json=(table.table_id, phys_name.lower()) in ctx.json_columns,
@@ -772,13 +781,14 @@ def _compile_connection_field(  # REQ-218
             args[arg.name.value] = _extract_value(arg.value, variables)
 
     sort_columns = extract_sort_columns(args)
-    for sc in sort_columns:
+    sort_physical = [ctx.exposed_to_physical.get((table.table_id, sc), sc) for sc in sort_columns]
+    sort_written = [ctx.written(table.table_id, phys) for phys in sort_physical]
+    for sc, phys_sc, sql_sc in zip(sort_columns, sort_physical, sort_written, strict=True):
         if sc not in [c.field_name for c in columns]:
-            select_parts.append(col(sc))
-            phys_sc = ctx.exposed_to_physical.get((table.table_id, sc), sc)
+            select_parts.append(col(sql_sc))
             columns.append(
                 ColumnRef(
-                    None, sc, sc, None, data_type=registered_type(ctx, table.table_id, phys_sc)
+                    None, sql_sc, sc, None, data_type=registered_type(ctx, table.table_id, phys_sc)
                 )
             )
 
@@ -797,12 +807,13 @@ def _compile_connection_field(  # REQ-218
                 array_types=ctx.array_columns,
                 postgraphile_tables=ctx.postgraphile_tables,
                 where_values=ctx.where_values,
+                written=ctx.written,
             )
         )
 
     cursor_where, effective_limit, is_backward = apply_cursor_pagination(
         args,
-        sort_columns,
+        sort_written,
         collector,
         None,
     )
@@ -814,10 +825,15 @@ def _compile_connection_field(  # REQ-218
         if isinstance(order_by_val, dict):
             order_by_val = [order_by_val]
         order = _order_items(
-            order_by_val, None, table.table_id, ctx.exposed_to_physical, reverse=is_backward
+            order_by_val,
+            None,
+            table.table_id,
+            ctx.exposed_to_physical,
+            reverse=is_backward,
+            written=ctx.written,
         )
     else:
-        order = [_ordered(col("id"), desc=is_backward)]
+        order = [_ordered(col(ctx.written(table.table_id, "id")), desc=is_backward)]
 
     page_size = args.get("first") or args.get("last")
     statement = select(

@@ -40,6 +40,8 @@ _NO_ROW = {
     "/data/schema-version",
     "/data/sdl",
     "/data/sources",
+    # The Canvas asks it how tables connect (REQ-1955); it runs no query.
+    "/data/table-routes",
     # gRPC has its listener's row; these relay to it.
     "/data/grpc",
     "/data/grpc-command",
@@ -50,6 +52,7 @@ _NO_ROW = {
     "/data/impute-relationships",
     "/data/ingest",
     "/data/neo4j-export",
+    "/data/neo4j-export/script",
     "/data/nl-to-sql",
     "/data/query",
     "/data/redirect",

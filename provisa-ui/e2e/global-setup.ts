@@ -200,20 +200,15 @@ export default async function globalSetup() {
   // webServer (playwright.config.ts). There is no core backend to bootstrap, so this global setup
   // has nothing to do — and attempting the PUT /admin/config would fail with ECONNREFUSED.
   if (process.env.PROVISA_E2E_ONLY_REGIONS === "1") return;
-  // Start exactly the shared-stack containers this invocation's own spec-file/-g arguments
+  // Start exactly the shared-stack containers this invocation's own spec-file arguments
   // actually need — see resolve-needed-sources.ts.
   // PROVISA_E2E_SKIP_SHARED_SOURCES=1 forces it to empty regardless, for a case the resolver
   // can't see through (e.g. a custom testMatch pattern with no positional file arg).
   const forceSkip = process.env.PROVISA_E2E_SKIP_SHARED_SOURCES === "1";
   const needed = forceSkip ? { sources: [] } : resolveNeededSources();
-  // REQ-1671: the live sources source-to-query.spec.ts configures through the UI (core lane).
   if (process.env.PROVISA_E2E_LANE !== "trino" && needed.sources.length > 0) {
     startDemoSources(needed.sources);
   }
-  // What the run holds up for its whole length: a spec that starts a demo source of its own
-  // leaves these up when it ends (source-to-query.spec.ts). Workers inherit this environment.
-  process.env.PROVISA_E2E_RUN_DEMO_SOURCES =
-    process.env.PROVISA_E2E_LANE !== "trino" ? needed.sources.join(",") : "";
 
   const installYaml = fs.readFileSync(CONFIG_PATH, "utf8");
   // What teardown puts back: the install config as it is, never the e2e additions below.

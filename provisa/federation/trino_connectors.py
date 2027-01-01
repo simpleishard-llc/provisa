@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 from provisa.codesource.languages import ATTACHED_CODE_TYPES
 from provisa.federation.connector_base import Capability, Connector, Mechanism
-from provisa.federation.codehost_connectors import CodeHost, is_dev, trino_details
+from provisa.federation.codehost_connectors import CodeHost, is_dev, natives_win, trino_details
 from provisa.security.redaction import note_live_credential
 
 # --- Trino: a broad federator (many source types, all ATTACH via catalogs) ---
@@ -680,6 +680,7 @@ class TrinoFilesConnector(_TrinoConnector):
 
     source_type = "files"
     trino_connector = "file"
+    reads_with_bundled_duckdb = True
     mechanism = Mechanism.SCAN  # the file catalog reads the glob in place — no copy (REQ-951)
 
     def capability(self) -> Capability:
@@ -757,6 +758,7 @@ class _TrinoSingleFileConnector(_TrinoConnector):
     .parquet file (verified live 2026-09-17)."""
 
     trino_connector = "file"
+    reads_with_bundled_duckdb = True
     mechanism = Mechanism.SCAN
 
     def capability(self) -> Capability:
@@ -1046,6 +1048,16 @@ class TrinoPgwireAdapterConnector(_TrinoConnector):
 
 class TrinoGovdataConnector(TrinoPgwireAdapterConnector):  # REQ-540
     source_type = "govdata"
+
+
+class TrinoJiraConnector(TrinoPgwireAdapterConnector):  # REQ-2069, REQ-2486
+    """A Jira source read live through its ``pgwire-jira`` server: a table is a form, served in
+    the source's schema (``pgwire_replica.schema_name``). Its server checks no credentials, so it
+    listens only where the engine alone reaches it (``PROVISA_PGWIRE_BIND_HOST`` /
+    ``PROVISA_PGWIRE_ENGINE_HOST``). Read-only here: a write goes through the source's own server
+    (the pgwire write route), not this catalog."""
+
+    source_type = "jira"
 
 
 class TrinoCloudopsConnector(_TrinoConnector):
@@ -1388,16 +1400,18 @@ def build_trino_connectors() -> list[_TrinoConnector]:
     ]
     if TRINO_READS_PGWIRE_ADAPTER_LIVE:
         connectors.append(TrinoGovdataConnector())
-    # REQ-2100: a built code host, attached as the Postgres server it speaks as. REQ-2267: a
-    # built-in (OpenAPI, remote GraphQL) keeps its land reach above in the engine's connectors,
-    # and its catalog (TRINO_CONNECTORS, last of a type wins) is this attach of its sidecar.
-    connectors.extend(TrinoCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES))
     connectors.extend(
         cls() for cls in (_jdbc_trino(st, tc) for st, tc in _TRINO_JDBC_TYPES.items())
     )
     # REQ-986: ClickHouse's catalog is the JDBC one, its query condition cache turned off.
     connectors.append(TrinoClickHouseConnector())
-    return connectors
+    # REQ-2100: a built code host, attached as the Postgres server it speaks as. REQ-2267: a
+    # built-in (OpenAPI, remote GraphQL) keeps its land reach above in the engine's connectors,
+    # and its catalog (TRINO_CONNECTORS, last of a type wins) is this attach of its sidecar.
+    # REQ-2486 (amended 2026-12-26): a type Trino reads in place with a connector of its own
+    # (elasticsearch) keeps it; the code host is the reach only of a type it has none for.
+    connectors.extend(TrinoCodeHostConnector(t) for t in sorted(ATTACHED_CODE_TYPES))
+    return natives_win(connectors)  # type: ignore[return-value]  # every one is a Trino connector
 
 
 # source_type -> Trino connector, the registry catalog.py consults ("no connector ⇒ no catalog").

@@ -17,6 +17,7 @@
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { base64Of } from "./referenceLibrary";
 import type { TermGrounding, TermRole, TermStatus } from "./glossary";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 const BASE = `${API_BASE}/admin/glossary/ontology-imports`;
@@ -233,7 +234,7 @@ export async function bulkApprove(
 
 /** Apply the import; a 409 is refused with every problem that stops it. */
 export async function applyOntologyImport(importId: number): Promise<ApplyResult> {
-  const res = await post(`${BASE}/${importId}/apply`, {});
+  const res = await changesTables(post(`${BASE}/${importId}/apply`, {}));
   if (res.status === 409) {
     const body = (await res.json().catch(() => ({}))) as {
       detail?: string;

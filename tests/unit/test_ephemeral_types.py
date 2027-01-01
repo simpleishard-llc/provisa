@@ -113,3 +113,11 @@ def test_a_sources_time_with_a_zone_is_a_timetz_held_as_its_text():
 
     assert subtype_of("time with time zone") == "timetz"
     assert to_ir("timetz") == SUBTYPES["timetz"].base == "text"
+
+
+def test_a_new_column_one_write_gives_integers_and_floats_holds_each_as_given():
+    """REQ-347: SET n.p = row.s over rows of 1.5 and 2 holds 2 as the integer it is (Neo4j); a
+    column already holding integers still widens to double (REQ-2176)."""
+    rows = [{"node_id": "e:1", "v": 1.5}, {"node_id": "e:2", "v": 2}]
+    assert types.columns_for([], ("node_id",), rows, "duckdb") == [("v", "json")]
+    assert types.columns_for([("v", "bigint")], ("node_id",), rows, "duckdb") == [("v", "double")]

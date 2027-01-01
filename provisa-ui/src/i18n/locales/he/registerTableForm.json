@@ -131,6 +131,8 @@
     "errorSparqlQuery": "הזינו את שאילתת ה-SPARQL שמפיקה את שורות הטבלה.",
     "errorQueryPreviewFirst": "הציגו קודם תצוגה מקדימה של השאילתה כדי שהעמודות והסוגים שלהן יהיו ידועים.",
     "previewFailed": "התצוגה המקדימה נכשלה: {{error}}",
-    "previewNoRows": "התצוגה המקדימה לא החזירה שורות."
+    "previewNoRows": "התצוגה המקדימה לא החזירה שורות.",
+    "modeListed": "מהרשימה",
+    "modeDefined": "מוגדרת כאן"
   }
 }

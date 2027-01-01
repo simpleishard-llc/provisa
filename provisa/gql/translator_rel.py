@@ -31,8 +31,11 @@ from provisa.gql.ir import (
     TriplePattern,
 )
 from provisa.gql.label_map import NodeMapping, RelationshipMapping
+from provisa.gql.translator_every_rel import JoinedEdge
 from provisa.gql.translator_helpers import (
     EitherWay,
+    WAY_FORWARD,
+    _both,
     _join_alias,
     is_bound,
     _is_bwd_for_candidate,
@@ -43,6 +46,7 @@ from provisa.gql.translator_helpers import (
     _node_table_expr,
     _src_col_expr_for_rm,
     _tgt_col_expr_for_rm,
+    composite_key_on,
 )
 
 from provisa.gql.translator_types import CypherTranslateError
@@ -52,11 +56,25 @@ from provisa.gql.translator_types import CypherTranslateError
 _WALK_OF = "__walk_of__"
 
 
-def _alternation_refused(rel: "RelPattern") -> CypherTranslateError:
+def _undeclared_types(rel: "RelPattern", undeclared: list[str]) -> CypherTranslateError:
     return CypherTranslateError(
-        f"Relationship type alternation :{'|'.join(rel.types)} on a single hop is supported only "
-        "for types that are rows of one junction table, told apart by its type column, between "
-        "the same two node labels; write one pattern per type instead"
+        f"Relationship type alternation :{'|'.join(rel.types)} names "
+        f"{', '.join(undeclared)}, which no relationship of the model is"
+    )
+
+
+def _no_relationship(
+    rel: "RelPattern", src_nm: "NodeMapping", tgt_nm: "NodeMapping"
+) -> "RelationshipMapping":
+    """What stands for the relationship of a hop none joins the ends of: it names them, and its
+    columns are never compared (_build_candidate_joins)."""
+    return RelationshipMapping(
+        rel_type=rel.types[0] if rel.types else "",
+        source_label=src_nm.type_name,
+        target_label=tgt_nm.type_name,
+        join_source_column=src_nm.id_column,
+        join_target_column=tgt_nm.id_column,
+        field_name="",
     )
 
 
@@ -80,6 +98,7 @@ class _RelJoinMixin:  # mixin for _Translator
         # Guarded, because a stub method defined unconditionally would sit ahead of the real one in
         # the MRO -- ``_RelJoinMixin`` precedes ``_UnionMixin`` -- and shadow it at runtime.
         from provisa.gql.label_map import CypherLabelMap, JunctionMapping
+        from provisa.gql.written_walk import WrittenWalk
         from provisa.gql.ir import MatchClause as _MatchClause
         from provisa.gql.ir import NodePattern as _NodePattern
 
@@ -108,7 +127,8 @@ class _RelJoinMixin:  # mixin for _Translator
         #: A path's steps matched either way (REQ-348): each step edge's, None for one matched one way.
         _path_step_either_way: dict[str, list[EitherWay | None]]
         #: A path an OPTIONAL MATCH names: null where it matched nothing.
-        _optional_paths: set[str]
+        _optional_paths: dict[str, list[exp.Expression]]
+        _rel_step_matched: dict[int, exp.Expression]
         #: The conditions of relationships between two nodes the statement holds, which join no
         #: table (#303): the WHERE of the statement _build_from_joins builds the FROM of.
         _held_end_conditions: list[exp.Expression]
@@ -138,6 +158,8 @@ class _RelJoinMixin:  # mixin for _Translator
 
         def _build_first_node_from(self, first_node: _NodePattern) -> exp.Expression | None: ...
 
+        def _leave_union(self, var: str) -> None: ...
+
         def _build_standalone_node_join(
             self, fv: str | None, clause: _MatchClause
         ) -> dict | None: ...
@@ -148,6 +170,7 @@ class _RelJoinMixin:  # mixin for _Translator
             domain_name: str,
             only: "NodeMapping | None" = None,
             apart_from: "list[NodeMapping] | None" = None,
+            walked: "WrittenWalk | None" = None,
         ) -> exp.Expression: ...
 
         def _build_all_rels_union(
@@ -184,13 +207,23 @@ class _RelJoinMixin:  # mixin for _Translator
         # translator_every_rel._EveryRelMixin
         def _every_rel_hop(self, *args: Any, **kwargs: Any) -> exp.Expression | None: ...
 
+        def carries_union(self, node: NodePattern) -> bool: ...
+
         def _is_value_node(self, node: _NodePattern) -> bool: ...
+
+        def _is_typed_rel(self, name: str) -> bool: ...
 
         def _named_type(self, node: _NodePattern) -> NodeMapping | None: ...
 
         def _start_every_rel_match(self) -> None: ...
 
         def _start_every_rel_clause(self) -> None: ...
+
+        _joined_edge_of: dict[str, JoinedEdge]
+
+        def _match_joined_once(
+            self, edge: JoinedEdge, optional: bool, joins: list[dict]
+        ) -> None: ...
 
         def _group_every_rel_clause(self, clause: _MatchClause, joins: list[dict]) -> None: ...
 
@@ -397,7 +430,7 @@ class _RelJoinMixin:  # mixin for _Translator
         if src_nm and src_var:
             self._var_table[src_var] = (src_var, src_nm)
             if src_var in self._domain_nodes:
-                self._domain_nodes.pop(src_var)
+                self._leave_union(src_var)
                 current_from_expr = _node_table_expr(src_nm, src_var)
         return src_nm, current_from_expr
 
@@ -410,7 +443,7 @@ class _RelJoinMixin:  # mixin for _Translator
         tgt_nm = self._lm.nodes.get(label)
         if tgt_nm and tgt_var:
             self._var_table[tgt_var] = (tgt_var, tgt_nm)
-            self._domain_nodes.pop(tgt_var, None)
+            self._leave_union(tgt_var)
         return tgt_nm
 
     def _build_domain_target_join(
@@ -430,7 +463,9 @@ class _RelJoinMixin:  # mixin for _Translator
         )
         src_col_expr = _src_col_expr_for_rm(rel_mapping, src_table_ref, src_nm)
         tgt_col_expr = _tgt_col_expr_for_rm(rel_mapping, tgt_alias)
-        on_cond = exp.EQ(this=src_col_expr, expression=tgt_col_expr)
+        on_cond = composite_key_on(rel_mapping, src_table_ref, tgt_alias)
+        if on_cond is None:
+            on_cond = exp.EQ(this=src_col_expr, expression=tgt_col_expr)
         return {"table": join_table, "on": on_cond, "join_type": join_type}
 
     def _handle_unlabeled_rel_pattern(
@@ -458,7 +493,8 @@ class _RelJoinMixin:  # mixin for _Translator
         src_domain = self._domain_nodes.get(near) if near else None
         tgt_domain = self._domain_nodes.get(far) if far else None
         # An end a WITH carries is that WITH's node: the union's end is held to it (MATCH (a:A)
-        # WHERE a.k = 1 WITH a MATCH (a)-->(b) reads only that a's relationships).
+        # WHERE a.k = 1 WITH a MATCH (a)-->(b) reads only that a's relationships). It is read on
+        # from that WITH's rows, which are beside the union's.
         from provisa.gql.expr_context import graph_identity
 
         carried = {
@@ -478,22 +514,23 @@ class _RelJoinMixin:  # mixin for _Translator
             undirected=direction == "none",
             path_var=path_var,
         )
+        self._union_apart_from_walks(self._all_rels_rel_col)  # type: ignore[attr-defined]
         if path_var is not None:
             # The path: its first node, its relationship and its last node in the pattern's order.
             first, last = self._all_rels_src_col, self._all_rels_tgt_col
             if direction == "left":
                 first, last = last, first
             self._hold_union_path(path_var, (first, self._all_rels_rel_col, last))  # type: ignore[attr-defined]
-        if src_var:
-            self._domain_nodes.pop(src_var, None)
+        if src_var and src_var not in carried:
+            self._leave_union(src_var)
             self._var_table[src_var] = (src_var, None)
             self._passthrough_vars.add(src_var)
             self._all_rels_node_vars.add(src_var)
         if rel_var:
             self._passthrough_vars.add(rel_var)
             self._all_rels_rel_vars.add(rel_var)
-        if tgt_var:
-            self._domain_nodes.pop(tgt_var, None)
+        if tgt_var and tgt_var not in carried:
+            self._leave_union(tgt_var)
             self._var_table[tgt_var] = (tgt_var, None)
             self._passthrough_vars.add(tgt_var)
             self._all_rels_node_vars.add(tgt_var)
@@ -525,6 +562,11 @@ class _RelJoinMixin:  # mixin for _Translator
             src_nm.type_name if src_nm is not None and src_nm_explicit else None,
             tgt_nm.type_name if tgt_nm is not None and tgt_nm_explicit else None,
         )
+        if src_nm and tgt_nm and (src_nm_explicit or tgt_nm_explicit):
+            # A relationship between other tables is none between these two: its keys are not
+            # theirs to be joined on. (Neither end named, each pair of a shared type is read.)
+            ends = {src_nm.type_name, tgt_nm.type_name}
+            alias_matches = [m for m in alias_matches if {m.source_label, m.target_label} == ends]
         # Filter to exact src/tgt match when multiple aliases share the same rel type
         if src_nm is not None and src_nm_explicit and len(alias_matches) > 1:
             fwd_exact = [
@@ -678,11 +720,12 @@ class _RelJoinMixin:  # mixin for _Translator
         from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         joins: "list[dict]",
         read_forward_too: bool,
+        joined: bool,
     ) -> "tuple[exp.Expression | None, list[dict]]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Build and register joins for the hop's candidate: the one this reading of the
         statement takes (_choose), or the two of a hop matched either way by one join.
         ``read_forward_too``: it is a self-referential relationship read backward, which another
-        reading reads forward."""
+        reading reads forward. ``joined``: a relationship joins the hop's ends (_no_relationship)."""
         either_way = _either_way(clause, candidates)
         hop_name = self._hop_name(rel, tgt_alias)
         join_type = "LEFT" if clause.optional else "INNER"
@@ -692,7 +735,8 @@ class _RelJoinMixin:  # mixin for _Translator
             src_table_ref = src_alias
 
         primary_rm, primary_bwd = candidates[0]
-        _src_alias = src_alias
+        # A node a WITH carries is read where the WITH holds it, as the joins read it.
+        _src_alias = src_alias and src_table_ref
         _tgt_alias = tgt_alias
         # _make_rel_join derives orientation from labels for non-self-ref rels; mirror that
         # here so the captured edge's start/end nodes match the emitted join.
@@ -744,6 +788,9 @@ class _RelJoinMixin:  # mixin for _Translator
             join_type,
             hop_name,
         )
+
+        if not joined:
+            primary_joins = [{**j, "on": exp.false(), "never": True} for j in primary_joins]
 
         def same_node() -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             from provisa.gql.select_builder import node_key
@@ -822,6 +869,15 @@ class _RelJoinMixin:  # mixin for _Translator
         src_var = src_node.variable
         tgt_var = tgt_node.variable
 
+        if from_expr is not None and self._bound_rel_hop(
+            rel, src_node, tgt_node, clause, from_expr, joins, held_target, new_source
+        ):
+            # A name in no joined edge is of a hop no relationship joins: it matched nothing, so
+            # there is no relationship for another hop to take again.
+            if rel.variable in self._joined_edge_of:
+                self._match_joined_once(self._joined_edge_of[rel.variable], clause.optional, joins)
+            return from_expr, joins, True
+
         # Variable-length hops take a different path (path_functions) and carry the full list.
         alternation = len(rel.types) > 1 and not rel.variable_length
 
@@ -833,6 +889,9 @@ class _RelJoinMixin:  # mixin for _Translator
             not replaceable
             or held_target
             or len(nodes) > 2
+            # From a node of no one type a WITH carries: joined to the WITH's rows of one type.
+            or self.carries_union(src_node)
+            or self.carries_union(tgt_node)
             or bool(
                 rel.variable
                 and (rel.variable in self._all_rels_rel_vars or rel.variable in self._rel_var_types)
@@ -953,10 +1012,12 @@ class _RelJoinMixin:  # mixin for _Translator
                 and rel_mapping is not None
                 and not held_target
                 and not new_source
+                and not self._walk_beside  # type: ignore[attr-defined]
             ):
                 j = self._build_domain_target_join(tgt_var, rel_mapping, src_var, src_nm, clause)
                 joins.append(j)
-            elif joined_hop or new_source:
+            elif joined_hop or new_source or (self._walk_beside and rel_mapping is not None):  # type: ignore[attr-defined]
+                # Beside a walk of its MATCH, a hop is told from what the walk took by its name.
                 from_expr = every_rel_hop(explicit_src, explicit_tgt)
             elif rel_mapping is None:
                 # An endpoint's own label holds: (n:Inquiries)-[r]->(m) reads only the
@@ -991,14 +1052,11 @@ class _RelJoinMixin:  # mixin for _Translator
                 self._resolve_untyped_rel_candidates(bidir, backward, src_nm, tgt_nm)
             )
 
-        if not candidates:
-            if tgt_var:
-                jt = _node_table_expr(tgt_nm, self._node_alias(tgt_node, tgt_nm, as_source=False))
-                no_rel_join_type = "LEFT" if clause.optional else "INNER"
-                joins.append({"table": jt, "on": exp.false(), "join_type": no_rel_join_type})
-            if rel.variable:
-                self._rel_var_types[rel.variable] = ""
-            return from_expr, joins, True
+        joined = bool(candidates)
+        if not joined:
+            # No relationship of the hop joins its two ends: it is joined as any hop is, on a
+            # condition no row meets, so it matches nothing (a MATCH) or binds nulls (an OPTIONAL).
+            candidates = [(_no_relationship(rel, src_nm, tgt_nm), False)]
 
         tgt_alias = self._node_alias(tgt_node, tgt_nm, as_source=False)
         matched: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1027,19 +1085,145 @@ class _RelJoinMixin:  # mixin for _Translator
             from_expr,
             joins,
             read_forward_too,
+            joined,
         )
         if new_source:
             self._join_new_source(src_node, src_nm, clause, joins, joins_before)
         if held_target:
-            far = joins[-1] if joins else None
-            from_expr = self._held_far_end(rel, from_before, from_expr, joins, joins_before)
-            if matched is not None and far is not None:
-                matched = self._held_optional_end(rel, tgt_alias, far, joins, joins_before)
+            from_expr, held = self._held_far_end(
+                rel, tgt_alias, from_before, from_expr, joins, joins_before
+            )
+            if matched is not None and held is not None:
+                matched = held
         if matched is not None:
             self._chose_optional(matched)
-        if alternation or id(candidates[0][0]) in self._alternation_types:
+        if id(candidates[0][0]) in self._alternation_types:
             self._name_alternation_types(rel, candidates[0][0], tgt_alias)
+        if joined:
+            _type, near, near_nm, far, far_nm, is_reversed, via = self._rel_step_endpoints[id(rel)]
+            edge = JoinedEdge(
+                candidates[0][0],
+                (near, near_nm, far, far_nm, is_reversed),
+                None if via is None else via[0],
+                self._rel_step_either_way[id(rel)] if _either_way(clause, candidates) else None,
+            )
+            self._match_joined_once(edge, clause.optional, joins)
+            if rel.variable:
+                self._joined_edge_of[rel.variable] = edge
+        elif rel.variable:
+            self._joined_edge_of.pop(rel.variable, None)  # What the name was before a WITH.
         return from_expr, joins, False
+
+    def _bound_rel_hop(
+        self,
+        rel: "RelPattern",
+        src_node: "NodePattern",
+        tgt_node: "NodePattern",
+        clause: MatchClause,
+        from_expr: "exp.Expression",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        joins: "list[dict]",
+        held_target: bool,
+        new_source: bool,
+    ) -> bool:
+        """A hop whose relationship variable an earlier MATCH bound, between labelled nodes: it is
+        that relationship, never another of its type, so the hop reads no relationship. Its nodes
+        are the ends the relationship already has, each joined on its key. False where the hop is
+        none of these, and is read as any other."""
+        name = rel.variable
+        if not name or rel.variable_length or not self._is_typed_rel(name):
+            return False
+        near_alias, near_nm, far_alias, far_nm, is_reversed = self._rel_var_endpoints[name]
+        start, end = (near_alias, near_nm), (far_alias, far_nm)
+        if is_reversed:
+            start, end = end, start
+        # Each way the pattern may lie on the relationship: its first node's end, its second's, and
+        # where a row reads the relationship that way.
+        ways: list[tuple[tuple, tuple, exp.Expression | None]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        either_way = self._rel_var_forward_when.get(name)
+        if rel.direction == "none":
+            ways = [(start, end, None), (end, start, None)]
+        else:
+            first, last = (end, start) if rel.direction == "left" else (start, end)
+            if either_way is None:
+                ways = [(first, last, None)]
+            else:
+                ways = [(first, last, either_way[0]), (last, first, either_way[1])]
+
+        def lies(node: "NodePattern", at: tuple) -> bool:
+            nm = self._named_type(node)
+            return nm is None or nm.type_name == at[1].type_name
+
+        if any(self._named_type(n) is None and n.labels for n in (src_node, tgt_node)):
+            return False  # A label of several tables: its nodes are read as a union's.
+        ways = [w for w in ways if lies(src_node, w[0]) and lies(tgt_node, w[1])]
+        src_nm = self._named_type(src_node) or (ways[0][0][1] if ways else near_nm)
+        tgt_nm = self._named_type(tgt_node) or (ways[0][1][1] if ways else far_nm)
+        if any(
+            w[0][1].type_name != src_nm.type_name or w[1][1].type_name != tgt_nm.type_name
+            for w in ways
+        ):
+            return False  # A free end that is of one table one way and of another the other way.
+        for node, nm in ((src_node, src_nm), (tgt_node, tgt_nm)):
+            if node.variable and self._var_table.get(node.variable, (None, None))[1] is None:
+                self._var_table[node.variable] = (node.variable, nm)
+                self._leave_union(node.variable)
+        src_alias = self._node_alias(src_node, src_nm, as_source=True)
+        if src_node.variable:
+            src_alias = self._var_table[src_node.variable][0]
+        tgt_alias = self._node_alias(tgt_node, tgt_nm, as_source=False)
+
+        from provisa.gql.select_builder import node_key
+
+        def is_end(alias: str, nm: "NodeMapping", at: tuple) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            if alias == at[0]:
+                return None
+            return exp.EQ(this=node_key(alias, nm), expression=node_key(at[0], at[1]))
+
+        kinds: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        if rel.types:
+            kind = self._rel_var_type_exprs.get(name)
+            if kind is not None:
+                kinds = exp.In(
+                    this=kind.copy(), expressions=[exp.Literal.string(t) for t in rel.types]
+                )
+            elif self._rel_var_types[name] not in rel.types:
+                kinds = exp.false()
+
+        def where(with_far: bool) -> "exp.Condition":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            """The hop's condition on its first node, and with ``with_far`` on both."""
+            if not ways or isinstance(kinds, exp.Boolean):
+                return exp.false()
+            lying = [
+                exp.and_(
+                    *(
+                        c
+                        for c in (
+                            when.copy() if when is not None else None,
+                            is_end(src_alias, src_nm, first),
+                            is_end(tgt_alias, tgt_nm, last) if with_far else None,
+                        )
+                        if c is not None
+                    ),
+                    copy=False,
+                )
+                for first, last, when in ways
+            ]
+            held = [c.copy() for c in (kinds, self._rel_var_matched.get(name)) if c is not None]
+            return exp.and_(exp.or_(*lying), *held)
+
+        joins_before = len(joins)
+        join_type = "LEFT" if clause.optional else "INNER"
+        # The hop's own name: what it adds is held apart from what the relationship was read by.
+        again = dataclasses.replace(rel, variable=f"{name}__again{len(joins)}")
+        if new_source:
+            table = _node_table_expr(src_nm, src_alias)
+            joins.append({"table": table, "on": where(False), "join_type": join_type})
+            joins_before += 1
+        table = _node_table_expr(tgt_nm, tgt_alias)
+        joins.append({"table": table, "on": where(True), "join_type": join_type})
+        if held_target:
+            self._held_far_end(again, tgt_alias, from_expr, from_expr, joins, joins_before)
+        return True
 
     def _join_new_source(
         self,
@@ -1069,59 +1253,65 @@ class _RelJoinMixin:  # mixin for _Translator
     def _held_far_end(
         self,
         rel: "RelPattern",
+        tgt_alias: str,
         from_before: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         from_expr: "exp.Expression | None",  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         joins: "list[dict]",
         joins_before: int,
-    ) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> "tuple[exp.Expression | None, exp.Expression | None]":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The hop just joined, whose far end the statement already holds (#303), with that end's
         table taken back out: its condition goes on the junction the hop joined (a junction-backed
-        relationship), on the statement's WHERE (a required one), or names where an OPTIONAL one
-        matched. The FROM the hop leaves."""
+        relationship) or on the statement's WHERE (a required one). An OPTIONAL one that joins no
+        table keeps a join of one row on its condition, which the OPTIONAL MATCH's WHERE
+        conditions and its other hops are matched whole with (REQ-345), as any join of it; matched
+        either way (either_way_joins), that join is the one of the directions it matched.
+
+        Returns the FROM the hop leaves, and where an OPTIONAL one matched (None for any other)."""
         if from_expr is not from_before:
             # The near end is the outer statement's row: the hop's first table became the FROM,
             # its condition the correlation. An FK hop's first table is the far end itself.
             if len(joins) == joins_before:
-                return from_before
+                return from_before, None
             far = joins.pop()
             self._lateral_conditions.append(far["on"])
-            return from_expr
-        far = joins.pop()
-        if len(joins) > joins_before:
-            junction = joins[-1]
-            junction["on"] = exp.And(this=junction["on"], expression=far["on"])
-            if far["join_type"] == "LEFT" and rel.variable:
-                self._rel_var_matched[rel.variable] = far["on"]
-        elif far["join_type"] == "LEFT":
-            if rel.variable:
-                self._rel_var_matched[rel.variable] = far["on"]
-        else:
+            return from_expr, None
+        hop = joins[joins_before:]
+        del joins[joins_before:]
+        far = hop[-1]
+        optional = far["join_type"] == "LEFT"
+        matched: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        if far.get("junction_alias") is not None:
+            junction = hop[0]
+            joins.append({**junction, "on": _both(junction["on"], far["on"])})
+            matched = far["on"] if optional else None
+        elif not optional:
             self._held_end_conditions.append(far["on"])
-        return from_expr
-
-    def _held_optional_end(
-        self,
-        rel: "RelPattern",
-        tgt_alias: str,
-        far: dict,
-        joins: "list[dict]",
-        joins_before: int,
-    ) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """Where an OPTIONAL hop several relationships serve, to a node the statement holds,
-        matched: where its junction's row is one between the two nodes (``far``, the far end's
-        join _held_far_end took out), or, for one that joins no table, where a join of one row on
-        its condition found that row -- a join the OPTIONAL MATCH's WHERE conditions, and each
-        other relationship's reading tells its own rows by."""
-        if len(joins) > joins_before:
-            return far["on"]
-        held = f"{self._hop_name(rel, tgt_alias)}__held"
-        one = exp.select(exp.alias_(exp.Literal.number(1), "_one"))
-        table = exp.alias_(exp.Subquery(this=one), alias=held, table=True)
-        joins.append({"table": table, "on": far["on"], "join_type": "LEFT", "one_row": True})
-        matched = is_bound(held, "_one")
-        if rel.variable:
-            self._rel_var_matched[rel.variable] = matched
-        return matched
+        elif len(hop) > 1:
+            joins.append(far)
+            matched = is_bound(f"{self._hop_name(rel, tgt_alias)}__way", WAY_FORWARD)
+        else:
+            held = f"{self._hop_name(rel, tgt_alias)}__held"
+            one = exp.select(exp.alias_(exp.Literal.number(1), "_one"))
+            table = exp.alias_(exp.Subquery(this=one), alias=held, table=True)
+            never = far.get("never", False)
+            matched = exp.false() if never else is_bound(held, "_one")
+            joins.append(
+                {
+                    "table": table,
+                    "on": far["on"],
+                    "join_type": "LEFT",
+                    "one_row": True,
+                    # What holds the match's WHERE and its other hops to it, and is not written:
+                    # there is nothing to join (translator._apply_where_and_fold).
+                    "never": never,
+                    "bound": matched,
+                }
+            )
+        if matched is not None:
+            self._rel_step_matched[id(rel)] = matched
+            if rel.variable:
+                self._rel_var_matched[rel.variable] = matched
+        return from_expr, matched
 
     def _one_join_per_junction(self, candidates: "list[tuple]") -> "list[tuple]":
         """An untyped hop's candidates, the types that are rows of one junction (told apart by its
@@ -1150,6 +1340,9 @@ class _RelJoinMixin:  # mixin for _Translator
             self._alternation_types[id(combined)][via.type_value] = rm.rel_type
         return out
 
+    def _declares(self, rel_type: str) -> bool:
+        return rel_type in self._lm.aliases or rel_type in self._lm.relationships
+
     def _alternation_candidates(
         self,
         rel: "RelPattern",
@@ -1160,23 +1353,28 @@ class _RelJoinMixin:  # mixin for _Translator
         src_nm_explicit: bool,
         tgt_nm_explicit: bool,
     ) -> "list[tuple]":
-        """``[r:A|B]`` on one hop: types that are rows of one junction, told apart by its type
-        column, between the same two ends the same way round, are one join of that junction
-        whose type column holds any of their values. Other alternations are refused by name."""
+        """``[r:A|B]`` on one hop: a relationship of any of its types. Types that are rows of one
+        junction, told apart by its type column, between the same two ends the same way round, are
+        one join of that junction whose type column holds any of their values. Any others are each
+        a candidate, read as the relationships of one type are (_choose): a row per relationship,
+        and under OPTIONAL MATCH one row of nulls for a node with none of any type. A type no
+        relationship of the model is, is refused by name."""
+        undeclared = [t for t in rel.types if not self._declares(t)]
+        if undeclared:
+            raise _undeclared_types(rel, undeclared)
         found = []
-        for rel_type in rel.types:
-            one = self._resolve_typed_rel_candidates(
-                dataclasses.replace(rel, types=[rel_type]),
-                bidir,
-                backward,
-                src_nm,
-                tgt_nm,
-                src_nm_explicit,
-                tgt_nm_explicit,
+        for rel_type in dict.fromkeys(rel.types):
+            found.extend(
+                self._resolve_typed_rel_candidates(
+                    dataclasses.replace(rel, types=[rel_type]),
+                    bidir,
+                    backward,
+                    src_nm,
+                    tgt_nm,
+                    src_nm_explicit,
+                    tgt_nm_explicit,
+                )
             )
-            if len(one) != 1:
-                raise _alternation_refused(rel)
-            found.append(one[0])
         mappings = [rm for rm, _ in found]
         shared = {
             (
@@ -1196,7 +1394,7 @@ class _RelJoinMixin:  # mixin for _Translator
             for rm in mappings
         }
         if None in shared or len(shared) != 1 or len({bwd for _, bwd in found}) != 1:
-            raise _alternation_refused(rel)
+            return found
         primary = mappings[0]
         assert primary.via is not None
         values = tuple(rm.via.type_value for rm in mappings if rm.via is not None)
@@ -1217,7 +1415,7 @@ class _RelJoinMixin:  # mixin for _Translator
         via = combined.via
         assert via is not None and via.type_column is not None
         column = via_column(
-            via_alias_for(combined, self._hop_name(rel, tgt_alias)), via.type_column
+            via_alias_for(combined, self._hop_name(rel, tgt_alias)), via.read_as(via.type_column)
         )
         whole = via.type_value is None and not via.type_values
         named = exp.Case(
@@ -1263,6 +1461,8 @@ class _RelJoinMixin:  # mixin for _Translator
 
         # Where each clause's joins start among them all (_name_clause_joins).
         starts: list[int] = []
+        # The last MATCH to name each relationship variable.
+        bound_by: dict[str, int] = {}
 
         for clause in match_clauses:
             self._clause = len(starts)
@@ -1270,6 +1470,7 @@ class _RelJoinMixin:  # mixin for _Translator
             if not clause.continues:
                 clause_index += 1
                 self._start_every_rel_match()
+                self._start_walks_apart(match_clauses, self._clause)  # type: ignore[attr-defined]
             self._start_every_rel_clause()
             if isinstance(clause.pattern, TriplePattern):
                 if from_expr is None:
@@ -1286,6 +1487,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 if from_expr is None:
                     from_expr = pf_from
                 joins.extend(pf_joins)
+                self._hold_walk_apart(clause.optional, joins)  # type: ignore[attr-defined]
                 continue
 
             pattern = clause.pattern
@@ -1409,7 +1611,15 @@ class _RelJoinMixin:  # mixin for _Translator
                         # is not the first node when that one is free.
                         from_expr = pf_from
                     joins.extend(pf_joins)
+                    self._hold_walk_apart(clause.optional, joins)  # type: ignore[attr-defined]
                     break
+                if rel.variable and bound_by.get(rel.variable) == clause_index:
+                    raise CypherTranslateError(
+                        f"Relationship variable {rel.variable!r} names two relationships of one "
+                        "MATCH, which matches each relationship once: give each a name of its own"
+                    )
+                if rel.variable:
+                    bound_by[rel.variable] = clause_index
                 far_var = nodes[i + 1].variable
                 if new_start and clause.optional and len(rels) > 1:
                     raise CypherTranslateError(
@@ -1522,7 +1732,11 @@ class _RelJoinMixin:  # mixin for _Translator
                     if _step_nodes or _step_edges:
                         self._path_steps[clause.variable] = (_step_nodes, _step_edges)
                         if clause.optional:
-                            self._optional_paths.add(clause.variable)
+                            self._optional_paths[clause.variable] = [
+                                self._rel_step_matched[id(r)]
+                                for r in rels
+                                if id(r) in self._rel_step_matched
+                            ]
                         if any(_step_ways):
                             self._path_step_either_way[clause.variable] = _step_ways
 

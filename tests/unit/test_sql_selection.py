@@ -380,7 +380,10 @@ def test_build_rel_json_kv_gql_json_blob_column():
         [],
         collector=ParamCollector(),
     )
-    assert "'meta': JSON_OBJECT('a': " in _sql(kv[0])
+    # An absent object is null, as a row's own object column answers it.
+    assert "'meta': CASE WHEN \"t0\".\"meta\" IS NULL THEN NULL ELSE JSON_OBJECT('a': " in _sql(
+        kv[0]
+    )
 
 
 def test_build_rel_json_kv_plain_scalar_column():

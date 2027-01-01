@@ -20,10 +20,9 @@ export const CHANGE_SIGNAL_LABELS: Record<string, string> = {
   kafka: "kafka",
 };
 
-/** Source types that support schema discovery via adapter. */
+/** Source types whose columns are read from what a table defined in Register tables names. */
 // REQ-1767: kafka discovers a topic's columns from Confluent Schema Registry
-// (provisa.kafka.schema_registry.discover_topic_columns) — same discover/edit/register flow as
-// the other types here.
+// (provisa.kafka.schema_registry.discover_topic_columns).
 export const DISCOVERABLE_TYPES = new Set([
   "mongodb",
   "elasticsearch",
@@ -32,14 +31,13 @@ export const DISCOVERABLE_TYPES = new Set([
   "kafka",
 ]);
 
-/** Source types that need a table mapping builder (NoSQL / non-relational). */
-export const MAPPING_TYPES = new Set([
-  "redis",
-  "mongodb",
-  "elasticsearch",
-  "cassandra",
-  "prometheus",
-]);
+/** Source types whose defined table is an entry of the source's mapping (REQ-250), the types whose
+ * readers take one (provisa/api/admin/defined_tables.py). */
+export const MAPPING_TYPES = new Set(["redis", "elasticsearch", "prometheus"]);
+
+/** REQ-2234: source types a table can be defined on in Register tables, beside those listed. */
+export const definesTables = (sourceType: string) =>
+  DISCOVERABLE_TYPES.has(sourceType) || MAPPING_TYPES.has(sourceType);
 
 /** One entry of the Sources type picker. */
 export interface SourceTypeOffer {
@@ -60,6 +58,12 @@ export const SOURCE_TYPES: SourceTypeOffer[] = generated.types.map((t) => ({
   defaultPort: t.default_port,
   ...(t.managed ? { managed: t.managed } : {}),
 }));
+
+/** REQ-2492: the type each picker entry is registered as (the descriptor's backend_type): a
+ * brand's carrier type, Kaggle's staged files a files source. Its reach is that type's. */
+export const BACKEND_TYPE: Record<string, string> = Object.fromEntries(
+  generated.types.map((t) => [t.name, t.backend_type]),
+);
 
 export const API_AUTH_TYPES = [
   { value: "none", label: "No Auth" },
@@ -158,6 +162,8 @@ export const BRAND_SETUP: Record<string, BrandSetupField[]> = {
       placeholder: "https://datahub.example.com/gms",
     },
   ],
+  // REQ-2495: the host the Looker instance runs at; its API is under /api/4.0.
+  looker: [{ ...BRAND_BASE_URL_FIELD, placeholder: "https://example.cloud.looker.com" }],
   shopify: [
     {
       name: "store",

@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, get_args, get_origin
 
 from provisa.api.mcp import admin_rights
 
@@ -61,6 +61,21 @@ def _type_name(gql_type: Any) -> str:
     return gql_type.name
 
 
+def _summary(doc: str | None) -> str:
+    """The first paragraph of a docstring, on one line."""
+    return " ".join(inspect.cleandoc(doc or "").split("\n\n", 1)[0].split())
+
+
+def _described(field: Any) -> str:
+    """What a field does: its description, else its resolver's docstring, which Strawberry leaves
+    out of the schema."""
+    if field.description:
+        return field.description
+    definition = (getattr(field, "extensions", None) or {}).get("strawberry-definition")
+    resolver = getattr(definition, "base_resolver", None)
+    return _summary(resolver.wrapped_func.__doc__) if resolver is not None else ""
+
+
 def _field(name: str, field: Any) -> dict:
     args = ", ".join(f"{a}: {_type_name(arg.type)}" for a, arg in field.args.items())
     return {
@@ -68,7 +83,7 @@ def _field(name: str, field: Any) -> dict:
         "signature": f"{name}({args}): {_type_name(field.type)}"
         if args
         else f"{name}: {_type_name(field.type)}",
-        "description": field.description or "",
+        "description": _described(field),
     }
 
 
@@ -81,21 +96,56 @@ def root_fields(kind: str) -> dict[str, Any]:
     return root.fields
 
 
+def _inputs_of(field: Any) -> dict[str, str]:
+    """What the arguments of ``field`` take, at any depth: each input field, as ``Type.field``, with
+    its description."""
+    from graphql import GraphQLInputObjectType, get_named_type
+
+    taken: dict[str, str] = {}
+    seen: set[str] = set()
+    left = [get_named_type(arg.type) for arg in field.args.values()]
+    while left:
+        given = left.pop()
+        if not isinstance(given, GraphQLInputObjectType) or given.name in seen:
+            continue
+        seen.add(given.name)
+        for name, held in given.fields.items():
+            taken[f"{given.name}.{name}"] = held.description or ""
+            left.append(get_named_type(held.type))
+    return taken
+
+
+def _holds(text: str, words: list[str]) -> bool:
+    return all(word in text.lower() for word in words)
+
+
+def _found(name: str, field: Any, words: list[str]) -> dict | None:
+    """The field as it is listed when ``words`` are all in its name, its description and what it
+    takes together, with the inputs that hold one of them; None when they are not."""
+    shown = _field(name, field)
+    if not words:
+        return shown
+    own = f"{name} {shown['description']}"
+    if _holds(own, words):
+        return shown
+    inputs = {i: f"{i.split('.')[1]} {told}" for i, told in _inputs_of(field).items()}
+    if not _holds(" ".join([own, *inputs.values()]), words):
+        return None
+    return {**shown, "takes": [i for i, t in inputs.items() if any(_holds(t, [w]) for w in words)]}
+
+
 def schema_fields(
     kind: str, search: str | None = None, *, rights: frozenset[str] | None = None
 ) -> list[dict]:
     """The admin schema's root fields of ``kind`` ("query" or "mutation"), each as its SDL
-    signature and description, narrowed to those whose name or description holds ``search``, and
-    to those ``rights`` may use when given (REQ-2246)."""
+    signature and description, narrowed to those that hold every word of ``search`` in their name,
+    their description or the fields of their inputs (``takes`` names those), and to those
+    ``rights`` may use when given (REQ-2246)."""
     fields = root_fields(kind)
     may = fields.keys() if rights is None else admin_rights.fields_of(kind, rights)
-    needle = (search or "").lower()
-    return [
-        _field(name, field)
-        for name, field in sorted(fields.items())
-        if name in may
-        and (not needle or needle in name.lower() or needle in (field.description or "").lower())
-    ]
+    words = (search or "").lower().split()
+    listed = (_found(name, field, words) for name, field in sorted(fields.items()) if name in may)
+    return [field for field in listed if field is not None]
 
 
 def schema_type(name: str) -> dict:
@@ -161,6 +211,19 @@ def _query_answer(result: Any) -> dict:
     }
 
 
+def _shape(annotation: Any) -> Any:
+    """What a body field takes: a model by its fields, at any depth, and any other type's name."""
+    fields = getattr(annotation, "model_fields", None)
+    if fields is not None:
+        return {name: _shape(f.annotation) for name, f in fields.items()}
+    # A model inside a list or an optional: the one shape that says what to send.
+    held = [_shape(a) for a in get_args(annotation)]
+    models = [h for h in held if isinstance(h, (dict, list))]
+    if models:
+        return [models[0]] if get_origin(annotation) is list else models[0]
+    return str(getattr(annotation, "__name__", annotation))
+
+
 def _body_schema(route: Any) -> dict | None:
     """What a route takes in its body: the file and fields of a multipart form, or the JSON
     model's fields."""
@@ -172,14 +235,9 @@ def _body_schema(route: Any) -> dict | None:
     if any(isinstance(p.field_info, Form) for p in params):
         return {"multipart": [p.name for p in params]}
     annotation = getattr(route.body_field.field_info, "annotation", None)
-    fields = getattr(annotation, "model_fields", None)
-    if fields is None:
+    if getattr(annotation, "model_fields", None) is None:
         return {"json": {p.name: str(getattr(p.field_info, "annotation", "")) for p in params}}
-    return {
-        "json": {
-            name: str(getattr(f.annotation, "__name__", f.annotation)) for name, f in fields.items()
-        }
-    }
+    return {"json": _shape(annotation)}
 
 
 def action_routes(app: Any) -> Iterator[tuple[str, Any]]:
@@ -208,8 +266,7 @@ def rest_routes(
         path = route.path
         if may is not None and (method, path) not in may:
             continue
-        doc = inspect.getdoc(getattr(route, "endpoint", None)) or ""
-        summary = doc.split("\n\n", 1)[0].replace("\n", " ")
+        summary = _summary(getattr(route, "endpoint").__doc__)
         if needle and needle not in path.lower() and needle not in summary.lower():
             continue
         found.append(

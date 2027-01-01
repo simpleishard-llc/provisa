@@ -69,20 +69,11 @@ def test_a_lowered_aggregate_root_answers_as_its_sql_does(model, selection, wher
     [root] = lower_read(document, ctx, lm, {})
     cypher = print_cypher(root.statement)
     [row] = permits.cypher_answer_rows(cypher, model, _ROWS)
-    got = {k: _decoded(v) for k, v in row.items()}
+    got = dict(row)
     for answer in (expected, got):
         if "nodes" in answer:
             answer["nodes"] = sorted(answer["nodes"], key=lambda n: json.dumps(n, sort_keys=True))
     assert _numbers(got) == _numbers(expected), cypher
-
-
-def _decoded(value):
-    """A Cypher cell as JSON holds it: a map's values are JSON text."""
-    if isinstance(value, dict):
-        return {k: json.loads(v) if isinstance(v, str) else v for k, v in value.items()}
-    if isinstance(value, list):
-        return [_decoded(v) for v in value]
-    return value
 
 
 def _numbers(value):

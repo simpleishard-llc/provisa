@@ -289,11 +289,18 @@ async def near_mentions(
 ) -> list[Evidence]:
     """The evidence of the approved names text scanning found for a type resolving against
     ``entity`` (``found``: ``text.found.found_values`` rows): each with the hub rows' names near
-    it. A name is compared with the hub rows sharing a block with it (REQ-2374), never with every
+    it. One given to ``entity`` is a row of its own there and is compared with the others. A name is
+    compared with the hub rows sharing a block with it (REQ-2374), never with every
     one."""
     from provisa.entities.served import hub_table
 
+    found = list(found)
     names = [(str(f["display_value"]), float(f["confidence"])) for f in found]
+    given = {
+        str(f["display_value"])
+        for f in found
+        if any(t["entity"] == entity.name and "canonical" not in t for t in f["resolved_to"])
+    }
     hub = hub_table(entity.name)
     if not names or not await store.exists(hub):
         return []
@@ -328,10 +335,14 @@ async def near_mentions(
         )
         read = await store.read(pairs)
         # A name that is a hub row's own already matches it, so it stands for no other one.
-        held = {surface for surface, norm, _display, canonical in read if norm == canonical}
+        held = {
+            surface
+            for surface, norm, _display, canonical in read
+            if norm == canonical and surface not in given
+        }
         for surface, norm, display, canonical in read:
             near = similarity(str(norm), str(canonical))
-            if surface in held or near < NEAR:
+            if surface in held or norm == canonical or near < NEAR:
                 continue
             out.append(
                 Evidence(

@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "Columns"
+    "section_columns": "Columns",
+    "template": "Result template",
+    "templateHint": "One HTML file the command's result is shown in, in Provisa's chat and in any MCP client that supports MCP Apps. It is given the rows the command returned and can reach no address.",
+    "templateChoose": "Choose file",
+    "templateRemove": "Remove template",
+    "templateColumns": "Output columns it needs",
+    "templateNeeds": "Needs: {{columns}}"
   }
 }

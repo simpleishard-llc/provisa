@@ -71,8 +71,6 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   useDomains: () => DOMAINS,
 }));
 
-vi.mock("../components/SchemaDiscovery", () => ({ SchemaDiscovery: () => null }));
-
 import { SourcesPage } from "../pages/SourcesPage";
 
 beforeEach(() => {

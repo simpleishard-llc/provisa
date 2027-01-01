@@ -17,8 +17,9 @@ Source: provisa/llm/client.py (ProvisaLLMClient, _REASONING_OFF_OPERATIONS).
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -61,7 +62,8 @@ def _endpoint_module(sent: list[dict]) -> MagicMock:
 def test_complete_turns_the_models_reasoning_off(role: str):
     sent: list[dict] = []
     llm = ProvisaLLMClient(role, config=_CONFIG, api_keys=_KEYS)
-    with patch.dict("sys.modules", {"aisuite": _endpoint_module(sent)}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "aisuite", _endpoint_module(sent))
         text = asyncio.run(llm.complete("Describe orders.", system="catalog", max_tokens=128))
     assert text == "A short description."
     assert len(sent) == 1
@@ -73,7 +75,8 @@ def test_complete_turns_the_models_reasoning_off(role: str):
 def test_complete_detailed_turns_the_models_reasoning_off(role: str):
     sent: list[dict] = []
     llm = ProvisaLLMClient(role, config=_CONFIG, api_keys=_KEYS)
-    with patch.dict("sys.modules", {"aisuite": _endpoint_module(sent)}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "aisuite", _endpoint_module(sent))
         answer = asyncio.run(
             llm.complete_detailed("Describe orders.", system="catalog", max_tokens=256)
         )

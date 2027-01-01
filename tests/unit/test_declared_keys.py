@@ -48,7 +48,7 @@ _PETS_DDL = [
 _PETS = DeclaredKeys(
     primary_key=("id",),
     unique=(UniqueKey("pets_tag_key", ("tag",)),),
-    foreign=(ForeignKey("owner_id", "owners", "id"),),
+    foreign=(ForeignKey(("owner_id",), "owners", ("id",)),),
 )
 
 
@@ -390,7 +390,14 @@ async def test_mysql_sql_server_and_cockroachdb_declare_their_keys_in_informatio
                 ("UNIQUE", "pets_pair", "a"),
                 ("UNIQUE", "pets_pair", "b"),
             ],
-            foreign_marker: [("owner_id", "owners", "id")],
+            foreign_marker: [
+                ("pets_owner_fk", "owner_id", "owners", "id"),
+                # Two keys of two columns to one table: two keys, not one of four columns.
+                ("pets_day_pen", "site", "pens", "site"),
+                ("pets_day_pen", "day_pen", "pens", "no"),
+                ("pets_night_pen", "site", "pens", "site"),
+                ("pets_night_pen", "night_pen", "pens", "no"),
+            ],
             "is_nullable = 'NO'": [("id",), ("tag",)],
         },
         kind,
@@ -399,7 +406,11 @@ async def test_mysql_sql_server_and_cockroachdb_declare_their_keys_in_informatio
     assert keys == DeclaredKeys(
         primary_key=("id",),
         unique=(UniqueKey("pets_tag", ("tag",)), UniqueKey("pets_pair", ("a", "b"))),
-        foreign=(ForeignKey("owner_id", "owners", "id"),),
+        foreign=(
+            ForeignKey(("owner_id",), "owners", ("id",)),
+            ForeignKey(("site", "day_pen"), "pens", ("site", "no")),
+            ForeignKey(("site", "night_pen"), "pens", ("site", "no")),
+        ),
         not_null=frozenset({"id", "tag"}),
     )
     # Only a one-column unique key is an alternate key of its own.
@@ -415,7 +426,11 @@ async def test_oracle_declares_its_keys_in_its_dictionary_views():
                 ("U", "PETS_PAIR", "A"),
                 ("U", "PETS_PAIR", "B"),
             ],
-            "constraint_type = 'R'": [("OWNER_ID", "OWNERS", "ID")],
+            "constraint_type = 'R'": [
+                ("PETS_OWNER_FK", "OWNER_ID", "OWNERS", "ID"),
+                ("PETS_PEN_FK", "SITE", "PENS", "SITE"),
+                ("PETS_PEN_FK", "PEN", "PENS", "NO"),
+            ],
             "nullable = 'N'": [("ID",)],
         },
         "oracle",
@@ -423,7 +438,10 @@ async def test_oracle_declares_its_keys_in_its_dictionary_views():
     assert await declared_keys(catalog, "oracle", "src", "zoo", "pets") == DeclaredKeys(
         primary_key=("ID",),
         unique=(UniqueKey("PETS_PAIR", ("A", "B")),),
-        foreign=(ForeignKey("OWNER_ID", "OWNERS", "ID"),),
+        foreign=(
+            ForeignKey(("OWNER_ID",), "OWNERS", ("ID",)),
+            ForeignKey(("SITE", "PEN"), "PENS", ("SITE", "NO")),
+        ),
         not_null=frozenset({"ID"}),
     )
 
@@ -449,8 +467,35 @@ async def test_a_composite_primary_key_is_read_in_key_order_and_a_unique_index_i
     assert keys == DeclaredKeys(primary_key=("pet_id", "vet_id"))
 
 
+@pytest.mark.parametrize("kind", ["sqlite", "duckdb"])
+async def test_a_file_database_declares_a_composite_foreign_key_as_one_key(tmp_path, kind):
+    path = str(tmp_path / f"pens.{kind}")
+    if kind == "sqlite":
+        connect = sqlite3.connect
+    else:
+        import duckdb
+
+        connect = duckdb.connect
+    db = connect(path)
+    db.execute("CREATE TABLE pens (site INTEGER, no INTEGER, PRIMARY KEY (site, no))")
+    db.execute(
+        "CREATE TABLE pets (id INTEGER PRIMARY KEY, pen INTEGER, site INTEGER,"
+        " FOREIGN KEY (site, pen) REFERENCES pens (site, no))"
+    )
+    db.commit()
+    db.close()
+    pool = SourcePool()
+    await pool.add("zoo", kind, "", 0, path, "", "", made_at=0)
+    try:
+        declared = await declared_keys(pool.now("a test"), kind, "zoo", "main", "pets")
+    finally:
+        await pool.close_all()
+    assert declared is not None
+    assert declared.foreign == (ForeignKey(("site", "pen"), "pens", ("site", "no")),)
+
+
 async def test_a_composite_foreign_key_keeps_its_pairing_column_by_column(control_plane):
-    """PostgreSQL's catalog query: two pairs, never one key paired with another table's; and a
+    """PostgreSQL's catalog query: one key of two pairs, never one key paired with another table's; and a
     composite key's columns in the key's order, not the table's."""
     from tests.embedded_pg import PASSWORD, ROLE
 
@@ -480,10 +525,8 @@ async def test_a_composite_foreign_key_keeps_its_pairing_column_by_column(contro
     finally:
         await pool.close_all()
     assert child is not None and child.primary_key == ("id",)
-    assert child.foreign == (
-        ForeignKey("pa", "parent", "a"),
-        ForeignKey("pb", "parent", "b"),
-    )
+    assert child.foreign == (ForeignKey(("pa", "pb"), "parent", ("a", "b")),)
+    assert child.foreign[0].pairs == (("pa", "a"), ("pb", "b"))
     assert parent == DeclaredKeys(
         primary_key=("b", "a"),
         unique=(UniqueKey("parent_c_a_key", ("c", "a")),),
@@ -498,7 +541,7 @@ async def test_postgresql_keys_are_read_from_pg_catalog_by_the_tables_name():
     catalog = _Catalog(
         {
             "c.contype IN": [("PRIMARY KEY", "pets_pkey", "id")],
-            "c.contype = 'f'": [("owner_id", "owners", "id")],
+            "c.contype = 'f'": [("pets_owner_fk", "owner_id", "owners", "id")],
             "a.attnotnull": [("id",)],
         },
         "postgresql",
@@ -506,7 +549,7 @@ async def test_postgresql_keys_are_read_from_pg_catalog_by_the_tables_name():
     keys = await declared_keys(catalog, "postgresql", "src", "zoo", "pets")
     assert keys == DeclaredKeys(
         primary_key=("id",),
-        foreign=(ForeignKey("owner_id", "owners", "id"),),
+        foreign=(ForeignKey(("owner_id",), "owners", ("id",)),),
         not_null=frozenset({"id"}),
     )
     assert len(catalog.statements) == 3

@@ -24,6 +24,8 @@ import {
   Tabs,
   Text,
 } from "@mantine/core";
+import { entityName } from "../entityName";
+import { PageLoading } from "../PageLoading";
 import { usePurgeCache, useTables } from "../../hooks/useAdminQueries";
 import { useAuth } from "../../context/AuthContext";
 import { cacheTabsFor, type CacheTabKey } from "./cacheTabs";
@@ -152,7 +154,7 @@ function ResponseCacheTab() {
     await refetchTableStats();
   };
 
-  if (!stats) return <Text>{t("cacheManager.response.loading")}</Text>;
+  if (!stats) return <PageLoading message={t("cacheManager.response.loading")} />;
 
   const hitRate =
     stats.hitCount + stats.missCount > 0
@@ -246,6 +248,7 @@ function ResponseCacheTab() {
               </Text>
             )}
             <Button
+              data-changes="true"
               color="red"
               variant="light"
               onClick={handlePurgeAll}
@@ -286,10 +289,11 @@ function ResponseCacheTab() {
             render={(tbl) => (
               <ListRow key={tbl.id}>
                 <Table.Td>{tbl.alias || tbl.tableName}</Table.Td>
-                <Table.Td>{tbl.domainId}</Table.Td>
+                <Table.Td>{entityName("domain", tbl.domainId)}</Table.Td>
                 <Table.Td>{entriesByTable.get(tbl.id) ?? 0}</Table.Td>
                 <Table.Td>
                   <Button
+                    data-changes="true"
                     size="xs"
                     variant="subtle"
                     onClick={() => handlePurgeTable(tbl.id, tbl.tableName)}
@@ -575,6 +579,7 @@ export function MaterializedStoreTab() {
                       named
                     >
                       <ActionIcon
+                        data-changes="true"
                         variant="subtle"
                         onClick={() => handleRefresh(mv.id)}
                         disabled={refreshing === mv.id}
@@ -601,6 +606,7 @@ export function MaterializedStoreTab() {
                         named
                       >
                         <ActionIcon
+                          data-changes="true"
                           variant="subtle"
                           onClick={() => toggleMV(mv.id, !mv.enabled)}
                           data-testid={`mv-toggle-btn-${mv.id}`}

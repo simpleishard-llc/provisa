@@ -72,6 +72,7 @@ def _reg(table_id: int, name: str, **settings) -> SimpleNamespace:
         "load_protected": None,
         "change_signal": None,
         "cache_ttl": None,
+        "freshness_gate": None,  # REQ-860: its source's guarantee
         "columns": [registry_column("id", "integer")],
         "row_materialize": False,
         "region": None,

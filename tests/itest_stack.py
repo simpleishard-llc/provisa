@@ -246,6 +246,9 @@ def reap_orphaned_server_processes() -> list[int]:
     second block — a server's pgwire listener, say — receives those connections instead. Seen as
     hundreds of pgwire connections a minute to a server no test was talking to.
 
+    A server the harnesses start ends by itself when its session does (tests/launched_server.py);
+    this is for one whose watcher was killed with the session.
+
     Only a process reparented to init is touched, so a live session's launch never is; and only
     one carrying the harness's data-directory prefix, so nothing outside the test instance is.
     Two passes: killing an orphaned supervisor is what orphans its workers.

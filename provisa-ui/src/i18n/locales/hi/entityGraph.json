@@ -8,24 +8,24 @@
       "states": "{{from}} से {{to}} तक:"
     },
     "instance": {
-      "entity": "एंटिटी",
-      "entityPlaceholder": "एंटिटी चुनें",
       "record": "रिकॉर्ड खोजें",
       "recordPlaceholder": "नाम, उपनाम या पहचानकर्ता",
       "recordMore": "और रिकॉर्ड मेल खाते हैं: नाम का अधिक भाग लिखें।",
       "searching": "खोजा जा रहा है...",
       "noRecord": "कोई रिकॉर्ड मेल नहीं खाता।",
       "gone": "ऐसा कोई रिकॉर्ड नहीं है, या आप उसे पढ़ नहीं सकते।",
-      "backToMap": "मानचित्र पर वापस जाएँ",
       "graphLabel": "{{name}} और उसके पड़ोसी",
       "expand": "विस्तृत करें",
       "collapse": "संक्षिप्त करें",
-      "showOnMap": "मानचित्र पर दिखाएँ",
+      "showOnMap": "ERD पर दिखाएँ",
       "edges": "एज: {{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "और {{type}}",
       "moreEdges": "और दिखाएँ",
       "hint": "किसी रिकॉर्ड को विस्तृत या संक्षिप्त करने के लिए उस पर डबल-क्लिक करें",
+      "noRelationships": "{{entity}} का अन्य एंटिटी से कोई संबंध नहीं है।",
+      "addRelationship": "संबंध पृष्ठ पर एक जोड़ें।",
+      "noConnections": "{{name}} किसी अन्य रिकॉर्ड से जुड़ा नहीं है।",
       "pickHint": "विवरण देखने के लिए कोई रिकॉर्ड या रेखा चुनें।",
       "fromRelationship": "संबंध से"
     }

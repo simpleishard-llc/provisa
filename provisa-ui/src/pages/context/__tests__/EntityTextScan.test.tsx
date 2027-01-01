@@ -6,7 +6,7 @@
 
 // REQ-2282 (amended 2026-12-02): the org's setting for the types the statistical model detects in
 // prose, on the Entities page's Settings tab. Asserted here: each type is a built-in text entity
-// shown as "<Type> (from text)" with its handling (add, review, ignore) and the optional entity it
+// shown as "<Type>" with its handling (add, review, ignore) and the optional entity it
 // also resolves against; the intro says spaCy finds these names and each type is its own entity;
 // an administrator saves the setting; an ignored type resolves against nothing; a reader without
 // the right changes nothing; the scanner's status line, with Scan now for a steward.
@@ -34,18 +34,27 @@ const settings = (canEdit: boolean): TextScanSettings => ({
     {
       type: "organization",
       entity: "text_organization",
+      own: null,
       labels: ["ORG"],
       handling: "add",
-      resolve_against: "company",
+      resolve_against: ["company", "customer"],
     },
     {
       type: "person",
       entity: "text_person",
+      own: null,
       labels: ["PERSON"],
       handling: "review",
-      resolve_against: null,
+      resolve_against: [],
     },
-    { type: "law", entity: "text_law", labels: ["LAW"], handling: "ignore", resolve_against: null },
+    {
+      type: "law",
+      entity: "text_law",
+      own: null,
+      labels: ["LAW"],
+      handling: "ignore",
+      resolve_against: [],
+    },
   ],
   placement: "server",
   budget: 200,
@@ -69,29 +78,38 @@ beforeEach(() => {
 });
 
 describe("TextScanSettingsForm", () => {
-  it("shows each type as its text entity with its handling and the entity it resolves against", async () => {
+  it("shows each type as its text entity with its handling and the entities it resolves against, in order", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     render(<TextScanSettingsForm />);
     const org = await screen.findByTestId("text-scan-handling-organization");
     expect(org).toHaveValue("Add");
-    expect(screen.getByText("Organization (from text)")).toBeInTheDocument();
-    expect(screen.getByText("Person (from text)")).toBeInTheDocument();
+    expect(screen.getByText("Organization")).toBeInTheDocument();
+    expect(screen.getByText("Person")).toBeInTheDocument();
     expect(screen.getByTestId("text-scan-handling-person")).toHaveValue("Review");
-    expect(screen.getByTestId("text-scan-resolve-organization")).toHaveValue("company");
-    expect(screen.getByTestId("text-scan-resolve-person")).toHaveValue("");
+    expect(
+      [
+        ...screen
+          .getByTestId("text-scan-type-organization")
+          .querySelectorAll(".mantine-MultiSelect-pill"),
+      ].map((pill) => pill.textContent),
+    ).toEqual(["company", "customer"]);
+    expect(screen.getByTestId("text-scan-resolve-person")).toHaveAttribute(
+      "placeholder",
+      "No entity",
+    );
     // An ignored type resolves against nothing.
     expect(screen.getByTestId("text-scan-resolve-law")).toBeDisabled();
     // Maintainer 2026-12-09 (REQ-2281): the section's explanation is behind the (?) beside its
     // title, and each field's behind its own (?); none is prose on the page.
     const intro = screen.getByRole("img", { name: /statistical model \(spaCy\)/ });
     expect(intro.getAttribute("aria-label")).toMatch(
-      /Each type it detects is an entity of its own/,
+      /The first name added to a type makes a glossary term, such as Person, and an entity/,
     );
     expect(intro.closest(".panel-section__title")).toHaveTextContent("Entity types");
     expect(screen.queryByText(/statistical model \(spaCy\)/)).toBeNull();
     for (const help of [
-      "Add each name found, send new names to review, or ignore this type.",
-      "A mention matching one of this entity's rows links to it.",
+      "Add new names and review only the ambiguous ones, review every new name, or ignore this type.",
+      "A name links to the row it matches in each of these entities. The first is offered first in review.",
       "Where the statistical model runs.",
       "Texts scanned afresh per cycle.",
     ]) {
@@ -112,8 +130,8 @@ describe("TextScanSettingsForm", () => {
     render(<TextScanSettingsForm />);
     await screen.findByTestId("text-scan-handling-organization");
     for (const help of [
-      "Add each name found, send new names to review, or ignore this type.",
-      "A mention matching one of this entity's rows links to it.",
+      "Add new names and review only the ambiguous ones, review every new name, or ignore this type.",
+      "A name links to the row it matches in each of these entities. The first is offered first in review.",
       "Where the statistical model runs.",
       "Texts scanned afresh per cycle.",
     ]) {
@@ -141,23 +159,21 @@ describe("TextScanSettingsForm", () => {
     });
   });
 
-  it("changes a type's handling and clears the entity it resolves against", async () => {
+  it("changes a type's handling and takes an entity off the list it resolves against", async () => {
     api.fetchTextScanSettings.mockResolvedValue(settings(true));
     api.saveTextScanSettings.mockResolvedValue(settings(true));
     render(<TextScanSettingsForm />);
     const options = await optionsOf(await screen.findByTestId("text-scan-handling-person"));
     await userEvent.click(options.getByRole("option", { name: "Ignore", hidden: true }));
-    const row = screen.getByTestId("text-scan-type-organization");
-    const clear = row.querySelector("button");
-    expect(clear).not.toBeNull();
-    await userEvent.click(clear as HTMLButtonElement);
+    // Backspace takes the last entity off the list; the rest keep their order.
+    await userEvent.type(screen.getByTestId("text-scan-resolve-organization"), "{Backspace}");
     await userEvent.click(screen.getByTestId("text-scan-save"));
     expect(api.saveTextScanSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         types: [
-          { type: "organization", handling: "add", resolve_against: null },
-          { type: "person", handling: "ignore", resolve_against: null },
-          { type: "law", handling: "ignore", resolve_against: null },
+          { type: "organization", handling: "add", resolve_against: ["company"] },
+          { type: "person", handling: "ignore", resolve_against: [] },
+          { type: "law", handling: "ignore", resolve_against: [] },
         ],
       }),
     );

@@ -102,6 +102,7 @@ export function DeprecateDialog({
           onCancel={onClose}
           action={
             <Button
+              data-changes="true"
               onClick={() => void submit()}
               loading={saving}
               disabled={!reason.trim()}

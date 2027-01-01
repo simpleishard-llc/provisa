@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "कॉलम"
+    "section_columns": "कॉलम",
+    "template": "परिणाम टेम्पलेट",
+    "templateHint": "एक HTML फ़ाइल जिसमें कमांड का परिणाम दिखाया जाता है, Provisa की चैट में और MCP Apps का समर्थन करने वाले हर MCP क्लाइंट में। इसे कमांड द्वारा लौटाई गई पंक्तियाँ मिलती हैं और यह किसी पते तक नहीं पहुँच सकती।",
+    "templateChoose": "फ़ाइल चुनें",
+    "templateRemove": "टेम्पलेट हटाएँ",
+    "templateColumns": "आवश्यक आउटपुट कॉलम",
+    "templateNeeds": "आवश्यक: {{columns}}"
   }
 }

@@ -442,7 +442,9 @@ def _own_columns(config: dict) -> dict[str, set[str]]:
         name = table.get("alias") or table["table"]
         named[name] = {c["name"] for c in table.get("columns") or []}
     for view in config.get("views") or []:
-        named[view["id"]] = {c["name"] for c in view.get("columns") or []}
+        columns = {c["name"] for c in view.get("columns") or []}
+        # A view is registered, and a metric reads it, as view_<id> (config_loader.views_as_tables).
+        named[view["id"]] = named[f"view_{view['id'].replace('-', '_')}"] = columns
     return named
 
 

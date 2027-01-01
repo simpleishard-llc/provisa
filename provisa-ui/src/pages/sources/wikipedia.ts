@@ -44,7 +44,7 @@ export const WIKIPEDIA_CRAWL_FIELDS: WikipediaCrawlField[] = [
   {
     key: "allowed_file_extensions",
     kind: "list",
-    placeholder: "csv\ntsv\nxlsx\nxls\njson\nparquet",
+    placeholder: "csv\ntsv\nxlsx\nxls\njson",
   },
   { key: "max_html_size", kind: "text", placeholder: "10MB" },
   { key: "max_data_file_size", kind: "text", placeholder: "100MB" },

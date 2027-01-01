@@ -9,19 +9,21 @@
 // permission from the copyright holder.
 
 // REQ-2277: every Context page, and the Admin pages that share its Tags and Classification lists,
-// draws the standard header -- the title, the filter centred on it, the actions at its right edge
+// draws the standard header -- the filter centred on it, the actions at its right edge
 // -- at 1280 and at 1900 wide, with nothing pushing the page wider than the window. The Ontology
-// page is a work surface (WORK_SURFACES) and lays itself out for its purpose, so it is not held here.
+// and Lineage are held to the same header (amended 2026-12-24), against the Tables page beside them.
 
 import { test, expect } from "./coverage";
 
 test.describe.configure({ timeout: 180_000 });
 
-// ``titled``: Context Health (a work surface, REQ-2277 rule 15) and the Admin pages keep their page
-// title; the other Context pages draw none (maintainer 2026-12-15), their (?) at the foot of the
-// section's list. Search has no header: its form heads the page.
+// ``titled``: the Admin pages keep their page title; no Data or Context page draws one (maintainer
+// 2026-12-15 and 2026-12-24), their (?) at the foot of the section's list. Search and Context Health
+// have no header: a form heads the one, the steward summary the other.
 const PAGES: { route: string; filter: boolean; titled: boolean }[] = [
-  { route: "/context/health", filter: false, titled: true },
+  { route: "/tables", filter: true, titled: false },
+  { route: "/lineage", filter: false, titled: false },
+  { route: "/context/ontology", filter: true, titled: false },
   { route: "/context/glossary", filter: true, titled: false },
   { route: "/context/metrics", filter: true, titled: false },
   { route: "/context/tags", filter: true, titled: false },
@@ -98,5 +100,28 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  });
+}
+
+for (const width of [1280, 1900]) {
+  test(`Context Health starts where the other pages' headers do, at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/tables");
+    const header = page.locator(".page-header").first();
+    await expect(header).toBeVisible({ timeout: 90_000 });
+    const headerTop = (await header.boundingBox())!.y;
+    await page.goto("/context/health");
+    const summary = page.getByTestId("glossary-stewardship");
+    await expect(summary).toBeVisible({ timeout: 90_000 });
+    await testInfo.attach(`_context_health-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    await expect(page.locator(".page-header")).toHaveCount(0);
+    await expect(page.getByTestId("page-title")).toHaveCount(0);
+    await expect(page.locator(".section-nav__foot").getByTestId("page-help")).toBeVisible();
+    expect(Math.abs((await summary.boundingBox())!.y - headerTop)).toBeLessThan(2);
   });
 }

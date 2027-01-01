@@ -72,7 +72,7 @@ class _Engine:
         self.caps = caps
         self.calls: list[str] = []
 
-    async def copy(self, prior_hash):
+    async def copy(self, prior_hash, *, keep_if_empty):
         raise AssertionError("a group build never asks an engine to copy")
 
     async def after_swap(self):

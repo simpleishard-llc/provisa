@@ -8,60 +8,11 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { isRdfCell } from "./sparql";
-import type { GNode, GEdge } from "./graph-model";
-
-const _INTERNAL_NODE_PROPS = new Set([
-  "degIn",
-  "degOut",
-  "degTotal",
-  "scl1",
-  "scl2",
-  "scl3",
-  "l1Cluster",
-  "l2Cluster",
-  "l3Cluster",
-]);
-
-function _toCypherLiteral(v: unknown): string {
-  if (v === null || v === undefined) return "null";
-  if (typeof v === "boolean") return String(v);
-  if (typeof v === "number") return String(v);
-  if (typeof v === "string") return JSON.stringify(v);
-  return JSON.stringify(JSON.stringify(v));
-}
+import { isRdfCell, refusalText } from "./sparql";
+import { INJECTED_PROPS, type GNode, type GEdge } from "./graph-model";
 
 function _exportableProps(props: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(props).filter(([k]) => !_INTERNAL_NODE_PROPS.has(k)));
-}
-
-export function buildCypherScript(nodes: GNode[], edges: GEdge[]): string {
-  const lines: string[] = ["// Provisa Neo4j export", "// Nodes"];
-  for (const n of nodes) {
-    const props = _exportableProps(n.properties);
-    const setParts = Object.entries(props)
-      .map(([k, v]) => `${k}: ${_toCypherLiteral(v)}`)
-      .join(", ");
-    const setStr = setParts ? ` SET n += {${setParts}}` : "";
-    // Domain-union nodes omit tableLabel; reconstruct from compound label "Domain:Table"
-    const effectiveTable =
-      n.tableLabel || (n.label.includes(":") ? n.label.split(":")[1] : n.label);
-    const effectiveDomain = n.label.includes(":") ? n.label.split(":")[0] : "";
-    const labelStr =
-      effectiveDomain && effectiveDomain !== effectiveTable
-        ? `\`${effectiveTable}\`:\`${effectiveDomain}\``
-        : `\`${effectiveTable}\``;
-    lines.push(`MERGE (n:${labelStr} {_provisa_id: ${n.id}})${setStr};`);
-  }
-  lines.push("", "// Relationships");
-  for (const e of edges) {
-    lines.push(
-      `MATCH (a:\`${e.startNode.tableLabel}\` {_provisa_id: ${e.start}}), ` +
-        `(b:\`${e.endNode.tableLabel}\` {_provisa_id: ${e.end}}) ` +
-        `MERGE (a)-[:\`${e.type}\`]->(b);`,
-    );
-  }
-  return lines.join("\n");
+  return Object.fromEntries(Object.entries(props).filter(([k]) => !INJECTED_PROPS.has(k)));
 }
 
 export interface Neo4jConnection {
@@ -71,39 +22,59 @@ export interface Neo4jConnection {
   database: string;
 }
 
-export async function exportToNeo4j(
+/** A property whose value Neo4j has no type for, so it is written as its text. */
+export interface KeptAsText {
+  on: string;
+  property: string;
+  reason: string;
+}
+
+/** The graph as both exports send it; the server writes the Cypher of either (REQ-713). */
+export function graphBody(nodes: GNode[], edges: GEdge[]) {
+  return {
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      label: n.label,
+      tableLabel: n.tableLabel,
+      properties: _exportableProps(n.properties),
+    })),
+    edges: edges.map((e) => ({
+      id: e.identity,
+      start: e.start,
+      end: e.end,
+      type: e.type,
+      properties: e.properties,
+      startNodeLabel: e.startNode.tableLabel,
+      endNodeLabel: e.endNode.tableLabel,
+      startLabel: e.startNode.label,
+      endLabel: e.endNode.label,
+    })),
+  };
+}
+
+async function _post<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(await refusalText(res));
+  return res.json() as Promise<T>;
+}
+
+export function fetchCypherScript(
+  nodes: GNode[],
+  edges: GEdge[],
+): Promise<{ script: string; kept_as_text: KeptAsText[] }> {
+  return _post("/data/neo4j-export/script", graphBody(nodes, edges));
+}
+
+export function exportToNeo4j(
   nodes: GNode[],
   edges: GEdge[],
   conn: Neo4jConnection,
-): Promise<{ imported: number; errors: string[] }> {
-  const res = await fetch("/data/neo4j-export", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url: conn.url,
-      username: conn.username,
-      password: conn.password,
-      database: conn.database,
-      nodes: nodes.map((n) => ({
-        id: n.id,
-        label: n.label,
-        tableLabel: n.tableLabel,
-        properties: _exportableProps(n.properties),
-      })),
-      edges: edges.map((e) => ({
-        start: e.start,
-        end: e.end,
-        type: e.type,
-        startNodeLabel: e.startNode.tableLabel,
-        endNodeLabel: e.endNode.tableLabel,
-      })),
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
-  }
-  return res.json() as Promise<{ imported: number; errors: string[] }>;
+): Promise<{ imported: number; errors: string[]; kept_as_text: KeptAsText[] }> {
+  return _post("/data/neo4j-export", { ...conn, ...graphBody(nodes, edges) });
 }
 
 export function downloadBlob(blob: Blob, filename: string) {

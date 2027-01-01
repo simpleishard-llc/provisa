@@ -149,7 +149,8 @@ def stream_from_dbapi(
 
 
 _DECLARED_DECIMAL = re.compile(r"^\s*(?:decimal|numeric)\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*$", re.I)
-_UNSIZED_DECIMAL = re.compile(r"^\s*(?:decimal|numeric)\s*$", re.I)
+#: money too: PostgreSQL's number of no stated size.
+_UNSIZED_DECIMAL = re.compile(r"^\s*(?:decimal|numeric|money)\s*$", re.I)
 _DECIMAL128_MAX_PRECISION = 38
 
 
@@ -516,6 +517,8 @@ def arrow_type_name(t: Any) -> str:
         if len(values) == 1:
             return arrow_type_name(values[0])
         return "VARCHAR"
+    if pa.types.is_null(t):
+        return "UNKNOWN"  # a column of NULLs alone, which the engine gave no type (REQ-2167)
     if pa.types.is_boolean(t):
         return "BOOLEAN"
     if pa.types.is_integer(t):

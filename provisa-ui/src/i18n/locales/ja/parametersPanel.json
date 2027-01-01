@@ -14,10 +14,10 @@
     "requiredBySource": "ソースが必須としています",
     "requiredAria": "{{name}} は必須です",
     "description": "説明",
-    "badge": "パラメーター付き",
-    "badgeTitle": "パラメーター付き: 読み取り時に {{parameters}} を指定できます",
-    "needsBadge": "パラメーター必須",
+    "badge": "任意パラメーター",
+    "badgeTitle": "任意パラメーター: 読み取り時に {{parameters}} を指定できます",
     "needsBadgeTitle": "パラメーター必須: 読み取り時に {{parameters}} の指定が必要です",
+    "needsBadgeTitleOptional": "パラメーター必須: 読み取り時に {{parameters}} の指定が必要で、{{optional}} も指定できます",
     "kind": {
       "path_param": "パスパラメーター",
       "query_param": "クエリパラメーター",

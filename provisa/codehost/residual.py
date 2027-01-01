@@ -253,6 +253,15 @@ def _value(node: exp.Expr) -> Any:
             return node.this
         text = str(node.this)
         return float(text) if any(c in text for c in ".eE") else int(text)
+    if (
+        isinstance(node, exp.Cast)
+        and isinstance(node.this, exp.Literal)
+        and not node.this.is_string
+        and node.to.is_type(*exp.DataType.NUMERIC_TYPES)
+    ):
+        # A number cast to a number type: postgres_fdw writes a bigint constant as ``1::bigint``,
+        # its LIMIT among them.
+        return _value(node.this)
     if isinstance(node, exp.Cast) and isinstance(node.this, exp.Literal) and node.this.is_string:
         kind = node.to.this
         if kind == exp.DataType.Type.DATE:
@@ -295,6 +304,10 @@ def predicate(node: exp.Expr, names: set[str], *, bare: bool = True) -> tuple[st
         return None
 
     try:
+        if isinstance(node, exp.EQ) and isinstance(node.expression, exp.Any):
+            # ``x = ANY (array)``: an IN list as postgres_fdw sends it.
+            name = column(node.this)
+            return None if name is None else (name, "in", _array_values(node.expression.this))
         op = _COMPARISONS.get(type(node))
         if op is not None and isinstance(node, exp.Binary):
             left, right = column(node.left), column(node.right)
@@ -315,6 +328,30 @@ def predicate(node: exp.Expr, names: set[str], *, bare: bool = True) -> tuple[st
     except _NotLiteral:
         return None
     return None
+
+
+def _array_values(node: exp.Expr) -> list[Any]:
+    """The values of an array of literals -- ``ARRAY[3, 4]``, or PostgreSQL array text cast to an
+    array type (``'{3,4}'::integer[]``, :func:`duckdb_sql.array_literal`), each element read as
+    a literal of the element type. A NULL equals nothing, so it is no value of an IN."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    if isinstance(node, exp.Array):
+        return [_value(e) for e in node.expressions if not isinstance(e, exp.Null)]
+    found = duckdb_sql.array_literal(node)
+    if found is None:
+        raise _NotLiteral
+    elements, kind = found
+    numeric = kind.is_type(*exp.DataType.NUMERIC_TYPES)
+    return [
+        _value(
+            exp.Literal.number(e)
+            if numeric
+            else exp.Cast(this=exp.Literal.string(e), to=kind.copy())
+        )
+        for e in elements
+        if e is not None
+    ]
 
 
 def _wired(value: Any) -> Any:
@@ -368,7 +405,9 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
     if select is None:
         return empty
     names = {read.alias_or_name, read.name}
-    alone = not select.args.get("joins")
+    # A table of a parenthesised join has its parentheses about it, inside the SELECT.
+    grouped = isinstance(read.find_ancestor(exp.Subquery, exp.Select), exp.Subquery)
+    alone = not (grouped or select.args.get("joins"))
 
     def own(column: exp.Expr) -> str | None:
         """The table's column ``column`` names: qualified by the table, or bare in a SELECT that
@@ -426,15 +465,28 @@ def read_context(tree: exp.Expr, table: str, columns: list[str]) -> dict[str, An
             count = skip = None  # a limit that is no literal: none is given
         if isinstance(count, int) and isinstance(skip, int):
             limit = count + skip
-    if any(isinstance(s, exp.Star) for s in select.expressions) or any(
-        isinstance(c, exp.Column) and isinstance(c.this, exp.Star) and c.table in names
-        for c in select.expressions
+    joins = [] if alone else list(tree.find_all(exp.Join))
+    if (
+        any(isinstance(s, exp.Star) for s in select.expressions)
+        or any(
+            isinstance(c, exp.Column)
+            and isinstance(c.this, exp.Star)
+            and (grouped or c.table in names)
+            for c in select.expressions
+        )
+        or any(join.method == "NATURAL" for join in joins)  # by every column both sides have
     ):
         read_columns = declared
     else:
         named = {name for c in tree.find_all(exp.Column) if (name := own(c)) is not None}
         if not alone:
-            named |= {c.name for c in tree.find_all(exp.Column) if c.table in names}
+            # A joined table's column may be bare, qualified by a group's alias, or a USING's.
+            named |= {
+                c.name
+                for c in tree.find_all(exp.Column)
+                if grouped or not c.table or c.table in names
+            }
+            named |= {key.name for join in joins for key in join.args.get("using") or []}
         read_columns = [c for c in declared if c in named]
     return {"filters": filters, "order_by": order_by, "limit": limit, "columns": read_columns}
 
@@ -679,7 +731,13 @@ def answer_reads(
         for read in reads:
             alias = read.alias_or_name
             relation_node = exp.Table(this=exp.to_identifier(relation))
-            read.replace(exp.alias_(relation_node, alias, table=True))
+            named = exp.alias_(relation_node, alias, table=True)
+            # The joins the parser hangs on a table, as the first of a parenthesised join, are the
+            # statement's: moved, not copied, for a table among them is read here too.
+            joins = read.args.get("joins")
+            read.set("joins", None)
+            read.replace(named)
+            named.set("joins", joins)
     for column in tree.find_all(exp.Column):
         # A column the statement qualifies by its table's schema or catalog is the table's.
         column.set("db", None)

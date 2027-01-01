@@ -124,9 +124,16 @@ class _Group:
     binds: list[str] = field(default_factory=list)
     #: Groups none of whose solutions may hold (``FILTER NOT EXISTS``).
     absent: list["_Group"] = field(default_factory=list)
+    #: Groups joined as one UNION ahead of the rest: an OPTIONAL relationship's types.
+    union: list["_Group"] = field(default_factory=list)
 
     def lines(self, indent: str) -> list[str]:
-        out = [f"{indent}{t}" for t in self.triples]
+        out: list[str] = []
+        for n, g in enumerate(self.union):
+            out.append(f"{indent}{'UNION ' if n else ''}{{")
+            out += g.lines(indent + "  ")
+            out.append(f"{indent}}}")
+        out += [f"{indent}{t}" for t in self.triples]
         out += [f"{indent}{b}" for b in self.binds]
         out += [f"{indent}OPTIONAL {{ {p} }}" for p in self.properties]
         for g in self.optionals:
@@ -556,11 +563,13 @@ def _branched_rel(step: MatchStep) -> RelPattern | None:
 
 @dataclass
 class _Branches:
-    """The groups the query's branches add to its required patterns, one per type and, for an
-    OPTIONAL MATCH, the one where none matched; ``own`` the variables only the branches bind."""
+    """The groups the query's branches add to its required patterns, one per type; ``own`` the
+    variables only the branches bind. For an OPTIONAL MATCH there are none: ``optional`` is its one
+    OPTIONAL group, holding a UNION of a branch per type."""
 
     groups: list[_Group]
     own: set[str]
+    optional: _Group | None = None
 
 
 def _types_left_out(e: CypherExpr, rel_var: str) -> list[str] | None:
@@ -655,16 +664,17 @@ def _branches(p: _Printer, step: MatchStep, rel: RelPattern) -> _Branches:
             dataclasses.replace(pattern, rels=[one if r is rel else r for r in pattern.rels]),
             group,
         )
-        if where is not None:
+        if where is not None and not optional:
             p.where(where, group, required_in=group)
         groups.append(group)
-    own = set(p.label) - set(before[0])
-    if optional:
-        # No type matched: each type's group, its relationship's BIND aside, holds of no solution.
-        groups.append(
-            _Group(absent=[dataclasses.replace(g, binds=[]) for g in groups[: len(types)]])
-        )
-    return _Branches(groups, own)
+    if not optional:
+        return _Branches(groups, set(p.label) - set(before[0]))
+    # One OPTIONAL holding a UNION of a branch per type, its WHERE the OPTIONAL's own: the
+    # statement is written once, and where no type matched the OPTIONAL binds nothing.
+    held = _Group(union=groups)
+    if where is not None:
+        p.where(where, held, required_in=held)
+    return _Branches([], set(p.label) - set(before[0]), held)
 
 
 def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
@@ -751,6 +761,8 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
     for w in required_where:
         p.where(w, p.main)
     branches = _branches(p, *branched) if branched is not None else None
+    if branches is not None and branches.optional is not None:
+        p.main.optionals.append(branches.optional)
 
     select: list[str] = []
     keys: list[str] = []
@@ -826,7 +838,7 @@ def ir_to_sparql(ast: CypherAST, vocab: Vocabulary, lm) -> str:
     lines = [f"PREFIX {k}: <{v}>" for k, v in p.prefixes.items()]
     lines.append(f"SELECT {'DISTINCT ' if ret.distinct else ''}{' '.join(select)}")
     lines.append("WHERE {")
-    if branches is None:
+    if branches is None or not branches.groups:
         lines += p.main.lines("  ")
     else:
         for n, branch in enumerate(branches.groups):

@@ -380,6 +380,7 @@ class TagAssignmentType:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2208 (CITATIONS PER ASSIGNMENT): the assignment's canonical key, its own citations, whether
     # one of them changed or is gone, and whether it lacks the citation its tag requires.
@@ -439,6 +440,10 @@ class UniqueConstraintType:  # REQ-1093
 class ComputedColumnType:  # REQ-2378
     name: str
     expression: str
+    # The type of its value, derived from its expression and the columns it reads; null where
+    # they do not tell it.
+    data_type: str | None
+    pii_term: str | None  # REQ-2145: the term it carries pii through, as a stored column's
 
 
 @strawberry.type
@@ -625,6 +630,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     # save when it is set, so the stored definition is kept.
     view_sql_withheld: str | None = None
     view_metrics: ViewMetricsType | None = None  # REQ-1318: metric-composed view spec
+    # REQ-2281: what writes the view's SQL, which is changed there; null for a view of one's own.
+    generated_from: ViewGeneratorType | None = None
     # REQ-1443: the data-quality contract this table's rows are the scan results of, verbatim.
     dq_contract: str | None = None
     # REQ-1934: the Data Profiler source this table is a member of.
@@ -643,9 +650,25 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     landing_filter: str | None = None
     # REQ-2224: what a read does with nothing landed (None: the request timeout applies).
     read_wait: int | None = None
+    freshness_gate: bool | None = None  # REQ-860: NULL = inherit source
     change_signal: str | None = None  # REQ-929: override source change signal; None = inherit
     probe_query: str | None = None  # REQ-929: source-native freshness probe
     probe_type: str | None = None  # REQ-982: input-probe method; None = resolve per source class
+    freshness_command: str | None = None  # REQ-858: the command its freshness is asked of
+
+    @strawberry.field
+    async def freshness_unknown(self) -> str | None:  # REQ-858
+        """Why the table's freshness is unknown: what its freshness command failed with when it was
+        last called. None when it answered, or when the table names no command."""
+        if self.freshness_command is None:
+            return None
+        from provisa.api.app import state
+        from provisa.federation.freshness_command import last_error
+
+        return await last_error(
+            state, (self.source_id, self.schema_name, self.table_name), self.freshness_command
+        )
+
     materialize: bool = False
     mv_refresh_interval: int = 300
     mv_debounce_quiet: float = 0.0  # REQ-963: seconds of quiet before firing; 0 = real-time
@@ -674,6 +697,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     mv_business_day_grain: bool = False  # REQ-962: gate windows to business days
     modeling_role: str | None = None  # REQ-1320: "dimension" | "fact" | None
     modeling_history: str | None = None  # REQ-1320: "scd2" | "snapshot" | None
+    # REQ-1443: what the table already is, by core.derived_tags: never assigned, stored or edited.
+    derived_tags: list[str] = strawberry.field(default_factory=list)
     # REQ-1634: the products the table is a member of; read through the product_ids resolver.
     stored_product_ids: strawberry.Private[list[str] | None] = None
     # What the fields resolved below read beside the row, shared by the tables of one listing.
@@ -681,6 +706,7 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     enable_aggregates: bool = False
     enable_group_by: bool = False
     approval_hook: bool = False  # REQ-204: the approval hook is asked for it
+    mdm_mapping: bool = False  # REQ-2281: entity builds read it as an MDM's crosswalk
     can_deploy_to_db: bool = False
     live: LiveDeliveryConfigType | None = None
     delta: DeltaConfigType | None = None  # REQ-874: incremental-reload declaration
@@ -888,6 +914,11 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     # search over it and a text written to it are embedded by.
     embedding: bool = False
     embedding_model: str | None = None
+    # REQ-1922: the source columns (schema.table.column) whose masks, and whose hidden roles, a
+    # materialized view's column started with; both are the view's own, for its owner to change.
+    # Null to a caller not shown the masks.
+    masks_copied_from: list[str] | None = strawberry.field(default_factory=list)
+    readers_copied_from: list[str] | None = strawberry.field(default_factory=list)
     is_primary_key: bool = False
     is_foreign_key: bool = False
     is_alternate_key: bool = False
@@ -1114,6 +1145,43 @@ class TextProposalType(ClientText):  # REQ-2282
 
 
 @strawberry.type
+class EmbeddingColumnEstimateType:  # REQ-2282
+    """What one column of a table would have embedded: its texts that hold a character, and about
+    how many input tokens they make (their characters over the estimate's characters a token)."""
+
+    name: str
+    texts: int
+    tokens: int
+
+
+@strawberry.type
+class EmbeddingEstimateType:  # REQ-2282
+    """What embedding a table's columns would take (amended 2026-12-12, ESTIMATE). The form sums
+    the columns left ticked: their texts at per_second make the first run's time, their tokens at
+    price_per_million_tokens its cost."""
+
+    # counted (every row was counted) | estimated (the counts are the source's own estimate of the
+    # table's rows, at the share of the rows counted that hold a text: counting them all would be
+    # slow) | more_than (the table holds more than bound rows and its source keeps no estimate: the
+    # counts are of its first bound rows) | not_read (no reader counts the table) | no_model (the
+    # org has no embedding model: nothing is embedded)
+    status: str
+    columns: list[EmbeddingColumnEstimateType] = strawberry.field(default_factory=list)
+    bound: int | None = None
+    # The texts the org's model embeds a second, and whether its refreshes measured it; false: the
+    # stated assumption before any has.
+    per_second: float | None = None
+    rate_measured: bool = False
+    # USD a million input tokens; null: the model has no price set and no cost is shown.
+    price_per_million_tokens: float | None = None
+    # The org's embedding model, its service (the provider) and the host the text is sent to (null
+    # for a provider's own address).
+    model: str | None = None
+    service: str | None = None
+    service_host: str | None = None
+
+
+@strawberry.type
 class AvailableColumnType:  # REQ-533
     name: str
     data_type: str
@@ -1137,6 +1205,8 @@ class AvailableColumnType:  # REQ-533
     element_type: strawberry.Private[str | None] = None
     native_type: strawberry.Private[str | None] = None
     native_platform: strawberry.Private[str | None] = None
+    # REQ-2320: the engine that listed the column; None where the source's own driver or reader did.
+    listed_by: strawberry.Private[str | None] = None
 
     @strawberry.field
     def measured_type(self) -> str | None:
@@ -1163,8 +1233,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     target_function_name: str | None
     function_arg: str | None
     # REQ-2371: identity, lookup, hierarchical or related -- the suggested kind until
-    # relation_kind_confirmed says a steward confirmed or changed it.
-    relation_kind: str
+    # relation_kind_confirmed says a steward confirmed or changed it. A generated entity
+    # relationship carries none.
+    relation_kind: str | None
     relation_kind_confirmed: bool
     # REQ-1531, REQ-020: the stored edge waits for a review: it reaches a domain that has not
     # reviewed it, or a column it joins on changed since it was last saved.
@@ -1200,6 +1271,9 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     # REQ-1921: withdrawn while an end (or its junction) is withdrawn or retired -- derived, in no
     # compiled graph. Listed only when asked for, to a caller who may preview those ends.
     withdrawn: bool = False
+    # REQ-2281: made by the schema build from the entities' groundings, stored nowhere: read here,
+    # never edited or deleted.
+    generated: bool = False
 
     @strawberry.field
     def auto_suggested(self) -> bool:
@@ -1489,7 +1563,9 @@ class TagInput:  # REQ-1373
     reason_policy: str = "optional"  # hidden | optional | required
     expires_policy: str = "optional"
     param_policy: str = "none"  # REQ-1467: none | required
-    sensitive: bool = False  # REQ-1943: the Sensitive data option
+    # REQ-1943: the Sensitive data option. Left out (None), a saved tag keeps what it has; a new
+    # one is not sensitive.
+    sensitive: bool | None = None
     # REQ-2208: each assignment must cite a library document or section (a gap, never refused).
     requires_citation: bool = False
     # REQ-2208 (THE TAGS REPORT): required on every object of the kinds applies_to lists; the tags
@@ -1550,6 +1626,7 @@ class TagAssignmentInput:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2145: on a column, put the tag on the column's term instead, so it covers every column
     # with the same meaning, those to come included.
@@ -1575,6 +1652,7 @@ class TagTargetInput:  # REQ-2208
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465
     domain_id: str | None = None  # REQ-1375 (amended 2026-12-08)
 
 
@@ -1765,6 +1843,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     landing_filter: str | None = _kept_when_left_out()
     # REQ-2224: what a read does with nothing landed (None: the request timeout applies).
     read_wait: int | None = _kept_when_left_out()
+    freshness_gate: bool | None = _kept_when_left_out()  # REQ-860: NULL = inherit source
     # REQ-1318: declarative metric-composed view definition; mutually exclusive with view_sql.
     # The server generates (and regenerates on metric change) the view SELECT from this spec.
     view_metrics: ViewMetricsInput | None = _kept_when_left_out()
@@ -1788,6 +1867,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     probe_type: str | None = (
         _kept_when_left_out()
     )  # REQ-982: input-probe method; None = resolve per source class
+    freshness_command: str | None = (
+        _kept_when_left_out()
+    )  # REQ-858: the command its freshness is asked of, under probe_type "command"
     materialize: bool = _kept_when_left_out(False, bool | None)
     mv_refresh_interval: int = _kept_when_left_out(300, int | None)
     mv_debounce_quiet: float = _kept_when_left_out(
@@ -1860,6 +1942,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     root_fields: RootFieldsInput | None = strawberry.UNSET  # REQ-194, REQ-627: the whole set
     log: JsonScalar | None = strawberry.UNSET  # REQ-2451: {kind, describes, mapping}; null = none
     approval_hook: bool | None = strawberry.UNSET  # REQ-204: the approval hook is asked for it
+    mdm_mapping: bool | None = strawberry.UNSET  # REQ-2281: entity builds read its crosswalk rows
     replicate: int | None = strawberry.UNSET  # REQ-826: null inherits the source's value
     write_grants: list[WriteGrantInput] | None = strawberry.UNSET  # REQ-2074: the whole set
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with
@@ -1885,7 +1968,8 @@ class RelationshipParameterInput:  # REQ-2099
 @strawberry.input
 class RelationshipInput:  # REQ-019, REQ-020, REQ-158, REQ-413
     id: str
-    source_table_id: str  # table name (resolved to ID)
+    # REQ-2114: a table is given by its registered name or its id.
+    source_table_id: str
     target_table_id: str = ""  # empty for computed relationships
     source_column: str
     target_column: str = ""  # empty for computed relationships
@@ -2048,6 +2132,12 @@ class ViewMetricsType:  # REQ-1318: declarative metric-composed view spec (persi
     metrics: list[str]
     dimensions: list[str]
     filters: list[str] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class ViewGeneratorType:  # REQ-2281: what generates a view's SQL (_generated_view.Generator)
+    kind: str  # entity, entities, library or metrics
+    entity: str | None = None  # the entity an adopted golden record is made from
 
 
 @strawberry.input
@@ -2231,6 +2321,35 @@ class DqDryRunCheckType:  # REQ-1443
 
 
 @strawberry.type
+class MetricExpressionPartType:  # REQ-1317, REQ-2259
+    """A run of a metric's expression text. ``table_id`` is the table it names, with ``column``
+    the registered column when it names one; both null for text that names neither, or names one
+    the caller is not answered."""
+
+    text: str
+    table_id: int | None = None
+    column: str | None = None
+
+
+@strawberry.type
+class MetricDimensionType:  # REQ-1319, REQ-2259
+    """A dimension of the metric by what it is a column of. ``path`` holds the foreign-key columns
+    naming a role-playing dimension's path (``order_date``), and is empty for any other."""
+
+    name: str
+    table_id: int
+    table: str
+    column: str
+    path: list[str] = strawberry.field(default_factory=list)
+
+
+@strawberry.type
+class MetricViewType:  # REQ-1318, REQ-2259: a view composed from the metric
+    table_id: int
+    name: str
+
+
+@strawberry.type
 class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bound at query time)
     name: str
     expression: str
@@ -2251,6 +2370,16 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     owners: list[str] = strawberry.field(default_factory=list)
     # REQ-2319: listed in every domain, not only the domains it reads.
     public: bool = False
+    # REQ-2259: what its panel links to (api/admin/_metric_links.py), narrowed to what the caller
+    # is answered: the term's id and the fact's table id, null where it is not; the domains of
+    # ``domains`` it is listed; the expression's text cut where it names a table or column; the
+    # dimensions by table and column; the views composed from it.
+    term_id: int | None = None
+    fact_table_id: int | None = None
+    listed_domains: list[str] = strawberry.field(default_factory=list)
+    expression_parts: list[MetricExpressionPartType] = strawberry.field(default_factory=list)
+    dimension_columns: list[MetricDimensionType] = strawberry.field(default_factory=list)
+    dependent_views: list[MetricViewType] = strawberry.field(default_factory=list)
 
 
 @strawberry.type
@@ -2584,9 +2713,11 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     on_table: str | None
     on_event: str | None
     webhook_url: str | None
-    kind: str  # REQ-1003, REQ-2054: "webhook" | "sql" | "command"
+    kind: str  # REQ-1003, REQ-2054, REQ-2471: "webhook" | "sql" | "command" | "agent"
     sql: str | None  # REQ-1003: SQL statement for a SQL trigger
     command: str | None  # REQ-2054: the command a command trigger runs
+    agent: str | None  # REQ-2471: the agent an agent trigger starts
+    person: str | None  # and who it acts for, under the approval they gave it
     role: str | None  # the role a SQL or command trigger runs as
     enabled: bool
     # Its last run (REQ-2054): when, how it ended (succeeded | refused | failed), why when it

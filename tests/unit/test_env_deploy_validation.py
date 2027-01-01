@@ -174,8 +174,9 @@ def test_entity_column_rules_round_trip():
     assert rule["rules"] == [{"kind": "id"}]
 
 
-def test_a_term_edges_alias_round_trips_and_an_unaliased_edge_has_none():
-    """REQ-2281 rule 3: a term edge's alias is carried in its term's file; absent, it is None."""
+def test_a_term_edge_is_its_two_terms_and_its_type():
+    """REQ-2281 (amended 2026-12-23): a term edge names no entity edge. A tree committed while it did
+    still reads, and its edge's name goes nowhere."""
     tree = _tree()
     tree["terms/employee.yaml"] = {
         "origin": "admin",
@@ -186,5 +187,7 @@ def test_a_term_edges_alias_round_trips_and_an_unaliased_edge_has_none():
     }
     tree["terms/employer.yaml"] = {"origin": "admin"}
     rows = _decompose(tree, EXISTING, ROLES)
-    by_type = {e["rel_type"]: e["alias"] for e in rows["glossary_term_edges"]}
-    assert by_type == {"RELATED_TO": "WORKS_FOR", "KIND_OF": None}
+    assert [(sorted(e), e["rel_type"]) for e in rows["glossary_term_edges"]] == [
+        (["from_term_id", "rel_type", "to_term_id"], "RELATED_TO"),
+        (["from_term_id", "rel_type", "to_term_id"], "KIND_OF"),
+    ]

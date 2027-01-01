@@ -63,12 +63,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
 from sqlglot import exp
 
+from provisa.compiler.computed_expand import expanded, inputs, projected
 from provisa.compiler.rls import all_of, any_of
-from provisa.entities.served import HUB, LINKS, VALUES
+from provisa.entities.served import EDGES, HUB, LINKS, PAIRS, VALUES, pair_alias, served_ids
+from provisa.security.inheritance import grant_parts
 from provisa.security.masking import FULL_MASK_TEXT, MaskingRule, MaskType
 
 if TYPE_CHECKING:
@@ -94,6 +97,9 @@ class LinkInput:
     table_name: str
     column_name: str
     behind: Behind = frozenset()
+    #: REQ-2378: a computed column's expression over its table's stored columns: its links are
+    #: governed as the columns it reads are. None for a stored column.
+    formula: exp.Expr | None = None
 
     @property
     def source_ref(self) -> str:
@@ -103,7 +109,13 @@ class LinkInput:
     @property
     def columns(self) -> tuple[str, ...]:
         """The input columns its rows are drawn from."""
-        return (self.column_name,)
+        return (self.column_name,) if self.formula is None else tuple(inputs(self.formula))
+
+    @property
+    def masked_by(self) -> frozenset[str]:
+        """The columns a mask on which masks the input: those its rows are drawn from, and a
+        computed column itself, which a rule may mask (REQ-2278)."""
+        return frozenset({self.column_name, *self.columns})
 
     #: The link table's column that carries the input's value, masked as the input is.
     read_column = _RAW
@@ -114,10 +126,20 @@ class LinkInput:
         """The input row's value a link's :attr:`read_column` holds, as its table names it."""
         from provisa.compiler.naming import apply_sql_name
 
-        return exp.column(apply_sql_name(self.column_name), quoted=True)
+        def named(column: str) -> exp.Expr:
+            return exp.column(apply_sql_name(column), quoted=True)
+
+        if self.formula is None:
+            return named(self.column_name)
+        value = projected(self.formula, named)
+        assert value is not None  # every column has a name
+        return value
 
     def masked_read(self, rule: MaskingRule) -> MaskingRule:
-        """How the input column's mask ``rule`` reads in its links."""
+        """How the input column's mask ``rule`` reads in its links. A computed column's value joins
+        what it reads, so a mask on any of them hides it whole (REQ-2378)."""
+        if self.formula is not None:
+            return _FAKED_IN_LINKS
         return _FAKED_IN_LINKS if rule.mask_type == MaskType.fake else rule
 
 
@@ -135,6 +157,10 @@ class EdgeInput:
     source_ref: str
     columns: tuple[str, ...]
     behind: Behind = frozenset()
+
+    @property
+    def masked_by(self) -> frozenset[str]:
+        return frozenset(self.columns)
 
     #: The edge table's column that carries the source row.
     read_column = "source_row"
@@ -182,23 +208,33 @@ def link_inputs(
 ) -> list[LinkInput]:
     """The inputs of each served link table: every ``declared`` grounding
     (``groundings.entity_sources`` rows) of a domain whose link view ``link_ids`` names (its
-    registered id, by domain), once. ``behind``: the tables behind each view
-    (:func:`views_behind`)."""
+    registered id, by domain), once, and each column a suggested identity relationship of its
+    table joins by (``suggested``), whose scored candidates are links drawn from that column.
+    ``behind``: the tables behind each view (:func:`views_behind`)."""
+    declared = list(declared)
+    # REQ-2378: by column, so a computed one is read by its expression whichever names it first.
+    formulas = {
+        (c["table_id"], c["column_name"]): c["formula"]
+        for c in declared
+        if c["formula"] is not None
+    }
     seen: dict[tuple[int, str], LinkInput] = {}
     for c in declared:
         if c["domain_id"] not in link_ids:
             continue
-        seen.setdefault(
-            (c["table_id"], c["column_name"]),
-            LinkInput(
-                link_ids[c["domain_id"]],
-                c["table_id"],
-                c["domain_id"],
-                c["table_name"],
-                c["column_name"],
-                behind.get(c["table_id"], frozenset()),  # a table that is no view has none
-            ),
-        )
+        for column in (c["column_name"], *(s[0] for s in c["suggested"])):
+            seen.setdefault(
+                (c["table_id"], column),
+                LinkInput(
+                    link_ids[c["domain_id"]],
+                    c["table_id"],
+                    c["domain_id"],
+                    c["table_name"],
+                    column,
+                    behind.get(c["table_id"], frozenset()),  # a table that is no view has none
+                    formulas.get((c["table_id"], column)),  # a stored column has none
+                ),
+            )
     return list(seen.values())
 
 
@@ -268,19 +304,15 @@ def shown(
 def value_inputs(
     entities: Iterable[dict],
     declared: Iterable[dict],
-    builtin: Iterable[dict],
-    text_tables: Iterable[int],
     ids: Mapping[tuple[str, str], int],
 ) -> dict[int, frozenset[int]]:  # REQ-203
     """The registered tables each entity table's values come from, by its id, beyond those its
     derived rules are read from (:func:`link_inputs`, :func:`edge_inputs`): a hub's and its values
     table's, which are every table feeding the entity (its sources, the tables its attributes are
-    looked up in and its alias lists); a link table's, which are the tables whose aliases its
-    entities' names are matched as; and a built-in text entity's, every text scanned now or
-    recorded as its found names' source. ``entities`` are the ``store.list_entities`` rows,
-    ``declared`` the ``groundings.entity_sources`` rows, ``builtin`` the
-    ``found.builtin_held_rows``; ``ids`` the
-    registered entity views' ids (``served.served_ids``): a view not registered has none."""
+    looked up in, its alias lists and the texts recorded as its found names' source); and a link
+    table's, which are the tables whose aliases its entities' names are matched as. ``entities`` are
+    the ``store.list_entities`` rows, ``declared`` the ``groundings.entity_sources`` rows; ``ids``
+    the registered entity views' ids (``served.served_ids``): a view not registered has none."""
 
     def registered(*keys: tuple[str, str]) -> list[int]:
         return [ids[k] for k in keys if k in ids]
@@ -302,43 +334,29 @@ def value_inputs(
         aliases |= {c["table_id"] for c in sources if c["role"] == "alias"}
         for table_id in registered(*{(LINKS, c["domain_id"]) for c in sources}):
             out.setdefault(table_id, set()).update(aliases)
-    texts = set(text_tables)
-    for e in builtin:
-        for table_id in registered((HUB, e["name"]), (VALUES, e["name"])):
-            out.setdefault(table_id, set()).update(texts)
-            # REQ-2281 (amended 2026-12-14): a text scanned no more, its names found still.
-            out[table_id].update(
-                int(r["table_id"]) for r in e["value_sources"] if r["table_id"] is not None
-            )
     return {table_id: frozenset(tables) for table_id, tables in out.items()}
-
-
-#: REQ-2282: the source a found name records (``build.FOUND_SOURCE``): one of the texts scanned now
-#: or recorded by a scan or a build of its entity (``found.found_sources``), which one not told, so
-#: it is read from every one of them.
-_FOUND = "text:found"
 
 
 def entity_value_sources(
     entity: Mapping[str, Any],
     declared: Iterable[dict],
     tables: Mapping[int, dict],
-    texts: Iterable[tuple[int, str]],
 ) -> dict[str, frozenset[tuple[int, str]]]:
     """REQ-2281 (amended 2026-12-14): the columns each ``source_ref`` a row of ``entity``'s hub or
     values table may name was read from, as (table id, column): its groundings (an attribute read
-    through a lookup, the lookup's column and the column referencing it), its alias lists (the
-    alias column and its canonical column), its found names (of a built-in text entity: every
-    text scanned now, ``texts``, and every one its scans and builds recorded; with none, no
-    column, so they are withheld), a name one of its name columns matched through an alias of
-    another (``build.matched_ref``: the name column, and the alias's columns) or of a steward (every
+    through a lookup, the lookup's column and the column referencing it; and that column alone,
+    under a reference of its own, ``build.referring_ref``, for its table's source row), its alias
+    lists (the alias column and its canonical column), a name one of its name columns matched through an alias
+    of another (``build.matched_ref``: the name column, and the alias's columns) or of a steward (every
     column of the entity, as ``KeptReads.aliases``), and every column its builds recorded
     (``value_sources``), current or since ungrounded. A reference names no domain, so two tables of
     one name are each a column it may be; one that also names a value of a source not known (a
-    record with no table) has no column, as which of its rows that is can not be told. ``entity`` is a
-    ``store.list_entities`` row (a built-in text entity's ``served_rows`` row holds no grounding,
-    alias list or record), ``declared`` the ``groundings.entity_sources`` rows, ``tables`` the
-    build's tables by id."""
+    record with no table) has no column, as which of its rows that is can not be told. Its names found
+    in text are read from every text recorded as their source (``value_sources``), as which one is
+    not told. ``entity`` is a ``store.list_entities`` row, ``declared`` the
+    ``groundings.entity_sources`` rows, ``tables`` the build's tables by id."""
+    from provisa.entities.build import STEWARDS_ALIAS, matched_ref, referring_ref
+
     out: dict[str, set[tuple[int, str]]] = {}
 
     def add(ref: str, *columns: tuple[int, str]) -> None:
@@ -355,36 +373,24 @@ def entity_value_sources(
             aliases.setdefault(f"{c['table_name']}.{c['column_name']}", set()).update(
                 (n["table_id"], n["column_name"]) for n in (c, *of_table)
             )
-        lookup = c["lookup"]
+        lookup, own = c["lookup"], f"{c['table_name']}.{c['column_name']}"
         if lookup is None:
-            add(f"{c['table_name']}.{c['column_name']}", (c["table_id"], c["column_name"]))
+            add(own, (c["table_id"], c["column_name"]))
         else:
+            add(referring_ref(own), (c["table_id"], c["column_name"]))
             add(
                 f"{lookup['table_name']}.{lookup['column_name']}",
                 (lookup["table_id"], lookup["column_name"]),
                 (c["table_id"], c["column_name"]),
             )
-    from provisa.entities.text.builtin import is_builtin
-
-    if is_builtin(entity["name"]):
-        add(_FOUND, *texts)
-        # REQ-2281 (amended 2026-12-14): a built-in text entity is no stored entity: it has no
-        # alias lists, and a row holding no record is one no text was recorded for, so its names
-        # are judged by the texts scanned now, and withheld with none.
-        recorded = entity.get("value_sources", ())
-    else:
-        for a in entity["alias_lists"]:
-            table = tables.get(int(a["table_id"]))
-            if table is not None:  # a list whose table is out of service names no column here
-                ref = f"{table['table_name']}.{a['alias_column']}"
-                pair = {
-                    (table["id"], a["alias_column"]),
-                    (table["id"], a["canonical_column"]),
-                }
-                add(ref, *pair)
-                aliases.setdefault(ref, set()).update(pair)
-        recorded = entity["value_sources"]
-    from provisa.entities.build import STEWARDS_ALIAS, matched_ref
+    for a in entity["alias_lists"]:
+        table = tables.get(int(a["table_id"]))
+        if table is not None:  # a list whose table is out of service names no column here
+            ref = f"{table['table_name']}.{a['alias_column']}"
+            pair = {(table["id"], a["alias_column"]), (table["id"], a["canonical_column"])}
+            add(ref, *pair)
+            aliases.setdefault(ref, set()).update(pair)
+    recorded = entity["value_sources"]
 
     for n in named:
         own = f"{n['table_name']}.{n['column_name']}"
@@ -414,13 +420,16 @@ class HeldInput:
     """REQ-2281 (amended 2026-12-14): a hub or values table, the column naming each of its rows'
     source, the rows that name no source of their own (a values table's broader entities' hub rows,
     a hub row with no name: shown to a role reading at least one of the entity's sources whole),
-    and the columns each source may be (:func:`entity_value_sources`)."""
+    the columns each source may be (:func:`entity_value_sources`), and those of them that are a
+    lookup's referencing column (``build.referring_ref``), none of which is a source read for those
+    rows."""
 
     table_id: int
     source_column: str
     held: str
     sources: tuple[tuple[str, frozenset[tuple[int, str]]], ...]
     behind: tuple[tuple[int, Behind], ...] = ()
+    referring: frozenset[str] = frozenset()
 
     def keeps(self) -> exp.Expr:
         """The rows that name no source of their own."""
@@ -443,24 +452,20 @@ NAME_FIELDS = ("display_name", NAMED_BY, "display_reason", "norm_name")
 def held_inputs(
     entities: Iterable[dict],
     declared: Iterable[dict],
-    builtin: Iterable[dict],
-    texts: Iterable[tuple[int, str]],
     ids: Mapping[tuple[str, str], int],
     tables: Iterable[dict],
     behind: Mapping[int, Behind],
 ) -> list[HeldInput]:
-    """Each registered hub and values table of ``entities`` and the ``builtin`` text entities
-    (``found.builtin_held_rows``: each with the texts recorded as its names') with the columns its
-    rows' sources may be. ``texts``: every text column scanned now; ``ids``: the
-    registered entity views' ids (``served.served_ids``); ``behind``: the tables behind each view
-    (:func:`views_behind`)."""
+    """Each registered hub and values table of ``entities`` with the columns its rows' sources may
+    be. ``ids``: the registered entity views' ids (``served.served_ids``); ``behind``: the tables
+    behind each view (:func:`views_behind`)."""
+    from provisa.entities.build import is_referring
+
     by_id = {int(t["id"]): t for t in tables}
     listed = list(declared)
-    scanned = list(texts)
     out: list[HeldInput] = []
-    # Only a built-in text entity holds found names (``plans.load_plans``).
-    for e, found in [*((e, ()) for e in entities), *((e, scanned) for e in builtin)]:
-        sources = entity_value_sources(e, listed, by_id, found)
+    for e in entities:
+        sources = entity_value_sources(e, listed, by_id)
         under = tuple(
             sorted(
                 {
@@ -473,13 +478,14 @@ def held_inputs(
             )
         )
         ordered = tuple(sorted(sources.items()))
+        referring = frozenset(ref for ref in sources if is_referring(ref))
         for kind, source_column, held in (
             (HUB, NAMED_BY, "display_source IS NULL"),
             (VALUES, "source_ref", "role = 'broader'"),
         ):
             table_id = ids.get((kind, e["name"]))
             if table_id is not None:
-                out.append(HeldInput(table_id, source_column, held, ordered, under))
+                out.append(HeldInput(table_id, source_column, held, ordered, under, referring))
     return out
 
 
@@ -507,7 +513,15 @@ class _BuildReader:
         reaches = not domain or reaches_domain(role["domain_access"], domain)
         held = {c["column_name"]: c for c in table.get("columns") or []}
         masked = self.masks.get((table_id, role_id), {})
-        for column in named:
+        apart = set(named) - held.keys()  # REQ-2378: read, and not stored: computed
+        if not _computed_shown(apart, table, role_id):
+            return False
+        computed = (
+            expanded(table["table_name"], table["computed_columns"], list(held)) if apart else []
+        )
+        if any(column in masked for column in named):
+            return False
+        for column in _stored(named, computed):
             if column not in held or column in masked:
                 return False
             if not column_served(role, domain, held[column], reaches=reaches):
@@ -518,6 +532,25 @@ class _BuildReader:
         ):
             return False
         return _served_whole(self.tables, under, role)
+
+
+def _computed_shown(named: Collection[str], table: dict, role_id: str) -> bool:  # REQ-2278
+    """Whether no computed column of ``table`` among ``named`` (columns read that the table does
+    not store) is hidden from the role by a rule."""
+    from provisa.security.column_rules import computed_served
+
+    return not named or all(
+        computed_served(c, role_id) for c in table["computed_columns"] if c["name"] in named
+    )
+
+
+def _stored(
+    named: Collection[str], computed: Iterable[tuple[str, exp.Expr]]
+) -> set[str]:  # REQ-2378
+    """The stored columns ``named`` hold the values of: each itself, or what a computed one (of
+    ``computed``, each with its expression over the stored columns) reads."""
+    reads = {name: inputs(expression) for name, expression in computed}
+    return {stored for column in named for stored in reads.get(column, [column])}
 
 
 def _read_rules(resolved: list[dict]) -> dict[tuple[str, int], Any]:
@@ -575,7 +608,8 @@ def with_held_rules(
     """``resolved`` with each values table of ``inputs`` showing, for each role of
     ``roles``, only its rows of a source the role reads whole (:func:`shown`) -- never one
     of a source that cannot be told, nor one naming none (a NULL ``source_ref``) -- and, where it
-    reads at least one source whole, the rows naming no source of their own (``keeps``), beside
+    reads at least one source whole (a lookup's referencing column is not one), the rows naming no
+    source of their own (``keeps``), beside
     any rule already resolved for it. Every role gets the rule, one reading every known source
     whole too: a row may name a source recorded after this schema build (its next build reads it),
     which no role reads whole until then. A hub is given it for a role reading every known source
@@ -596,7 +630,12 @@ def with_held_rules(
                 this=exp.column(inp.source_column),
                 expressions=[exp.Literal.string(ref) for ref in whole],
             )
-            rule = any_of([inp.keeps(), admitted]) if whole else exp.false()
+            if not whole:
+                rule = exp.false()
+            elif inp.referring.issuperset(whole):
+                rule = admitted
+            else:
+                rule = any_of([inp.keeps(), admitted])
             key = (role["id"], inp.table_id)
             if key in reads:
                 index = next(
@@ -821,6 +860,12 @@ def reads_whole(
     source of its rows whole (:func:`held_whole`), which withholds no row of a known source."""
     if table_id not in gov.all_columns or (table_id in gov.rls_rules and not held):
         return False
+    if any(
+        (table_id, column) in gov.computed_withheld or (table_id, column) in gov.masking_rules
+        for column in columns
+    ):
+        return False
+    columns = _stored(columns, gov.computed_columns.get(table_id, []))
     if any((table_id, column) in gov.masking_rules for column in columns):
         return False
     # REQ-1620: a column a meta-role's members read differently is masked row by row.
@@ -846,7 +891,10 @@ def _served(tables: Mapping[int, dict], inp: Any, role: dict) -> bool:
         for c in table.get("columns") or []
         if column_served(role, table["domain_id"], c, reaches=True)
     }
-    return set(inp.columns) <= visible
+    stored = {c["column_name"] for c in table["columns"]}
+    return set(inp.columns) <= visible and _computed_shown(
+        inp.masked_by - stored, table, role["id"]
+    )
 
 
 def _served_whole(tables: Mapping[int, dict], table_ids: Iterable[int], role: dict) -> bool:
@@ -892,11 +940,18 @@ def _semi_join(inp: Any, rule: exp.Expr) -> exp.Expr:
     return exp.In(this=exp.column(inp.read_column), query=exp.Subquery(this=rows))
 
 
+def _from_an_input(inputs: list[Any]) -> exp.Expr:
+    """A row drawn from one of ``inputs``: a row whose source no longer feeds the table (a retired
+    entity's, a column no longer grounded) is no input's, and is served to nobody."""
+    refs = sorted({inp.source_ref for inp in inputs})
+    return exp.In(this=exp.column(_SOURCE), expressions=[exp.Literal.string(r) for r in refs])
+
+
 def _role_rule(
     inputs: list[Any], tables: Mapping[int, dict], rules: Mapping[Any, exp.Expr], role: dict
-) -> exp.Expr | None:
+) -> exp.Expr:
     role_id = role["id"]
-    terms: list[exp.Expr | None] = []
+    terms: list[exp.Expr | None] = [_from_an_input(inputs)]
     for inp in inputs:
         # A row rule on a table behind a view input cannot be applied to the view's values, nor
         # can a column of one the role is not served be told from the rest.
@@ -911,17 +966,24 @@ def _role_rule(
         rule = rules.get((role_id, inp.table_id))
         if rule is not None:
             terms.append(any_of([_not_from(inp), _semi_join(inp, rule)]))
-    return all_of(terms)
+    rule = all_of(terms)
+    assert rule is not None  # the first term is always there
+    return rule
 
 
 def with_link_rules(
     resolved: list[dict], tables: Iterable[dict], inputs: Iterable[Any], roles: list[dict]
 ) -> list[dict]:
-    """``resolved`` (``row_filters.resolve_rules_by_right``'s rows) with each link table's rules
-    derived from its ``inputs`` for every role of ``roles`` (each with its ``id`` and flattened
-    ``domain_access``), in place of any resolved for it. ``tables`` are the build's tables, their
-    column grants folded."""
-    by_link: dict[int, list[Any]] = {}
+    """``resolved`` (``row_filters.resolve_rules_by_right``'s rows) with each link and edge
+    table's rules derived from its ``inputs`` for every role of ``roles`` (each with its ``id`` and
+    flattened ``domain_access``), in place of any resolved for it. ``tables`` are the build's
+    tables, their column grants folded. A row is served only as far as the role reads the input
+    it was drawn from: a row no input is the source of, and every row of a link or edge table with
+    no input left, is served to nobody."""
+    tables = list(tables)
+    by_link: dict[int, list[Any]] = {
+        i: [] for (kind, _), i in served_ids(tables).items() if kind in (LINKS, EDGES)
+    }
     for inp in inputs:
         by_link.setdefault(inp.link_table_id, []).append(inp)
     out = [r for r in resolved if r.get("table_id") not in by_link]
@@ -933,9 +995,7 @@ def with_link_rules(
     served = {t["id"]: t for t in tables}
     for link_id, link_inputs_ in by_link.items():
         for role in roles:
-            rule = _role_rule(link_inputs_, served, reads, role)
-            if rule is None:
-                continue
+            rule = _role_rule(link_inputs_, served, reads, role) if link_inputs_ else exp.false()
             out.append(
                 {
                     "id": None,
@@ -951,6 +1011,38 @@ def with_link_rules(
     return out
 
 
+def without_masked_pairs(
+    tables: Iterable[dict], rules: Mapping[Any, Any], members: Mapping[str, Iterable[str]]
+) -> None:
+    """Take out of each key map's grants (``served.pair_table``), on ``tables`` in place, every
+    reader ``rules`` (``state.masking_rules``) masks the values of either link table for: two
+    masked values read alike, so the map would relate records that are not one. The relationships
+    through it are then left out for that reader (REQ-2426). ``members``: the roles a meta-role
+    acts as; one that is masked masks the rows it alone admits. A composite entry is its roles. A
+    key map with a link table out of service (withdrawn: not among ``tables``) has no reader."""
+    held = list(tables)
+    ids = served_ids(held)
+    links = sorted((key, table_id) for (kind, key), table_id in ids.items() if kind == LINKS)
+    of_pair = {pair_alias(a, b): {i, j} for (a, i), (b, j) in combinations(links, 2)}
+    of_table = {i: of_pair.get(key) for (kind, key), i in ids.items() if kind == PAIRS}
+    masked = {key for key, columns in rules.items() if _RAW in columns}
+    for table in held:
+        if table["id"] not in of_table:
+            continue
+        read = of_table[table["id"]]
+        for column in table["columns"]:
+            column["visible_to"] = [
+                reader
+                for reader in column["visible_to"]
+                if read is not None
+                and not any(
+                    (link, role) in masked
+                    for link in read
+                    for role in (reader, *members.get(reader, grant_parts(reader)))
+                )
+            ]
+
+
 #: A faked input column's values in its links: complete, as no reader reads its real value.
 _FAKED_IN_LINKS = MaskingRule(mask_type=MaskType.constant, value=FULL_MASK_TEXT)
 
@@ -963,7 +1055,7 @@ def with_link_masks(rules: dict, inputs: Iterable[Any]) -> dict:
     by_column: dict[tuple[int, str], list[Any]] = {}
     by_behind: dict[int, list[Any]] = {}
     for inp in inputs:
-        for column in inp.columns:
+        for column in inp.masked_by:
             by_column.setdefault((inp.table_id, column), []).append(inp)
         for table_id in inp.behind or ():
             by_behind.setdefault(table_id, []).append(inp)

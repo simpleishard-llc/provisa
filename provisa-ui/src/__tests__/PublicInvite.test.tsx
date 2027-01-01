@@ -39,7 +39,7 @@ vi.mock("../App.tsx", () => ({
 
 const PUBLIC = "eca0374b-fce8-45bd-8347-5f9d6e7931c3";
 const OTHER = "d3011ee8-01db-408c-ac79-10226898b649";
-const SANDBOX = "https://cloud.provisa.dev/demos/starthere?for=own-data";
+const SANDBOX = "https://cloud.provisa.dev/demos/starthere?for=own-data&from=direct";
 const SITE_LINK = `https://sandbox.provisa.dev/register?invite=${PUBLIC}`;
 
 const dom = (globalThis as unknown as { jsdom: { reconfigure(o: { url: string }): void } }).jsdom;
@@ -129,7 +129,9 @@ describe("the public sandbox invite", () => {
     await boot(`http://localhost:3000/register?invite=${PUBLIC}`);
     await waitFor(
       () =>
-        expect(left.to).toHaveBeenCalledWith("http://localhost:3000/demos/starthere?for=own-data"),
+        expect(left.to).toHaveBeenCalledWith(
+          "http://localhost:3000/demos/starthere?for=own-data&from=direct",
+        ),
       SLOW,
     );
   }, 60000);

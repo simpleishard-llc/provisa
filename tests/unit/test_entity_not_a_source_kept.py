@@ -20,11 +20,11 @@ on DuckDB."""
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from provisa.core.schema_org import entity_groundings
+from provisa.core.schema_org import entity_groundings, registered_tables
 from provisa.entities import groundings, store
-from provisa.entities.model import WITHDRAWN_ROLE
+from provisa.entities.model import WITHDRAWN_ROLE, EntityRefused
 from tests.unit.test_entity_attributes_from_term import (
     _attributes,
     _built_values,
@@ -140,3 +140,114 @@ async def test_a_column_grounded_to_no_term_has_nothing_to_withdraw(control_plan
         ids = await _pets(conn)
         assert await groundings.remove_role(conn, ids["pets"], "tag_code", by="s") is False
         assert await _stored_role(conn, ids["pets"], "tag_code") is None
+
+
+async def _listed(conn, term_id: int, column: str) -> dict:
+    from provisa.api.admin.entities_router import _term_listing
+
+    [row] = [
+        g
+        for g in (await _term_listing(conn, term_id, None))["groundings"]
+        if g["column_name"] == column
+    ]
+    return row
+
+
+@pytest.mark.asyncio
+async def test_a_column_left_out_is_an_attribute_again_once_attribute_is_chosen(control_plane):
+    # REQ-2281 (amended 2026-12-27, ATTRIBUTE IS A CHOICE).
+    con = _source_db()
+    async with _conn(control_plane) as conn:
+        ids = await _pets(conn)
+        await store.create_entity(conn, ids["pet"], by="s")
+        before = await _built_values(conn, con, "pet")
+        await groundings.remove_role(conn, ids["pets"], "color", by="s")
+        assert await _attributes(conn, "pet") == set()
+        assert (await _listed(conn, ids["pet"], "color"))["attribute"] is True
+        await groundings.choose_role(
+            conn, ids["pets"], "color", role="attribute", key_space=None, by="s"
+        )
+        held = await _attributes(conn, "pet")
+        row = await _listed(conn, ids["pet"], "color")
+        after = await _built_values(conn, _source_db(), "pet")
+    assert held == {("pets", "color", "pet color", "most_complete")}
+    assert (row["role"], row["not_a_source"]) == (None, "role_unconfirmed")
+    assert after == before
+    assert {v for v in after if v[1] == "pet color"}
+
+
+@pytest.mark.asyncio
+async def test_a_column_that_matched_is_an_attribute_once_attribute_is_chosen(control_plane):
+    async with _conn(control_plane) as conn:
+        ids = await _pets(conn)
+        await groundings.confirm_role(
+            conn, ids["pets"], "color", role="name", key_space=None, by="s"
+        )
+        await store.create_entity(conn, ids["pet"], by="s")
+        await groundings.choose_role(
+            conn, ids["pets"], "color", role="attribute", key_space=None, by="s"
+        )
+        sources = await groundings.entity_sources(conn, "pet")
+    assert [s["role"] for s in sources if s["column_name"] == "color"] == ["attribute"]
+
+
+@pytest.mark.asyncio
+async def test_an_entitys_last_name_cannot_become_an_attribute(control_plane):
+    async with _conn(control_plane) as conn:
+        ids = await _pets(conn)
+        await store.create_entity(conn, ids["pet"], by="s")
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.choose_role(
+                conn, ids["pets"], "pet_name", role="attribute", key_space=None, by="s"
+            )
+        role = await _stored_role(conn, ids["pets"], "pet_name")
+    assert refused.value.code == "entity.last_grounding"
+    assert role == "name"
+
+
+@pytest.mark.asyncio
+async def test_a_column_of_a_table_no_class_grounds_cannot_be_an_attribute(control_plane):
+    async with _conn(control_plane) as conn:
+        ids = await _pets(conn)
+        await store.create_entity(conn, ids["pet"], by="s")
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == ids["pets"])
+            .values(class_term_id=None)
+        )
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.choose_role(
+                conn, ids["pets"], "color", role="attribute", key_space=None, by="s"
+            )
+    assert refused.value.code == "entity.attribute_role_superseded"
+
+
+@pytest.mark.asyncio
+async def test_attribute_is_the_default_of_a_text_column_whose_name_says_nothing(control_plane):
+    # REQ-2281 (amended 2026-12-27): "color" is suggested no role, so it starts at Attribute;
+    # "pet_name" says it is a name.
+    async with _conn(control_plane) as conn:
+        ids = await _pets(conn)
+        color = await _listed(conn, ids["pet"], "color")
+        name = await _listed(conn, ids["pet"], "pet_name")
+    assert (color["suggested"], color["attribute"]) == (None, True)
+    assert name["suggested"] == {"role": "name", "key_space": None}
+
+
+@pytest.mark.asyncio
+async def test_the_rules_stated_for_a_kind_reach_each_entity_its_column_feeds(control_plane):
+    # REQ-2281 (amended 2026-12-27, ONE COLUMN'S RULES REACH EACH ENTITY IT FEEDS): pet has no
+    # rules for phone numbers, so it takes the ones stated; its own rules are never changed.
+    async with _conn(control_plane) as conn:
+        ids = await _pets(conn)
+        await store.create_entity(conn, ids["pet"], by="s")
+        chosen = {"role": "identifier", "key_space": "e164_phone", "by": "s"}
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.choose_role(conn, ids["pets"], "color", **chosen)
+        await groundings.choose_role(conn, ids["pets"], "color", rules=["e164"], **chosen)
+        given = (await store.entity_for_build(conn, "pet")).identifier_rules
+        await groundings.choose_role(conn, ids["pets"], "color", rules=["trim"], **chosen)
+        kept = (await store.entity_for_build(conn, "pet")).identifier_rules
+    assert refused.value.code == "entity.identifier_kind_without_rules"
+    assert given == {"e164_phone": ("e164",)}
+    assert kept == given

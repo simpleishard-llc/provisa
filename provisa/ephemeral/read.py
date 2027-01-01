@@ -58,6 +58,7 @@ from provisa.gql.label_map import (
     OWN_KEY,
     PART_KEY,
     SESSION_CATALOG,
+    SESSION_LABELS_RELATION,
     NodesApart,
 )
 
@@ -404,15 +405,43 @@ def _join_columns(key: str, model: Any, sql: exp.Expression, alias: str) -> list
     keys: set[str] = set()
     for rm in model.relationships.values():
         if rm.source_label == key:
-            keys.update(key_list(rm.join_source_column))
+            keys.update(key_list(rm.source_read))
             keys.update(_read_columns(rm.source_expr))
         if rm.target_label == key:
-            keys.update(key_list(rm.join_target_column))
+            keys.update(key_list(rm.target_read))
             keys.update(_read_columns(rm.target_expr))
     keys -= {NODE_ID, GRAPH_ID}
     if not keys:
         return []
     return sorted({c.name for c in sql.find_all(exp.Column) if c.table == alias} & keys)
+
+
+def _hidden_key(
+    key: str, model: Any, joined_on: Sequence[str]
+) -> tuple[Any, tuple[tuple[str, str], ...]] | None:
+    """The model node the foreign key ``joined_on`` (the unpublished columns the label ``key`` is
+    joined on) names one row of, and each key column with the column of that node's it equals;
+    None where the role is served one of them, or no one registered key is all of them."""
+    from provisa.cypher.key_relationships import by_key
+
+    if not joined_on or not set(joined_on).isdisjoint(
+        model.nodes[key].physical_properties.values()
+    ):
+        return None
+    found = set()
+    for rm in model.relationships.values():
+        if not by_key(rm):
+            continue
+        source = rm.source_label, tuple(key_list(rm.source_read))
+        target = rm.target_label, tuple(key_list(rm.target_read))
+        for (mine, held), (other, named) in ((source, target), (target, source)):
+            if mine == key and set(held) == set(joined_on) and other in model.nodes:
+                if set(named) == set(model.nodes[other].pk_columns):
+                    found.add((other, tuple(sorted(zip(held, named, strict=True)))))
+    if len(found) != 1:
+        return None
+    [(other, pairs)] = found
+    return model.nodes[other], pairs
 
 
 def _node_rows(
@@ -505,8 +534,15 @@ def _node_rows(
         from provisa.gql.translator_helpers import _node_table_expr
 
         values = {a: _col(a, alias) for _, a, _ in _model_columns(model_nm)}
+        named = None
         if own or part is not None:
             values |= {c: _col(c, alias) for c in unpublished}
+            named = _hidden_key(model_nm.type_name, model, unpublished)
+        if named is not None:
+            # REQ-039, REQ-603: a key the role is not served is read only to join its registered
+            # relationship. The row it names gives the key instead, as far as the role reads that
+            # row: what the relationship itself shows the role, and no more.
+            values |= {held: _col(column, "_k") for held, column in named[1]}
         identity = node_identity(alias, model_nm)
         # The properties the session holds of the type's nodes, beside the row the role reads; a
         # column the model has is always the model's.
@@ -540,6 +576,14 @@ def _node_rows(
         rows = select(values, node_id, identity, identity.copy(), own_labels, plain, keys).from_(
             _node_table_expr(model_nm, alias)
         )
+        if named is not None:
+            rows = rows.join(
+                _node_table_expr(named[0], "_k"),
+                on=exp.and_(
+                    *(exp.EQ(this=_col(a, alias), expression=_col(b, "_k")) for a, b in named[1])
+                ),
+                join_type="left",
+            )
         if not given:
             return rows
         return rows.join(
@@ -640,6 +684,15 @@ def _walk_rows(session: TempSession) -> exp.Expression:
     return exp.select(
         _col(store.REL_ID, "_r"), _col("type", "_r"), _col("from_id", "_r"), _col("to_id", "_r")
     ).from_(_session_table(store.RELS, "_r", session, store.fixed_columns(store.RELS)))
+
+
+def _label_rows(session: TempSession) -> exp.Expression:
+    """The rows of the session's labels relation (label_map.SESSION_LABELS_RELATION): each label
+    it gives a node, by the node's graph identity; none before it gives one (REQ-2176)."""
+    fixed = store.fixed_columns(store.NODE_LABELS)
+    return exp.select(_col(store.NODE_ID, "_ll"), _col("label", "_ll")).from_(
+        _session_table(store.NODE_LABELS, "_ll", session, fixed)
+    )
 
 
 def _rel_rows(rel_type: str, session: TempSession) -> exp.Expression:
@@ -862,6 +915,8 @@ def expand(sql: exp.Expression, overlaid: Any, model: Any, session: TempSession)
             name = cte(f"__session_node__{key}", body)
         elif table.name == WALK_RELATION:
             name = cte("__session_rels", _walk_rows(session))
+        elif table.name == SESSION_LABELS_RELATION:
+            name = cte("__session_labels", _label_rows(session))
         else:
             rel_type = types[table.name]
             name = cte(f"__session_rel__{rel_type}", _rel_rows(rel_type, session))
@@ -890,6 +945,8 @@ def _read_by(table: exp.Table) -> exp.Identifier:
 
 
 def _drop_conditions(select: exp.Select, gone: list[exp.Expression]) -> None:
-    """``select``'s WHERE without the conditions ``gone`` (each one of its conjuncts)."""
+    """``select``'s WHERE without the conditions ``gone`` (each one of its conjuncts). The kept
+    conjuncts are the statement's own nodes, not copies: a session relation inside one (an
+    EXISTS's subquery) is still found and replaced by :func:`expand`."""
     kept = [c for c in _conjuncts(select.args.get("where")) if not any(c is g for g in gone)]
-    select.set("where", exp.Where(this=exp.and_(*kept)) if kept else None)
+    select.set("where", exp.Where(this=exp.and_(*kept, copy=False)) if kept else None)

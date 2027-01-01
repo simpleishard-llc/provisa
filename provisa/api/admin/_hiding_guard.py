@@ -51,6 +51,8 @@ GOVERNANCE_RIGHTS: tuple[str, ...] = (
     "masking_config",
     SENSITIVE_DATA,
 )
+#: The rights one of which every table save asks: a table's, a view's (REQ-1327) or a column's.
+MAY_SAVE_A_TABLE: tuple[str, ...] = ("table_registration", "create_view", *GOVERNANCE_RIGHTS)
 _MASK_FIELDS = frozenset({"masks"})
 _FAKE_FIELDS = frozenset({"fake", "fake_stable", "synthetic_rule"})
 
@@ -346,12 +348,14 @@ async def keep_unserved_columns(info: Any, input_: Any) -> Any:  # REQ-2152
     it holds (admin/catalog_scope.py), and a table save replaces the table's columns whole -- so
     its save would delete every column it was not shown. Those are kept, in their stored place; a
     served column the save leaves out is removed, and one the table does not have yet is added. A
+    parameter the save leaves out is kept too: the source takes it, whatever a save says (REQ-1986). A
     save naming a stored column the caller is not served is refused without naming it: the
     caller could only have guessed it. A table not yet registered is saved as sent.
     """
     from provisa.api.admin import catalog_scope as _catalog_scope
     from provisa.api.admin.schema_helpers import _get_pool
     from provisa.api.mcp.table_edit import read_table, table_input
+    from provisa.core.parameters import is_parameter
 
     scope = _catalog_scope.catalog_scope(info)
     if scope.whole:
@@ -367,7 +371,13 @@ async def keep_unserved_columns(info: Any, input_: Any) -> Any:  # REQ-2152
             "id": stored["id"],
             "domain_id": stored["domain_id"],
             "columns": [
-                {"column_name": c.name, "visible_to": c.visible_to, "scope": c.scope} for c in held
+                {
+                    "column_name": c.name,
+                    "visible_to": c.visible_to,
+                    "scope": c.scope,
+                    "native_filter_type": c.native_filter_type,
+                }
+                for c in held
             ],
         }
     )
@@ -382,9 +392,9 @@ async def keep_unserved_columns(info: Any, input_: Any) -> Any:  # REQ-2152
         )
     input_.columns = [
         *(
-            c if c.name not in served else given[c.name]
+            given[c.name] if c.name in served and c.name in given else c
             for c in held
-            if c.name not in served or c.name in given
+            if c.name not in served or c.name in given or is_parameter(c)
         ),
         *(c for c in input_.columns if c.name not in held_names),
     ]
@@ -395,7 +405,8 @@ async def require_table_save(info: Any, input_: Any) -> tuple[bool, Any]:  # REQ
     """The gate on ``update_table``: whether the caller saves as the table's editor, and the input
     to save.
 
-    A ``table_registration`` holder saves ``input_`` into ``input_.domain_id`` as before. A caller
+    A ``table_registration`` holder saves ``input_`` into ``input_.domain_id`` as before, and so does
+    a ``create_view`` holder a stored view (REQ-1327, amended 2026-11-14 item 1). A caller
     without it may save only a change to columns' hiding fields, and only while holding one of the
     governance rights -- which right each field needs, in which domain, is
     :func:`table_hiding_refusal`'s question -- and what is saved is :func:`steward_input`'s
@@ -410,6 +421,15 @@ async def require_table_save(info: Any, input_: Any) -> tuple[bool, Any]:  # REQ
     if has_capability(info, "table_registration"):
         require_capability(info, "table_registration", domain_id=input_.domain_id)
         return True, input_
+    if has_capability(info, "create_view"):
+        from provisa.api.admin.domain_guard import stored_view
+        from provisa.api.admin.schema_helpers import _get_pool
+
+        async with (await _get_pool()).acquire() as conn:
+            view = await stored_view(conn, input_)
+        if view:
+            require_capability(info, "create_view", domain_id=input_.domain_id)
+            return True, input_
     if not any(has_capability(info, right) for right in GOVERNANCE_RIGHTS):
         require_capability(info, "table_registration")
     saved, changes = await steward_input(input_)

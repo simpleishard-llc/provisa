@@ -12,9 +12,9 @@
 // demo/sources/<name> unit the --source flag of start-ui-install.sh provisions, through the same
 // entry point (demo/sources/provision.py), under the provisa-e2e project prefix (override via
 // PROVISA_E2E_DEMO_PREFIX, see below) on e2e-only ports so a running demo and a running e2e never
-// collide. Started in globalSetup and removed in globalTeardown, like the
-// Neo4j export target (neo4j-container.ts): a container start mid-run tears down a veth while
-// browsers are open, which is what that file exists to avoid.
+// collide. Each is up only for the cases that read it (source-to-query.spec.ts readsDemoSource),
+// in the one-worker project, whose pages load while no container starts or stops; the one the core
+// project reads (chinook) is started by globalSetup.
 //
 // REQ-1772: the prefix (and neo4j-container.ts's own container name) was hardcoded, so two
 // concurrent core-lane runs on the same host — e.g. two agents/sessions each running their own
@@ -217,12 +217,9 @@ export function startDemoSources(names: readonly DemoSource[] = DEMO_SOURCES): v
 /**
  * Remove the given demo sources' containers and volumes (default: every one). A project that
  * was never started removes nothing, so passing the full list here is always safe regardless of
- * which subset startDemoSources() was actually called with.
+ * which subset startDemoSources() was actually called with. A removal that fails throws: it is a
+ * container left holding the runner's memory.
  */
 export function removeDemoSources(names: readonly DemoSource[] = DEMO_SOURCES): void {
-  try {
-    provision("down", names);
-  } catch {
-    // Nothing to remove.
-  }
+  provision("down", names);
 }

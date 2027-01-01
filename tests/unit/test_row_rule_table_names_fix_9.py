@@ -149,6 +149,7 @@ def _naming(case: _Case):
         "naming_rules": case.naming_rules,
         "domain_prefix": case.domain_prefix,
         "domains": case.domains,
+        "columns_outside_relation": set(),
     }
     return RuleNaming.of(inputs, {"pg": {"gql_naming_convention": case.source_convention}})
 

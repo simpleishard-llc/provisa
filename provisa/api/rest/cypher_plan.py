@@ -36,6 +36,7 @@ registered commands, catalog probes), and a statement that failed any check."""
 
 from __future__ import annotations
 
+import datetime
 import functools
 from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
@@ -115,6 +116,25 @@ class GraphModel(ModelView):
         # False: a rebuild has replaced the context since the request read it.
         self.current = context is self.surface.context
 
+    def masked(self) -> dict[int, frozenset[str]]:
+        """By table id, each column the role does not read as it is stored (REQ-665): through a mask
+        or a fake of its own, or, for a set of held roles, where any of them reads it so or is not
+        served it, whichever row it is of."""
+        from provisa.compiler.rls import PLAIN
+
+        out: dict[int, set[str]] = {}
+        for (table_id, reader), columns in self.masking_rules.items():
+            if reader == self.role_id:
+                out.setdefault(table_id, set()).update(columns)
+        rls = self.surface.rls
+        if rls is None:  # a role holding no row rules has none, and is no set of held roles
+            return {table_id: frozenset(columns) for table_id, columns in out.items()}
+        for table_id, reads in rls.member_reads.items():
+            for column, treatments in reads.columns.items():
+                if any(rank != PLAIN for rank, _, _ in treatments):
+                    out.setdefault(table_id, set()).add(column)
+        return {table_id: frozenset(columns) for table_id, columns in out.items()}
+
 
 def kept_label_map(
     model: GraphModel,
@@ -184,8 +204,11 @@ class CypherTranslation:
 
         from provisa.gql.temporal import bindable
 
-        bind_params(list(self.param_names), params)
-        return [bindable(params.get(name)) for name in self.ordered_params]
+        named = dict(zip(self.param_names, bind_params(list(self.param_names), params)))
+        return [
+            named[name] if name in named else bindable(params.get(name))
+            for name in self.ordered_params
+        ]
 
     @functools.cached_property
     def text(self) -> str:
@@ -193,24 +216,41 @@ class CypherTranslation:
         per kept translation, never per request."""
         return self.semantic.sql(dialect="postgres")
 
+    @functools.cached_property
+    def checks(self) -> tuple[str, ...]:
+        """The walks' own checks in the statement, which the relationship guard knows each by its
+        text (REQ-603): found once per kept translation."""
+        from provisa.compiler.walk_checks import checks_of
+
+        return checks_of(self.semantic)
+
     def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- an EntryStatement
         """This request's statement as the pipeline takes it (REQ-913,
         ``compiler.params.EntryStatement``): the shared semantic tree and its rendering, with
         ``values`` (from :meth:`bind`) beside them. Neither copied nor rendered per request: the
         pipeline never changes the tree and copies it only to govern it (REQ-1877)."""
         from provisa.compiler.params import EntryStatement
+        from provisa.compiler.walk_checks import recall
 
-        return EntryStatement(self.semantic, self.text, tuple(values))
+        recall(self.checks)
+        return EntryStatement(self.semantic, self.text, tuple(values), cypher=True)
 
 
 def parameter_shape(params: dict[str, Any]) -> list[tuple[str, ...]]:
     """The shape, not the values: which parameters are supplied and as what type -- a temporal
     value as its kind (a local time or date time, one with an offset) and its zone, which its
-    translation is made for (REQ-2173), so a local value is never answered as a zoned one's."""
+    translation is made for (REQ-2173), so a local value is never answered as a zoned one's; and
+    maps as the type each key is read as (given_maps.shape)."""
+    from provisa.gql.given_maps import shape
     from provisa.gql.temporal import value_kind, value_zone
 
     return sorted(
-        (name, type(value).__name__, value_kind(value) or "", value_zone(value) or "")
+        (
+            name,
+            type(value).__name__,
+            value_kind(value) or shape(value),
+            value_zone(value) or "",
+        )
         for name, value in params.items()
     )
 
@@ -241,6 +281,10 @@ class _ShapedTranslation(CypherTranslation):
     def text(self) -> str:  # pyright: ignore[reportIncompatibleVariableOverride]
         return self.shape.text
 
+    @property
+    def checks(self) -> tuple[str, ...]:  # pyright: ignore[reportIncompatibleVariableOverride]
+        return self.shape.checks
+
     def bind(self, params: dict[str, Any]) -> list[Any]:
         """The client's values as the shape binds them, then the lifted ones as their columns'
         own types (a date, a timestamp): a client's temporal parameter is bound as the
@@ -253,11 +297,13 @@ class _ShapedTranslation(CypherTranslation):
 
     def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- an EntryStatement
         from provisa.compiler.params import EntryStatement
+        from provisa.compiler.walk_checks import recall
 
+        recall(self.checks)
         written = {
             number: self.lifted.written[nth] for number, nth in _lifted_numbers(self.shape).items()
         }
-        return EntryStatement(self.semantic, self.text, tuple(values), written)
+        return EntryStatement(self.semantic, self.text, tuple(values), written, cypher=True)
 
 
 def _lifted_names(count: int) -> list[str]:
@@ -274,12 +320,29 @@ def _lifted_numbers(translation: CypherTranslation) -> dict[int, int]:
     }
 
 
+def _as_translated(written: str, value: Any) -> str:  # noqa: ANN401 -- a bound value
+    """A lifted value as its own text's translation writes it. REQ-409: a WHERE's date and time
+    with no offset is written as the TIMESTAMP cast of its text, and a value bound as a timestamp
+    (its column's type) is that timestamp; any other value is written as its text."""
+    if not isinstance(value, datetime.datetime):
+        return written
+    from sqlglot import exp
+
+    from provisa.gql.translator import _timestamp_literal
+
+    text = written[1:-1].replace("''", "'")
+    return _timestamp_literal(exp.Literal.string(text)).sql(dialect="postgres")
+
+
 def _same_translation(made: Any, first: Any, theirs: Lifted) -> bool:
     """Whether the translation made with its values bound is ``first``, given its values back."""
     if not isinstance(made, CypherTranslation):
         return False
     lifted = _lifted_numbers(made)
-    written = {number: theirs.written[nth] for number, nth in lifted.items()}
+    written = {
+        number: _as_translated(theirs.written[nth], theirs.values[nth])
+        for number, nth in lifted.items()
+    }
     own = [
         (number, name) for number, name in enumerate(made.ordered_params, 1) if number not in lifted
     ]
@@ -328,11 +391,19 @@ class TranslationRequest:
         self._cypher = cypher
         self._sent = cypher if sent is None else sent
         self._params = params
+        self._view: ModelView | None = None
         self._key = (
             surface,
             _access_key(domain_access),
             *(() if selection is None else (("provisa.wildcard_domains", sorted(selection)),)),
         )
+
+    def _model(self) -> ModelView:
+        """The model as this request found it, taken once, when it first looks for a kept
+        translation: every slot is made under it (REQ-2396)."""
+        if self._view is None:
+            self._view = ModelView(self._state, self._role_id, self._sent)
+        return self._view
 
     def _slot(self, *body: Any) -> PlanSlot:
         return PlanSlot(
@@ -346,7 +417,7 @@ class TranslationRequest:
                 *_registry_anchors(self._state),
                 self._state.relationships,
             ),
-            statement=self._sent,
+            view=self._model(),
         )
 
     async def planned(self, translate: Translate) -> Any:
@@ -427,8 +498,8 @@ class TranslationRequest:
 
     def _operands(self, made: CypherTranslation) -> dict[int, statement_shape.Operand]:
         """The values lifted from the statement's text that decide nothing, by their position."""
-        view = ModelView(self._state, self._role_id, self._cypher)
-        found = statement_shape.operands(made.semantic, statement_shape.Registered.of(view))
+        registered = statement_shape.Registered.of(self._model())
+        found = statement_shape.operands(made.semantic, registered)
         positions: dict[int, set[Any]] = {}
         for number, position in _lifted_numbers(made).items():
             positions.setdefault(position, set()).add(found.get(number))

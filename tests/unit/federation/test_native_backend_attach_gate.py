@@ -6,7 +6,7 @@
 
 """The native engine's registry walk attaches only sources it reads LIVE in place (REQ-947/951).
 
-A FETCH/DIRECT source (grpc_remote, sparql, the dq sources) is read from its replica or the API
+A FETCH/DIRECT source (rss, sparql, the dq sources) is read from its replica or the API
 cache, never attached. The walk must decide that up front from the connector's declared reach, not
 attempt an attach the connector has no face for and swallow the KeyError as "table not queryable"
 for every such table at startup.
@@ -80,12 +80,12 @@ def test_the_walk_skips_fetch_sources_and_attaches_live_ones():
 
     config = SimpleNamespace(
         sources=[
-            _source("orders-grpc", "grpc_remote"),  # FETCH: read from its replica, never attached
+            _source("orders-rss", "rss"),  # FETCH: read from its replica, never attached
             _source("kg-sparql", "sparql"),  # FETCH
             _source("pg", "postgresql"),  # the engine attaches this live
         ],
         tables=[
-            _table("orders-grpc", "list_orders"),
+            _table("orders-rss", "list_orders"),
             _table("kg-sparql", "widgets"),
             _table("pg", "orders"),
         ],
@@ -95,7 +95,7 @@ def test_the_walk_skips_fetch_sources_and_attaches_live_ones():
         runtime_sources={},
         tables=[],
         source_catalogs={
-            "orders-grpc": "orders_grpc",
+            "orders-rss": "orders_rss",
             "kg-sparql": "kg_sparql",
             "pg": "pg",
         },
@@ -108,16 +108,18 @@ def test_the_walk_skips_fetch_sources_and_attaches_live_ones():
     assert complete is True
     # The skipped FETCH tables are not recorded as refused — they are simply not attached here.
     assert not any(  # noqa: SLF001
-        key[1:] == ("orders-grpc", "api", "list_orders")
+        key[1:] == ("orders-rss", "api", "list_orders")
         for walk in backend._walks.values()  # noqa: SLF001
         for key in walk.refused
     )
 
 
-def test_the_walk_does_not_attach_a_table_provisa_reads_itself():
+def test_the_walk_does_not_attach_a_table_provisa_reads_itself(monkeypatch):
     """A MongoDB pipeline table is run by Provisa's native reader and its rows landed: no
     collection of its name exists to attach. Its attach failed ("Table ... does not exist") and
     left the walk incomplete, retried on every statement, in the reviews demo's sandbox."""
+    # Its other collections are attached on a DuckDB that has a build of the mongo extension.
+    monkeypatch.setattr("provisa.federation.duckdb_extensions.NO_BUILD_FROM", {})
     engine = build_duckdb_engine()
     backend = engine.backend
     backend._runtime = _RecordingRuntime()  # noqa: SLF001

@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "מיפוי טבלה: {{sourceType}}",
-    "close": "סגירה",
-    "tableName": "שם טבלה",
-    "tableNamePlaceholder": "למשל user_sessions",
     "keyPattern": "תבנית מפתח",
     "keyPatternPlaceholder": "למשל user:*",
     "keyColumn": "שם עמודת מפתח",
@@ -13,31 +9,12 @@
     "valueTypeString": "String",
     "valueTypeZset": "Sorted Set",
     "valueTypeList": "List",
-    "collection": "אוסף (Collection)",
-    "collectionPlaceholder": "למשל users",
-    "autoDiscoverSchema": "גילוי סכמה אוטומטי",
     "indexPattern": "תבנית אינדקס",
     "indexPatternPlaceholder": "למשל nginx-access-*",
     "metricName": "שם מדד",
     "metricNamePlaceholder": "למשל http_request_duration_seconds",
     "valueColumnName": "שם עמודת ערך",
     "defaultTimeRange": "טווח זמן ברירת מחדל",
-    "defaultTimeRangePlaceholder": "למשל 1h, 24h, 7d",
-    "labelsAsColumns": "תוויות כעמודות",
-    "labelPlaceholder": "למשל method",
-    "removeLabel": "הסרת תווית {{label}}",
-    "addLabel": "הוספת תווית",
-    "columns": "עמודות",
-    "addColumn": "עמודה",
-    "columnName": "שם",
-    "columnType": "סוג",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "הסרת עמודה {{index}}",
-    "fieldRedis": "שדה Redis",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "Dot-Path",
-    "fieldDefault": "שדה"
+    "defaultTimeRangePlaceholder": "למשל 1h, 24h, 7d"
   }
 }

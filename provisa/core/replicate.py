@@ -77,6 +77,12 @@ def resolved_load_protected(source: Any, table: Any) -> bool:
     return bool(own) if own is not None else bool(_own(source, "load_protected"))
 
 
+def resolved_freshness_gate(source: Any, table: Any) -> bool:
+    """Whether the table's reads are guaranteed fresh: its own value, else its source's (REQ-860)."""
+    own = _own(table, "freshness_gate")
+    return bool(own) if own is not None else bool(_own(source, "freshness_gate"))
+
+
 def contradiction(replicate: int | None, load_protected: bool) -> str | None:
     """The error for ``load_protected`` with Never, else None. A load-protected table is never
     read live; Never asks for it to be read live wherever it can be."""

@@ -37,6 +37,7 @@ from provisa.api.errors import ApiError
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core.schema_org import sources
 from provisa.graphql_remote import brands, mapper
+from provisa.graphql_remote import discovered as _discovered  # noqa: F401 -- see ``org``
 from tests.bound_statements import held_remote
 
 URL = "http://remote.test:4000/graphql"
@@ -69,7 +70,7 @@ def org(control_plane, monkeypatch):
     monkeypatch.setattr(app, "_rebuild_schemas", no_rebuild)
     monkeypatch.setattr(router_mod, "require_capability_request", lambda request, cap: None)
     monkeypatch.setattr("provisa.graphql_remote.introspect.introspect_schema", introspect)
-    # brands is imported above, before map_schema is stood in for: a module first imported while
+    # brands and discovered are imported above, before map_schema is stood in for: a module first imported while
     # the stand-in is in place binds it (``from ...mapper import map_schema``) for the rest of the
     # process, and every later test reads no tables from any remote schema.
     monkeypatch.setattr(mapper, "map_schema", lambda *a, **k: ([], [], []))

@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "Um eine Sicht zu materialisieren, sind die Rechte create_view und materialize_view in jeder Domäne nötig, zu der sie gehört oder aus der sie liest, und Sie haben nicht alle. Beim Speichern wird eine Anfrage gesendet; bis zur Genehmigung ändert sich nichts.",
+    "asks": "Beantragt",
+    "create": "Eine materialisierte Sicht erstellen",
+    "materialize": "Eine vorhandene Sicht materialisieren",
+    "query": "Die Abfrage einer materialisierten Sicht ändern",
+    "domains": "Domänen, in denen das Recht nötig ist"
+  }
+}

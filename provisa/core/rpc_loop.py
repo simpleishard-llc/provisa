@@ -22,11 +22,19 @@ checks it in once drained.
 
 from __future__ import annotations
 
+import asyncio
 import threading as _threading
+import weakref
 from collections.abc import Callable, Iterator
 from typing import TypeVar
 
-from provisa.core.connection_loop import LOOP_POOL, ConnectionLoop, bound, current_connection_loop
+from provisa.core.connection_loop import (
+    LOOP_POOL,
+    ConnectionLoop,
+    bound,
+    bound_loop,
+    current_connection_loop,
+)
 
 T = TypeVar("T")
 
@@ -35,18 +43,24 @@ class LoopHeldBatches:
     """A record-batch iterator that runs on — and finally checks in — its RPC's connection loop.
 
     Built inside do_get while the loop is bound; pyarrow drains it on the same handler thread
-    after do_get returns, when the thread's binding is gone, so each pull re-binds the loop."""
+    after do_get returns, when the thread's binding is gone, so each pull re-binds the loop.
+
+    It ends once: drained, failed, released, or dropped undrained (the client cancelled). The end
+    holds the loop and the batches itself (``weakref.finalize``), not through this object: dropped
+    in a cycle, the batches would otherwise be closed in the collector's own order, before this
+    object had bound the loop their source is closed on."""
 
     def __init__(self, cl: ConnectionLoop, batches: Iterator) -> None:
         self._cl = cl
         self._batches = batches
-        self._released = False
+        self._end = weakref.finalize(self, _end_stream, cl, batches)
+        self._end.atexit = False
 
     def __iter__(self) -> "LoopHeldBatches":
         return self
 
     def __next__(self):
-        if self._released:
+        if not self._end.alive:
             raise StopIteration
         try:
             with bound(self._cl):
@@ -57,20 +71,29 @@ class LoopHeldBatches:
             raise
 
     def release(self) -> None:
-        if self._released:
-            return
-        self._released = True
-        try:
-            with bound(self._cl):
-                close = getattr(self._batches, "close", None)
-                if close is not None:
-                    close()  # a DIRECT stream releases its server-side cursor on this loop
-        finally:
-            LOOP_POOL.checkin(self._cl)
+        self._end()
 
-    def __del__(self) -> None:
-        # pyarrow dropped the stream without draining it (client cancelled mid-stream).
-        self.release()
+
+def _end_stream(cl: ConnectionLoop, batches: Iterator) -> None:
+    """Close ``batches`` on ``cl`` and check it in: on this thread, or on one of its own when this
+    one is inside another loop. The collector drops a stream on whichever thread it runs, and a
+    thread inside a loop can run no other: the source's cursor would stay open for good."""
+    if asyncio._get_running_loop() is None and bound_loop() in (None, cl):
+        _close_on_loop(cl, batches)
+    else:
+        _threading.Thread(
+            target=_close_on_loop, args=(cl, batches), name="rpc-stream-end", daemon=True
+        ).start()
+
+
+def _close_on_loop(cl: ConnectionLoop, batches: Iterator) -> None:
+    try:
+        with bound(cl):
+            close = getattr(batches, "close", None)
+            if close is not None:
+                close()  # a DIRECT stream releases its server-side cursor on this loop
+    finally:
+        LOOP_POOL.checkin(cl)
 
 
 def hold_loop_for_stream(batches: Iterator) -> LoopHeldBatches:

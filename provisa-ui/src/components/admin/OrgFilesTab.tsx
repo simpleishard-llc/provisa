@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Button, Checkbox, Code, List, Stack, Text, TextInput } from "@mantine/core";
 import {
@@ -74,7 +75,7 @@ export function OrgFilesTab() {
   };
 
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("orgFilesTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("orgFilesTab.loading")} />;
 
   return (
     <Stack gap="md" data-testid="org-files">
@@ -104,7 +105,13 @@ export function OrgFilesTab() {
           />
         </FormField>
       </FormLayout>
-      <Button variant="default" onClick={generate} w="fit-content" data-testid="org-files-generate">
+      <Button
+        data-changes="true"
+        variant="default"
+        onClick={generate}
+        w="fit-content"
+        data-testid="org-files-generate"
+      >
         {t("orgFilesTab.generate")}
       </Button>
       {generated && (

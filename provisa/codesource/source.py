@@ -33,7 +33,8 @@ configuration in its ``mapping`` (the source model's type-specific slot):
 
 :func:`prepare` makes a source ready to run: its code installed (cached by content hash), its
 manifest read, and how its worker starts. It is done once per source and content hash in a
-process, at its first use; the worker itself is the shared pool's.
+process, at its first use -- and again when what it reads with has changed (its secrets'
+references, its settings: ``services.reads_with``); the worker itself is the shared pool's.
 """
 
 # Requirements: REQ-1984, REQ-1993, REQ-2104, REQ-2200, REQ-2267
@@ -248,6 +249,15 @@ class Prepared:
     #: REQ-2221: what gives its remote host its setup values; None when its code has no @on-start.
     setup: Setup | None = None
 
+    @property
+    def reads_with(self) -> str:
+        """What its code on this server reads with (``services.reads_with``): the secrets and
+        settings of its worker's grant (:func:`granted`); a command given no grant has none."""
+        grant = self.command.services
+        if grant is None:
+            return services.reads_with({}, {})
+        return services.reads_with(grant.secrets, grant.settings)
+
     def worker(self, slot: int = 0) -> Worker:
         """Its worker number ``slot`` of :attr:`workers` (REQ-2131); one call that needs one
         worker takes the first."""
@@ -272,7 +282,12 @@ class Prepared:
                 slot=slot,
             )
         return pool.get(
-            self.source_id, self.content_hash, lambda: self.command, org=self.org_id, slot=slot
+            self.source_id,
+            self.content_hash,
+            lambda: self.command,
+            org=self.org_id,
+            slot=slot,
+            reads_with=self.reads_with,
         )
 
 
@@ -295,7 +310,8 @@ class Context:
     bundles: Path
 
 
-_prepared: dict[tuple[str, str, str], Prepared] = {}  # org, source, content hash
+#: By org, source, content hash and what its code reads with (``services.reads_with``).
+_prepared: dict[tuple[str, str, str, str], Prepared] = {}
 _lock = threading.Lock()
 
 
@@ -343,7 +359,8 @@ def granted(command: HostCommand, source_id: str, config: CodeConfig, ctx: Conte
 
 async def prepare(source_id: str, source_type: str, mapping: dict, ctx: Context) -> Prepared:
     """The source made ready: installed (from its cache when it is there), read, and how its
-    worker starts. Kept for the process by source and recorded content hash; a source being
+    worker starts. Kept for the process by source, recorded content hash and what its code reads
+    with; a source being
     saved (no hash recorded yet) is prepared afresh, and the hash it reports is the one to
     record. REQ-1375 (amended 2026-12-09): its tables registered without their code read (the
     seed, a rebuild) take their ``@table`` tags here, once. A type that supplies no tags (a
@@ -364,16 +381,17 @@ async def prepare(source_id: str, source_type: str, mapping: dict, ctx: Context)
 
 async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context) -> Prepared:
     config = config_of(source_type, mapping)
+    reads_with = services.reads_with(config.secrets, config.settings)
     if config.code["kind"] == DIRECTORY:
         # REQ-2121: what is in the directory now; prepared afresh once it has changed.
         found = await asyncio.to_thread(hash_of, Path(config.code["path"]), DIRECTORY_SKIPPED)
         with _lock:
-            held = _prepared.get((ctx.org_id, source_id, found))
+            held = _prepared.get((ctx.org_id, source_id, found, reads_with))
         if held is not None:
             return held
     elif config.content_hash is not None:
         with _lock:
-            held = _prepared.get((ctx.org_id, source_id, config.content_hash))
+            held = _prepared.get((ctx.org_id, source_id, config.content_hash, reads_with))
         if held is not None:
             return held
     if config.remote is not None:
@@ -397,7 +415,7 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
             setup=setup_values(ctx.org_id, source_id, kept, mapping, ctx.admin_db),
         )
         with _lock:
-            _prepared[(ctx.org_id, source_id, config.content_hash)] = ready
+            _prepared[(ctx.org_id, source_id, config.content_hash, reads_with)] = ready
         return ready
     if config.code["kind"] == BUILTIN_KIND:
         from provisa.codesource import builtin
@@ -405,7 +423,7 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
         # REQ-2267: the code the source's save wrote; reading it blocks, off the event loop.
         ready = await asyncio.to_thread(builtin.prepare, source_id, config, ctx)
         with _lock:
-            _prepared[(ctx.org_id, source_id, ready.content_hash)] = ready
+            _prepared[(ctx.org_id, source_id, ready.content_hash, reads_with)] = ready
         return ready
     code = await _code_reference(config, ctx)
     lock = await _lockfile(config, ctx)
@@ -416,7 +434,7 @@ async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context
 
     refuse_in_dev(source_id, ready.manifest)  # REQ-2221: only a connector's host runs them
     with _lock:
-        _prepared[(ctx.org_id, source_id, ready.content_hash)] = ready
+        _prepared[(ctx.org_id, source_id, ready.content_hash, reads_with)] = ready
     return ready
 
 

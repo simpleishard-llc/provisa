@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, cast
 
 from sqlglot import exp
 
-from provisa.api.mcp.entity_tools import _governed, _hub, _live, _values
+from provisa.api.mcp.entity_tools import _governed, _hub, _live, _values, hub_built
 from provisa.entities import groundings, store
 from provisa.entities.model import KEY_ROLE
 
@@ -154,7 +154,10 @@ async def _search_of(conn: "Connection", entity: str, text: str, role: str) -> R
 
 async def find_rows(pool: "Database", entity: str, text: str, role: str) -> dict:
     """The hub rows of ``entity`` that ``text`` finds, read as ``role``, and whether there are
-    more than those answered. Blank text finds every row, the first by name answered."""
+    more than those answered. Blank text finds every row, the first by name answered. An entity
+    not built yet has no rows."""
+    from provisa.api.app import state
+
     async with pool.acquire() as acquired:
         conn = cast("Connection", acquired)
         if text.strip():
@@ -166,6 +169,8 @@ async def find_rows(pool: "Database", entity: str, text: str, role: str) -> dict
 
             await built_as_told(conn, role, entity)  # refuses one the store cannot build
             search = None
+    if not await hub_built(state, entity):
+        return {"rows": [], "more": False}
     rows = await _governed(rows_sql(entity, search), role)
     return {
         "rows": [{"hub_key": r[0], "display_name": r[1]} for r in rows[:ROWS_SHOWN]],

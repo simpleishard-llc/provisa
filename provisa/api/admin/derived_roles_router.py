@@ -55,6 +55,15 @@ def _require_roles_read(request: Request) -> None:  # REQ-1327, REQ-2078
     require_capability_request(request, Capability.ACCESS_CONFIG.value)
 
 
+def may_list_derived_roles(request: Request) -> bool:
+    """Whether the caller is answered the list (:func:`_require_roles_read`)."""
+    try:
+        _require_roles_read(request)
+    except ApiError:
+        return False
+    return True
+
+
 @router.get("")
 async def list_derived_roles(request: Request) -> dict:
     """Each declared derived role: its attribute, description, the values seen and what names it;

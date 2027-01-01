@@ -46,6 +46,8 @@ export interface ScanSummary {
   calls: number;
   left_out: {
     not_a_concept: number;
+    /** Everyday words the document uses and does not explain; absent from an earlier scan's. */
+    everyday?: number;
     quote_not_in_passage: number;
     unknown_passage: number;
     malformed: number;

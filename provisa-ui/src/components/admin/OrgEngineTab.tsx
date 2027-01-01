@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, NumberInput, Radio, Stack, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
@@ -137,7 +138,7 @@ export function OrgEngineTab() {
   const { billing } = useAuth();
   const regions = useRegionEngines();
   if (regions.status === "error") return <Alert color="red">{regions.text}</Alert>;
-  if (regions.status === "loading") return <Text>{t("orgEngineTab.loading")}</Text>;
+  if (regions.status === "loading") return <PageLoading message={t("orgEngineTab.loading")} />;
   if (regions.status === "none") return <OrgEngineLane />;
   return (
     <Stack gap="md">
@@ -229,7 +230,7 @@ export function OrgEngineForm({
   };
 
   if (error && !state) return <Alert color="red">{error}</Alert>;
-  if (!state) return <Text>{t("orgEngineTab.loading")}</Text>;
+  if (!state) return <PageLoading message={t("orgEngineTab.loading")} />;
   // REQ-1512: a plan decides the lane on a hosted deployment, so the controls below are not offered
   // there at all.
   if (state.plan_derived) return <HostedEngineReport state={state} billingLink={billingLink} />;

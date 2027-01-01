@@ -234,10 +234,16 @@ def entity_schema_rows(
         for table_id, columns in column_types.items()
         for c in columns
     }
+    # REQ-2378: a computed column is grounded as a stored one is; the demos' are all text.
+    for t in config["tables"]:
+        for c in t.get("computed_columns") or []:
+            types[(by_name[config_table_name(t)]["id"], c["name"])] = "varchar"
     kinds_of = _kinds_of(config)
     sources = []
     for name, block in declared.items():
         for g in block.groundings:
+            if g.role == "withdrawn":  # REQ-2281 (amended 2026-12-08): Not a source
+                continue
             row = by_name.get(g.table)
             assert row is not None, f"entity {name!r}: no table {g.table!r}"
             data_type = types.get((row["id"], g.column))
@@ -504,9 +510,7 @@ def entity_edge_declarations(
             if e["rel_type"] == "KIND_OF":
                 narrower.setdefault(to_id, set()).add(from_id)
             elif e["rel_type"] in ("PART_OF", "RELATED_TO"):
-                term_edges.append(
-                    edge_derivation.TermEdge(from_id, to_id, e["rel_type"], e.get("alias"))
-                )
+                term_edges.append(edge_derivation.TermEdge(from_id, to_id, e["rel_type"]))
 
     def closure(term_id: int) -> frozenset[int]:
         out, todo = {term_id}, [term_id]
@@ -1482,7 +1486,7 @@ def test_a_recording_time_from_nothing_the_tour_ran_is_refused(steps):
 _MCP_ASK = {
     "key": "q",
     "route": "/explore",
-    "capability": "query_development",
+    "capability": "chat",
     "mcp": "Who ordered?",
 }
 
@@ -1501,7 +1505,7 @@ def test_the_mcp_explorer_s_steps_are_on_the_explorer():
             {
                 "key": "c",
                 "route": "/explore",
-                "capability": "query_development",
+                "capability": "chat",
                 "mcp_connect": True,
             },
             {"key": "e", "mcp_explain": True},

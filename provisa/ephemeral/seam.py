@@ -20,7 +20,7 @@
   it was given, so a statement with no ephemeral involvement compiles as it does without it.
 """
 
-# Requirements: REQ-2176
+# Requirements: REQ-2176, REQ-665, REQ-603
 
 from __future__ import annotations
 
@@ -28,17 +28,20 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.join_guard import as_node_identity, as_session_rows
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError, has_write_clause
 from provisa.ephemeral import read, store, then
 from provisa.ephemeral.delete import Deleted, delete, delete_bound
+from provisa.ephemeral.judge import Judge
 from provisa.ephemeral.indexes import Indexed, index_statement, is_index_statement
 from provisa.ephemeral.labels import Labelled, write_labels, write_labels_bound
-from provisa.ephemeral.merge import _governed as merge_governed
+from provisa.ephemeral.merge import governed as merge_governed
 from provisa.ephemeral.merge import merge, merge_bound
 from provisa.ephemeral.props import Propertied, write_props
 from provisa.ephemeral.then import Answered, counters
 from provisa.ephemeral.write import Created, Read, Write, create, create_bound
+from provisa.gql.label_map import IDENTITY_COLUMN
 from provisa.pgwire import temp_exec
 
 __all__ = [
@@ -68,10 +71,59 @@ def expand(
     sql: exp.Expression, compiled_over: Any, model: Any, session: TempSession | None
 ) -> exp.Expression:
     """``sql``, compiled over ``compiled_over``, with the session's relations in place; ``sql``
-    itself when it was compiled over ``model``."""
+    itself when it was compiled over ``model``. What it reads of the session is marked for the
+    relationship guard: a relationship of the person's own session is approved in it (REQ-665)."""
     if session is None or compiled_over is model:
         return sql
-    return read.expand(sql, compiled_over, model, session)
+    before = {cte.alias for cte in sql.find_all(exp.CTE)}
+    sql = read.expand(sql, compiled_over, model, session)
+    for cte in sql.find_all(exp.CTE):
+        if cte.alias not in before:
+            _mark_session_rows(cte)
+    _mark_identities(sql, model)
+    return sql
+
+
+def _mark_session_rows(cte: exp.CTE) -> None:
+    """Mark the session's relationships and nodes ``cte``, one of read.expand's, reads, and the
+    identity it gives each node."""
+    for table in cte.find_all(exp.Table):
+        if table.db:
+            continue  # a model's table
+        if table.name == store.RELS:
+            as_session_rows(table, "from_id", "to_id")
+        elif table.name.startswith(store.DEFAULT_ANCHOR):
+            as_session_rows(table, store.NODE_ID)
+    for select in cte.find_all(exp.Select):
+        for given in select.selects:
+            if given.alias == IDENTITY_COLUMN and isinstance(given.unalias(), exp.DPipe):
+                as_node_identity(given.unalias())
+
+
+def _mark_identities(sql: exp.Expression, model: Any) -> None:
+    """Mark each model node's graph identity in ``sql``, as the compiler writes it of the node's
+    own table."""
+    from provisa.gql.select_builder import node_identity
+
+    by_table: dict[tuple[str, str, str], list[Any]] = {}
+    for nm in model.nodes.values():
+        by_table.setdefault((nm.catalog_name, nm.schema_name, nm.sql_table_name), []).append(nm)
+    for select in sql.find_all(exp.Select):
+        from_ = select.args.get("from_")
+        read_here = [from_, *(select.args.get("joins") or [])] if from_ is not None else []
+        written: set[exp.Expression] = set()
+        for item in read_here:
+            table = item.this
+            if isinstance(table, exp.Table):
+                for nm in by_table.get((table.catalog, table.db, table.name), ()):
+                    written.add(node_identity(table.alias_or_name, nm))
+                    if len(read_here) == 1:
+                        written.add(node_identity(None, nm))
+        if not written:
+            continue
+        for value in select.find_all(exp.DPipe):
+            if value in written and value.find_ancestor(exp.Select) is select:
+                as_node_identity(value)
 
 
 async def write(
@@ -112,43 +164,83 @@ async def _write(
     if indexed is not None:
         return indexed
 
+    found = params.get(then.PARAM)
+    #: What judges the statement whole before its first write of model data.
+    judge = Judge(
+        None,
+        params,
+        model,
+        session,
+        run_read,
+        run_write,
+        done=isinstance(found, then.Found) and found.judged,
+    )
+
     async def head(split: then.Split) -> Any:
         keep = split.scope
+        judge.split = split
         if split.kind == "create":
             return await create_bound(
-                split.head, params, model, session, state, run_read, run_write, keep
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                split.propertied,
+                judge,
             )
         if split.kind == "merge":
             # Whether a MERGE is the governed path's is the whole statement's to say (all its
             # MERGE clauses), never its first clause's alone.
-            if merge_governed(statement, model, store.graph(session)):
+            if await merge_governed(statement, params, model, store.graph(session), run_read):
                 return None
             return await merge_bound(
-                split.head, params, model, session, state, run_read, run_write, keep
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                split.propertied,
+                judge,
             )
         if split.kind == "delete":
             return await delete_bound(
-                split.head, params, model, session, state, run_read, run_write, keep, statement
+                split.head,
+                params,
+                model,
+                session,
+                state,
+                run_read,
+                run_write,
+                keep,
+                statement,
+                judge,
             )
         if split.kind == "labels":
             return await write_labels_bound(
                 split.head, params, model, session, state, run_read, keep
             )
         return await write_props(
-            split.head, params, model, session, state, run_read, run_write, keep
+            split.head, params, model, session, state, run_read, run_write, keep, judge
         )
 
     async def again(statement: str, values: dict[str, Any]) -> Any:
         return await write(statement, values, model, session, state, run_read, run_write)
 
     answered = await then.write_then_read(
-        statement, params, session, head, again, run_read, run_write
+        statement, params, session, head, again, run_read, run_write, lambda: judge.done
     )
     if answered is not None:
         return answered
-    made = await create(statement, params, model, session, state, run_read, run_write)
+    made = await create(statement, params, model, session, state, run_read, run_write, judge)
     if made is None:
-        made = await merge(statement, params, model, session, state, run_read, run_write)
+        made = await merge(statement, params, model, session, state, run_read, run_write, judge)
     if made is None:
         made = await delete(statement, params, model, session, state, run_read, run_write)
     if made is not None:

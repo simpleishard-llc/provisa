@@ -202,6 +202,7 @@ def build_state(pool, meta_tables: list[dict], meta_col_types: dict):
     state.tables = tables
     state.auth_config = {"provider": "none"}  # trust mode: username -> role_id
     state.auth_middleware_active = False
+    state.admin_db = None  # no control plane: no other worker shares one
     state.masking_rules = {}
     # provisa-admin is the control plane's own source, typed by its backend (startup_seed).
     state.source_types = {SOURCE_ID: "postgresql", "provisa-admin": "postgresql"}

@@ -25,6 +25,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from provisa.discovery.context import PAIRS_HEADER, TABLES_HEADER
+from provisa.discovery.runner import KeyValues
 
 
 def listed_pairs(prompt: str) -> list[dict[str, Any]]:
@@ -139,3 +140,12 @@ def from_ids(prompt: str, text: str, names: dict[int, str]) -> str:
     for item in out:
         item["column_pairs"] = item["column_pairs"] or "none"
     return json.dumps(out)
+
+
+async def _as_given(found: list[Any]) -> list[Any]:
+    return found
+
+
+#: Key value overlap not chosen, over a measure that reads nothing: for a run whose values are not
+#: what is tested.
+UNMEASURED = KeyValues(_as_given, None, only=False)

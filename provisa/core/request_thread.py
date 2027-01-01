@@ -99,7 +99,7 @@ _CONTROL_PATHS = ("/health", "/live", "/ready", "/setup/status", "/data/engine/s
 _CONTROL_PREFIXES = ("/admin/", "/auth/")
 # REQ-2006: what a demo's visitor and its monitoring ask while demos open: reads of settings and
 # counts, and the closing that frees a place. Queued behind the opens, each was refused server.busy.
-_DEMO_CONTROL_PATHS = ("/sandboxes/limits", "/sandboxes/closing")
+_DEMO_CONTROL_PATHS = ("/sandboxes/limits", "/sandboxes/closing", "/sandboxes/queried")
 _DEMO_STATUS = re.compile(r"/public/demos/[^/]+/status")
 _DEMO_OPEN = re.compile(r"/(public/demos|sandboxes)/[^/]+")
 # REQ-2006: demos opening at once. An open runs for tens of seconds on the control plane's few

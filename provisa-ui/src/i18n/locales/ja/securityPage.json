@@ -127,6 +127,7 @@
     },
     "reachHeading": "到達範囲",
     "restrictedColumns": "制限された列",
+    "restrictedColumnsCount": "制限された列 ({{count}})",
     "reachError": "ロールの列の制限を読み取れませんでした: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>（<role>{{role}}</role> に制限）"
   }

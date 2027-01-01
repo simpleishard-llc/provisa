@@ -63,6 +63,7 @@ export function TagLossSummary({
         action={
           <>
             <Button
+              data-changes="true"
               color="orange"
               onClick={() => onMove(lost)}
               loading={saving}
@@ -71,6 +72,7 @@ export function TagLossSummary({
               {t("glossaryTab.moveConfirm")}
             </Button>
             <Button
+              data-changes="true"
               variant="default"
               onClick={onCarry}
               loading={saving}

@@ -34,11 +34,17 @@ from dataclasses import dataclass
 
 from sqlalchemy import delete, select, update
 
-from provisa.auth.models import NO_END, AuthIdentity
+from provisa.auth.models import (
+    NO_END,
+    AuthIdentity,
+    AuthProvider,
+    DirectoryUnreachable,
+    OwnerListsUnread,
+)
 from provisa.core.org_ids import is_demo_sandbox
 from provisa.core.schema_admin import personal_access_tokens, user_profiles
 
-# Requirements: REQ-1263, REQ-2106
+# Requirements: REQ-1263, REQ-2106, REQ-2219
 
 TOKEN_PREFIX = "provisa_pat_"
 
@@ -117,6 +123,11 @@ class TokenOwner:
 class PersonalAccessTokenStore:  # REQ-1263
     """Issues, validates and revokes PATs against the platform control plane."""
 
+    #: The provider that signs the tokens' owners in, set where the store is attached to one
+    #: (``build_auth_provider``): :meth:`validate` then answers with the owner's entitlement lists.
+    #: None in a store that only issues, lists, revokes or names tokens.
+    owners: AuthProvider | None = None
+
     def __init__(self, admin_pool) -> None:
         self._pool = admin_pool
 
@@ -182,11 +193,24 @@ class PersonalAccessTokenStore:  # REQ-1263
         under a PAT names the person who acts, the same as any interactive session. The token's
         label rides in ``raw_claims["token_name"]``, which is what distinguishes *which*
         credential of theirs was used.
+
+        REQ-2219: it carries the owner's entitlement lists as they are now, so the token reads no
+        more than its owner does; where they cannot be read the token is refused by name
+        (:class:`~provisa.auth.models.OwnerListsUnread`).
         """
         try:
-            return await self.resolve(token)
+            identity = await self.resolve(token)
         except TokenRefused:
             raise ValueError("Invalid token") from None
+        if self.owners is None:
+            return identity
+        try:
+            return await self.owners.with_owner_lists(identity)
+        except DirectoryUnreachable as down:
+            raise OwnerListsUnread(
+                identity.raw_claims["token_name"],
+                "the identity provider that holds its owner's account could not be asked; try again",
+            ) from down
 
     async def resolve(self, token: str) -> AuthIdentity:  # REQ-1263, REQ-2106
         """:meth:`validate`'s identity, or :class:`TokenRefused` saying why the token is refused:

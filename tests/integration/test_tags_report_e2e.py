@@ -123,6 +123,19 @@ async def test_a_role_reading_one_domain_reads_the_tags_of_its_objects_only(serv
     assert found == [("approved", "column", "trs"), ("approved", "table", "trs")], rows
 
 
+async def test_the_relation_of_assignments_is_read_as_the_report_is(server):
+    """meta.tag_assignments: each reader's rows are those it reads of the tags relation."""
+    read = (
+        "SELECT object_type, object_domain_id FROM meta.tag_assignments WHERE tag_id = 'approved'"
+    )
+    for role, expected in (
+        ("org_admin", [("column", "trs"), ("table", "trh"), ("table", "trs")]),
+        ("sales_reader", [("column", "trs"), ("table", "trs")]),
+    ):
+        rows = await _rows(server, read, role)
+        assert sorted((r["object_type"], r["object_domain_id"]) for r in rows) == expected, rows
+
+
 async def test_the_report_is_refused_to_a_role_the_ops_domain_grants_nothing(server):
     """ops is a lockdown domain: its reports are read by the roles granted their columns."""
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:

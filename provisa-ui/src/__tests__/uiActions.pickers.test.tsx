@@ -15,7 +15,7 @@
 // options.
 
 import { useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
 import { render, screen, waitFor } from "../test-utils/render";
 import { Select } from "../components/Select";
@@ -27,7 +27,8 @@ import { readScreen, type Screen } from "../mcp/screenState";
 import { parseUiActions, runUiActions } from "../mcp/uiActions";
 import { resetDataAddresses } from "../lib/dataAddress";
 
-const pace = () => ({ confirm: vi.fn(), paceMs: 0, waitMs: 1000 });
+// A choice outside a form asks first (REQ-2471 review 3); the person says yes.
+const pace = () => ({ confirm: vi.fn(async () => true), paceMs: 0, waitMs: 1000 });
 
 function EntityRules() {
   const [rules, setRules] = useState<Record<string, string[]>>({});
@@ -86,10 +87,8 @@ async function read(): Promise<Screen> {
 beforeEach(() => {
   resetDataAddresses();
   HTMLElement.prototype.checkVisibility = () => true;
-  window.history.pushState({}, "", "/context/entities");
-});
-
-afterEach(() => {
+  // The pickers are drawn without their page, so the route is one whose page publishes no inputs:
+  // on a route of INPUT_ROUTES read_screen waits for the page itself.
   window.history.pushState({}, "", "/");
 });
 

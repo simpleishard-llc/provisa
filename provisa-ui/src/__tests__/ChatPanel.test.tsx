@@ -19,6 +19,7 @@ import { ChatPanel } from "../components/ChatPanel";
 
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
+    capabilities: ["chat", "query_development"],
     role: { id: "analyst" },
     selectedRoles: [{ id: "analyst" }, { id: "org_admin" }],
   }),
@@ -483,8 +484,8 @@ describe("ChatPanel — clear conversation (REQ-1813)", () => {
     fetchMcpChatStatus.mockResolvedValue({ configured: true, reason: "" });
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       sseResponse([
-        { type: "tool_use", name: "search_catalog", input: { query: "orders" } },
-        { type: "tool_result", name: "search_catalog", is_error: false },
+        { type: "tool_use", id: "e1", name: "search_catalog", input: { query: "orders" } },
+        { type: "tool_result", id: "e1", name: "search_catalog", is_error: false },
         { type: "text", text: "Found it." },
         { type: "done" },
       ]),
@@ -864,8 +865,8 @@ describe("ChatPanel — a change Polly makes through the admin API (REQ-2114)", 
     const refetchSpy = vi.spyOn(ApolloClient.prototype, "refetchQueries").mockResolvedValue([]);
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       sseResponse([
-        { type: "tool_use", name: "search_catalog", input: { query: "orders" } },
-        { type: "tool_result", name: "search_catalog", is_error: false },
+        { type: "tool_use", id: "e2", name: "search_catalog", input: { query: "orders" } },
+        { type: "tool_result", id: "e2", name: "search_catalog", is_error: false },
         { type: "text", text: "Found it." },
         { type: "done" },
       ]),
@@ -892,10 +893,11 @@ describe("ChatPanel — glossary tool result notifies the Glossary page (REQ-184
       sseResponse([
         {
           type: "tool_use",
+          id: "g1",
           name: "update_glossary_term",
           input: { term_id: 1, definition: "New definition." },
         },
-        { type: "tool_result", name: "update_glossary_term", is_error: false },
+        { type: "tool_result", id: "g1", name: "update_glossary_term", is_error: false },
         { type: "text", text: "Updated it." },
         { type: "done" },
       ]),
@@ -927,8 +929,8 @@ describe("ChatPanel — glossary tool result notifies the Glossary page (REQ-184
     window.addEventListener("provisa:glossary-changed", listener);
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       sseResponse([
-        { type: "tool_use", name: tool, input: { term_id: 1 } },
-        { type: "tool_result", name: tool, is_error: false },
+        { type: "tool_use", id: "e3", name: tool, input: { term_id: 1 } },
+        { type: "tool_result", id: "e3", name: tool, is_error: false },
         { type: "text", text: "Done it." },
         { type: "done" },
       ]),
@@ -951,8 +953,8 @@ describe("ChatPanel — glossary tool result notifies the Glossary page (REQ-184
     window.addEventListener("provisa:glossary-changed", listener);
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       sseResponse([
-        { type: "tool_use", name: "search_catalog", input: { query: "orders" } },
-        { type: "tool_result", name: "search_catalog", is_error: false },
+        { type: "tool_use", id: "e4", name: "search_catalog", input: { query: "orders" } },
+        { type: "tool_result", id: "e4", name: "search_catalog", is_error: false },
         { type: "text", text: "Found it." },
         { type: "done" },
       ]),
@@ -975,8 +977,8 @@ describe("ChatPanel — tool call log (REQ-1821)", () => {
     fetchMcpChatStatus.mockResolvedValue({ configured: true, reason: "" });
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       sseResponse([
-        { type: "tool_use", name: "search_catalog", input: { query: "orders" } },
-        { type: "tool_result", name: "search_catalog", is_error: false },
+        { type: "tool_use", id: "e5", name: "search_catalog", input: { query: "orders" } },
+        { type: "tool_result", id: "e5", name: "search_catalog", is_error: false },
         { type: "text", text: "Found it." },
         { type: "done" },
       ]),
@@ -997,8 +999,8 @@ describe("ChatPanel — tool call log (REQ-1821)", () => {
     fetchMcpChatStatus.mockResolvedValue({ configured: true, reason: "" });
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       sseResponse([
-        { type: "tool_use", name: "search_catalog", input: { query: "orders" } },
-        { type: "tool_result", name: "search_catalog", is_error: false },
+        { type: "tool_use", id: "e6", name: "search_catalog", input: { query: "orders" } },
+        { type: "tool_result", id: "e6", name: "search_catalog", is_error: false },
         { type: "text", text: "Found it." },
         { type: "done" },
       ]),
@@ -1020,8 +1022,8 @@ describe("ChatPanel — tool call log (REQ-1821)", () => {
     fetchMcpChatStatus.mockResolvedValue({ configured: true, reason: "" });
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       sseResponse([
-        { type: "tool_use", name: "run_sql", input: { sql: "SELECT 1" } },
-        { type: "tool_result", name: "run_sql", is_error: true },
+        { type: "tool_use", id: "e7", name: "run_sql", input: { sql: "SELECT 1" } },
+        { type: "tool_result", id: "e7", name: "run_sql", is_error: true },
         { type: "text", text: "That query failed." },
         { type: "done" },
       ]),

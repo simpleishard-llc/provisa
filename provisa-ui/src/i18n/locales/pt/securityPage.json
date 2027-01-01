@@ -128,6 +128,7 @@
     },
     "reachHeading": "Alcance",
     "restrictedColumns": "Colunas restritas",
+    "restrictedColumnsCount": "Colunas restritas ({{count}})",
     "reachError": "Não foi possível ler as restrições de coluna da função: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, restrita a <role>{{role}}</role>"
   }

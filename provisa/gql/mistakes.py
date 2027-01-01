@@ -20,6 +20,7 @@ import re
 from typing import TYPE_CHECKING
 
 from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
+from provisa.gql import vectors
 from provisa.gql.expr_ast import (
     Binary,
     CypherExpr,
@@ -274,7 +275,7 @@ _TEXT_TYPES = re.compile(r"^(varchar|text|char|character|string|nvarchar)", re.I
 _BOOLEAN_TYPES = re.compile(r"^(bool|boolean)$", re.I)
 
 
-def _kind_of_type(data_type: str) -> str | None:
+def kind_of_type(data_type: str) -> str | None:
     """number / text / boolean for a registered type a literal can be told apart from, or None
     for one an engine compares a literal's text to by its own rules (a date, a timestamp)."""
     if _NUMBER_TYPES.match(data_type):
@@ -310,7 +311,7 @@ def type_mismatch(
 ) -> CypherMistake | None:
     """The refusal of ``prop op lit`` (or ``lit op prop``) whose literal is of a kind the
     property's registered type is never equal or ordered to; None when they compare."""
-    column = _kind_of_type(data_type)
+    column = kind_of_type(data_type)
     value = _kind_of_literal(lit)
     if column is None or value is None or column == value:
         return None
@@ -896,7 +897,8 @@ CYPHER_FUNCTIONS = frozenset(
 )  # fmt: skip
 
 #: Cypher's own namespaces: a call in one of them is one of the functions the translator lowers
-#: (temporal's clocks, truncate and epoch readings, duration's), never a command binding.
+#: (temporal's clocks, truncate and epoch readings, duration's, a point's, a vector's), never a
+#: command binding.
 CYPHER_NAMESPACED_FUNCTIONS = frozenset(
     {
         *(
@@ -910,16 +912,19 @@ CYPHER_NAMESPACED_FUNCTIONS = frozenset(
         "duration.inmonths",
         "duration.indays",
         "duration.inseconds",
+        "point.distance",
+        "point.withinbbox",
+        *vectors.FUNCTIONS,
     }
 )
-_CYPHER_NAMESPACES = frozenset(n.partition(".")[0] for n in CYPHER_NAMESPACED_FUNCTIONS)
+_CYPHER_NAMESPACES = frozenset(n.rpartition(".")[0] for n in CYPHER_NAMESPACED_FUNCTIONS)
 
 
 def _known(name: str) -> bool:
     """Whether Cypher has the function ``name``, or it is left to the role's Cypher command
     bindings (a namespaced name outside Cypher's own namespaces)."""
     lowered = name.lower()
-    namespace, dot, _ = lowered.partition(".")
+    namespace, dot, _ = lowered.rpartition(".")
     if not dot:
         return lowered in CYPHER_FUNCTIONS
     return namespace not in _CYPHER_NAMESPACES or lowered in CYPHER_NAMESPACED_FUNCTIONS

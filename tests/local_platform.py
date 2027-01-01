@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 
 def create_source_login(dsn: str) -> None:
     """Create the source login on the platform's Postgres at ``dsn`` (its ``provisa`` database, as
@@ -81,6 +83,9 @@ class LocalPlatformManager:
         create_source_login(self._postgres.dsn())
         self._redis = start_local_redis(int(self._ports["REDIS_PORT"]))
 
+    # Last, as the docker stack's end is (tests/conftest.py): the fixtures of a session stopped
+    # inside a module end in pytest's own sessionfinish and still use these services.
+    @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session, exitstatus):  # pyright: ignore
         if self._redis is not None:
             self._redis.stop()

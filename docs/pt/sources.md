@@ -2,15 +2,16 @@
 
 ## Modelo de Execução {: #execution-model }
 
-Toda consulta acaba passando pelo motor de federação, e é isso que permite unir qualquer fonte a qualquer outra. Como uma fonte chega lá depende de como o Provisa a alcança, e isso coloca cada fonte em um de cinco grupos.
+Toda consulta acaba passando pelo motor de federação, e é isso que permite unir qualquer fonte a qualquer outra. Como uma fonte chega lá depende de como o Provisa a alcança, e isso coloca cada fonte em um de seis grupos.
 
 | Categoria | Tem Driver Direto | Tem Conector Federado | Exemplos |
 | --- | --- | --- | --- |
 | **Direta-capaz** | Sim | Sim | PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, Oracle, DuckDB |
-| **Somente federação** | Não | Sim | Redshift, Druid, Exasol, Hive, Iceberg, Delta Lake, Hive (apoiado em S3) |
+| **Somente federação** | Não | Sim | Redshift, Exasol, Hive, Iceberg, Delta Lake, Hive (apoiado em S3) |
 | **Leitura direta (réplica)** | Sim | Sim | Snowflake, Databricks, ClickHouse — o driver lê os dados e pousa uma réplica; consultas rodam contra a réplica no motor ativo |
 | **Direta (sem conector entre fontes)** | Sim | Não | Athena — instruções de fonte única rodam inteiras no Athena; joins entre fontes pousam uma réplica completa |
-| **Materializar → Federação** | Não | Não | REST/OpenAPI, GraphQL remoto, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (receptor push), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365, QuickBooks Online |
+| **Lida ao vivo pelo Provisa** | Não | Um leitor que o Provisa executa | REST/OpenAPI, GraphQL remoto, OData, Power BI, Trino, Elasticsearch, Druid, Azure Cosmos DB, SharePoint, Salesforce, ServiceNow, Jira, Cloud inventory, Splunk, GovData |
+| **Materializar → Federação** | Não | Não | gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (receptor push), Logs, Google Workspace, Microsoft 365, QuickBooks Online |
 
 Fontes **direta-capazes** respondem a uma consulta que só toca nelas pelo próprio driver, em menos de 100 ms, sem passar pelo motor de federação. Elas mantêm o conector completo, então continuam se unindo a outras fontes pelo motor.
 
@@ -20,13 +21,15 @@ Fontes de **leitura direta (réplica)** têm um DirectDriver que lê do warehous
 
 Fontes **diretas (sem conector entre fontes)** têm um DirectDriver que executa uma instrução de fonte única inteira na própria fonte, com todo filtro, coluna e limite empurrado até ela. Não existe conector Trino para elas, então quando uma instrução une uma delas a outra fonte, o driver lê os dados e pousa uma réplica, e o join roda contra essa réplica no motor ativo.
 
+Fontes **lidas ao vivo pelo Provisa** passam por um leitor que o Provisa executa para elas. O leitor fala PostgreSQL, então os motores DuckDB, PostgreSQL e ClickHouse o anexam como a um banco PostgreSQL, e nada é copiado antes. Ele envia à fonte cada filtro, coluna e limite que a fonte consegue aplicar com exatidão. O motor aplica o resto. No motor Trino, uma fonte para a qual o Trino tem conector próprio, como Elasticsearch ou Druid, é lida por esse conector. Um motor que não consegue anexar o leitor pousa uma réplica.
+
 Fontes de **materialização** também não têm conector federado. O Provisa busca os dados delas, na inicialização ou no momento da consulta, e os guarda em cache como Parquet no S3 ou no PostgreSQL. Dali o motor de federação os alcança para consultas entre fontes.
 
 ---
 
 ## Todas as Fontes {: #all-sources }
 
-O Provisa registra **85** tipos de fonte, os que o formulário de Fontes oferece. As tabelas abaixo cobrem os 85; o índice é a contagem.
+O Provisa registra **87** tipos de fonte, os que o formulário de Fontes oferece. As tabelas abaixo cobrem os 87; o índice é a contagem.
 
 | # | Grupo | Tipos de fonte |
 | --- | --- | --- |
@@ -41,13 +44,13 @@ O Provisa registra **85** tipos de fonte, os que o formulário de Fontes oferece
 | 49–51 | [Grafo e semântico](#graph-semantic) | `neo4j`, `sparql`, Wikidata |
 | 52–56 | [Baseado em arquivo](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observabilidade e outros](#observability-other) | `google_sheets`, `prometheus` |
-| 59–67 | [SaaS empresarial](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, `quickbooks` |
-| 68–79 | [Fontes de API](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
-| 80 | [GovData](#govdata) | `govdata` |
-| 81–82 | [Verificadores de qualidade de dados](#data-quality-checkers) | `soda`, `great_expectations` |
-| 83 | [Data profiler](#data-profiler) | `data_profiler` |
-| 84 | [Conjuntos de dados Kaggle](#kaggle-datasets) | Kaggle (preparado pelo formulário de Fontes; registra-se como fonte `files` — veja [Conjuntos de dados Kaggle](#kaggle-datasets)) |
-| 85 | [Wikipedia](#wikipedia) | Wikipedia (registra-se como fonte `files` que percorre as páginas indicadas — veja [Wikipedia](#wikipedia)) |
+| 59–67 | [SaaS empresarial](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
+| 68–81 | [Fontes de API](#api-sources) | `openapi`, `odata`, [`powerbi`](#power-bi), [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker (veja [Looker](#looker)), SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [Verificadores de qualidade de dados](#data-quality-checkers) | `soda`, `great_expectations` |
+| 85 | [Data profiler](#data-profiler) | `data_profiler` |
+| 86 | [Conjuntos de dados Kaggle](#kaggle-datasets) | Kaggle (preparado pelo formulário de Fontes; registra-se como fonte `files` — veja [Conjuntos de dados Kaggle](#kaggle-datasets)) |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia (registra-se como fonte `files` que percorre as páginas indicadas — veja [Wikipedia](#wikipedia)) |
 
 Referência para todo tipo de fonte que o Provisa suporta. "Driver direto" significa que consultas de fonte única são executadas contra a fonte nativamente (sub-100ms). "Nome do Conector" é o conector federado usado quando a fonte participa de JOINs multi-fonte.
 
@@ -129,7 +132,7 @@ O host de uma URL de rede é verificado como o host de qualquer outra fonte (reg
 | `athena` | AthenaDriver | — | athena | Parcial (INSERT sempre; UPDATE/DELETE/MERGE apenas em Iceberg) | Consulta serverless sobre S3; instruções de fonte única são executadas inteiramente no Athena; junções entre fontes aterram uma réplica; `region` obrigatória em `federation_hints` |
 | `fabric` | MssqlWarehouseDriver | — | tsql | Federada | Microsoft Fabric Warehouse; T-SQL sobre TDS, autenticação Azure AD; pousa réplica |
 | `synapse` | MssqlWarehouseDriver | — | tsql | Federada | Azure Synapse SQL; T-SQL sobre TDS, autenticação Azure AD; pousa réplica |
-| `trino` | SQLAlchemyDriver | — | — | Federada | Coordenador Trino/Presto remoto lido via o dialeto SQLAlchemy trino; pousa réplica em qualquer motor |
+| `trino` | SQLAlchemyDriver | — | — | Federada | Um coordenador Trino ou Presto remoto, lido ao vivo. `database` é `catalog` ou `catalog/schema`. A porta 443 usa HTTPS. A senha é uma referência ao cofre ou ao ambiente |
 
 #### `athena`
 
@@ -208,10 +211,10 @@ Uma fonte MotherDuck é servida apenas pelos motores DuckDB e Postgres. Nenhum o
 
 | Tipo de Fonte | Driver Direto | Nome do Conector | Dialeto | Mutações | Notas |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
-| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federada | Lê via clickhouse-connect (HTTP); `secure: "true"` em `federation_hints` para TLS |
-| `druid` | — | druid | druid | Não | — |
+| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federada | Lê via clickhouse-connect (HTTP); `secure: "true"` em `federation_hints` para TLS; `native_port` para o attach binário do motor PostgreSQL |
+| `druid` | — | druid (Trino) | druid | Não | Lido ao vivo do broker em `host` e `port`. No motor Trino, o conector do Trino o lê |
 | `exasol` | — | exasol | exasol | Não | — |
-| `elasticsearch` | HTTP (motores nativos) | elasticsearch (Trino) | — | Não | No Trino o conector o lê, suas propriedades vêm da DSL de mapeamento do tipo; em todo outro motor o Provisa lê o índice via HTTP (índices e mapeamento para Register Table, uma leitura por scroll para pouso) e pousa as linhas |
+| `elasticsearch` | — | elasticsearch (Trino) | — | Não | Lido ao vivo. Suas tabelas são os índices do cluster, seus aliases e as que você define em `mapping.tables`, com colunas do mapeamento do índice. No motor Trino, o conector do Trino o lê, suas propriedades vêm da DSL de mapeamento do tipo |
 | `pinot` | — | pinot | — | Não | Conector Trino `pinot`; `pinot.controller-urls` = host:porta do controlador Pinot |
 
 ### Data Lake / Formatos de Tabela Aberta {: #data-lake-open-table-formats }
@@ -229,9 +232,10 @@ Esses tipos de fonte são somente federação. Eles não têm driver direto nem 
 
 `mongodb`, `cassandra`, e `redis` têm conectores Trino (`redis` constrói suas propriedades a partir da DSL de mapeamento do tipo).
 
-| Tipo de Fonte | Nome do Conector | Mutações |
-| ------------ | ----------------- | ----------- |
-| `mongodb` | mongodb | Não |
+| Tipo de Fonte | Nome do Conector | Mutações | Notas |
+| ------------ | ----------------- | ----------- | --- |
+| `mongodb` | mongodb (Trino) | Não | No motor DuckDB, as coleções são lidas de uma réplica. Defina `cache_ttl` na fonte ou na tabela, ou use `change_signal: native`; sem um deles, as leituras são recusadas |
+| `cosmosdb` | — | Não | Lido ao vivo. `host` é o endpoint da conta. Entre com a chave da conta ou com uma entidade de serviço do Microsoft Entra: defina `federation_hints.auth` como `entra`, com `federation_hints.tenant_id` e `federation_hints.client_id`. O Cosmos DB não guarda esquema, então uma tabela tem as colunas que você registra |
 | `cassandra` | cassandra (Trino); leitura CQL via cassandra-driver em todo outro motor | Não | Keyspaces são esquemas; Register Table lista as tabelas de um keyspace e tipa as colunas a partir dos metadados de esquema do cluster (chaves de partição como chaves primárias); o extra `cassandra` instala o driver |
 | `redis` | redis (Trino); leitura redis-py sem HTTP em todo outro motor | Não | Um prefixo de chave `<table>:*` é uma tabela e um hash é uma linha; Register Table lista os prefixos presentes e tipa as colunas de um prefixo a partir de seus hashes (uma entrada de `mapping.tables` sobrepõe padrão, coluna de chave, tipo de valor e colunas) |
 
@@ -271,7 +275,7 @@ Tudo o mais (um agregado, um `GROUP BY`, uma coluna calculada ou mascarada, uma 
 ```
 
 - `query` é sempre um argumento; `using`, `filter`, `limit`, `score_threshold` e `model` são opcionais. Qualquer valor em `using`, `filter`, `limit` ou `score_threshold` que seja exatamente `"@name"` também é um argumento.
-- Cada argumento é um parâmetro da tabela (`query_arg`), convertido estritamente para seu tipo declarado e colocado na requisição como valor JSON, nunca em seu texto. O argumento de `query` é `array(double)` e obrigatório.
+- Cada argumento é um parâmetro da tabela (`query_arg`), convertido estritamente para seu tipo declarado e colocado na requisição como valor JSON, nunca em seu texto. O argumento da consulta é `array(double)` e obrigatório.
 - Quem chama passa os argumentos como qualquer parâmetro: `SELECT id, score, title FROM docs_search WHERE _nf_query_vector = '[0.1, 0.2, …]' AND _nf_lang = 'en'` em SQL, argumentos de campo em GraphQL.
 - Um argumento opcional não informado não filtra nada: sua condição é omitida do filtro. Sem `limit`, uma busca devolve o padrão do Qdrant, 10 pontos.
 - O filtro é aplicado pelo Qdrant antes de escolher seus pontos mais próximos, portanto é exato. Qualquer outra condição da instrução restringe depois os pontos que a busca devolveu; não busca mais.
@@ -312,6 +316,8 @@ As palavras de cada verso são buscadas, com os pontos do seu próprio soneto de
 | Tipo de Fonte | Mecanismo | Mutações |
 | ------------ | ----------- | ----------- |
 | `ingest` | Serviços externos fazem POST de eventos JSON; resultados materializados | Não |
+
+Uma requisição a `POST /data/ingest/{source_id}/{table}` traz um objeto JSON ou um array deles. Seus eventos são salvos todos ou nenhum: são gravados em uma única transação, então quando um não pode ser salvo nenhum é, e o remetente recebe o erro e pode enviar a requisição de novo. Um item que não é um objeto JSON faz a requisição falhar com status 400 e um erro que indica sua posição, contada a partir de 1. Eventos de requisições separadas nunca são reunidos em uma única gravação.
 
 ### Grafo e Semântico {: #graph-semantic }
 
@@ -384,7 +390,15 @@ Uma pasta compartilhada sem criptografia deve ser montada com bloqueios que alca
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-Qualquer fonte `files` também pode declarar um `crawl` em seu mapping, com as mesmas configurações listadas em [Wikipedia](#wikipedia): a fonte então lê páginas web primeiro e pousa cada tabela de dados HTML e cada arquivo de dados vinculado em seu diretório como uma tabela.
+Uma fonte `files` lê apenas o que está sob o seu caminho:
+
+- **Um caminho que nomeia um arquivo** contém só esse arquivo. Para ler os arquivos ao lado dele, informe a pasta.
+- **O padrão de arquivos de uma tabela** é relativo à pasta da fonte. Um padrão que sai da pasta, nomeia um lugar próprio ou contém `${` é recusado.
+- **Um link que leva para fora da pasta** não é seguido. Uma tabela alcançada por um deles é recusada, e a mensagem nomeia o link. As outras tabelas da fonte continuam legíveis.
+
+Qualquer fonte `files` também pode declarar um `crawl` em seu mapping, com as mesmas configurações listadas em [Wikipedia](#wikipedia): a fonte então lê páginas web primeiro e pousa cada tabela de dados HTML e cada arquivo CSV, TSV, Excel, JSON, DOCX ou PPTX vinculado em seu diretório como uma tabela. Um rastreamento não pousa arquivos Parquet. Baixe o arquivo e registre-o como uma fonte `parquet`.
+
+Uma fonte `files` não lê um arquivo Parquet com uma coluna comprimida com Brotli, e as fontes `files` e `parquet` do motor Trino também não. A fonte é recusada com o arquivo e a coluna indicados, assim como aquela cujos arquivos Parquet o Provisa não consegue abrir para verificar. Grave o arquivo com zstd ou snappy, ou registre-o como uma fonte `parquet` no motor DuckDB.
 
 #### Pastas de trabalho do Excel {: #excel-workbooks }
 
@@ -423,7 +437,54 @@ No motor DuckDB, `files` é lido de forma nativa, com uma visão de varredura `r
 
 #### Logs {: #logs }
 
-Uma fonte `logs` transforma arquivos de log do servidor Provisa em uma tabela. Você indica os arquivos por um caminho completo ou por um glob, e escolhe o formato em que seus registros são escritos. Cada registro vira uma linha. Um registro que o formato não consegue ler é mantido, com seu texto bruto e o motivo, nunca descartado.
+Um log é lido em uma tabela, uma linha por registro. Há dois lugares para configurar um:
+
+- **O log de uma fonte registrada** é ligado nessa fonte e é mais uma de suas tabelas. Fontes PostgreSQL e Snowflake têm a chave.
+- **Uma fonte `logs`** lê um log a partir de arquivos no servidor Provisa. Use-a para um log que não pertence a nenhuma fonte registrada: o de uma aplicação, de um servidor web ou de um sistema.
+
+**O log de uma fonte registrada.** No formulário de Fontes, abra a aba Settings da fonte e ligue **Read this source's statement log**. A aba então mostra a tabela do log, quantas linhas ela tem, quando foi lida pela última vez e por que a última leitura falhou, se falhou. Em um arquivo de configuração o log fica sob `log` no `mapping` da fonte:
+
+```yaml
+sources:
+  - id: orders-pg
+    type: postgresql
+    # host, port, database, username, password
+    mapping:
+      log:
+        query:
+          on: true
+          glob: /var/log/postgresql/*.csv   # the files the server writes its log to
+  - id: warehouse
+    type: snowflake
+    # host, database, username, password, federation_hints
+    mapping:
+      log:
+        query:
+          on: true
+          credential:                       # optional: a login for this log only
+            username: LOG_READER
+            password: ${secret:SF_LOGS}
+            role: AUDITOR
+```
+
+| Fonte | Lê | Aceita |
+| --- | --- | --- |
+| `postgresql` | Os próprios arquivos de log do PostgreSQL: `.csv`, `.json` ou `.log` simples, identificados pelo nome do arquivo no glob, ou por `format` | `glob`, `format`, `line_prefix` |
+| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` | `credential` |
+
+A tabela é registrada no domínio `ops` como `<source>_query_log`, com os hífens do id da fonte escritos como sublinhados: `orders-pg` dá `orders_pg_query_log`. Ela descreve sua fonte sem que seja preciso dizer. Seus arquivos ou seu histórico são verificados em busca de novos registros a cada 5 minutos para PostgreSQL e a cada hora para Snowflake; defina o Cache TTL da tabela para mudar isso. O que você define na tabela permanece quando as configurações do log mudam.
+
+Desligado, o log não é lido, e a tabela mantém as linhas que tem. Ligado de novo, é lido a partir de onde parou. A tabela não pode ser excluída sozinha; ela sai quando sua fonte é excluída.
+
+`line_prefix` é o `log_line_prefix` do servidor, para seus arquivos de log simples; o formulário pede isso só quando os arquivos são simples, pelo formato escolhido ou pelo nome deles. Cada parte do prefixo que nomeia algo, como `%u` para o usuário, vira uma coluna. Deixe de fora quando o servidor usa o padrão do PostgreSQL, `%m [%p] `.
+
+O histórico do Snowflake é lido pela própria conexão da fonte, com o login da fonte. Esse login precisa de acesso ao schema `ACCOUNT_USAGE` do banco de dados `SNOWFLAKE`. Uma `credential` dá ao log um login próprio, com seu próprio `warehouse` e `role` se você os indicar. Ela é usada para ler esse log e para nada mais, então o login da fonte pode ficar sem o privilégio. A senha deve ser uma referência a um secret.
+
+Uma atualização do histórico do Snowflake continua a partir do último `END_TIME` lido, menos 45 minutos, porque o Snowflake pode adicionar uma instrução à view até esse tempo depois de ela terminar. Uma instrução lida duas vezes é uma linha, pelo seu `QUERY_ID`. Se a view não tiver uma coluna que o Provisa lê, a atualização falha e nomeia a coluna.
+
+Salvar a fonte tenta o histórico do Snowflake uma vez. A fonte é salva mesmo quando seu log não pode ser lido, e uma mensagem dá o motivo. Você também recebe uma mensagem quando o log corresponde a um arquivo que outro log lê.
+
+**Um log lido de arquivos.** Uma fonte `logs` indica os arquivos por um caminho completo ou um glob, e o formato em que seus registros são escritos. Um registro que o formato não consegue ler é mantido, com seu texto bruto e o motivo, nunca descartado.
 
 ```yaml
 sources:
@@ -434,7 +495,7 @@ sources:
       format: macos_install
 ```
 
-O mapping aceita quatro chaves e recusa qualquer outra pelo nome: `glob` e `format` (ambas obrigatórias), e `pattern` e `record_start`, que só o formato `regex` aceita.
+Um log de arquivos aceita `glob` e `format`, e `pattern` e `record_start`, que só o formato `regex` aceita. Uma chave que o mapping não conhece é recusada pelo nome.
 
 ```yaml
     mapping:
@@ -444,11 +505,40 @@ O mapping aceita quatro chaves e recusa qualquer outra pelo nome: `glob` e `form
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-No formulário de Fontes, uma fonte Logs aparece como "Log files" em File. O botão **Preview** mostra os arquivos que o glob encontra, as colunas que o formato dá e as 20 primeiras linhas do arquivo mais recente, antes de qualquer coisa ser salva.
+Uma fonte `logs` contém um log. Uma lista de logs (`logs`) e um log lido por meio de outra fonte (`via`) são recusados pelo nome, com uma indicação da fonte que contém o log.
+
+**O log de um banco de dados não registrado.** Isso é configurado apenas em um arquivo de configuração. Defina `preset: postgresql` no lugar de um formato e indique o banco de dados em `describes`. O preset diz quais colunas contêm a instrução, quando ela rodou e quem a rodou. Ele aceita `format` e `line_prefix` como acima.
+
+```yaml
+    mapping:
+      preset: postgresql
+      glob: /var/log/billing/*.csv
+      describes: billing        # the id the database would be registered under
+```
+
+No formulário de Fontes, uma fonte assim mostra seu log, o banco de dados que ele descreve e seu prefixo de linha, e os salva sem alteração; seus arquivos e seu formato podem ser editados ali. Quando uma fonte é registrada com esse id, seu painel oferece, acima das abas, anexar o log. **Attach the log** o torna o log próprio dessa fonte: a tabela mantém seu nome, suas configurações e suas linhas, o log é lido a partir de onde tinha chegado, e a fonte `logs` é excluída.
+
+**Um log que já está em uma tabela.** `kind`, `describes` e o mapeamento de colunas pertencem à tabela, então uma tabela de qualquer fonte pode carregá-los, sob `log` no arquivo de configuração:
+
+```yaml
+tables:
+  - source_id: ops-pg
+    table: statement_history
+    log:
+      kind: query
+      describes: orders-pg
+      mapping:
+        statement_text: sql_text
+        executed_at: ran_at
+```
+
+No formulário de Fontes, uma fonte Logs aparece como "Log files" em File. O formulário pede os arquivos e seu formato, e tem links para cada fonte PostgreSQL ou Snowflake registrada, onde o log próprio dessa fonte é ligado. Se você escolher um formato PostgreSQL, o formulário diz que este é o log de um banco de dados, e tem links para as fontes PostgreSQL registradas e para uma nova. Você ainda pode salvar: o log é então uma tabela simples de seus registros, que não descreve nenhum banco de dados.
+
+O botão **Preview** mostra os arquivos que o glob encontra, as colunas que o formato dá e as 20 primeiras linhas do arquivo mais recente, antes de qualquer coisa ser salva. O log de uma fonte PostgreSQL tem o mesmo botão.
 
 **O glob.** Deve ser um caminho completo; `~` é expandido e um caminho relativo é recusado ("name the files by their full path"). A correspondência usa o `glob` do Python em modo não recursivo, então `**` se comporta como `*` e corresponde dentro de um único nível de diretório. Só arquivos regulares são tomados, em ordem de nome. Um arquivo vazio é ignorado até ter bytes. O glob pode nomear uma variável de ambiente, como em `${env:LOG_DIR}/*.log`. A fonte guarda a referência como foi escrita e a resolve a cada leitura dos arquivos; uma variável não definida é recusada pelo nome.
 
-**As colunas próprias de cada linha.** Vêm antes das colunas do formato:
+**As colunas próprias de cada linha.** Em um log de arquivos, elas vêm antes das colunas do formato:
 
 | Coluna | Tipo | Conteúdo |
 | --- | --- | --- |
@@ -515,7 +605,7 @@ Aplicam-se duas verificações. A parte fixa do glob, até o primeiro curinga, d
 /home/me/app.log resolves to /home/me/app.log, outside the directories log files may be read from: /var/log
 ```
 
-Ao salvar, o código é `schema.logs_path_refused`; na pré-visualização é um 403 com `logs.path_refused`.
+Ao salvar, o código é `schema.logs_path_refused`, ou `schema.log_path_refused` para o log de uma fonte registrada; na pré-visualização é um 403 com `logs.path_refused`.
 
 **Recusa em ambiente hospedado (SaaS).** Uma implantação que abriga muitas organizações não lê nenhum arquivo de log próprio. Toda verificação de caminho recusa primeiro, ao salvar, na pré-visualização e na leitura, com "`<path>`: a server that holds many organizations reads no log file of its own". Os arquivos são do servidor, não de uma organização em particular, então nenhum tenant pode lê-los. A implantação sabe se abriga muitas organizações pelo seu estado de multitenancy.
 
@@ -540,7 +630,7 @@ Depois registre as tabelas que quiser na tela normal Register Table. Cada arquiv
 
 #### Wikipedia {: #wikipedia }
 
-A Wikipedia percorre as páginas que você indicar. Cada tabela de dados de uma página, e cada arquivo CSV, TSV, Excel, JSON ou Parquet vinculado, vira uma tabela da fonte. Como o Kaggle, ela se registra como fonte `files` com um `crawl` em seu mapping. Adicioná-la não registra nada: um steward registra as tabelas desejadas pela tela normal de Register Table.
+A Wikipedia percorre as páginas que você indicar. Cada tabela de dados de uma página, e cada arquivo CSV, TSV, Excel ou JSON vinculado, vira uma tabela da fonte. Como o Kaggle, ela se registra como fonte `files` com um `crawl` em seu mapping. Adicioná-la não registra nada: um steward registra as tabelas desejadas pela tela normal de Register Table.
 
 **Campos de configuração.**
 
@@ -585,7 +675,7 @@ Apenas tabelas que os editores marcam como tabelas de dados (`table.wikitable`) 
 | `generate_tables_from_html` | não definido | Se tabelas HTML viram tabelas |
 | `html_table_min_rows` | `2` | Menor número de linhas em uma tabela |
 | `html_table_max_rows` | não definido | Maior número de linhas em uma tabela |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | Tipos de arquivo vinculados que viram tabelas |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | Tipos de arquivo vinculados que viram tabelas |
 | `html_cache_ttl` | `1 days` | Por quanto tempo um rastreamento é mantido |
 | `max_html_size` | não definido | A maior página lida, por exemplo `10MB` |
 | `max_data_file_size` | não definido | O maior arquivo de dados lido, por exemplo `100MB` |
@@ -605,7 +695,7 @@ Apenas tabelas que os editores marcam como tabelas de dados (`table.wikitable`) 
 
 ### Conectores SaaS Empresariais {: #enterprise-saas-connectors }
 
-Google Workspace e Microsoft 365 são lidos por carregadores próprios; veja [Google Workspace e Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, o inventário de nuvem e o Splunk são lidos por drivers que rodam como processo próprio e falam o protocolo do PostgreSQL (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), então nenhum deles tem driver direto. No motor DuckDB o endpoint do driver é anexado ao vivo pela extensão postgres: o Register Table lista as tabelas do conector a partir do catálogo anexado, as consultas leem o conector no lugar, e filtros e projeções são empurrados até ele. Todo outro motor pousa as linhas no armazenamento de materialização para a federação. Os pacotes de drivers são baixados por sistema operacional e arquitetura de uma release fixada (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). Um operador pode, em vez disso, indicar por conector uma pasta de pacote compilada para este host em Admin → Configurações → Servidores de conectores (`connectors.<connector>.bundle_dir`); veja [Admin](admin.md). Os cinco conectores Trino (o Jira não tem) sempre comparam nomes sem diferenciar maiúsculas e minúsculas, como cada produto faz.
+Google Workspace e Microsoft 365 são lidos por carregadores próprios; veja [Google Workspace e Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, o inventário de nuvem e o Splunk são lidos por drivers que rodam como processo próprio e falam o protocolo do PostgreSQL (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), então nenhum deles tem driver direto. Nos motores DuckDB, PostgreSQL e ClickHouse o endpoint do driver é anexado ao vivo como servidor PostgreSQL: o Register Table lista as tabelas do conector a partir do catálogo anexado, as consultas leem o conector no lugar, e filtros e projeções são empurrados até ele. Todo outro motor pousa as linhas no armazenamento de materialização para a federação. Os pacotes de drivers são baixados por sistema operacional e arquitetura de uma release fixada (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). Um operador pode, em vez disso, indicar por conector uma pasta de pacote compilada para este host em Admin → Configurações → Servidores de conectores (`connectors.<connector>.bundle_dir`); veja [Admin](admin.md). Os cinco conectores Trino (o Jira não tem) sempre comparam nomes sem diferenciar maiúsculas e minúsculas, como cada produto faz.
 
 #### `sharepoint`
 
@@ -898,7 +988,21 @@ O Google recusa uma busca sob `gmail.metadata`, então `mail_content: headers` c
 | `tasks` | `tasks` | `Tasks.ReadWrite` |
 | toda fonte | `userinfo.email` | `offline_access`, `User.Read` |
 
-Para a forma de organização, o Microsoft exige as permissões de aplicativo `Mail.Read` e `User.Read.All`, mais `Calendars.ReadWrite` e `Tasks.ReadWrite.All` para calendários e tarefas. A service account do Google é autorizada para os escopos em `DELEGATED_SCOPES`, que também incluem a leitura de usuários e membros de grupos do diretório.
+Para a forma de organização, a Microsoft exige as permissões de aplicativo `Mail.Read` e `User.Read.All`, mais `Calendars.ReadWrite` e `Tasks.ReadWrite.All` para calendários e tarefas.
+
+Para o Google, um superadministrador autoriza o ID do cliente da conta de serviço no Admin Console, em Segurança → Controle de dados e acesso → Controles de API → Gerenciar delegação em todo o domínio. Insira os escopos que as fontes da organização usam, separados por vírgulas:
+
+| Usado para | Escopo a autorizar |
+| --- | --- |
+| E-mail, `mail_content: full` | `https://www.googleapis.com/auth/gmail.readonly` |
+| E-mail, `mail_content: headers` | `https://www.googleapis.com/auth/gmail.metadata` |
+| Agenda | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` e `https://www.googleapis.com/auth/calendar.events` |
+| Tarefas | `https://www.googleapis.com/auth/tasks` |
+| `mailboxes: everyone` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| `mailboxes: group` | `https://www.googleapis.com/auth/admin.directory.group.member.readonly` |
+| Uma fonte de arquivos que lê o Google Drive de um usuário (`gdrive_subject`) com a mesma conta de serviço | `https://www.googleapis.com/auth/drive.readonly` |
+
+O Google compara cada escopo exatamente. Um escopo mais amplo não cobre um mais restrito: com apenas `https://www.googleapis.com/auth/drive` autorizado, uma fonte que pede `drive.readonly` é recusada. Uma nova autorização pode levar até 24 horas para valer.
 
 **Atualização e frescor.** Os tipos de sondagem que essas fontes aceitam são `hash` e `none`, e o loader delas fornece o token de mudança:
 
@@ -970,7 +1074,7 @@ GitHub e GitLab são fontes de marca conduzidas por `graphql_remote`: cada uma a
 
 #### Shopify {: #shopify }
 
-O Shopify é uma fonte com marca carregada por `graphql_remote`, sobre a Admin GraphQL API de uma loja. O formulário pede o nome da loja (a parte do endereço de administração antes de `.myshopify.com`), a versão da API (preenchida com `2026-10`, a versão estável mais recente quando o esquema distribuído foi obtido) e um token de acesso da Admin API, enviado no cabeçalho `X-Shopify-Access-Token`. O endpoint é `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Adicionar a fonte verifica o token e não registra nenhuma tabela; suas tabelas são oferecidas sob o namespace `shopify`. O Shopify precifica cada consulta e recusa uma acima de 1.000 pontos, então uma tabela é precificada com as colunas escolhidas quando é registrada e recusada com os números do Shopify quando passa do limite; uma leitura limitada espera o tempo que o Shopify diz que o seu balde precisa. Veja [Esquemas remotos: Shopify](remote-schemas.md#shopify). Ainda não lida contra uma loja real.
+O Shopify é uma fonte com marca carregada por `graphql_remote`, sobre a Admin GraphQL API de uma loja. O formulário pede o nome da loja (a parte do endereço de administração antes de `.myshopify.com`), a versão da API (preenchida com `2026-10`, a versão estável mais recente quando o esquema distribuído foi obtido) e um token de acesso da Admin API, enviado no cabeçalho `X-Shopify-Access-Token`. O endpoint é `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Adicionar a fonte verifica o token e não registra nenhuma tabela; suas tabelas são oferecidas sob o namespace `shopify`. O Shopify precifica cada consulta e recusa uma acima de 1.000 pontos, então uma tabela é precificada com as colunas escolhidas quando é registrada e recusada com os números do Shopify quando passa do limite; uma leitura limitada espera o tempo que o Shopify diz que o seu balde precisa. Veja [Esquemas remotos: Shopify](remote-schemas.md#shopify).
 
 #### Stripe {: #stripe }
 
@@ -1027,6 +1131,72 @@ WHERE t.columns @> jsonb_build_array(
 O mesmo padrão encontra responsáveis que diferem entre o catálogo e os seus domínios, e tabelas certificadas em um e ausentes do outro.
 
 Até que exista uma marca para outro catálogo, você pode adicioná-lo como uma fonte OpenAPI comum, com a sua própria base URL e a URL da especificação.
+
+#### Looker {: #looker }
+
+Looker é uma fonte de marca carregada por `openapi`. Ela aparece no formulário de Fontes como Looker, em Enterprise. Você lê o que o Looker contém sobre seus dados: seus modelos LookML e explores, com seus campos e joins, e seus looks e dashboards.
+
+| Configuração | Valor |
+|---|---|
+| URL base | O endereço da sua instância Looker, como `https://example.cloud.looker.com`, sem barra final |
+| API chamada em | `<base URL>/api/4.0` |
+| Credencial | Um par de chaves de API: o client id e o client secret de um usuário do Looker |
+| Credencial verificada com | `GET /api/4.0/user` |
+
+O Provisa troca o par de chaves por um token de acesso em `<base URL>/api/4.0/login` e envia esse token em cada chamada. A especificação é a que o Looker publica para a API 4.0. Ela vem com o Provisa e não é baixada quando você adiciona a fonte.
+
+Adicionar a fonte não registra tabelas. Como em qualquer fonte OpenAPI, cada operação `GET` é uma tabela oferecida e cada outra operação é um comando oferecido, e você registra as que quiser.
+
+O Looker responde com o que o usuário do par de chaves pode ver. Para ler o SQL por trás dos campos de um explore, dê a esse usuário uma função com a permissão `see_lookml` no modelo.
+
+#### Power BI {: #power-bi }
+
+Uma fonte `powerbi` lê o que o Power BI contém sobre seus dados: seus workspaces, seus modelos semânticos com tabelas, colunas, medidas e relacionamentos, seus relatórios e dashboards, e seu log de atividades. Ela aparece no formulário de Fontes como Power BI, em API. É uma [fonte de código](code-sources.md) integrada. O Provisa escreve o código dela quando você salva a fonte, e o código é do próprio Provisa.
+
+| Configuração | Valor |
+|---|---|
+| `path` | A raiz da Power BI REST API, `https://api.powerbi.com/v1.0/myorg` |
+| `fabric_url` | A raiz da Fabric REST API, `https://api.fabric.microsoft.com/v1` |
+| `auth` | O service principal: `type: oauth2_client_credentials`, `token_url` (`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`), `client_id` e `client_secret` |
+| `workspaces` | Os ids dos workspaces lidos |
+| `activity_days` | Quantos dias do log de atividades são lidos, de 1 a 28 |
+
+O client secret deve ser uma referência `${secret:NAME}`. Uma fonte que dá o secret como valor é recusada ao ser salva, e o secret nunca é escrito no código da fonte. Uma fonte sem workspaces, ou com `activity_days` fora de 1 a 28, é recusada pelo nome. O Power BI guarda 28 dias de atividade.
+
+**O que ela chama.** O service principal faz login com o grant client credentials duas vezes, uma para a Power BI REST API e uma para a Fabric REST API. Depois a fonte chama:
+
+- o scanner de administração, até 100 workspaces por chamada: `POST admin/workspaces/getInfo`, depois `scanStatus` até a varredura ter sucesso, depois `scanResult`. Isso lê os workspaces, seus modelos semânticos com tabelas, colunas, medidas (o DAX delas) e expressões de origem, seus relatórios e dashboards;
+- a definição de cada modelo semântico em TMSL, pelo `getDefinition?format=TMSL` do Fabric. Isso lê seus relacionamentos, e a descrição e a coluna de origem de cada coluna;
+- o log de atividades, `GET admin/activityevents`, um dia UTC por vez nos últimos `activity_days` dias.
+
+Uma chamada que falha, ou uma varredura que não terminou após 60 verificações, é recusada com o endereço e a resposta do Power BI. Uma leitura das APIs responde à leitura de toda tabela por cinco minutos.
+
+**Suas tabelas.** Cada tabela é carregada das APIs quando é lida.
+
+| Tabela | Chave | Contém |
+|---|---|---|
+| `workspaces` | `id` | Cada workspace, com seu tipo, estado, descrição e capacidade |
+| `semantic_models` | `id` | Cada modelo semântico, com seu workspace, quem o configurou, seu modo de armazenamento e quando foi criado |
+| `model_tables` | `semantic_model_id`, `name` | Cada tabela do modelo, com sua expressão de origem e a tabela de banco de dados por trás dela (`backing_server`, `backing_database`, `backing_schema`, `backing_table`), ou `unresolved` dizendo por que não há nenhuma |
+| `model_columns` | `semantic_model_id`, `table_name`, `name` | Cada coluna, com seu tipo de dado, descrição e coluna de origem |
+| `measures` | `semantic_model_id`, `table_name`, `name` | Cada medida, com seu DAX em `expression` |
+| `relationships` | `semantic_model_id`, `name` | Cada relacionamento, com suas duas pontas, cardinalidade, filtragem cruzada e se está ativo |
+| `reports` | `id` | Cada relatório, com seu workspace, modelo semântico, tipo, e quando e por quem foi alterado pela última vez |
+| `dashboards` | `id` | Cada dashboard, com seu workspace e se é somente leitura |
+| `activity_events` | `id` | Cada evento do log de atividades: quando, a operação, o usuário do Power BI (`user_id`), o item e se teve sucesso |
+
+Cada tabela com um `workspace_id` é relacionada a `workspaces`, e cada tabela com um `semantic_model_id` a `semantic_models`; a fonte declara esses relacionamentos ela mesma. As colunas de descrição são marcadas como prosa.
+
+O Provisa encontra a tabela por trás de uma tabela do modelo na sua expressão Power Query M. Ele procura uma chamada `Sql.Database`, `PostgreSQL.Database`, `MySQL.Database` ou `Oracle.Database` que nomeia um servidor e um banco de dados, e o passo de navegação que nomeia o schema e o item. Um passo que se refere a uma expressão compartilhada do modelo é lido através dela. Uma consulta nativa, um arquivo, uma chamada web ou qualquer outra coisa deixa a tabela sem resolução, com o motivo em `unresolved`.
+
+**Descoberta.** `POST /admin/discover/bi/{source_id}` lê os modelos semânticos da fonte e guarda o que eles propõem, cada um para uma pessoa aceitar ou rejeitar:
+
+- cada tabela do modelo propõe a tabela de banco de dados por trás dela, na fonte registrada que alcança esse banco de dados. Aceitá-la é recusado até que a tabela esteja registrada;
+- cada relacionamento cujas duas pontas são tabelas registradas propõe um relacionamento entre elas, listado com os outros candidatos a relacionamento;
+- cada medida propõe uma métrica. Uma medida que é um único `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA` ou `DISTINCTCOUNT` de uma coluna, ou um `COUNTROWS` de uma tabela, é traduzida para seu agregado SQL sobre a tabela registrada por trás dela. Aceitá-la salva a métrica, com o DAX mantido como sua definição. Qualquer outra medida é mantida com seu DAX e o motivo de não ter sido traduzida, e não pode ser aceita;
+- cada descrição propõe um termo de glossário, como rascunho.
+
+`GET /admin/discover/bi/proposals` lista as propostas de tabelas por trás e de métricas com suas decisões. `POST /admin/discover/bi/proposals/{id}/accept` e `.../reject` decidem uma. Ler a fonte de novo atualiza as propostas ainda pendentes, e uma proposta decidida mantém sua decisão.
 
 #### Exclusões em uma fonte construída a partir de uma especificação {: #exclusions-on-a-specification-built-source }
 
@@ -1139,7 +1309,7 @@ organização em que a requisição está atuando.
 
 Um valor sem `${…}` é usado como está. `${env:VAR}` lê o ambiente de processo da implantação e não
 precisa de nada vinculado. `${secret:NAME}` nomeia um segredo que uma organização possui, então ele
-se resolve apenas dentro das próprias operações dessa organização: as costuras de introspecção do
+se resolve apenas dentro das próprias operações dessa organização: os pontos de entrada de introspecção do
 admin e o terminal de consulta que toda interface alcança estabelecem essa vinculação.
 
 O campo guarda o que você digitou, seja qual for a forma como a fonte foi registrada:
@@ -1370,7 +1540,10 @@ sources:
     password: ${env:CLICKHOUSE_PASSWORD}
     federation_hints:
       secure: "true"              # optional — enables TLS on the HTTP interface
+      native_port: "9440"         # optional — ClickHouse's native protocol port (9000, 9440 with TLS)
 ```
+
+`port` é sempre a porta HTTP do ClickHouse. O motor PostgreSQL lê uma fonte ClickHouse no local por meio do pg_clickhouse. Com `native_port` declarada, ele faz o attach com o driver binário do pg_clickhouse nessa porta, que mantém suas conexões abertas. Sem ela, o attach usa o driver http em `port`, que abre uma nova conexão para cada instrução que envia ao ClickHouse. Uma subconsulta que roda uma vez por linha externa envia uma instrução por linha. Sob concorrência, as conexões fechadas podem esgotar as portas locais do host do motor a cerca de 470 novas conexões por segundo para um endereço ClickHouse, depois do que as leituras da fonte falham com `Connection reset by peer`. Declare `native_port` para uma fonte ClickHouse lida no motor PostgreSQL. Um valor que não seja uma porta de 1 a 65535 é recusado quando a fonte é salva, assim como `native_port` em qualquer outro tipo de fonte.
 
 O registro como fonte nomeada é independente de selecionar o mesmo warehouse como o motor de federação. Uma fonte Snowflake em um motor DuckDB pousa uma réplica no DuckDB, não no Snowflake.
 
@@ -1404,7 +1577,7 @@ Todas as fontes compartilham um conjunto comum de campos.
 | `password` | Não | `""` | Senha; use `${env:VAR}` ou `${secret:NAME}` em vez de um literal (veja abaixo) |
 | `path` | Não | `null` | Caminho de arquivo ou URI em nuvem para fontes baseadas em arquivo e objeto/lake |
 | `base_url` | Não | `null` | URL base para fontes OpenAPI |
-| `pool_min` | Não | `1` | Tamanho mínimo do pool de conexão |
+| `pool_min` | Não | `1` | Mínimo de conexões que cada processo worker mantém abertas com esta fonte |
 | `pool_max` | Não | `10` | Máximo de conexões que cada processo worker abre com esta fonte; veja [Conexões com uma fonte](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | Não | `false` | Roteia conexões através do PgBouncer |
 | `pgbouncer_port` | Não | `6432` | Porta do PgBouncer |
@@ -1716,6 +1889,10 @@ auth:
 
 `assignments_source: claims` lê atribuições de função das claims JWT. `assignments_source: provisa` as lê do próprio armazenamento de atribuições do Provisa.
 
+Com várias organizações, deixe `default_assignments` vazio. A função de cada pessoa vem do convite dela ou do administrador dela.
+
+Com `firebase`, coloque tudo o que o Provisa lê sobre uma pessoa nos custom claims da conta, definidos com o `set_custom_user_claims` do Admin SDK: `roles`, as listas de direitos e os atributos que as regras de linha comparam. O Provisa lê a conta de novo enquanto uma conexão pgwire ou Bolt está aberta, e enquanto uma assinatura está em execução se suas funções vêm de claims (`assignments_source: claims`) ou se `auth.directory` está definido. Um claim que está só no token, como um passado a `create_custom_token` ou adicionado por uma blocking function, não está na conta. A conexão ou a assinatura então termina e pede à pessoa que entre de novo. Faz o mesmo quando um claim é alterado na conta ou removido dela.
+
 ---
 
 ## Roteamento de Execução {: #execution-routing }
@@ -1740,7 +1917,7 @@ Consultas Cypher precisam usar acessos a propriedades na cláusula `RETURN` (`RE
 
 Declare uma fonte `neo4j` e suas tabelas em YAML. Cada tabela exige um `query_template` (o Cypher que produz suas linhas) e colunas tipadas. A chave `query_template` é inválida sob qualquer outro tipo de fonte.
 
-Uma fonte exige `host`, `port` e `database`. Linhas são buscadas fazendo POST de `{"statements": [{"statement": <cypher>}]}` para `/db/<database>/tx/commit` (a API de transação HTTP do Neo4j). Uma resposta com uma lista `errors` não vazia é tratada como uma consulta falha, não como um resultado vazio.
+Uma fonte exige `host`, `port` e `database`. Defina `federation_hints: {use_https: "true"}` para acessá-la por HTTPS; se omitido, as requisições e as credenciais que elas levam trafegam por http sem criptografia. Linhas são buscadas fazendo POST de `{"statements": [{"statement": <cypher>}]}` para `/db/<database>/tx/commit` (a API de transação HTTP do Neo4j). Uma resposta com uma lista `errors` não vazia é tratada como uma consulta falha, não como um resultado vazio.
 
 Cada coluna exige `data_type`. O loader mapeia tipos de config para o tipo de coluna de API usado no momento da consulta:
 
@@ -1983,7 +2160,7 @@ sources:
   cache_ttl: 86400
 ```
 
-Em um arquivo de configuração, você escreve o endpoint e a atualização diária. No formulário Sources, escolher Wikidata preenche ambos.
+Em um arquivo de configuração, você escreve o endpoint e a atualização diária. No formulário Sources, escolher Wikidata preenche ambos. Para uma configuração completa, unida ao GLEIF e aos seus próprios clientes, veja o [exemplo prático](entities-gleif-wikidata.md).
 
 ## Exemplos de Conexão {: #connection-examples }
 
@@ -2035,6 +2212,7 @@ Em um arquivo de configuração, você escreve o endpoint e a atualização diá
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### Consulta Entre Fontes {: #cross-source-query }

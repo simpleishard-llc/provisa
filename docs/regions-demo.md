@@ -41,7 +41,7 @@ Open the **eu** UI at http://127.0.0.1:8310 and the **us** UI at http://127.0.0.
 - **A cross-region read.** On the **us** node, query the `intake_eu` table (homed in eu). The us node
   reads it from eu's replica store. The data is processed and kept in eu and read from us under one model.
 - **The 503 refusal when a home region is stopped.** Stop just the eu node (leave us up), then on the
-  us node read `intake_eu` again. The read is refused by name, because eu's store is not reachable.
+  us node read `intake_eu` again. The read is refused, because eu's store is not reachable.
 - **A data_residency refusal, by name.** `data_residency` is the right to set an object's region.
   The launcher seeds two basic-auth logins, printed on start. `operator` holds the `org_admin` role
   plus `residency_steward`. `residency_steward` has a grant covering every region, so it can register

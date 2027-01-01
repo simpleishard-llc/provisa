@@ -90,6 +90,13 @@
     "deleteAria": "מחיקת {{name}}",
     "filterPlaceholder": "סינון טריגרים ועמודות",
     "closeForm": "סגירת הטופס",
-    "noMatch": "אין טריגרים תואמים"
+    "noMatch": "אין טריגרים תואמים",
+    "kindAgent": "סוכן",
+    "agentLabel": "סוכן",
+    "agentPlaceholder": "בחרו סוכן…",
+    "agentHint": "הוא פועל עבורכם, במסגרת מה שאישרתם בעמוד שלו. בלי אישור הוא לא עושה דבר.",
+    "personLabel": "פועל עבור",
+    "validationAgentRequired": "בחרו את הסוכן שהוא מפעיל.",
+    "agentsLoadFailed": "לא ניתן היה לקרוא את הסוכנים: {{error}}"
   }
 }

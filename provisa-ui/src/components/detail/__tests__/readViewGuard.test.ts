@@ -32,8 +32,9 @@ const PANELS: Readonly<Record<string, Panel>> = {
   Relationships: {
     read: ["components/relationships/RelationshipRead.tsx"],
     form: [
-      "components/relationships/RelationshipDetail.tsx",
+      "components/relationships/RelationshipEdit.tsx",
       "components/relationships/JunctionPanel.tsx",
+      "components/relationships/LabelSourceField.tsx",
     ],
   },
   "Security › Roles": {
@@ -177,6 +178,9 @@ const PANELS: Readonly<Record<string, Panel>> = {
       "pages/tables/RecurrenceBuilder.tsx",
       "pages/tables/ViewDefinitionForm.tsx",
       "pages/tables/RegisterTableForm.tsx",
+      "pages/tables/RegisterSchemaField.tsx",
+      "pages/tables/RegisterWatermarkField.tsx",
+      "pages/tables/FilesGlobFields.tsx",
       "pages/tables/FilesGlobFieldset.tsx",
       // REQ-2234: Register Table's fields its detail panel edits too.
       "pages/tables/ImportSetField.tsx",

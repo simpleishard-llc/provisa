@@ -50,16 +50,16 @@ def test_require_capability_skips_for_anonymous_user():
     # REQ-058: In dev/no-auth mode (anonymous identity), enforcement is skipped.
     from unittest.mock import MagicMock, patch
 
-    from provisa.api.admin.capabilities import require_capability, _ANONYMOUS
+    from provisa.api.admin.capabilities import require_capability
 
     identity = MagicMock()
-    identity.user_id = _ANONYMOUS
+    identity.user_id = "anonymous"
 
     info = MagicMock()
 
     with (
         patch("provisa.api.admin.capabilities._identity_from_info", return_value=identity),
-        patch("provisa.api.app.state", MagicMock()),
+        patch("provisa.api.app.state", MagicMock(auth_middleware_active=False)),
     ):
         # Should not raise for anonymous user
         result = require_capability(info, "source_registration")
@@ -76,7 +76,7 @@ def test_require_capability_skips_for_none_identity():
 
     with (
         patch("provisa.api.admin.capabilities._identity_from_info", return_value=None),
-        patch("provisa.api.app.state", MagicMock()),
+        patch("provisa.api.app.state", MagicMock(auth_middleware_active=False)),
     ):
         result = require_capability(info, "table_registration")
         assert result is None

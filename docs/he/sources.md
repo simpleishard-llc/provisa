@@ -2,15 +2,16 @@
 
 ## מודל הביצוע {: #execution-model }
 
-כל שאילתה רצה בסופו של דבר דרך מנוע הפדרציה, וזה מה שמאפשר לצרף כל מקור לכל מקור אחר. איך מקור מגיע לשם תלוי באופן שבו Provisa מגיע אליו, וזה ממקם כל מקור באחת מחמש קבוצות.
+כל שאילתה רצה בסופו של דבר דרך מנוע הפדרציה, וזה מה שמאפשר לצרף כל מקור לכל מקור אחר. איך מקור מגיע לשם תלוי באופן שבו Provisa מגיע אליו, וזה ממקם כל מקור באחת משש קבוצות.
 
 | קטגוריה | יש דרייבר ישיר | יש מחבר מפודרר | דוגמאות |
 | --- | --- | --- | --- |
 | **תמיכה ישירה** | כן | כן | PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, Oracle, DuckDB |
-| **פדרציה בלבד** | לא | כן | Redshift, Druid, Exasol, Hive, Iceberg, Delta Lake, Hive (S3-backed) |
+| **פדרציה בלבד** | לא | כן | Redshift, Exasol, Hive, Iceberg, Delta Lake, Hive (S3-backed) |
 | **קריאה ישירה (עותק משוכפל)** | כן | כן | Snowflake, Databricks, ClickHouse. הדרייבר קורא נתונים ומנחית עותק משוכפל; השאילתות רצות מול העותק המשוכפל במנוע הפעיל |
 | **ישיר (ללא מחבר חוצה-מקורות)** | כן | לא | Athena. הצהרות על מקור בודד רצות במלואן ב-Athena; הצטרפויות בין מקורות מנחיתות עותק משוכפל מלא |
-| **מטריאליזציה → פדרציה** | לא | לא | REST/OpenAPI, remote GraphQL, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (push receiver), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365, QuickBooks Online |
+| **נקרא בזמן אמת על ידי Provisa** | לא | קורא ש-Provisa מפעילה | REST/OpenAPI, remote GraphQL, OData, Power BI, Trino, Elasticsearch, Druid, Azure Cosmos DB, SharePoint, Salesforce, ServiceNow, Jira, Cloud inventory, Splunk, GovData |
+| **מטריאליזציה → פדרציה** | לא | לא | gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (push receiver), Logs, Google Workspace, Microsoft 365, QuickBooks Online |
 
 מקורות מסוג **תמיכה ישירה** עונים על שאילתה שנוגעת רק בהם דרך הדרייבר שלהם, בפחות מ-100ms, בלי לעבור דרך מנוע הפדרציה. הם שומרים על המחבר המלא שלהם, כך שהם עדיין מצטרפים למקורות אחרים דרך המנוע.
 
@@ -20,13 +21,15 @@
 
 למקורות מסוג **ישיר (ללא מחבר חוצה-מקורות)** יש DirectDriver שמריץ הצהרה על מקור בודד במלואה בתוך המקור, וכל מסנן, עמודה והגבלה מועברים אליו. אין להם מחבר Trino, ולכן כשהצהרה מצרפת אחד מהם למקור אחר, הדרייבר קורא את הנתונים ומנחית עותק משוכפל, וההצטרפות רצה מול העותק הזה במנוע הפעיל.
 
+מקורות **הנקראים בזמן אמת על ידי Provisa** עוברים דרך קורא ש-Provisa מפעילה עבורם. הקורא מדבר PostgreSQL, ולכן המנועים DuckDB, PostgreSQL ו-ClickHouse מחברים אותו כמו מסד נתונים של PostgreSQL, ושום דבר אינו מועתק מראש. הוא שולח למקור כל מסנן, עמודה והגבלה שהמקור יכול להחיל במדויק. את השאר מחיל המנוע. במנוע Trino, מקור שיש ל-Trino מחבר משלו עבורו, כמו Elasticsearch או Druid, נקרא דרך המחבר הזה. מנוע שאינו יכול לחבר את הקורא מנחית עותק משוכפל.
+
 גם למקורות **מטריאליזציה** אין מחבר מפודרר. Provisa שולף את הנתונים שלהם, בעת ההפעלה או בזמן השאילתה, ושומר אותם במטמון כ-Parquet ב-S3 או ב-PostgreSQL. משם מנוע הפדרציה מגיע אליהם לשאילתות חוצות מקורות.
 
 ---
 
 ## כל המקורות {: #all-sources }
 
-Provisa רושמת **85** סוגי מקור, אלה שטופס המקורות מציע. הטבלאות שלהלן מכסות את כל 85; המספור הוא הספירה.
+Provisa רושמת **87** סוגי מקור, אלה שטופס המקורות מציע. הטבלאות שלהלן מכסות את כל 87; המספור הוא הספירה.
 
 | # | קבוצה | סוגי מקור |
 | --- | --- | --- |
@@ -42,12 +45,12 @@ Provisa רושמת **85** סוגי מקור, אלה שטופס המקורות מ
 | 52–56 | [מבוססי קובץ](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observability ואחרים](#observability-other) | `google_sheets`, `prometheus` |
 | 59–67 | [מחברי SaaS ארגוניים](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
-| 68–79 | [מקורות API](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
-| 80 | [GovData](#govdata) | `govdata` |
-| 81–82 | [בודקי איכות נתונים](#data-quality-checkers) | `soda`, `great_expectations` |
-| 83 | [Data Profiler](#data-profiler) | `data_profiler` |
-| 84 | [ערכות נתונים של Kaggle](#kaggle-datasets) | Kaggle (מוכן דרך טופס המקורות; נרשם כמקור מסוג `files` — ראו [ערכות נתונים של Kaggle](#kaggle-datasets)) |
-| 85 | [Wikipedia](#wikipedia) | Wikipedia (נרשם כמקור מסוג `files` שסורק את הדפים הנקובים — ראו [Wikipedia](#wikipedia)) |
+| 68–81 | [מקורות API](#api-sources) | `openapi`, `odata`, [`powerbi`](#power-bi), [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, Looker (ראו [Looker](#looker)), SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [בודקי איכות נתונים](#data-quality-checkers) | `soda`, `great_expectations` |
+| 85 | [Data Profiler](#data-profiler) | `data_profiler` |
+| 86 | [ערכות נתונים של Kaggle](#kaggle-datasets) | Kaggle (מוכן דרך טופס המקורות; נרשם כמקור מסוג `files` — ראו [ערכות נתונים של Kaggle](#kaggle-datasets)) |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia (נרשם כמקור מסוג `files` שסורק את הדפים הנקובים — ראו [Wikipedia](#wikipedia)) |
 
 מסמך עזר לכל סוג מקור שנתמך על ידי Provisa. "דרייבר ישיר" פירושו ששאילתות חד-מקוריות מבוצעות מול המקור באופן ילידי (מתחת ל-100ms). "שם המחבר" הוא המחבר המפודרר שבו נעשה שימוש כאשר המקור משתתף ב-JOIN רב-מקורי.
 
@@ -129,7 +132,7 @@ Detect הוא כפתור בטופס. הוא מריץ בדיקות לקריאה �
 | `athena` | AthenaDriver | — | athena | חלקי (INSERT תמיד; UPDATE/DELETE/MERGE רק ב-Iceberg) | שאילתה ללא שרת על S3; הצהרות על מקור בודד מופעלות ב-Athena במלואן; הצטרפויות בין מקורות מנחיתות עותק; `region` נדרש ב-`federation_hints` |
 | `fabric` | MssqlWarehouseDriver | — | tsql | מפודרר | Microsoft Fabric Warehouse; T-SQL מעל TDS, אימות Azure AD; מנחית עותק משוכפל |
 | `synapse` | MssqlWarehouseDriver | — | tsql | מפודרר | Azure Synapse SQL; T-SQL מעל TDS, אימות Azure AD; מנחית עותק משוכפל |
-| `trino` | SQLAlchemyDriver | — | — | מפודרר | קריאה של קואורדינטור Trino/Presto מרוחק דרך דיאלקט ה-trino של SQLAlchemy; מנחית עותק משוכפל על כל מנוע |
+| `trino` | SQLAlchemyDriver | — | — | מפודרר | קואורדינטור Trino או Presto מרוחק, הנקרא בזמן אמת. `database` הוא `catalog` או `catalog/schema`. פורט 443 משתמש ב-HTTPS. הסיסמה היא הפניה לכספת או לסביבה |
 
 #### `athena`
 
@@ -208,10 +211,10 @@ Amazon Athena הוא שירות שאילתות ללא שרת על נתונים �
 
 | סוג מקור | דרייבר ישיר | שם המחבר | דיאלקט | מוטציות | הערות |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
-| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | מפודרר | קורא באמצעות clickhouse-connect (HTTP); `secure: "true"` ב-`federation_hints` עבור TLS |
-| `druid` | — | druid | druid | לא | — |
+| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | מפודרר | קורא באמצעות clickhouse-connect (HTTP); `secure: "true"` ב-`federation_hints` עבור TLS; `native_port` לחיבור הבינארי של מנוע PostgreSQL |
+| `druid` | — | druid (Trino) | druid | לא | נקרא בזמן אמת מה-broker שב-`host` וב-`port`. במנוע Trino קורא אותו המחבר של Trino |
 | `exasol` | — | exasol | exasol | לא | — |
-| `elasticsearch` | HTTP (מנועים ילידיים) | elasticsearch (Trino) | — | לא | ב-Trino המחבר קורא אותו, ומאפייניו מגיעים מ-DSL המיפוי של הסוג; בכל מנוע אחר Provisa קוראת את האינדקס דרך HTTP (אינדקסים ומיפוי עבור Register Table, קריאת scroll עבור הנחתה) ומנחיתה את השורות |
+| `elasticsearch` | — | elasticsearch (Trino) | — | לא | נקרא בזמן אמת. הטבלאות שלו הן האינדקסים של האשכול, הכינויים שלהם וכל טבלה שתגדירו ב-`mapping.tables`, עם עמודות ממיפוי האינדקס. במנוע Trino קורא אותו המחבר של Trino, ומאפייניו מגיעים מ-DSL המיפוי של הסוג |
 | `pinot` | — | pinot | — | לא | מחבר `pinot` של Trino; `pinot.controller-urls` = host:port של בקר ה-Pinot |
 
 ### Data Lake / פורמטי טבלה פתוחים {: #data-lake-open-table-formats }
@@ -229,9 +232,10 @@ Amazon Athena הוא שירות שאילתות ללא שרת על נתונים �
 
 ל-`mongodb`, `cassandra` ו-`redis` יש מחברי Trino (`redis` בונה את המאפיינים שלו מ-DSL המיפוי של הסוג).
 
-| סוג מקור | שם המחבר | מוטציות |
-| ------------ | ----------------- | ----------- |
-| `mongodb` | mongodb | לא |
+| סוג מקור | שם המחבר | מוטציות | הערות |
+| ------------ | ----------------- | ----------- | --- |
+| `mongodb` | mongodb (Trino) | לא | במנוע DuckDB, האוספים נקראים מרפליקה. הגדירו `cache_ttl` על המקור או על הטבלה, או השתמשו ב-`change_signal: native`; בלי אחד מהם הקריאות נדחות |
+| `cosmosdb` | — | לא | נקרא בזמן אמת. `host` הוא נקודת הקצה של החשבון. התחברו עם מפתח החשבון, או עם service principal של Microsoft Entra: הגדירו את `federation_hints.auth` ל-`entra`, יחד עם `federation_hints.tenant_id` ו-`federation_hints.client_id`. ל-Cosmos DB אין סכמה, ולכן לטבלה יש העמודות שתרשמו |
 | `cassandra` | cassandra (Trino); קריאת CQL דרך cassandra-driver בכל מנוע אחר | לא | Keyspace הם סכמות; Register Table מציג את הטבלאות של keyspace ומקצה טיפוסים לעמודות לפי מטא-נתוני הסכמה של האשכול (מפתחות מחיצה כמפתחות ראשיים); התוסף `cassandra` מתקין את הדרייבר |
 | `redis` | redis (Trino); קריאת redis-py ללא HTTP בכל מנוע אחר | לא | קידומת מפתח `<table>:*` היא טבלה ו-hash הוא שורה; Register Table מציג את הקידומות הקיימות ומקצה טיפוסים לעמודות הקידומת לפי ה-hashes שלה (רשומת `mapping.tables` עוקפת תבנית, עמודת מפתח, טיפוס ערך ועמודות) |
 
@@ -271,7 +275,7 @@ Amazon Athena הוא שירות שאילתות ללא שרת על נתונים �
 ```
 
 - `query` הוא תמיד ארגומנט; `using`, `filter`, `limit`, `score_threshold` ו-`model` אופציונליים. כל ערך ב-`using`, `filter`, `limit` או `score_threshold` שהוא בדיוק `"@name"` הוא אף הוא ארגומנט.
-- כל ארגומנט הוא פרמטר של הטבלה (`query_arg`), המומר בקפדנות לטיפוס שהוצהר לו ומוכנס לבקשה כערך JSON, לעולם לא לטקסט שלה. הארגומנט של `query` הוא `array(double)` והוא חובה.
+- כל ארגומנט הוא פרמטר של הטבלה (`query_arg`), המומר בקפדנות לטיפוס שהוצהר לו ומוכנס לבקשה כערך JSON, לעולם לא לטקסט שלה. הארגומנט של השאילתה הוא `array(double)` והוא חובה.
 - מי שקורא מעביר ארגומנטים כמו כל פרמטר: `SELECT id, score, title FROM docs_search WHERE _nf_query_vector = '[0.1, 0.2, …]' AND _nf_lang = 'en'` ב-SQL, ארגומנטים של שדות ב-GraphQL.
 - ארגומנט אופציונלי שלא ניתן אינו מסנן דבר: התנאי שלו מושמט מהמסנן. ללא `limit` חיפוש מחזיר את ברירת המחדל של Qdrant, 10 נקודות.
 - המסנן מוחל על ידי Qdrant לפני בחירת הנקודות הקרובות ביותר, ולכן הוא מדויק. כל תנאי אחר בהצהרה מצמצם לאחר מכן את הנקודות שהחיפוש החזיר; הוא אינו שולף עוד.
@@ -312,6 +316,8 @@ WHERE s._nf_k = 3
 | סוג מקור | מנגנון | מוטציות |
 | ------------ | ----------- | ----------- |
 | `ingest` | שירותים חיצוניים שולחים POST של אירועי JSON; התוצאות עוברות מטריאליזציה | לא |
+
+בקשה ל-`POST /data/ingest/{source_id}/{table}` נושאת אובייקט JSON אחד או מערך של כאלה. האירועים שלה נשמרים כולם או אף אחד: הם נכתבים בטרנזקציה אחת, כך שכאשר אחד מהם אינו יכול להישמר אף אחד אינו נשמר, והשולח מקבל את השגיאה ויכול לשלוח את הבקשה שוב. פריט שאינו אובייקט JSON מכשיל את הבקשה בסטטוס 400 ובשגיאה הנוקבת במיקומו, בספירה מ-1. אירועים של בקשות נפרדות לעולם אינם מקובצים לכתיבה אחת.
 
 ### גרף וסמנטיקה {: #graph-semantic }
 
@@ -384,7 +390,15 @@ WHERE s._nf_k = 3
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-כל מקור `files` יכול גם להצהיר על `crawl` ב-mapping שלו, עם אותן הגדרות המפורטות תחת [Wikipedia](#wikipedia): המקור קורא תחילה דפי אינטרנט ומנחית כל טבלת HTML של נתונים וכל קובץ נתונים מקושר בספרייה שלו כטבלה.
+מקור `files` קורא רק את מה שנמצא תחת הנתיב שלו:
+
+- **נתיב שנוקב בקובץ אחד** מכיל רק את הקובץ הזה. כדי לקרוא את הקבצים שלצידו, תנו את התיקייה.
+- **תבנית הקבצים של טבלה** היא יחסית לתיקייה של המקור. תבנית שיוצאת מהתיקייה, נוקבת במקום משלה או מכילה `${` נדחית.
+- **קישור שמוביל אל מחוץ לתיקייה** לא נעקב. טבלה שמגיעים אליה דרך קישור כזה נדחית, וההודעה נוקבת בקישור. שאר הטבלאות של המקור נשארות קריאות.
+
+כל מקור `files` יכול גם להצהיר על `crawl` ב-mapping שלו, עם אותן הגדרות המפורטות תחת [Wikipedia](#wikipedia): המקור קורא תחילה דפי אינטרנט ומנחית כל טבלת HTML של נתונים וכל קובץ CSV, TSV, Excel, JSON, DOCX או PPTX מקושר בספרייה שלו כטבלה. סריקה אינה מנחיתה קובצי Parquet. הורידו את הקובץ ורשמו אותו כמקור `parquet`.
+
+מקור `files` אינו קורא קובץ Parquet שיש בו עמודה דחוסה ב-Brotli, וכך גם מקורות `files` ו-`parquet` של מנוע Trino. המקור נדחה תוך ציון שם הקובץ ושם העמודה, וכך נדחה גם מקור ש-Provisa אינה יכולה לפתוח את קובצי ה-Parquet שלו לבדיקה. כתבו את הקובץ עם zstd או snappy, או רשמו אותו כמקור `parquet` במנוע DuckDB.
 
 #### חוברות Excel {: #excel-workbooks }
 
@@ -423,7 +437,54 @@ WHERE s._nf_k = 3
 
 #### Logs {: #logs }
 
-מקור `logs` הופך קובצי יומן שבשרת Provisa לטבלה אחת. נוקבים בקבצים לפי נתיב מלא או glob, ובוחרים את הפורמט שבו הרשומות שלהם כתובות. כל רשומה הופכת לשורה. רשומה שהפורמט אינו מצליח לקרוא נשמרת, עם הטקסט הגולמי שלה והסיבה, ולעולם אינה נזרקת.
+יומן נקרא לתוך טבלה, שורה אחת לכל רשומה. יש שני מקומות להגדיר יומן:
+
+- **היומן של מקור רשום** מופעל באותו מקור, והוא עוד אחת מהטבלאות שלו. למקורות PostgreSQL ו-Snowflake יש את המתג.
+- **מקור `logs`** קורא יומן אחד מקבצים בשרת Provisa. השתמשו בו עבור יומן שאינו שייך לשום מקור רשום: יומן של אפליקציה, של שרת אינטרנט או של מערכת.
+
+**היומן של מקור רשום.** בטופס המקורות, פתחו את הלשונית Settings של המקור והפעילו את **Read this source's statement log**. הלשונית מציגה אז את טבלת היומן, כמה שורות יש בה, מתי נקראה לאחרונה, ומדוע הקריאה האחרונה נכשלה אם נכשלה. בקובץ תצורה היומן נמצא תחת `log` ב-`mapping` של המקור:
+
+```yaml
+sources:
+  - id: orders-pg
+    type: postgresql
+    # host, port, database, username, password
+    mapping:
+      log:
+        query:
+          on: true
+          glob: /var/log/postgresql/*.csv   # the files the server writes its log to
+  - id: warehouse
+    type: snowflake
+    # host, database, username, password, federation_hints
+    mapping:
+      log:
+        query:
+          on: true
+          credential:                       # optional: a login for this log only
+            username: LOG_READER
+            password: ${secret:SF_LOGS}
+            role: AUDITOR
+```
+
+| מקור | קורא | מקבל |
+| --- | --- | --- |
+| `postgresql` | קובצי היומן של PostgreSQL עצמו: `.csv`, `.json` או `.log` פשוט, לפי שם הקובץ ב-glob, או לפי `format` | `glob`, `format`, `line_prefix` |
+| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` | `credential` |
+
+הטבלה נרשמת בדומיין `ops` בשם `<source>_query_log`, כשהמקפים במזהה המקור נכתבים כקווים תחתונים: `orders-pg` נותן `orders_pg_query_log`. היא מתארת את המקור שלה בלי שיצטרכו לומר לה. הקבצים או ההיסטוריה שלה נבדקים לאיתור רשומות חדשות כל 5 דקות עבור PostgreSQL וכל שעה עבור Snowflake; הגדירו את ה-Cache TTL של הטבלה כדי לשנות זאת. מה שמגדירים בטבלה נשאר כשהגדרות היומן משתנות.
+
+כשהוא כבוי, היומן אינו נקרא, והטבלה שומרת את השורות שיש בה. כשהוא מופעל שוב, הקריאה ממשיכה מהמקום שבו נעצרה. אי אפשר למחוק את הטבלה בפני עצמה; היא נמחקת כשהמקור שלה נמחק.
+
+`line_prefix` הוא ה-`log_line_prefix` של השרת, עבור קובצי היומן הפשוטים שלו; הטופס מבקש אותו רק כשהקבצים פשוטים, לפי הפורמט שנבחר או לפי שמם. כל חלק בקידומת שנוקב במשהו, כגון `%u` עבור המשתמש, הופך לעמודה. השמיטו אותו כשהשרת משתמש בברירת המחדל של PostgreSQL, `%m [%p] `.
+
+ההיסטוריה של Snowflake נקראת דרך החיבור של המקור עצמו, עם פרטי הכניסה של המקור. פרטי כניסה אלה צריכים גישה לסכמה `ACCOUNT_USAGE` של מסד הנתונים `SNOWFLAKE`. `credential` נותן ליומן פרטי כניסה משלו, עם `warehouse` ו-`role` משלו אם נוקבים בהם. הם משמשים לקריאת היומן הזה ולשום דבר אחר, כך שפרטי הכניסה של המקור יכולים להסתדר בלי ההרשאה. הסיסמה חייבת להיות הפניה לסוד.
+
+רענון של ההיסטוריה של Snowflake ממשיך מה-`END_TIME` המאוחר ביותר שנקרא, פחות 45 דקות, כי Snowflake עשויה להוסיף הצהרה לתצוגה זמן רב כזה אחרי שהסתיימה. הצהרה שנקראה פעמיים היא שורה אחת, לפי ה-`QUERY_ID` שלה. אם בתצוגה חסרה עמודה ש-Provisa קוראת, הרענון נכשל ונוקב בשם העמודה.
+
+שמירת המקור מנסה את ההיסטוריה של Snowflake פעם אחת. המקור נשמר גם כשאי אפשר לקרוא את היומן שלו, והודעה מציינת את הסיבה. מקבלים הודעה גם כשהיומן תואם קובץ שיומן אחר קורא.
+
+**יומן שנקרא מקבצים.** מקור `logs` נוקב בקבצים לפי נתיב מלא או glob, ובפורמט שבו הרשומות שלהם כתובות. רשומה שהפורמט אינו מצליח לקרוא נשמרת, עם הטקסט הגולמי שלה והסיבה, ולעולם אינה נזרקת.
 
 ```yaml
 sources:
@@ -434,7 +495,7 @@ sources:
       format: macos_install
 ```
 
-ה-mapping מקבל ארבעה מפתחות ודוחה כל מפתח אחר בשמו: `glob` ו-`format` (שניהם חובה), ו-`pattern` ו-`record_start`, שרק הפורמט `regex` מקבל.
+יומן של קבצים מקבל `glob` ו-`format`, ו-`pattern` ו-`record_start`, שרק הפורמט `regex` מקבל. מפתח שה-mapping אינו מכיר נדחה בשמו.
 
 ```yaml
     mapping:
@@ -444,11 +505,40 @@ sources:
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-בטופס המקורות, מקור Logs מופיע בשם "Log files" תחת File. הכפתור **Preview** מציג את הקבצים שה-glob תופס, את העמודות שהפורמט נותן ואת 20 השורות הראשונות מהקובץ החדש ביותר, עוד לפני שמשהו נשמר.
+מקור `logs` מחזיק יומן אחד. רשימת יומנים (`logs`) ויומן שנקרא דרך מקור אחר (`via`) נדחים בשמם, עם הפניה למקור שמחזיק את היומן.
+
+**היומן של מסד נתונים שאינו רשום.** זה מוגדר בקובץ תצורה בלבד. הגדירו `preset: postgresql` במקום פורמט, ונקבו במסד הנתונים ב-`describes`. ה-preset קובע אילו עמודות מחזיקות את ההצהרה, מתי היא רצה ומי הריץ אותה. הוא מקבל `format` ו-`line_prefix` כמו למעלה.
+
+```yaml
+    mapping:
+      preset: postgresql
+      glob: /var/log/billing/*.csv
+      describes: billing        # the id the database would be registered under
+```
+
+בטופס המקורות מקור כזה מציג את היומן שלו, את מסד הנתונים שהוא מתאר ואת קידומת השורה שלו, ושומר אותם ללא שינוי; את הקבצים והפורמט שלו אפשר לערוך שם. כשמקור נרשם תחת המזהה הזה, הלוח שלו מציע, מעל הלשוניות שלו, לצרף את היומן. **Attach the log** הופך אותו ליומן של אותו מקור: הטבלה שומרת את שמה, את ההגדרות שלה ואת השורות שלה, הקריאה ממשיכה מהמקום שאליו הגיעה, ומקור ה-`logs` נמחק.
+
+**יומן שכבר נמצא בטבלה.** `kind`, `describes` ומיפוי העמודות שייכים לטבלה, כך שטבלה של כל מקור יכולה לשאת אותם, תחת `log` בקובץ התצורה:
+
+```yaml
+tables:
+  - source_id: ops-pg
+    table: statement_history
+    log:
+      kind: query
+      describes: orders-pg
+      mapping:
+        statement_text: sql_text
+        executed_at: ran_at
+```
+
+בטופס המקורות, מקור Logs הוא "Log files" תחת File. הטופס מבקש את הקבצים ואת הפורמט שלהם, ומקשר לכל מקור PostgreSQL או Snowflake רשום, שבו מופעל היומן של אותו מקור. אם בוחרים פורמט PostgreSQL, הטופס אומר שזהו יומן של מסד נתונים, ומקשר למקורות ה-PostgreSQL הרשומים ולמקור חדש. עדיין אפשר לשמור: היומן הוא אז טבלה פשוטה של הרשומות שלו, שאינה מתארת שום מסד נתונים.
+
+הכפתור **Preview** מציג את הקבצים שה-glob תואם, את העמודות שהפורמט נותן ואת 20 השורות הראשונות מהקובץ החדש ביותר, לפני שנשמר דבר. ליומן של מקור PostgreSQL יש אותו כפתור.
 
 **ה-glob.** הוא חייב להיות נתיב מלא; `~` מורחב, ונתיב יחסי נדחה ("name the files by their full path"). ההתאמה נעשית באמצעות `glob` של Python במצב לא רקורסיבי, ולכן `**` מתנהג כמו `*` ותופס בתוך רמת ספרייה אחת. נלקחים רק קבצים רגילים, לפי סדר שמות. קובץ ריק מדולג עד שיש בו בתים. ה-glob יכול לציין משתנה סביבה, כמו ב-`${env:LOG_DIR}/*.log`. המקור שומר את ההפניה כפי שנכתבה ומפענח אותה בכל קריאה של הקבצים; משתנה שלא הוגדר נדחה בשמו.
 
-**העמודות של כל שורה.** הן באות לפני עמודות הפורמט:
+**העמודות של כל שורה.** ביומן של קבצים, הן באות לפני עמודות הפורמט:
 
 | עמודה | טיפוס | תוכן |
 | --- | --- | --- |
@@ -515,7 +605,7 @@ sources:
 /home/me/app.log resolves to /home/me/app.log, outside the directories log files may be read from: /var/log
 ```
 
-בשמירה הקוד הוא `schema.logs_path_refused`; בתצוגה מקדימה זו תשובת 403 עם `logs.path_refused`.
+בשמירה הקוד הוא `schema.logs_path_refused`, או `schema.log_path_refused` עבור יומן של מקור רשום; בתצוגה מקדימה זו תשובת 403 עם `logs.path_refused`.
 
 **דחיית פריסה מתארחת (SaaS).** פריסה המחזיקה ארגונים רבים אינה קוראת שום קובץ יומן משלה. כל בדיקת נתיב דוחה ראשונה, בשמירה, בתצוגה מקדימה ובקריאה, עם "`<path>`: a server that holds many organizations reads no log file of its own". הקבצים שייכים לשרת, לא לארגון כלשהו, ולכן אין דייר שרשאי לקרוא אותם. הפריסה יודעת אם היא מחזיקה ארגונים רבים ממצב ה-multitenancy שלה.
 
@@ -540,7 +630,7 @@ Kaggle הוא אתר להורדת קובצי נתונים. ערכת נתונים
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia סורקת את הדפים שאתם מציינים. כל טבלת נתונים בדף, וכל קובץ CSV, TSV, Excel, JSON או Parquet מקושר, הופכים לטבלה של המקור. כמו Kaggle, הוא נרשם כמקור `files` עם `crawl` ב-mapping שלו. הוספתו אינה רושמת דבר: steward רושם את הטבלאות הרצויות דרך מסך Register Table הרגיל.
+Wikipedia סורקת את הדפים שאתם מציינים. כל טבלת נתונים בדף, וכל קובץ CSV, TSV, Excel או JSON מקושר, הופכים לטבלה של המקור. כמו Kaggle, הוא נרשם כמקור `files` עם `crawl` ב-mapping שלו. הוספתו אינה רושמת דבר: steward רושם את הטבלאות הרצויות דרך מסך Register Table הרגיל.
 
 **שדות ההגדרה.**
 
@@ -585,7 +675,7 @@ Provisa מכירה את כותרת "See also" של המהדורות האלה: `e
 | `generate_tables_from_html` | לא מוגדר | האם טבלאות HTML הופכות לטבלאות |
 | `html_table_min_rows` | `2` | מספר השורות המינימלי בטבלה |
 | `html_table_max_rows` | לא מוגדר | מספר השורות המרבי בטבלה |
-| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json`, `parquet` | סוגי קבצים מקושרים שהופכים לטבלאות |
+| `allowed_file_extensions` | `csv`, `tsv`, `xlsx`, `xls`, `json` | סוגי קבצים מקושרים שהופכים לטבלאות |
 | `html_cache_ttl` | `1 days` | כמה זמן סריקה נשמרת |
 | `max_html_size` | לא מוגדר | הדף הגדול ביותר שנקרא, למשל `10MB` |
 | `max_data_file_size` | לא מוגדר | קובץ הנתונים הגדול ביותר שנקרא, למשל `100MB` |
@@ -605,7 +695,7 @@ Provisa מכירה את כותרת "See also" של המהדורות האלה: `e
 
 ### מחברי SaaS ארגוניים {: #enterprise-saas-connectors }
 
-Google Workspace ו-Microsoft 365 נקראים על ידי טוענים משלהם; ראו [Google Workspace ו-Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, מלאי הענן ו-Splunk נקראים דרך דרייברים שרצים כתהליך משלהם ומדברים בפרוטוקול של PostgreSQL (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), ולכן לאף אחד מהם אין דרייבר ישיר. במנוע DuckDB נקודת הקצה של הדרייבר מחוברת בזמן אמת דרך תוסף postgres: Register Table מציג את טבלאות המחבר מהקטלוג המחובר, שאילתות קוראות את המחבר במקומו, ומסננים והטלות מועברים אליו. כל מנוע אחר מנחית את השורות במחסן המטריאליזציה לטובת הפדרציה. חבילות הדרייברים מורדות לפי מערכת הפעלה וארכיטקטורה מגרסה מקובעת (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). מפעיל יכול במקום זאת לציין, לכל מחבר, תיקיית חבילה שנבנתה למארח הזה, תחת Admin → Settings → Connector servers (`connectors.<connector>.bundle_dir`); ראו [Admin](admin.md). כל חמשת מחברי Trino (ל-Jira אין) תמיד משווים שמות בלי תלות ברישיות, כמו שכל מוצר עושה בעצמו.
+Google Workspace ו-Microsoft 365 נקראים על ידי טוענים משלהם; ראו [Google Workspace ו-Microsoft 365](#google-workspace-and-microsoft-365). SharePoint, Salesforce, ServiceNow, Jira, מלאי הענן ו-Splunk נקראים דרך דרייברים שרצים כתהליך משלהם ומדברים בפרוטוקול של PostgreSQL (`pgwire-sharepoint`, `pgwire-salesforce`, `pgwire-servicenow`, `pgwire-jira`, `pgwire-cloudops`, `pgwire-splunk`), ולכן לאף אחד מהם אין דרייבר ישיר. במנועים DuckDB, PostgreSQL ו-ClickHouse נקודת הקצה של הדרייבר מחוברת בזמן אמת כשרת PostgreSQL: Register Table מציג את טבלאות המחבר מהקטלוג המחובר, שאילתות קוראות את המחבר במקומו, ומסננים והטלות מועברים אליו. כל מנוע אחר מנחית את השורות במחסן המטריאליזציה לטובת הפדרציה. חבילות הדרייברים מורדות לפי מערכת הפעלה וארכיטקטורה מגרסה מקובעת (`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`; macOS arm64, Linux x86_64, Windows x86_64). מפעיל יכול במקום זאת לציין, לכל מחבר, תיקיית חבילה שנבנתה למארח הזה, תחת Admin → Settings → Connector servers (`connectors.<connector>.bundle_dir`); ראו [Admin](admin.md). כל חמשת מחברי Trino (ל-Jira אין) תמיד משווים שמות בלי תלות ברישיות, כמו שכל מוצר עושה בעצמו.
 
 #### `sharepoint`
 
@@ -898,7 +988,21 @@ Google דוחה חיפוש תחת `gmail.metadata`, ולכן `mail_content: head
 | `tasks` | `tasks` | `Tasks.ReadWrite` |
 | כל מקור | `userinfo.email` | `offline_access`, `User.Read` |
 
-בצורת הארגון, Microsoft דורשת את הרשאות האפליקציה `Mail.Read` ו-`User.Read.All`, וכן `Calendars.ReadWrite` ו-`Tasks.ReadWrite.All` ללוחות שנה ולמשימות. חשבון השירות של Google מורשה להיקפים ב-`DELEGATED_SCOPES`, הכוללים גם קריאת משתמשי ספרייה וחברי קבוצות.
+בצורת הארגון, Microsoft דורשת את הרשאות האפליקציה `Mail.Read` ו-`User.Read.All`, וכן `Calendars.ReadWrite` ו-`Tasks.ReadWrite.All` ללוחות שנה ולמשימות.
+
+עבור Google, מנהל-על מאשר את מזהה הלקוח של חשבון השירות במסוף הניהול, תחת Security → Access and data control → API controls → Manage Domain Wide Delegation. הזינו את ההיקפים שבהם משתמשים המקורות של הארגון, מופרדים בפסיקים:
+
+| משמש עבור | היקף לאישור |
+| --- | --- |
+| דואר, `mail_content: full` | `https://www.googleapis.com/auth/gmail.readonly` |
+| דואר, `mail_content: headers` | `https://www.googleapis.com/auth/gmail.metadata` |
+| לוח שנה | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` ו-`https://www.googleapis.com/auth/calendar.events` |
+| משימות | `https://www.googleapis.com/auth/tasks` |
+| `mailboxes: everyone` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| `mailboxes: group` | `https://www.googleapis.com/auth/admin.directory.group.member.readonly` |
+| מקור קבצים שקורא את Google Drive של משתמש (`gdrive_subject`) עם אותו חשבון שירות | `https://www.googleapis.com/auth/drive.readonly` |
+
+Google מתאימה כל היקף במדויק. היקף רחב יותר אינו מכסה היקף צר יותר: כשרק `https://www.googleapis.com/auth/drive` מאושר, מקור שמבקש `drive.readonly` נדחה. אישור חדש עשוי לקחת עד 24 שעות עד שייכנס לתוקף.
 
 **רענון ועדכניות.** סוגי הבדיקה שהמקורות האלה מקבלים הם `hash` ו-`none`, והטוען שלהם מספק את אסימון השינוי:
 
@@ -970,7 +1074,7 @@ GitHub ו-GitLab הם מקורות ממותגים הנישאים על ידי `gr
 
 #### Shopify {: #shopify }
 
-Shopify הוא מקור ממותג הנישא על ידי `graphql_remote`, מעל ה-Admin GraphQL API של חנות. הטופס מבקש את שם החנות (החלק בכתובת הניהול שלה לפני `.myshopify.com`), את גרסת ה-API (מולאה ב-`2026-10`, הגרסה היציבה החדשה ביותר כשנלקחה הסכמה שנשלחת) ואסימון גישה של Admin API, הנשלח בכותרת `X-Shopify-Access-Token`. נקודת הקצה היא `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. הוספת המקור בודקת את האסימון ואינה רושמת טבלאות; הטבלאות שלו מוצעות תחת מרחב השמות `shopify`. Shopify מתמחרת כל שאילתה ודוחה שאילתה מעל 1,000 נקודות, ולכן טבלה מתומחרת לפי העמודות שנבחרו כשהיא נרשמת ונדחית עם המספרים של Shopify כשהיא מעל המגבלה; קריאה שהוגבלה ממתינה כמה ש-Shopify אומרת שהדלי שלה צריך. ראו [סכמות מרוחקות: Shopify](remote-schemas.md#shopify). עדיין לא נקרא מול חנות חיה.
+Shopify הוא מקור ממותג הנישא על ידי `graphql_remote`, מעל ה-Admin GraphQL API של חנות. הטופס מבקש את שם החנות (החלק בכתובת הניהול שלה לפני `.myshopify.com`), את גרסת ה-API (מולאה ב-`2026-10`, הגרסה היציבה החדשה ביותר כשנלקחה הסכמה שנשלחת) ואסימון גישה של Admin API, הנשלח בכותרת `X-Shopify-Access-Token`. נקודת הקצה היא `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. הוספת המקור בודקת את האסימון ואינה רושמת טבלאות; הטבלאות שלו מוצעות תחת מרחב השמות `shopify`. Shopify מתמחרת כל שאילתה ודוחה שאילתה מעל 1,000 נקודות, ולכן טבלה מתומחרת לפי העמודות שנבחרו כשהיא נרשמת ונדחית עם המספרים של Shopify כשהיא מעל המגבלה; קריאה שהוגבלה ממתינה כמה ש-Shopify אומרת שהדלי שלה צריך. ראו [סכמות מרוחקות: Shopify](remote-schemas.md#shopify).
 
 #### Stripe {: #stripe }
 
@@ -1027,6 +1131,72 @@ WHERE t.columns @> jsonb_build_array(
 אותה תבנית מוצאת בעלים השונים בין הקטלוג לתחומים שלכם, וטבלאות שהוסמכו באחד וחסרות באחר.
 
 עד שיהיה מותג לקטלוג אחר, אפשר להוסיף אותו כמקור OpenAPI רגיל עם Base URL ו-URL של מפרט משלו.
+
+#### Looker {: #looker }
+
+Looker הוא מקור ממותג שנישא על ידי `openapi`. הוא מופיע בטופס המקורות כ-Looker, תחת Enterprise. קוראים את מה ש-Looker מחזיק על הנתונים שלכם: מודלי ה-LookML וה-explores שלו, עם השדות וה-joins שלהם, ואת ה-looks ולוחות המחוונים שלו.
+
+| הגדרה | ערך |
+|---|---|
+| כתובת בסיס | הכתובת של מופע ה-Looker שלכם, כגון `https://example.cloud.looker.com`, ללא קו נטוי בסוף |
+| ה-API נקרא בכתובת | `<base URL>/api/4.0` |
+| פרטי גישה | זוג מפתחות API: מזהה הלקוח והסוד של משתמש Looker |
+| פרטי הגישה נבדקים עם | `GET /api/4.0/user` |
+
+Provisa מחליפה את זוג המפתחות באסימון גישה בכתובת `<base URL>/api/4.0/login` ושולחת את האסימון הזה עם כל קריאה. המפרט הוא זה ש-Looker מפרסמת עבור API 4.0. הוא מגיע עם Provisa ואינו מורד כשמוסיפים את המקור.
+
+הוספת המקור אינה רושמת טבלאות. כמו בכל מקור OpenAPI, כל פעולת `GET` היא טבלה מוצעת וכל פעולה אחרת היא פקודה מוצעת, ואתם רושמים את אלה שאתם רוצים.
+
+Looker עונה במה שהמשתמש של זוג המפתחות רשאי לראות. כדי לקרוא את ה-SQL שמאחורי השדות של explore, תנו למשתמש הזה תפקיד עם ההרשאה `see_lookml` על המודל.
+
+#### Power BI {: #power-bi }
+
+מקור `powerbi` קורא את מה ש-Power BI מחזיק על הנתונים שלכם: סביבות העבודה שלו, המודלים הסמנטיים שלו עם הטבלאות, העמודות, המדדים והקשרים שלהם, הדוחות ולוחות המחוונים שלו, ויומן הפעילות שלו. הוא מופיע בטופס המקורות כ-Power BI, תחת API. הוא [מקור קוד](code-sources.md) מובנה. Provisa כותבת את הקוד שלו כששומרים את המקור, והקוד הוא של Provisa עצמה.
+
+| הגדרה | ערך |
+|---|---|
+| `path` | שורש ה-REST API של Power BI, `https://api.powerbi.com/v1.0/myorg` |
+| `fabric_url` | שורש ה-REST API של Fabric, `https://api.fabric.microsoft.com/v1` |
+| `auth` | ה-service principal: `type: oauth2_client_credentials`, `token_url` (`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`), `client_id` ו-`client_secret` |
+| `workspaces` | המזהים של סביבות העבודה הנקראות |
+| `activity_days` | כמה ימים של יומן הפעילות נקראים, 1 עד 28 |
+
+סוד הלקוח חייב להיות הפניית `${secret:NAME}`. מקור שנותן את הסוד כערך נדחה בעת השמירה, והסוד לעולם אינו נכתב לקוד של המקור. מקור ללא סביבות עבודה, או עם `activity_days` מחוץ לטווח 1 עד 28, נדחה בשמו. Power BI שומרת 28 ימים של פעילות.
+
+**מה הוא קורא.** ה-service principal נכנס עם הענקת client credentials פעמיים, פעם עבור ה-REST API של Power BI ופעם עבור ה-REST API של Fabric. לאחר מכן המקור קורא ל:
+
+- סורק הניהול, עד 100 סביבות עבודה לקריאה: `POST admin/workspaces/getInfo`, אחר כך `scanStatus` עד שהסריקה הצליחה, אחר כך `scanResult`. זה קורא את סביבות העבודה, את המודלים הסמנטיים שלהן עם טבלאות, עמודות, מדדים (ה-DAX שלהם) וביטויי מקור, ואת הדוחות ולוחות המחוונים שלהן;
+- ההגדרה של כל מודל סמנטי ב-TMSL, דרך `getDefinition?format=TMSL` של Fabric. זה קורא את הקשרים שלו, ואת התיאור ועמודת המקור של כל עמודה;
+- יומן הפעילות, `GET admin/activityevents`, יום UTC אחד בכל פעם לאורך `activity_days` הימים האחרונים.
+
+קריאה שנכשלת, או סריקה שלא הסתיימה אחרי 60 בדיקות, נדחית עם הכתובת והתשובה של Power BI. קריאה אחת של ה-APIs עונה על הקריאה של כל טבלה במשך חמש דקות.
+
+**הטבלאות שלו.** כל טבלה נטענת מה-APIs כשהיא נקראת.
+
+| טבלה | מפתח | מחזיקה |
+|---|---|---|
+| `workspaces` | `id` | כל סביבת עבודה, עם הסוג, המצב, התיאור והקיבולת שלה |
+| `semantic_models` | `id` | כל מודל סמנטי, עם סביבת העבודה שלו, מי הגדיר אותו, מצב האחסון שלו ומתי נוצר |
+| `model_tables` | `semantic_model_id`, `name` | כל טבלת מודל, עם ביטוי המקור שלה וטבלת מסד הנתונים שמאחוריה (`backing_server`, `backing_database`, `backing_schema`, `backing_table`), או `unresolved` שאומר מדוע אין כזו |
+| `model_columns` | `semantic_model_id`, `table_name`, `name` | כל עמודה, עם סוג הנתונים, התיאור ועמודת המקור שלה |
+| `measures` | `semantic_model_id`, `table_name`, `name` | כל מדד, עם ה-DAX שלו ב-`expression` |
+| `relationships` | `semantic_model_id`, `name` | כל קשר, עם שני הקצוות שלו, הקרדינליות, הסינון הצולב והאם הוא פעיל |
+| `reports` | `id` | כל דוח, עם סביבת העבודה, המודל הסמנטי, הסוג, ומתי ועל ידי מי שונה לאחרונה |
+| `dashboards` | `id` | כל לוח מחוונים, עם סביבת העבודה שלו והאם הוא לקריאה בלבד |
+| `activity_events` | `id` | כל אירוע ביומן הפעילות: מתי, הפעולה, משתמש Power BI (`user_id`), הפריט, והאם הצליח |
+
+כל טבלה עם `workspace_id` קשורה ל-`workspaces`, וכל טבלה עם `semantic_model_id` ל-`semantic_models`; המקור מצהיר על הקשרים האלה בעצמו. עמודות התיאור מתויגות כפרוזה.
+
+Provisa מוצאת את טבלת הגיבוי של טבלת מודל בביטוי ה-Power Query M שלה. היא מחפשת קריאה ל-`Sql.Database`, `PostgreSQL.Database`, `MySQL.Database` או `Oracle.Database` שנוקבת בשרת ובמסד נתונים, ואת שלב הניווט שנוקב בסכמה ובפריט. שלב שמפנה לביטוי משותף של המודל נקרא דרכו. שאילתה מקורית, קובץ, קריאת רשת או כל דבר אחר משאירים את הטבלה לא פתורה, עם הסיבה ב-`unresolved`.
+
+**גילוי.** `POST /admin/discover/bi/{source_id}` קורא את המודלים הסמנטיים של המקור ושומר את מה שהם מציעים, כל הצעה לאדם שיקבל או ידחה אותה:
+
+- כל טבלת מודל מציעה את טבלת מסד הנתונים שמאחוריה, על המקור הרשום שמגיע לאותו מסד נתונים. קבלתה נדחית עד שהטבלה רשומה;
+- כל קשר ששני קצותיו הם טבלאות רשומות מציע קשר ביניהן, ברשימה עם שאר המועמדים לקשרים;
+- כל מדד מציע מטריקה. מדד שהוא `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA` או `DISTINCTCOUNT` יחיד של עמודה אחת, או `COUNTROWS` של טבלה, מתורגם לצבירת ה-SQL שלו על הטבלה הרשומה שמאחוריו. קבלתו שומרת את המטריקה, עם ה-DAX כהגדרה שלה. כל מדד אחר נשמר עם ה-DAX שלו והסיבה שלא תורגם, ואי אפשר לקבל אותו;
+- כל תיאור מציע מונח מילון מונחים, כטיוטה.
+
+`GET /admin/discover/bi/proposals` מפרט את ההצעות לטבלאות גיבוי ולמטריקות עם ההחלטות עליהן. `POST /admin/discover/bi/proposals/{id}/accept` ו-`.../reject` מכריעים באחת. קריאה חוזרת של המקור מעדכנת את ההצעות שעדיין ממתינות, והצעה שהוכרעה שומרת על ההחלטה שלה.
 
 #### החרגות במקור הנבנה ממפרט {: #exclusions-on-a-specification-built-source }
 
@@ -1138,7 +1308,7 @@ sources:
 
 ערך ללא `${…}` בתוכו משמש כפי שהוא. `${env:VAR}` קורא את סביבת התהליך של הפריסה ואינו
 זקוק לכריכה כלשהי. `${secret:NAME}` נוקב סוד בבעלות ארגון, כך שהוא נפתר רק בתוך הפעולות
-של אותו ארגון: תפרי חשיפת הניהול ומסוף השאילתות שכל משטח מגיע אליו מכוננים את הכריכה
+של אותו ארגון: נקודות הכניסה של חשיפת הניהול ומסוף השאילתות שכל משטח מגיע אליו מכוננים את הכריכה
 הזו.
 
 השדה מחזיק את מה שהוקלד בו, בכל דרך שבה המקור נרשם:
@@ -1367,7 +1537,10 @@ sources:
     password: ${env:CLICKHOUSE_PASSWORD}
     federation_hints:
       secure: "true"              # optional — enables TLS on the HTTP interface
+      native_port: "9440"         # optional — ClickHouse's native protocol port (9000, 9440 with TLS)
 ```
+
+`port` הוא תמיד פורט ה-HTTP של ClickHouse. מנוע PostgreSQL קורא מקור ClickHouse במקומו דרך pg_clickhouse. כש-`native_port` מוצהר, הוא מתחבר עם הדרייבר הבינארי של pg_clickhouse בפורט הזה, שמשאיר את החיבורים שלו פתוחים. בלעדיו, החיבור משתמש בדרייבר ה-http ב-`port`, שפותח חיבור חדש לכל הצהרה שהוא שולח ל-ClickHouse. תת-שאילתה שרצה פעם אחת לכל שורה חיצונית שולחת הצהרה אחת לכל שורה. תחת מקביליות, החיבורים הסגורים עלולים למצות את הפורטים המקומיים של מארח המנוע בקצב של כ-470 חיבורים חדשים בשנייה לכתובת ClickHouse אחת, ולאחר מכן קריאות של המקור נכשלות עם `Connection reset by peer`. הצהירו על `native_port` עבור מקור ClickHouse שנקרא במנוע PostgreSQL. ערך שאינו פורט בין 1 ל-65535 נדחה בעת שמירת המקור, וכך גם `native_port` בכל סוג מקור אחר.
 
 רישום כמקור בעל שם בלתי תלוי בבחירת אותו מחסן כמנוע הפדרציה. מקור Snowflake על מנוע DuckDB מנחית עותק משוכפל ל-DuckDB, לא ל-Snowflake.
 
@@ -1401,7 +1574,7 @@ sources:
 | `password` | לא | `""` | סיסמה; השתמשו ב-`${env:VAR}` או ב-`${secret:NAME}` ולא בערך מילולי (ראו להלן) |
 | `path` | לא | `null` | נתיב קובץ או URI ענן עבור מקורות מבוססי-קובץ ו-object/lake |
 | `base_url` | לא | `null` | כתובת URL בסיסית עבור מקורות OpenAPI |
-| `pool_min` | לא | `1` | גודל מינימלי של pool חיבורים |
+| `pool_min` | לא | `1` | המספר המזערי של חיבורים שכל תהליך worker שומר פתוחים למקור זה |
 | `pool_max` | לא | `10` | המספר המרבי של חיבורים שכל תהליך worker פותח למקור זה; ראו [חיבורים למקור](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | לא | `false` | ניתוב חיבורים דרך PgBouncer |
 | `pgbouncer_port` | לא | `6432` | פורט PgBouncer |
@@ -1713,6 +1886,10 @@ auth:
 
 `assignments_source: claims` קורא שיוכי תפקיד מתביעות (claims) JWT. `assignments_source: provisa` קורא אותם ממחסן השיוכים של Provisa עצמה.
 
+כשיש כמה ארגונים, השאירו את `default_assignments` ריק. התפקיד של כל אדם מגיע מההזמנה שלו או ממנהל המערכת שלו.
+
+עם `firebase`, שימו את כל מה ש-Provisa קוראת על אדם בתביעות המותאמות (custom claims) של החשבון, שמוגדרות עם `set_custom_user_claims` של ה-Admin SDK: `roles`, רשימות הזכאויות, והמאפיינים שכללי השורות משווים. Provisa קוראת את החשבון שוב כל עוד חיבור pgwire או Bolt פתוח, וכל עוד מינוי רץ אם התפקידים שלו מגיעים מתביעות (`assignments_source: claims`) או ש-`auth.directory` מוגדר. תביעה שנמצאת רק באסימון, כגון תביעה שהועברה ל-`create_custom_token` או שנוספה על ידי פונקציה חוסמת, אינה נמצאת בחשבון. החיבור או המינוי מסתיימים אז ומבקשים מהאדם להתחבר שוב. אותו דבר קורה כשתביעה משתנה בחשבון או מוסרת ממנו.
+
 ---
 
 ## ניתוב ביצוע {: #execution-routing }
@@ -1737,7 +1914,7 @@ auth:
 
 הצהר על מקור `neo4j` והטבלאות שלו ב-YAML. כל טבלה דורשת `query_template` (ה-Cypher שמפיק את שורותיה) ועמודות מוקלדות. המפתח `query_template` אינו תקף תחת כל סוג מקור אחר.
 
-מקור דורש `host`, `port`, ו-`database`. שורות נשלפות על ידי POST של `{"statements": [{"statement": <cypher>}]}` אל `/db/<database>/tx/commit` (ה-API של עסקאות HTTP של Neo4j). תגובה עם רשימת `errors` לא-ריקה מטופלת כשאילתה כושלת, לא כתוצאה ריקה.
+מקור דורש `host`, `port`, ו-`database`. הגדירו `federation_hints: {use_https: "true"}` כדי לגשת אליו ב-HTTPS; בלי ההגדרה, הבקשות ופרטי ההתחברות שהן נושאות עוברים ב-http לא מוצפן. שורות נשלפות על ידי POST של `{"statements": [{"statement": <cypher>}]}` אל `/db/<database>/tx/commit` (ה-API של עסקאות HTTP של Neo4j). תגובה עם רשימת `errors` לא-ריקה מטופלת כשאילתה כושלת, לא כתוצאה ריקה.
 
 כל עמודה דורשת `data_type`. הטוען ממפה טיפוסי הגדרות לטיפוס העמודה של ה-API הנמצא בשימוש בזמן השאילתה:
 
@@ -1980,7 +2157,7 @@ sources:
   cache_ttl: 86400
 ```
 
-בקובץ תצורה כותבים את נקודת הקצה ואת הרענון היומי במפורש. בטופס Sources, בחירה ב-Wikidata ממלאת את שניהם.
+בקובץ תצורה כותבים את נקודת הקצה ואת הרענון היומי במפורש. בטופס Sources, בחירה ב-Wikidata ממלאת את שניהם. להגדרה שלמה, מצורפת ל-GLEIF וללקוחות שלכם, ראו את [הדוגמה המלאה](entities-gleif-wikidata.md).
 
 ## דוגמאות חיבור {: #connection-examples }
 
@@ -2032,6 +2209,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### שאילתה חוצת-מקורות {: #cross-source-query }

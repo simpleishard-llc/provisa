@@ -5,8 +5,9 @@
 # One leg of the release. Called by build-dmg.yml (the release orchestrator) on a tag, and by a
 # manual dry run of it. `version` is the release's tag; nothing here reads the pushed ref.
 # `publish` is false on a dry run: every artifact is built and uploaded to the RUN, and every
-# step that leaves the run -- the draft release, its attachments, PyPI, an image push, a signed
-# attestation -- is skipped. On a release each job attaches the assets it built straight to the
+# step that leaves the run -- the draft release, its attachments, PyPI, a release's image push, a
+# signed attestation -- is skipped (the zaychik image's content tag names no release and is pushed
+# whenever it is absent). On a release each job attaches the assets it built straight to the
 # draft (.github/actions/attach-release-assets) instead of uploading them to the run, unless
 # another job of the run reads them. A failed job of this leg is re-run alone with
 # "Re-run failed jobs" on the release's run; the legs it reads from (their artifacts are the
@@ -28,6 +29,9 @@ on:
       # REQ-2379: the live govdata demos' account key, which their templates are prepared with
       # (demo-image).
       ASKAMERICA_API_KEY:
+        required: true
+      # Pushes the zaychik image's content tag to ghcr.io/simpleishard-llc when it is absent.
+      GHCR:
         required: true
 
 env:
@@ -132,7 +136,8 @@ jobs:
           name: plugins-tarball
           path: "${{ needs.metadata.outputs.plugins_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the plugins tarball to the draft release
@@ -147,15 +152,16 @@ jobs:
   # REQ-294: the app image stages provisa-duckdb-ext's wheels at build time. The Pages index holds
   # them only after publish, and the images are built before it: a dry run publishes nothing (run
   # 45030695628: pip found none) and a release has not published yet. So both image builds take the
-  # wheels this job builds in the same run, its provisa-duckdb-ext-wheels artifact. It never
-  # attaches anything: "Release: cut" dispatches the attaching run on the tag.
+  # wheels this job builds in the same run, its provisa-duckdb-ext-wheels artifact. A dry run
+  # attaches nothing, and a release publishing it attaches its files (build-dmg.yml, attach-from-run
+  # and attach-extensions); a release that builds on its tag attaches its own here (publish).
   duckdb-extensions:
     name: DuckDB extension wheels
     permissions:
-      contents: write   # the called workflow's declared default; nothing is attached (publish: false)
+      contents: write   # the called workflow's declared default: attaches only under publish
     uses: ./.github/workflows/build-duckdb-extensions.yml
     with:
-      publish: false
+      publish: ${{ inputs.publish }}
 
   # ── Image pull jobs (one per layer) ─────────────────────────────────────────
 
@@ -206,32 +212,19 @@ jobs:
         with:
           phase: prime
 
-      # zaychik's Dockerfile resolves its Maven plugins in a go-offline layer. A bare docker build
-      # asked Maven Central for every one on every release and was refused with HTTP 429 (Build
-      # Provisa Packages run 51221218493, maven-dependency-plugin 3.11.0). The gha layer cache keeps
-      # that layer between runs (one scope per platform: a scope holds one manifest). The builder
-      # is not made the default (use: false): the app image and wheel builds below stay on the
-      # docker driver, which loads what they build into the image store they save from.
-      - name: Set up Docker Buildx for the zaychik build
-        id: buildx
-        uses: docker/setup-buildx-action@v3
+      # Pulled from the project's registry by the content of zaychik/ and this runner's platform, and
+      # built (by Maven) and pushed only when that tag is absent. Release 521's tag run built an
+      # unchanged zaychik/ from a cold cache and Maven Central refused it (run 51543637352: HTTP
+      # 429). A dry run pushes it too: the tag names a content, not a release, and the release's own
+      # run then pulls it.
+      - name: Zaychik image
+        uses: ./.github/actions/zaychik-image
         with:
-          use: false
+          phase: keep
+          tag: provisa/zaychik:local
+          push-token: ${{ secrets.GHCR }}
 
-      - name: Build the zaychik image
-        uses: docker/build-push-action@v6
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: ./zaychik
-          platforms: linux/arm64
-          load: true
-          provenance: false
-          cache-from: type=gha,scope=zaychik-image-arm64
-          # A tag's entry is one no other ref can read: it saves none.
-          cache-to: ${{ github.ref_type != 'tag' && 'type=gha,scope=zaychik-image-arm64,mode=max' || '' }}
-          tags: provisa/zaychik:local
-
-      - name: Pull core images and build zaychik
+      - name: Pull core images and build provisa
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
         run: |
@@ -323,7 +316,8 @@ jobs:
           name: docker-images-trino
           path: trino-image/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the trino image tarball to the draft release
@@ -382,32 +376,19 @@ jobs:
         with:
           phase: prime
 
-      # zaychik's Dockerfile resolves its Maven plugins in a go-offline layer. A bare docker build
-      # asked Maven Central for every one on every release and was refused with HTTP 429 (Build
-      # Provisa Packages run 51221218493, maven-dependency-plugin 3.11.0). The gha layer cache keeps
-      # that layer between runs (one scope per platform: a scope holds one manifest). The builder
-      # is not made the default (use: false): the app image and wheel builds below stay on the
-      # docker driver, which loads what they build into the image store they save from.
-      - name: Set up Docker Buildx for the zaychik build
-        id: buildx
-        uses: docker/setup-buildx-action@v3
+      # Pulled from the project's registry by the content of zaychik/ and this runner's platform, and
+      # built (by Maven) and pushed only when that tag is absent. Release 521's tag run built an
+      # unchanged zaychik/ from a cold cache and Maven Central refused it (run 51543637352: HTTP
+      # 429). A dry run pushes it too: the tag names a content, not a release, and the release's own
+      # run then pulls it.
+      - name: Zaychik image
+        uses: ./.github/actions/zaychik-image
         with:
-          use: false
+          phase: keep
+          tag: provisa/zaychik:local
+          push-token: ${{ secrets.GHCR }}
 
-      - name: Build the zaychik image
-        uses: docker/build-push-action@v6
-        with:
-          builder: ${{ steps.buildx.outputs.name }}
-          context: ./zaychik
-          platforms: linux/amd64
-          load: true
-          provenance: false
-          cache-from: type=gha,scope=zaychik-image
-          # A tag's entry is one no other ref can read: it saves none.
-          cache-to: ${{ github.ref_type != 'tag' && 'type=gha,scope=zaychik-image,mode=max' || '' }}
-          tags: provisa/zaychik:local
-
-      - name: Pull core images (amd64), build zaychik and provisa
+      - name: Pull core images (amd64) and build provisa
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
         run: |
@@ -472,7 +453,8 @@ jobs:
           name: docker-images-trino-amd64
           path: trino-image/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the amd64 trino image tarball to the draft release
@@ -570,7 +552,8 @@ jobs:
           name: demo-image-amd64
           path: demo-image-amd64/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Keep the preparing and opening tiers' logs
@@ -734,7 +717,8 @@ jobs:
           name: obs-images-tarball
           path: "${{ needs.metadata.outputs.obs_images_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the obs images tarball to the draft release
@@ -785,7 +769,8 @@ jobs:
           name: demo-images-tarball
           path: "${{ needs.metadata.outputs.demo_images_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the demo images tarball to the draft release
@@ -837,7 +822,8 @@ jobs:
           name: core-images-tarball
           path: core-assets-arm64/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the core image assets to the draft release
@@ -890,7 +876,8 @@ jobs:
           name: core-images-amd64-tarball
           path: core-assets-amd64/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
           compression-level: 0
 
       - name: Attach the amd64 core image assets to the draft release

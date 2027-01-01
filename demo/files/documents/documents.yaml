@@ -30,6 +30,7 @@ documents:
     hire date: Staff Records
   tags:
   - {tag: identifier, table: pets, column: name, section: Pet Records}
+  - {tag: pii, table: employees, column: ssn, section: Staff Records}
   - {tag: pii, table: users, column: email, section: Customer Records}
   - {tag: pii, table: users, column: phone, section: Customer Records}
   - {tag: natural_language, table: inquiries, column: message, section: Inquiry Records}

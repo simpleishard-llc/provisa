@@ -1,12 +1,10 @@
 name: Build DuckDB Extensions
 
 # Family A: mirror the DuckDB extensions provisa-duckdb-ext carries (derived from the connector defs)
-# for the pinned DuckDB version, per platform, and prove each LOADs. No compilation — these are the
-# official community builds and Query.Farm's crypto and airport, pinned + collected into a self-hostable repo
-# layout for offline installs. Contrast build-pg-extensions.yml (Family B: native PG .so/.dylib we
-# compile). TEMPORARY for DuckDB 2.0 (REQ-1142 amendment, TEMPORARY EXTENSION SOURCES FOR DUCKDB 2.0):
-# the core extensions (postgres_scanner, httpfs, sqlite_scanner, iceberg, azure, delta, avro) come from the
-# third-party per-extension PyPI wheels the embedded extra pins, so they are not mirrored here.
+# for the pinned DuckDB version, per platform, and prove each LOADs. No compilation — these are DuckDB's
+# own core builds, the official community builds and Query.Farm's crypto and airport, pinned + collected
+# into a self-hostable repo layout for offline installs. Contrast build-pg-extensions.yml (Family B:
+# native PG .so/.dylib we compile).
 #
 # Family A's one compiled member: postgres_scanner, which Provisa builds itself from duckdb-postgres at
 # the commit DuckDB pins, with Provisa's patches applied (packaging/duckdb-ext/postgres_scanner/: the
@@ -380,9 +378,26 @@ jobs:
           PIN=$(uv run --no-sync python -c "import tomllib;d=tomllib.load(open('packaging/duckdb-ext/pyproject.toml','rb'));print([x for x in d['project']['dependencies'] if x.startswith('duckdb==')][0])")
           uv pip install "$PIN"
 
-      # Community from DuckDB's community repository; crypto and airport from Query.Farm's (query_farm,
-      # https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from nowhere else), kept in DuckDB's
-      # repositories/query_farm/ layout so the runtime LOADs it offline from the staged copy.
+      # REQ-2404: the Rust driver of the engine's kept reads (rust/duckdb_driver.rs) is built by the
+      # mirror with the runner's rustc. On Linux that compiler runs in the manylinux container of
+      # the wheel's own tag, so the build asks for no newer glibc than the tag promises.
+      - name: Set up Rust
+        shell: bash
+        run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+
+      - name: Compile for the wheel's glibc
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          IMAGE="quay.io/pypa/manylinux_2_28_$(uname -m)"
+          docker pull --quiet "$IMAGE"
+          RUSTC="$(rustc --print sysroot)/bin/rustc"
+          echo "PROVISA_DRIVER_RUSTC=docker run --rm --user $(id -u):$(id -g) -v $HOME:$HOME:ro -v $PWD:$PWD -v /tmp:/tmp -w $PWD $IMAGE $RUSTC" >> "$GITHUB_ENV"
+
+      # The core ones from DuckDB's core repository, community from its community one; crypto and airport
+      # from Query.Farm's (query_farm, https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from
+      # nowhere else), kept in DuckDB's repositories/query_farm/ layout so the runtime LOADs it offline
+      # from the staged copy.
       - name: Mirror + prove-load DuckDB extensions
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -405,6 +420,8 @@ jobs:
           path: |
             dist/provisa-duckdb-ext-${{ matrix.label }}.tar.gz
             dist/provisa-duckdb-ext-${{ matrix.label }}.tar.gz.sha256
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Ensure release exists
         if: inputs.publish
@@ -509,6 +526,18 @@ jobs:
             sbom/provisa-duckdb-ext-sbom.cdx.json
             sbom/provisa-duckdb-ext-cve-report.json
 
+      # The reports, kept in the run: a release attaches its dry run's (build-dmg.yml,
+      # attach-extensions), which attached nothing. Kept as long as the files a release publishes.
+      - name: Upload the SBOM and CVE report
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-duckdb-ext-sbom
+          if-no-files-found: error
+          retention-days: 5
+          path: |
+            sbom/provisa-duckdb-ext-sbom.cdx.json
+            sbom/provisa-duckdb-ext-cve-report.json
+
       # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
       # <artifact>-sha256, so the directory PyPI gets holds only packages. The install test checks
       # each file against it before installing; a missing file or a changed digest fails.
@@ -523,7 +552,8 @@ jobs:
           name: provisa-duckdb-ext-wheels-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's files: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run for the dry run's inspection.
       - name: Upload wheels
@@ -531,3 +561,5 @@ jobs:
         with:
           name: provisa-duckdb-ext-wheels
           path: dist-ext/
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5

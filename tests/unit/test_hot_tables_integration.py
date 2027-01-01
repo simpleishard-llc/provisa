@@ -30,6 +30,7 @@ from provisa.compiler.sql_gen import (
     CompiledQuery,
     rewrite_hot_joins,
 )
+from tests.hot_rows import ProcessMarks, hold
 
 
 # ---------------------------------------------------------------------------
@@ -52,6 +53,7 @@ def _make_hot_manager(auto_threshold: int = 1000) -> HotTableManager:
         redis_url=REDIS_URL,
         auto_threshold=auto_threshold,
         max_rows=auto_threshold,
+        marks=ProcessMarks(),
     )
 
 
@@ -110,7 +112,7 @@ def _make_manager_with_entry(
         rows=rows,
         column_names=column_names,
     )
-    mgr.hold(entry)
+    hold(mgr, entry)
     return mgr
 
 
@@ -151,7 +153,9 @@ class TestHotTableLoading:
 
     async def test_hot_table_skipped_when_exceeds_max_rows(self):
         """load_table returns early when row count exceeds max_rows."""
-        mgr = HotTableManager(redis_url=REDIS_URL, auto_threshold=2, max_rows=2)
+        mgr = HotTableManager(
+            redis_url=REDIS_URL, auto_threshold=2, max_rows=2, marks=ProcessMarks()
+        )
         trino_rows = [(i, f"item{i}") for i in range(10)]
         conn = _make_trino_conn_mock(trino_rows, ["id", "name"])
 
@@ -278,7 +282,8 @@ class TestHotJoinRewriting:
             [{"id": 1, "name": "Alice"}],
             ["id", "name"],
         )
-        mgr.hold(
+        hold(
+            mgr,
             HotTableEntry(
                 table_id=TABLE_IDS["products"],
                 table_name="products",
@@ -287,7 +292,7 @@ class TestHotJoinRewriting:
                 pk_column="id",
                 rows=[{"id": 10, "label": "Widget"}],
                 column_names=["id", "label"],
-            )
+            ),
         )
 
         sql = (

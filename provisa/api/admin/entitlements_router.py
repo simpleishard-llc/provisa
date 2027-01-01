@@ -55,7 +55,11 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import AwareDatetime, BaseModel
 
-from provisa.api.admin._platform_guard import require_roles_removable
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    request_identity,
+    require_roles_removable,
+)
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import _resolved_capabilities, require_capability_request
 from provisa.api.admin.last_platform_admin import refuse_expiring_platform_admin
@@ -161,8 +165,9 @@ def _db(state: Any) -> Any:
 
 def _caller(request: Request) -> str | None:
     """The signed-in caller's user id; None in dev/no-auth mode, where every gate is open."""
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    return None if user_id == _ANONYMOUS else user_id
+    if is_anonymous(request):
+        return None
+    return request_identity(request).user_id
 
 
 def _refuse_out_of_reach(role_id: str) -> ApiError:

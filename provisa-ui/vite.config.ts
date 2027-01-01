@@ -291,7 +291,7 @@ export default defineConfig((config) => ({
     ...(config.mode !== "production"
       ? [
           istanbul({
-            include: "src/**/*",
+            include: ["src/**/*", "packages/*/src/**/*"],
             exclude: [
               "node_modules",
               "e2e/**",

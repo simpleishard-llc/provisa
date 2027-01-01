@@ -21,7 +21,7 @@ pool, is not read: :func:`declared_keys` answers None, never an empty declaratio
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -39,11 +39,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class ForeignKey:
-    """One column of the table that references a column of another table."""
+    """One foreign key constraint of the table: its columns in order, each paired by position with
+    the column of the other table it references."""
 
-    column: str
+    columns: tuple[str, ...]
     referenced_table: str
-    referenced_column: str
+    referenced_columns: tuple[str, ...]
+
+    @property
+    def pairs(self) -> tuple[tuple[str, str], ...]:
+        """Each of its columns with the column it references."""
+        return tuple(zip(self.columns, self.referenced_columns, strict=True))
 
 
 @dataclass(frozen=True)
@@ -135,6 +141,19 @@ def _grouped(rows: list) -> tuple[UniqueKey, ...]:
     return tuple(UniqueKey(name, tuple(columns)) for name, columns in keys.items())
 
 
+def foreign_keys(rows: Iterable[Sequence[Any]]) -> tuple[ForeignKey, ...]:
+    """``(constraint, column, referenced table, referenced column)`` rows in key order, as one key
+    per constraint. A constraint references one table, so a name two tables of a schema share is
+    never read as one key over both."""
+    keys: dict[tuple[Any, str], list[tuple[str, str]]] = {}
+    for constraint, column, referenced_table, referenced_column in rows:
+        keys.setdefault((constraint, referenced_table), []).append((column, referenced_column))
+    return tuple(
+        ForeignKey(tuple(c for c, _ in pairs), table, tuple(r for _, r in pairs))
+        for (_constraint, table), pairs in keys.items()
+    )
+
+
 # --- PostgreSQL and the systems that speak its catalog -------------------------------------------
 
 _INFO_SCHEMA_KEYS = """
@@ -153,7 +172,7 @@ ORDER BY tc.constraint_name, kcu.ordinal_position
 # position (PostgreSQL's position_in_unique_constraint; SQL Server, which has none, lists a foreign
 # key's columns in the order of the key it references: :func:`_info_schema_foreign`).
 _INFO_SCHEMA_FOREIGN = """
-SELECT kcu.column_name, pk.table_name, pk.column_name
+SELECT kcu.constraint_name, kcu.column_name, pk.table_name, pk.column_name
 FROM information_schema.referential_constraints AS rc
 JOIN information_schema.key_column_usage AS kcu
   ON kcu.constraint_name = rc.constraint_name
@@ -198,7 +217,7 @@ def _info_schema_reader(paired: str) -> Reader:
         return DeclaredKeys(
             primary_key=tuple(col for _name, col in primary),
             unique=_grouped(unique),
-            foreign=tuple(ForeignKey(*row) for row in foreign.rows),
+            foreign=foreign_keys(foreign.rows),
             not_null=await _info_schema_not_null(pool, source_id, values),
         )
 
@@ -224,7 +243,7 @@ ORDER BY c.conname, k.pos
 
 # conkey and confkey list a foreign key's columns and the columns they reference pair by pair.
 _PG_CATALOG_FOREIGN = """
-SELECT a.attname, rt.relname, ra.attname
+SELECT c.conname, a.attname, rt.relname, ra.attname
 FROM pg_catalog.pg_constraint AS c
 JOIN pg_catalog.pg_class AS t ON t.oid = c.conrelid
 JOIN pg_catalog.pg_namespace AS n ON n.oid = t.relnamespace
@@ -261,7 +280,7 @@ async def _pg_catalog(pool: Any, source_id: str, schema: str, table: str) -> Dec
     return DeclaredKeys(
         primary_key=tuple(col for _name, col in primary),
         unique=_grouped(unique),
-        foreign=tuple(ForeignKey(*row) for row in foreign.rows),
+        foreign=foreign_keys(foreign.rows),
         not_null=frozenset(row[0] for row in required.rows),
     )
 
@@ -282,7 +301,7 @@ ORDER BY tc.constraint_name, kcu.ordinal_position
 """
 
 _MYSQL_FOREIGN = """
-SELECT column_name, referenced_table_name, referenced_column_name
+SELECT constraint_name, column_name, referenced_table_name, referenced_column_name
 FROM information_schema.key_column_usage
 WHERE table_schema = $1 AND table_name = $2
   AND referenced_table_name IS NOT NULL
@@ -299,7 +318,7 @@ async def _mysql(pool: Any, source_id: str, schema: str, table: str) -> Declared
     return DeclaredKeys(
         primary_key=tuple(col for _name, col in primary),
         unique=_grouped(unique),
-        foreign=tuple(ForeignKey(*row) for row in foreign.rows),
+        foreign=foreign_keys(foreign.rows),
         not_null=await _info_schema_not_null(pool, source_id, values),
     )
 
@@ -318,7 +337,7 @@ ORDER BY c.constraint_name, k.position
 """
 
 _ORACLE_FOREIGN = """
-SELECT k.column_name, r.table_name, r.column_name
+SELECT c.constraint_name, k.column_name, r.table_name, r.column_name
 FROM all_constraints AS c
 JOIN all_cons_columns AS k
   ON k.owner = c.owner AND k.constraint_name = c.constraint_name
@@ -344,7 +363,7 @@ async def _oracle(pool: Any, source_id: str, schema: str, table: str) -> Declare
     return DeclaredKeys(
         primary_key=tuple(col for kind, _name, col in keys.rows if kind == "P"),
         unique=_grouped([(name, col) for kind, name, col in keys.rows if kind == "U"]),
-        foreign=tuple(ForeignKey(*row) for row in foreign.rows),
+        foreign=foreign_keys(foreign.rows),
         not_null=frozenset(row[0] for row in required.rows),
     )
 
@@ -380,17 +399,18 @@ async def _sqlite(pool: Any, source_id: str, _schema: str, table: str) -> Declar
             columns = await pragma(_SQLITE_INDEX_INFO, row[1])
             unique.append(UniqueKey(row[1], tuple(r[2] for r in columns)))
     foreign = []
-    for row in await pragma(SQLITE_FOREIGN_KEYS, table):
+    # Each key's columns in its own order: by the key's id, then the column's place in it.
+    for row in sorted(await pragma(SQLITE_FOREIGN_KEYS, table), key=lambda r: (r[0], r[1])):
         target = row[4]
         if not target:
             target_info = await pragma(_SQLITE_TABLE_INFO, row[2])
             keyed = sorted((r[5], r[1]) for r in target_info if r[5])
             target = keyed[row[1]][1]
-        foreign.append(ForeignKey(row[3], row[2], target))
+        foreign.append((row[0], row[3], row[2], target))
     return DeclaredKeys(
         primary_key=tuple(primary),
         unique=tuple(unique),
-        foreign=tuple(foreign),
+        foreign=foreign_keys(foreign),
         not_null=frozenset(row[1] for row in info if row[3]),
     )
 
@@ -419,10 +439,7 @@ async def _duckdb(pool: Any, source_id: str, schema: str, table: str) -> Declare
         elif kind == "UNIQUE":
             unique.append(UniqueKey(name, tuple(columns)))
         else:
-            foreign.extend(
-                ForeignKey(column, referenced_table, target)
-                for column, target in zip(columns, referenced_columns, strict=True)
-            )
+            foreign.append(ForeignKey(tuple(columns), referenced_table, tuple(referenced_columns)))
     return DeclaredKeys(
         primary_key=primary,
         unique=tuple(unique),
@@ -456,4 +473,4 @@ async def declared_keys(
     return await reader(pool, source_id, schema, table)
 
 
-__all__ = ["READERS", "DeclaredKeys", "ForeignKey", "UniqueKey", "declared_keys"]
+__all__ = ["READERS", "DeclaredKeys", "ForeignKey", "UniqueKey", "declared_keys", "foreign_keys"]

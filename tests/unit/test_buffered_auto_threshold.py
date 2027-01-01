@@ -586,6 +586,16 @@ async def test_a_failed_landing_over_a_named_threshold_is_the_requests_own(buffe
     assert failed.value.forced is True
 
 
+def test_a_write_is_not_measured_against_the_operators_threshold(monkeypatch):
+    """Measured, it would be sent to the engine, which takes no write (REQ-031)."""
+    from provisa.executor import redirect as R
+
+    operators = _named(3)
+    monkeypatch.setattr(R, "auto_delivery_for_buffered", lambda _role: operators)
+    assert R.split_delivery(None, role="r", buffered=True, is_write=False) == (None, operators)
+    assert R.split_delivery(None, role="r", buffered=True, is_write=True) == (None, None)
+
+
 def test_a_write_is_not_measured_against_a_named_threshold():
     from provisa.executor.redirect import split_delivery
 

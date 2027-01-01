@@ -60,8 +60,13 @@ Cell magics (`pip install provisa-client[notebook]`):
 SELECT region, amount FROM shop.orders
 ```
 
-`%%graphql`, `%%cypher` and `%%sparql` take the same arguments: an optional name the DataFrame is bound to,
-and `--role`.
+`%%graphql`, `%%cypher` and `%%sparql` take the same arguments: an optional name the result is bound to,
+`--role`, and `--parquet FILE` with `--replace`.
+
+`--parquet` writes the rows to a Parquet file as they arrive over Arrow Flight, so they need not fit
+in memory, and the cell answers with the path, row count and size. From Python the call is
+`provisa_client.query_to_parquet(text, "orders.parquet")`. An existing file is refused unless you
+pass `--replace` (`replace=True`). It runs on a desktop Python only.
 
 JupySQL (`%load_ext sql`) also defines `%%sql`. With both extensions loaded, `%%sql` is the one
 whose extension was loaded last. Provisa's adds `--role` and, on a desktop Python, reads over

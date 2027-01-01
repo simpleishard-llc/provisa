@@ -406,6 +406,7 @@ def test_a_session_setting_has_no_plan_and_is_left_out_of_a_request_s_plans() ->
 
     assert statements.planless("set jit_optimize_above_cost = -1;")
     assert statements.planless("RESET ALL") and statements.planless("BEGIN")
+    assert statements.planless("DISCARD ALL")  # a pool gives a connection back
     assert not statements.planless("select * from taxi_zones")
     assert not statements.planless("WITH settings AS (SELECT 1) SELECT * FROM bench_parents")
     row = {

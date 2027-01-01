@@ -31,6 +31,7 @@ _NAMES = {
     "orders": {
         "columns": [{"name": "id", "type": "bigint"}, {"name": "status", "type": "text"}],
         "parameters": [],
+        "relation": None,
     }
 }
 

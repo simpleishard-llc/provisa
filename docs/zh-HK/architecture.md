@@ -136,7 +136,7 @@ flowchart TD
 | **具體化 (Materialize)** | 該來源沒有聯邦連接器——先擷取並快取至 S3/PG |
 | **Mutation** | 寫入：當數據來源有自己的驅動程式時由其執行；否則由引擎經由寫入該數據來源的連接器執行 |
 
-路由所消費的是治理後優化階段的輸出，永遠不是優化前、已治理的 SQL。治理階段可能會 ADD（新增）來源（RLS 子查詢判斷式）；優化階段可能會將其 REMOVE（移除）（熱資料表的 VALUES-CTE 內嵌、API 快取重寫、union 分支剪枝）。因此，一個經過內嵌後收合為單一現用來源的聯邦查詢，會被重新路由為直接查詢。
+路由所消費的是治理後優化階段的輸出。治理階段可能會 ADD（新增）來源（RLS 子查詢判斷式）；優化階段可能會將其 REMOVE（移除）（熱資料表的 VALUES-CTE 內嵌、API 快取重寫、union 分支剪枝）。因此，一個經過內嵌後收合為單一現用來源的聯邦查詢，會被重新路由為直接查詢。
 
 ### 多根查詢 (Multi-Root Queries) {: #multi-root-queries }
 
@@ -188,7 +188,7 @@ Cypher 轉換器為每個 `WITH` 階段寫一個 CTE；將這些形式與標準�
 
 ### 規劃與路由 {: #plan-and-route }
 
-聯邦引擎是預設選項；路由讀取優化後的數據來源，而非治理後的數據來源。只有當陳述式按順序通過全部六個關卡時，才會直接在其數據來源上執行。第一個未通過的關卡說明原因。
+聯邦引擎是預設選項，路由讀取優化後的數據來源。只有當陳述式按順序通過全部六個關卡時，才會直接在其數據來源上執行。第一個未通過的關卡說明原因。
 
 | 關卡 | 檢查內容 |
 |---|---|
@@ -361,11 +361,13 @@ Attach 會在附加時自動佈建所有先決條件：
 
 ### 欄式具體化寫入 {: #columnar-materialization-writes }
 
-`provisa/core/database.py` 中的 `Connection.bulk_copy`，會依儲存區方言選擇最快的批量匯入路徑：PostgreSQL 儲存區使用二進位 `COPY`（asyncpg 的 `copy_records_to_table`），其餘所有關聯式儲存區則使用單一個 `executemany` 預備陳述式。DuckDB 內嵌儲存區則透過 `store_connection.py` 中的 `land_duckdb_native` 落地：整批僅呼叫一次 `executemany`，絕不逐列迴圈處理。
+`provisa/core/database.py` 中的 `Connection.bulk_copy`，會依儲存區方言選擇最快的批量匯入路徑：PostgreSQL 儲存區使用二進位 `COPY`（asyncpg 的 `copy_records_to_table`），其餘所有關聯式儲存區則使用單一個 `executemany` 預備陳述式。DuckDB 內嵌儲存區則透過 `store_connection.py` 中的 `land_duckdb_native` 落地：整批僅呼叫一次 `executemany`。
 
 ## 大型結果重新導向 {: #large-result-redirect }
 
 超出資料列門檻的結果，會被重新導向至相容 S3 的儲存體（MinIO），而不是直接內嵌傳回。
+
+透過 HTTP 的 GraphQL JSON 答案是例外。它無論大小都在回應中串流傳送，只有請求要求時才會重新導向。行到達時，Provisa 把每個根欄位的清單寫入 Redis，然後從那裡串流傳送回應本文。參見[為大型 GraphQL 答案規劃 Redis 大小](configuration.md#size-redis-for-large-graphql-answers)。
 
 ### 重新導向模式 {: #redirect-modes }
 
@@ -395,10 +397,10 @@ Attach 會在附加時自動佈建所有先決條件：
 | 標頭 | 效果 |
 | -------- | -------- |
 | `X-Provisa-Redirect-Format: <mime>` | 以此格式重新導向（除非設有門檻，否則隱含強制導向） |
-| `X-Provisa-Redirect-Threshold: N` | 僅當結果超過 N 列時才重新導向 |
-| `X-Provisa-Redirect: true` | 以預設格式強制重新導向 |
+| `X-Provisa-Redirect-Threshold: N` | 結果超過 N 行時重新導向，否則直接回答；N 不能超過營運方的門檻 |
+| `X-Provisa-Redirect: true` | 無論大小都強制重新導向，除非另行指明，否則使用預設格式 |
 
-這些標頭實作了由用戶端控制的重新導向。
+這些標頭實現由用戶端控制的重新導向。它們適用於 `/data/graphql`、`/data/sql`、`/data/rest`、`/data/jsonapi` 和 `/data/cypher`。格式標頭和門檻標頭不需要其他標頭。gRPC 以呼叫中繼資料的形式接受相同的名稱，Bolt 以交易中繼資料的形式接受 `provisa_redirect`、`provisa_redirect_format` 和 `provisa_redirect_threshold`。在 GraphQL 中，操作上的 `@redirect(format:, threshold:)` 與這些標頭的作用相同。
 
 **回應：**
 
@@ -581,7 +583,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 | `api_source/` | 具 PG 快取的 REST/GraphQL/gRPC API 來源 |
 | `kafka/` | Kafka 主題來源、sink、Schema Registry |
 | `auth/` | 可插拔身分驗證供應商、中介軟體、角色對映 |
-| `core/` | 設定、模型、DB、儲存庫、機密；角色模型支援 `parent_role_id` 及用於遞迴角色繼承的 `flatten_roles()` |
+| `core/` | 設定、模型、DB、儲存庫、機密；角色模型支援 `parents` 及用於角色繼承的 `flatten_roles()`；`standard_roles.yaml` 定義標準角色 |
 | `hasura_v2/` | Hasura v2 metadata → Provisa 設定轉換器 |
 | `ddn/` | Hasura DDN supergraph → Provisa 設定轉換器 |
 | `mongodb/` | MongoDB 來源連接器 |
@@ -608,7 +610,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 
 這些設定**按機構生效**：每個機構的選擇疊加在部署設定之上，由下一個請求起生效，毋須重新啟動。
 
-**逐操作模型指派。**七項操作各自具有可設定的供應商及模型字串：
+**逐操作模型指派。**八項操作各自具有可設定的供應商及模型字串：
 
 | 操作 | 驅動的內容 |
 | --------- | -------------- |
@@ -619,6 +621,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 | `table_selection` | 選擇要納入自然語言提示的資料表 |
 | `mcp_chat` | 聊天助手面板的工具使用迴圈 |
 | `glossary_term_finding` | 尋找術語。它沒有預設值：在選定之前，掃描會被拒絕 |
+| `library_pdf_structure` | 把非結構化 PDF 或純文字文件讀入參考資料庫。沒有預設值：參見[讀取非結構化 PDF](#reading-an-unstructured-pdf) |
 
 供應商欄位接受任何相容 `aisuite` 的供應商（`anthropic`、`openai`、`groq`、`mistral`、`cohere` 及其他），或是一個本機端點（`ollama`、`lmstudio`）。將模型字串留空，會移除該組織的覆寫設定，回復為部署層級的預設值。
 
@@ -627,6 +630,50 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 **向量模型登記冊。**一份嵌入模型清單（欄位：`id`、`provider`、`dimensions`，可選的 `api_key_env` 及 `base_url`、`enabled` 旗標）。全清單取代：每一項都必須具備 `id`、`provider` 及 `dimensions`，否則該次寫入會被拒絕，回傳 `400`。
 
 **API 金鑰。** 每個供應商的 LLM API 金鑰都經 `provisa.core.org_secrets` 加密儲存（見下文）。`GET` 回應只說明每個供應商是否設定了金鑰，從不傳回金鑰值。為某個供應商傳送空字串會清除其金鑰。在單一組織的安裝上，該供應商的呼叫隨即改用部署的環境變數。在多組織的伺服器上，該供應商沒有金鑰，其呼叫會被拒絕。見 [AI 金鑰從哪裏來](secrets.md#where-an-ai-key-comes-from)。
+
+
+### 讀取非結構化 PDF {: #reading-an-unstructured-pdf }
+
+本節既適用於 PDF，也適用於純文字文件（`.txt`）。
+
+帶有書籤、連續標題編號或標題與正文明顯不同的 PDF，僅由參考資料庫的規則讀取。純文字按同樣的規則讀取，使用它能夠帶有的線索：獨立成行的短行、全大寫、下方有一行 `=` 或 `-` 的行、位於縮排區塊之上且以冒號結尾的行，以及區塊之間的空行。沒有這些線索的文件按位置讀取，其章節是推測出來的。對於這樣的文件，組織的模型可以決定如何讀取。
+
+向模型展示文件行的樣本和讀取規則，它給出該文件的讀取概要：
+
+- 目錄在哪裡，或者沒有目錄；
+- 索引在哪裡，或者沒有索引；
+- 每個標題級別以甚麼為標記。
+
+PDF 和純文字的分別在於概要如何定位它們：
+
+|  | PDF | 純文字 |
+|---|---|---|
+| 樣本中的每一行帶有 | 所在頁、文字、樣式（字型大小、粗體、斜體、字型、大小寫）、標題編號，以及它是否獨立成行 | 行號、文字、線索、字數、是否為區塊的開頭，以及標題編號 |
+| 目錄和索引的定位方式 | 按頁 | 按行 |
+| 標題級別的標記方式 | 字型大小、粗體、斜體、全大寫、標題編號、字型 | 全大寫、標題編號、底線（`=` 或 `-`）、獨立成行、位於縮排區塊之上的冒號、字數上限 |
+
+例如，PDF 的 1 級可以是粗體、14 點、全大寫，2 級是編號 1.2、粗體。純文字的 1 級可以是全大寫並以 `=` 作底線，2 級是編號 1.2。
+
+然後規則把該概要套用到每一行。與其他任何文件一樣，目錄和索引不計入章節和片段。不適合文件的概要不會被使用，規則會自行讀取該文件。以下情況表示概要不適合：
+
+- 標題級別指明了該格式不帶有的線索，例如純文字中的字型大小；
+- 它在純文字中按頁、或在 PDF 中按行定位目錄或索引；
+- 它的目錄或索引超出了文件末尾；
+- 它的目錄和索引重疊；
+- 它沒有指明目錄、索引和標題級別中的任何一項；
+- 它把每一頁或每一行都排除在外；
+- 某個標題級別具有正文的樣式，又沒有標題編號把它區分開來；
+- 文件中沒有任何一行具有某個標題級別的樣式；
+- 它把超過三分之一的正文行變成了標題。
+
+概要按文件內容與文件一起保存，因此沒有變更的檔案不會再次傳送，其章節在各次掃描之間保持不變。數據管家可以在文件的詳情面板中更正概要：對 PDF 的更正給出頁和字體樣式，對純文字的更正給出行和文字線索。更正以同樣方式檢查，並取代模型的概要，直到檔案有變更。
+
+**Admin → AI Models** 中的兩項設定會啟用它：
+
+- 用於 `library_pdf_structure` 的模型，它沒有預設值；
+- **Read the structure of unstructured PDFs and plain text with this model**（`PUT /admin/ai-models` 上的 `library.pdf_structure_by_model`），預設關閉。
+
+只有當規則在 PDF 或純文字中找不到結構，並且兩項都已設定時，才會詢問模型。否則由規則自行讀取文件。其他每種格式都僅由規則讀取。如果指明的模型所屬供應商沒有金鑰，該文件的索引會失敗並附上原因，模型呼叫失敗時也是如此：規則不會代替它讀取。
 
 ## 逐組織加密機密 {: #per-org-encrypted-secrets }
 
@@ -681,7 +728,7 @@ Mutation executed → EventDispatcher → match event trigger rules
 | --------- | ---------- | --------- |
 | MV 重新整理迴圈 | 30 秒 | 輪詢 `get_due_for_refresh()`，對過期的 MV 執行 CTAS 或 DELETE+INSERT |
 | 熱複製評估 | `replication.hot_interval` | 提升陳述式數目超過其門檻的資料表並要求其副本；降級跌至一半以下的資料表。在持有排程器鎖的唯一程序中執行 |
-| 熱資料表載入器 | 可設定 | 將小型參考資料表載入記憶體內快取，以取得亞毫秒級存取 |
+| 熱資料表重新整理 | `hot_tables.refresh_interval` | 從數據來源重新讀取記憶體中保存的每張資料表，並捨棄無法讀取的資料表。在每個工作行程中針對該行程自己的行執行 |
 | API 來源輪詢器 | 逐來源間隔 | 重新擷取並重新快取遠端 REST/GraphQL/gRPC 來源 |
 
 ### 熱資料表與繁忙時複製的資料表 {: #hot-tables-and-replicated-when-busy-tables }
@@ -693,6 +740,12 @@ Mutation executed → EventDispatcher → match event trigger rules
 | 冷 (Cold) | 遠端來源 | 預設 | 50–500 毫秒 |
 
 一張資料表最多屬於兩者之一：由熱層管理的資料表不會因繁忙而被複製。
+
+引擎讀取的小型資料表預設從記憶體回答。引擎在行數不超過 `hot_tables.auto_threshold`（預設 1,000）的資料表上，或在同樣小的關係目標資料表上執行第一條陳述式時，例如與另一個數據來源的資料表聯結，會把整張資料表載入到為該讀取提供服務的工作行程的記憶體中。之後引擎在那裡執行的陳述式由這些行回答。直接送往其數據來源的陳述式不會載入任何內容，並從該數據來源讀取當前的行，即使該資料表正保存在記憶體中。
+
+- **透過 Provisa 進行的寫入**在每個工作行程的下一次讀取中可見。寫入會更改為該資料表保存的標記，標記位於共用 Redis 中；部署沒有共用 Redis 或平台有多個區域時，則位於控制平面中。工作行程在從記憶體回答之前檢查該標記，標記已更改時就讀取數據來源。每條由記憶體中的資料表回答的陳述式，檢查只需與該儲存區往返一次。
+- **在 Provisa 之外對數據來源所做的更改**在重新整理間隔 `hot_tables.refresh_interval` 之後可見（未設定時為具體化檢視的預設存活時間，300 秒）。
+- **要對某張資料表關閉它**，請在設定檔中對該資料表設定 `hot: false`。`hot: true` 在伺服器啟動時載入該資料表，並從記憶體回答對它的每次讀取。任何資料表的保存都不會超過 `hot_tables.max_rows`（未設定時為上面的大小限制）或 `hot_tables.max_bytes`。
 
 ## Metadata 匯入（Hasura v2 / DDN） {: #metadata-import-hasura-v2-ddn }
 
@@ -742,7 +795,7 @@ Mutation executed → EventDispatcher → match event trigger rules
 
 **屬性。** 屬性（速率限制、`max_rows`、工作階段值）來自角色本身，否則來自第一個設定了它的祖先，依宣告的父角色順序深度優先搜尋。
 
-父角色必須存在、只能指名一次、不能是角色自己，也不能形成循環。被其他角色繼承的角色，在其所有子角色改掛到其他父角色之前不能刪除。
+父角色必須存在，並且只能指名一次。角色不能是自己的父角色，無論是直接的還是透過循環。被其他角色繼承的角色，在其所有子角色改掛到其他父角色之前不能刪除。
 
 標準角色定義於 `core/standard_roles.yaml`，在每次 `init_schema`（`db.assert_standard_roles`）時寫入每個模型結構描述，並被管理介面和設定載入器拒絕更改。每個角色各司一職：`viewer`、`analyst`、`data_writer`、`developer`、`modeler`、`data_product_owner`、`data_steward`、`security_admin`、`dq_steward`、`source_admin`、`member_admin`、`org_operator`、`org_admin` 和 `platform_admin`。請求以它所指名的角色行事，每個角色都檢查其在所服務環境中的指派；多個角色合成一個元角色，即其權利的聯集（`security/meta_role.py`）。因為角色和指派是各環境結構描述中的資料列，一個人在某環境中可以做甚麼只取決於該處指派了甚麼，沒有任何環境會覆寫權利。「Try it Out」訪客所持的沙盒角色是標準角色的聯集；訪客透過指名 `viewer` 或 `data_steward` 的授權讀取複製示範的欄位，沙盒繼承了這些授權。
 

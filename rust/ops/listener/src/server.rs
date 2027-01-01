@@ -139,12 +139,11 @@ impl Listener {
             bell: mine,
             closing: closed,
         };
-        std::thread::Builder::new()
-            .name("provisa-http".into())
-            .spawn(move || {
-                let shop = Shop { counter, tls, scratch: scratch(), adapter, keep_alive };
-                run(&runtime, sockets, shop);
-            })?;
+        // Never one of the pool's, which its requests' own jobs (a query's cancel) need (REQ-2445).
+        ops_runtime::serve("provisa-http", move || {
+            let shop = Shop { counter, tls, scratch: scratch(), adapter, keep_alive };
+            run(&runtime, sockets, shop);
+        })?;
         Ok(Self { tray, bell, closing })
     }
 

@@ -12,7 +12,7 @@
 // header is the comma-separated set; a body `role` repeating it differs from the server's acting
 // role (one member of the set) and is refused as data.role_mismatch, so no request body carries it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { explainSql, nlToSql, runSql, submitNlQuery } from "../admin";
+import { explainSql, fetchNlExamples, nlToSql, runSql } from "../admin";
 
 const ROLE_SET = "analyst,org_admin";
 
@@ -20,7 +20,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   fetchMock = vi.fn().mockResolvedValue(
-    new Response(JSON.stringify({ data: { sql: [] }, columns: [], job_id: "j1", sql: "" }), {
+    new Response(JSON.stringify({ data: { sql: [] }, columns: [], examples: [], sql: "" }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     }),
@@ -62,8 +62,8 @@ describe("the acting role is sent in the header, never in the body", () => {
     expect(body).not.toHaveProperty("role");
   });
 
-  it("submitNlQuery", async () => {
-    await submitNlQuery("how many orders", ROLE_SET, false, null);
+  it("fetchNlExamples", async () => {
+    await fetchNlExamples(ROLE_SET, null, "en");
     const { headers, body } = sent();
     expect(headers["X-Provisa-Role"]).toBe(ROLE_SET);
     expect(body).not.toHaveProperty("role");

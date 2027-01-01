@@ -30,7 +30,9 @@ viewer:
   # read, write or list. The meta grant is held by a role that names it.
   # REQ-2155 (amended 2026-11-20): environment_switch is the floor, since which environments a
   # person sees is decided by the roles assigned in each (REQ-1539).
-  capabilities: [glossary_read, data_product_read, environment_switch]  # REQ-1590, REQ-1634
+  # chat: REQ-2469, what a chat reads is decided by the person's grants, so every role built on
+  # viewer holds it; a child role of an organization's holds it when it is given.
+  capabilities: [glossary_read, data_product_read, environment_switch, chat]  # REQ-1590, REQ-1634
 
 analyst:
   description: "Reads and queries the governed data it is granted. What an invitation gives when it names no role."
@@ -89,9 +91,10 @@ data_steward:
   # glossary and relationships on top; every edit checked against the domain of what it changes
   # (api/admin/capabilities.right_domain_refusal). REQ-2188: not data_product_rw: an org admin who
   # wants stewards to edit products gives a role of its own RW and a row rule on domain.
+  # REQ-2465: agent_rw, since an agent is owned by the stewards of the domain it sits in.
   parents: [security_admin, analyst]
   domain_access: ["*"]
-  capabilities: [glossary_rw, create_relationship, full_results]
+  capabilities: [glossary_rw, create_relationship, full_results, agent_rw]
 
 dq_steward:
   description: "Manages data quality: checks, expectations and promises."
@@ -134,7 +137,8 @@ org_admin:
   # REQ-2219: the six owner capabilities are held with no list, so an org admin owns every object
   # of those kinds (metric_owner: REQ-2342).
   # data_product_owner it holds through its parent data_product_owner (REQ-2219, amended 2026-11-23).
-  capabilities: [environment_management, environment_data, org_glossary_rw, data_product_rw, relationship_owner, metric_owner, domain_steward, term_owner, judgment_basis_owner]
+  # materialize_view: REQ-2516, the only standard role holding it; an organization grants it to others.
+  capabilities: [environment_management, environment_data, materialize_view, org_glossary_rw, data_product_rw, relationship_owner, metric_owner, domain_steward, term_owner, judgment_basis_owner]
 
 sandbox:
   description: "A Try it Out visitor: what the product does, inside an environment that expires, but not members, environments or the organization glossary."

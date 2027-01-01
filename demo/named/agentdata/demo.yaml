@@ -10,10 +10,10 @@
 # The agentdata demo's card on provisa.dev's live demos page (REQ-2006), generated from this file
 # by scripts/gen-site-demos.mjs. published: true once card.png, a screenshot of the demo in
 # Provisa, is beside it.
-title: Give an agent your data
+title: Give an AI client your data
 description: >-
-  Can an AI agent be given a retailer's order data and held to what its user may see? In the MCP
-  explorer, the agent an outside client would get, a West support agent's assistant reads only the
+  Can an AI client be given a retailer's order data and held to what its user may see? In the MCP
+  explorer, whose assistant gets what an outside client would, a West support agent's reads only the
   West's customers with emails masked, the analyst's reads every region and no email, and each
   answer opens to the governed SQL that ran.
 screenshot: card.png

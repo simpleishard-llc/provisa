@@ -56,6 +56,7 @@ APPLICATION_TYPES: frozenset[str] = frozenset(
         "odata",
         "openapi",
         "orb",
+        "powerbi",
         "paddle",
         "quickbooks",
         "salesforce",
@@ -135,6 +136,7 @@ OTHER_TYPES: frozenset[str] = frozenset(
         "sqlserver",
         "synapse",
         "tidb",
+        "traces",
         "trino",
         "websocket",
         "yugabytedb",
@@ -142,7 +144,7 @@ OTHER_TYPES: frozenset[str] = frozenset(
 )
 
 APPLICATION_BRANDS: frozenset[str] = frozenset(
-    {"datahub", "github", "gitlab", "openmetadata", "sap", "shopify", "stripe"}
+    {"datahub", "github", "gitlab", "looker", "openmetadata", "sap", "shopify", "stripe"}
 )
 
 #: Published data, read as files or through a SPARQL endpoint.

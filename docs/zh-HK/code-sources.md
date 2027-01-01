@@ -1,4 +1,4 @@
-# 代碼解析器
+# 代碼解析器 {: #code-resolvers }
 
 以 Python、Node、Go 或 Rust 編寫的業務邏輯。
 
@@ -10,6 +10,7 @@
 - **批次處理。** 標記為 `@loader` 的函數在一次呼叫中取得一個 join 的所有鍵，即 DataLoader 模式。
 - **知道讀取要求甚麼。** 讀取的篩選條件、排序、上限和欄會作為讀取上下文傳給你的函數，由它選擇使用或忽略。
 - **隨處可用。** 同一個函數回答 GraphQL、SQL（透過 HTTP、pgwire 和 Arrow Flight）、Cypher（透過 HTTP 和 Bolt）、gRPC、REST、JSON:API 和 MCP。
+
 
 代碼解析器是在 Provisa 中編寫業務邏輯的三種方式之一。見 [Provisa 中的業務邏輯](business-logic.md)。
 
@@ -113,7 +114,7 @@ Provisa 讀取程式碼本身的宣告：Python 中的 docstring 和類型提示
 - 在 Python 中，行類型可以是 dataclass、`TypedDict`、`NamedTuple`、Pydantic 模型或任何帶註解欄位的類別。Pydantic 模型的行按 `model_dump(by_alias=True)` 的結果傳送，因此帶別名的欄位會成為以別名命名的欄。
 - 在 TypeScript 中，行類型可以是介面、類型別名或類別。
 - `@table` 函數也可以返回或產出 Arrow 而不是行：Python 中是 pyarrow 的 `Table`、`RecordBatch` 或 `RecordBatchReader`，Node 中是 apache-arrow 的 `Table` 或 `RecordBatch`。Arrow 原樣傳送，其欄按名稱與行類型的欄對應，行類型沒有宣告的欄會被丟棄。Python 會把每一欄轉換成它宣告的類型；Node 中每一欄必須已經是該類型。
-- decimal 欄最多容納 29 位整數位和 9 位小數位。位數更多的值會被拒絕並指明名稱，絕不會被四捨五入。
+- decimal 欄最多容納 29 位整數位和 9 位小數位。位數更多的值會被拒絕，絕不會被四捨五入。
 - 註冊表時，欄位本身的文件會成為其欄的描述：Pydantic 的 `Field(description=...)`，或 TypeScript 屬性上的文件註解。
 - 寬鬆的行類型（Python 中的 `Any` 或 `dict`，TypeScript 中的 `any`、`unknown` 或 `Record`）沒有可讀取的欄，因此會被拒絕，並指明函數。請宣告一個有型別的行，其欄位就是欄。有型別的行中的單一欄位可以是寬鬆的；它會成為 JSON 欄。
 
@@ -248,7 +249,7 @@ WHERE _nf_account_id = 'A-1042'
 - 有預設值的欄位是選填的。省略時使用你的預設值。
 - 欄位本身的文件（Pydantic 的 `Field(description=...)`，或 TypeScript 屬性上的文件註解）會成為其參數的描述。
 - 數據管家仍可把選填參數設為必填。
-- 參數是輸入，從不是篩選條件。名稱與返回欄相同的欄位，例如 `region`，是 `_nf_region` 輸入。針對 `region` 欄的條件則透過讀取上下文到達你的函數。
+- 參數是輸入。它不篩選行。名稱與返回欄相同的欄位，例如 `region`，是 `_nf_region` 輸入。針對 `region` 欄的條件則透過讀取上下文到達你的函數。
 
 命令和 `@columns` 函數保留各自的參數，每個參數是一個獨立的引數。
 
@@ -498,7 +499,7 @@ join 可以連到程式碼表，由另一張表的行提供其參數：例如把
 SELECT id, clean_address(raw_address) FROM suppliers
 ```
 
-這會傳回 `id, street, city, country`。如果需要其他名稱，請在外層查詢中重新命名輸出。呼叫必須是陳述式自身 select 清單中的一項：Provisa 在資料列讀取之後才對其執行函數，因此出現在 `WHERE`、`JOIN`、`GROUP BY` 中或嵌在其他運算式裏的呼叫都會被拒絕，為呼叫加別名亦會被拒絕。每個輸出欄位都是投影血緣中一個具名的步驟。
+這會傳回 `id, street, city, country`。如果需要其他名稱，請在外層查詢中重新命名輸出。呼叫必須是陳述式自身 select 清單中的一項，或是 CTE 的 select 清單中的一項（見下文[Column transforms in CTEs](#column-transforms-in-ctes)）。出現在 `WHERE`、`JOIN`、`GROUP BY` 中或嵌在其他運算式裏的呼叫會被拒絕，為呼叫加別名亦會被拒絕。每個輸出欄位都是投影血緣中一個具名的步驟。
 
 **串流。** 欄位轉換以串流方式進行。語句以 Arrow 記錄批次讀取其輸入；每批在送往 worker 之前被切成 1,000 行，worker 的輸出欄在該批得到答覆後立即傳遞下去。結果從不整體具體化，所以無論行數多少，記憶體都保持平穩，而且最早的行在最後的行被讀取之前就已到達呼叫者。順序保持不變。
 
@@ -882,11 +883,11 @@ GROUP BY region
 - **自帶或另給。** 自帶鎖定檔的程式碼從它安裝：帶鎖定檔的 Git 儲存庫、上載或資料夾，或作者發佈了 `npm-shrinkwrap.json` 的 npm 套件（npm 從不發佈 `package-lock.json`）。大多數 npm 套件和 PyPI 上的 Python 套件都不自帶，因此請在旁邊另給一個。
 - **為甚麼重要。** 沒有鎖定檔時，同一份程式碼的兩次安裝可能不同，今天通過的測試明天可能因新的依賴項版本而失敗。
 - **構建好的映像本身就是固定的。** 一旦你[構建數據來源的映像](#running-on-a-remote-host)，依賴項就在映像裡。鎖定檔對 dev 模式和每次新構建都有意義。
-- **不執行安裝腳本。** npm 使用 `--ignore-scripts` 安裝，Python 只安裝 wheel，從不從原始碼發行版構建。Go 在取得模組時不執行任何程式碼，每個模組都會對照程式碼的 `go.sum` 檢查；沒有被它涵蓋的模組會被拒絕並指明名稱。
+- **不執行安裝腳本。** npm 使用 `--ignore-scripts` 安裝，Python 只安裝 wheel。Go 在取得模組時不執行任何程式碼，每個模組都會對照程式碼的 `go.sum` 檢查；沒有被它涵蓋的模組會被拒絕。
 - **你的登錄庫。** 套件來自你所在組織自己的 npm 登錄庫、PyPI 索引、Go 模組代理和 Git 主機，只需在 **Admin → Package registries** 下填寫一次。公共 npm 登錄庫、PyPI 和 Go 模組代理無需填寫。見 [Package Registries](package-registries.md)。
 - **快取。** 安裝按程式碼的內容雜湊快取，同一份程式碼只安裝一次。
 
-數據來源表單會顯示一個連結，指向你所選語言的參考章節：Python、Node、Go、Rust 或 Spark。該連結在應用內的 Docs 頁面中開啟到該章節。
+數據來源表單會顯示一個連結，指向你所選語言的參考章節：Python、Node、Go 或 Rust。該連結在應用內的 Docs 頁面中開啟到該章節。
 
 ### Node {: #node }
 
@@ -1113,7 +1114,7 @@ SDK 分頁以 `provisa.dev/sdk/go` 註冊函數，這是一個普通模組，由
 
 - Rust 程式碼是一個函式庫 crate。Provisa 針對程式碼的每個版本，用固定的 Rust 工具鏈把你的 crate 一次性編譯進它的主機。比該工具鏈更新的 `rust-version` 會被拒絕。
 - 標籤寫在 `///` 文件註解中，每個標籤各佔一行，類型來自函數的簽名。crate 根部的 `pub fn` 會被提供；模組中的函數或不是 `pub` 的函數不會。
-- `@table` 或 `@stream` 函數可以不接收任何參數、接收一個包含其輸入的結構、接收其讀取上下文，或先接收輸入再接收讀取上下文。`Option` 欄位是選填輸入；任何其他欄位是必填。命令按值接收參數，從不借用。
+- `@table` 或 `@stream` 函數可以不接收任何參數、接收一個包含其輸入的結構、接收其讀取上下文，或先接收輸入再接收讀取上下文。`Option` 欄位是選填輸入；任何其他欄位是必填。命令按值接收參數。
 - 讀取上下文是你宣告並命名為 `ReadContext` 的結構，帶有你讀取的[讀取上下文](#read-context)的欄位。Provisa 按名稱認得它，並給它 serde 對上下文產生的內容。
 - 欄位按 serde 的命名方式命名：`rename`、`rename_all`、`skip`、`flatten` 和 `default` 都會被讀取。
 - `@table` 返回 `Vec<T>` 或 `impl Iterator<Item = T>`。`@stream` 返回迭代器；是 `Result` 的項目會以其錯誤結束串流。結尾的 `Result<T, E>` 是函數失敗的方式。
@@ -1313,7 +1314,7 @@ func Rates(ctx context.Context, in RatesInputs) ([]Rate, error) {
 
 #### 密鑰 {: #secrets }
 
-付費 API 的密鑰應放在你所在組織的保管庫裡，而不是程式碼中。
+付費 API 的密鑰保存在你組織的保管庫中。
 
 - 在數據來源表單的 **Secrets** 下，選擇程式碼可以讀取的組織密鑰。在設定檔中，把它們列在數據來源的 mapping 裡：
 
@@ -1339,7 +1340,7 @@ const key = await (await fetch(`${process.env.PROVISA_SERVICES}/secrets/openrout
 - `PROVISA_SERVICES` 是你的程式碼得到的唯一環境變數。該請求與程式碼的其他流量走同一個出站代理，由代理自行應答；Provisa 的其他部分都無法這樣存取。
 - 該位址帶有只有該數據來源的 worker 持有的權杖。它只能讀取數據來源列出的名稱，worker 停止後即失效。
 - 每次讀取都在當時從保管庫解析密鑰，因此輪換後的密鑰在下一次讀取時生效。
-- 數據來源未列出的名稱會被拒絕，無法解析的密鑰也會被拒絕。拒絕訊息會指明密鑰，但絕不包含其值。
+- 數據來源未列出的名稱會被拒絕，無法解析的密鑰也會被拒絕。拒絕訊息會指明密鑰，並省略其值。
 - 每次讀取都會連同數據來源、名稱和時間記入組織的稽核記錄。任何值都不會寫入日誌。
 - API 所在的主機仍須在出站允許清單中。
 
@@ -1764,7 +1765,7 @@ Python 解析器是一個模組，其函數帶有 docstring 標籤。除非你�
 
 **`@columns`**
 
-批次欄位轉換。每個參數是一個輸入欄——按行順序排列的值清單——函數為每個輸入行返回一個結果物件。
+批次欄位轉換。每個參數是一個輸入欄，以按行順序排列的值清單給出，函數為每個輸入行返回一個結果物件。
 
 === "Docstring"
 
@@ -2010,7 +2011,7 @@ Python 解析器是一個模組，其函數帶有 docstring 標籤。除非你�
 
 **`@discover`**
 
-單一函數，其返回值——一個 `provisa_services.Discovered`——在讀取時產生表、查詢和命令。產生的項目按種類共用一個處理函數。
+單一函數，其返回值 `provisa_services.Discovered` 在讀取時產生表、查詢和命令。產生的項目按種類共用一個處理函數。
 
 SDK 沒有 `@discover` 裝飾器：請把它寫在 docstring 中。`@discover` 僅適用於 Python。
 
@@ -3202,7 +3203,7 @@ Go 解析器是一個套件。標籤寫在文件註解中；類型來自函數�
 
 **`@discover`**
 
-Go 不提供：`@discover` 只從 Python 代碼數據來源讀取，標記了它的 Go 函數會被拒絕並指明名稱。
+Go 不提供：`@discover` 只從 Python 代碼數據來源讀取，標記了它的 Go 函數會被拒絕。
 
 #### 欄位命名 {: #field-naming }
 
@@ -3927,136 +3928,3 @@ Rust 的 loader 返回一個從每個鍵的雜湊對應到該鍵的行的映射�
 SDK 沒有 serde 依賴，所以它既不宣告 `TableRef` 也不宣告 `ReadContext`。請在你的 crate 中各自宣告；Provisa 按名稱認得它們。
 
 ---
-
-### Spark 參考 {: #spark-reference }
-
-Spark 數據來源沒有指令碼。它是與叢集的連線，叢集所持有的內容從它的目錄提供。叢集不持有的邏輯是一個普通的 Python 代碼數據來源：它的函數按數據來源的名稱開啟 Spark 數據來源的工作階段，並在該數據來源的叢集上運行。
-
-Python 代碼數據來源需要在它自己的依賴項中包含 Spark Connect 用戶端：`pyspark-client`，版本與叢集的 Spark 一致。PyPI 只以 sdist 提供它，而代碼數據來源只安裝 wheel，所以請把它的 wheel 隨程式碼一起提供，在程式碼的 `requirements.txt` 中以路徑和雜湊指名，或由組織的套件索引提供該 wheel。worker 經由它的出站代理連到叢集，因此叢集的主機必須在出站允許清單中（[沙盒](#the-sandbox)），與程式碼呼叫的任何位址一樣。
-
-#### 開啟工作階段 {: #opening-a-session }
-
-`provisa_services.spark.session(name)` 返回名為 `name` 的 Spark 數據來源叢集上的 `SparkSession`：該數據來源自己的叢集，或當數據來源沒有指名時為組織的預設 Spark 叢集，並使用它儲存的憑證。Provisa 會把每個開啟的工作階段記入組織的稽核記錄。
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    def sales() -> list[SalesRow]:
-        """Daily sales by region.
-
-        @table
-        """
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import table
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    @table
-    def sales() -> list[SalesRow]:
-        """Daily sales by region."""
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-#### 叢集上的受治理表 {: #governed-tables-on-the-cluster }
-
-`@query` 可以接收受治理的 Provisa 表作為 `TableRef` 參數。`provisa_services.spark.dataframe(session, table)` 以呼叫角色的身份經由 Arrow Flight SQL 讀取該表，並把它的行以 `DataFrame` 交給該工作階段，所以叢集只看到該角色可以讀取的行和欄。
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region.
-
-        @query
-        """
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import query
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    @query
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region."""
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-#### 呼叫 {: #calls }
-
-| 呼叫 | 它給你甚麼 |
-|---|---|
-| `provisa_services.spark.session(name)` | 名為 `name` 的 Spark 數據來源叢集上的 `SparkSession`，使用它儲存的憑證。 |
-| `provisa_services.spark.dataframe(session, table)` | 把受治理的 `TableRef` 引數作為該工作階段上的 `DataFrame`，以呼叫角色的身份經由 Arrow Flight SQL 讀取。 |
-
-#### 欄類型 {: #column-types_1 }
-
-套用與任何 Python 解析器相同的 Python 類型對應。見 [Python 參考](#python-reference)的欄類型表。

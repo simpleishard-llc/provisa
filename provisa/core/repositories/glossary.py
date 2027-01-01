@@ -28,7 +28,7 @@ both (``core.glossary.agent_view``).
 
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
-from provisa.core.class_identifiers import projected_keys, table_identifiers
+from provisa.core.class_identifiers import projected_keys, projected_keys_of, table_identifiers
 from provisa.core.column_lineage import reading_tables, traced_columns
 from provisa.core.ontology_exclusion import (
     excluded_columns,
@@ -36,7 +36,7 @@ from provisa.core.ontology_exclusion import (
     technical_domains,
 )
 from collections.abc import Collection
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import json
 import logging
@@ -47,7 +47,13 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, delete as _delete, func, insert, or_, select, update
 
-from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, REJECTED, proposals
+from provisa.core.term_edge_proposals import (
+    CONFIRMED,
+    PROPOSED,
+    PROPOSED_TYPES,
+    REJECTED,
+    proposals,
+)
 
 from provisa.core.glossary import (
     EQUIVALENCE_EDGE_TYPES,
@@ -55,8 +61,6 @@ from provisa.core.glossary import (
     NARROWING_EDGE_TYPES,
     NOT_GROUNDED,
     TERM_EDGE_TYPES,
-    ALIASED_EDGE_TYPES,
-    edge_alias_refusal,
     AgentView,
     agent_view,
     approvals_that_ground,
@@ -78,11 +82,13 @@ from provisa.compiler.naming import model_column_name, model_table_name
 from provisa.compiler.sql_types import is_text_type, key_list
 from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
+from provisa.core.repositories.computed_column import computed_names
 from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.reference_library.domain_tables import owned_kind
 from provisa.core.schema_org import (
     entities,
+    glossary_term_commands,
     glossary_term_domains,
     glossary_term_edges,
     glossary_term_experts,
@@ -106,6 +112,7 @@ _CONFIRMED = glossary_term_edges.c.status == CONFIRMED
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from provisa.core.class_identifiers import Kind
     from collections.abc import Iterable, Mapping
 
     from provisa.core.database import Connection
@@ -120,6 +127,19 @@ def _business(row: Any) -> str:
     """The business name of a registered-table row selected with its alias, table_name and
     view_sql (:func:`provisa.core.glossary.table_business_name`, REQ-2141)."""
     return table_business_name(row.alias, row.table_name, view=row.view_sql is not None)
+
+
+def _class_name(row: Any) -> str:
+    """The name a registered-table row's Class is proposed from, the row selected with its
+    class_name beside what :func:`_business` reads: the name the table had before its alias was
+    first edited, or its business name where it never was. A SQL alias is no Class (REQ-2141), so
+    editing one gives the table none, changes none and takes none away."""
+    return _business(row) if row.class_name is None else row.class_name
+
+
+def _concept(row: Any) -> str:
+    """The concept that names a registered-table row's Class (:func:`_class_name`)."""
+    return table_concept(_class_name(row))
 
 
 async def _touch(conn: "Connection", *term_ids: int) -> None:
@@ -445,6 +465,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     table = (
         await conn.execute_core(
             select(
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -467,7 +488,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     ).fetchall()
     if any(r.is_primary_key for r in rows):
         return None
-    context = _business(table)
+    context = _class_name(table)
     business = {r.column_name: r.alias or r.column_name for r in rows}
     declared = {r.column_name for r in rows if r.is_alternate_key}
     # REQ-1093: stored as UniqueConstraint.model_dump() -- {name, columns}.
@@ -523,16 +544,44 @@ async def ordered_table_key(conn: "Connection", table_id: int) -> list[str]:
     return [] if key is None else [key[0]]
 
 
+class _KeyFacts(NamedTuple):
+    """What says where a table's keys belong, read once for every question asked of it between two
+    writes: the control plane is asked for it again after a write, never within one answer."""
+
+    identifiers: "Mapping[str, Kind]"  # :func:`table_identifiers`
+    projected: "Mapping[str, tuple[int, str]]"  # :func:`projected_keys`
+    references: "Mapping[str, int]"  # :func:`_references`
+
+    @property
+    def soft(self) -> set[str]:
+        """:func:`_soft_identifiers` of the table."""
+        return _soft(self.identifiers, self.references)
+
+
+async def _key_facts(conn: "Connection", table_id: int) -> _KeyFacts:
+    return _KeyFacts(
+        await table_identifiers(conn, table_id),
+        await projected_keys(conn, table_id),
+        await _references(conn, table_id),
+    )
+
+
 async def _key_targets(
-    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+    conn: "Connection",
+    table_id: int,
+    *,
+    assume: "dict[int, int] | None" = None,
+    facts: _KeyFacts | None = None,
 ) -> dict[str, int]:
     """Where each key column of ``table_id`` puts its ref (REQ-2141, KEYS ON THE CLASS): an
     identifier -- a key or an identifier-tagged column (:func:`table_identifiers`, amended
     2026-12-07) -- on its table's Class term, a foreign key -- by its declared many-to-one
     relationship, whatever the column is called -- on the target table's Class term, which wins
     for an identifier that is also a foreign key. A table with no Class contributes nothing.
-    ``assume`` maps a table to the Class it is about to have."""
+    ``assume`` maps a table to the Class it is about to have; ``facts`` is the table's
+    :func:`_key_facts` when the caller has read them."""
     assume = assume or {}
+    facts = facts or await _key_facts(conn, table_id)
 
     async def class_of(tid: int) -> int | None:
         return assume[tid] if tid in assume else await _class_term_of(conn, tid)
@@ -540,15 +589,15 @@ async def _key_targets(
     out: dict[str, int] = {}
     own = await class_of(table_id)
     if own is not None:
-        out = dict.fromkeys(await table_identifiers(conn, table_id), own)
+        out = dict.fromkeys(facts.identifiers, own)
     # REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view's column projecting
     # the key of the table it reads unchanged is that table's key, a reference to its rows, so it
     # is on that table's Class, as a foreign key is: the view is another definition table of it.
-    for col, (source, _) in (await projected_keys(conn, table_id)).items():
+    for col, (source, _) in facts.projected.items():
         parent = await class_of(source)
         if parent is not None:
             out[col] = parent
-    for col, target in (await _references(conn, table_id)).items():
+    for col, target in facts.references.items():
         parent = await class_of(target)
         if parent is not None:
             out[col] = parent
@@ -561,10 +610,11 @@ async def _soft_identifiers(conn: "Connection", table_id: int) -> set[str]:
     identifier tag that is neither a key nor a declared foreign key. Held by a Class it stays
     there, in one of the Class's own tables an own identifier, in any other table a ref to the
     Class; removing the tag makes it an ordinary column again."""
-    kinds = await table_identifiers(conn, table_id)
-    return {c for c, kind in kinds.items() if kind == "identifier"} - set(
-        await _references(conn, table_id)
-    )
+    return _soft(await table_identifiers(conn, table_id), await _references(conn, table_id))
+
+
+def _soft(identifiers: "Mapping[str, Kind]", references: "Mapping[str, int]") -> set[str]:
+    return {c for c, kind in identifiers.items() if kind == "identifier"} - set(references)
 
 
 async def _without_soft_identifiers(conn: "Connection", rows: "list[Any]") -> list[Any]:
@@ -628,6 +678,7 @@ async def _undeclared_references(
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -639,7 +690,7 @@ async def _undeclared_references(
     by_concept: dict[str, list[tuple[str, int]]] = {}
     concepts = set(wanted.values())
     for t in tables:
-        concept = table_concept(_business(t))
+        concept = _concept(t)
         if concept not in concepts:
             continue  # asks ``assume`` only of the tables it reads (class_tables relies on it)
         class_id = assume[t.id] if t.id in assume else t.class_term_id
@@ -658,7 +709,11 @@ async def _undeclared_references(
 
 
 async def _class_targets(
-    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+    conn: "Connection",
+    table_id: int,
+    *,
+    assume: "dict[int, int] | None" = None,
+    facts: _KeyFacts | None = None,
 ) -> dict[str, int]:
     """Where each column of ``table_id`` that a Class holds puts its ref: its keys
     (:func:`_key_targets`), and every other column whose phrase names its own table's thing or the
@@ -668,11 +723,12 @@ async def _class_targets(
     (amended 2026-12-01, "every name-like column of a class grounds to the class term, told apart
     by role"). Unlike a key's, a name's ref is the steward's to move by hand."""
     assume = assume or {}
-    out = await _key_targets(conn, table_id, assume=assume)
+    facts = facts or await _key_facts(conn, table_id)
+    out = await _key_targets(conn, table_id, assume=assume, facts=facts)
     # REQ-2141 (amended 2026-12-07): a soft identifier folds onto the Class its name derives
     # (pets.breed_name on "breed", invoices.status_code on "invoice status"), as a name does; only
     # one whose name derives no Class is its own table's.
-    soft = await _soft_identifiers(conn, table_id)
+    soft = facts.soft
     for col in soft:
         out.pop(col, None)
 
@@ -688,9 +744,7 @@ async def _class_targets(
     # By the table's concept, not its Class term's name: a curated Class (customers grounded on
     # "party") does not make a "party" column a name of the customer.
     things: dict[str, int] = {}
-    for tid, class_id in [
-        (t, await class_of(t)) for t in (await _references(conn, table_id)).values()
-    ]:
+    for tid, class_id in [(t, await class_of(t)) for t in facts.references.values()]:
         if class_id is not None:
             things[await _concept_of(conn, tid)] = class_id
     table = (
@@ -712,6 +766,9 @@ async def _class_targets(
             )
         )
     ).fetchall()
+    named: list[tuple[str, str]] = [(r.column_name, r.alias or r.column_name) for r in rows]
+    # REQ-2378: a computed column is grounded as any column is, by its name.
+    named += [(name, name) for name in await computed_names(conn, table_id)]
     for col, (concept, class_id) in (
         await _undeclared_references(conn, table_id, rows, out, assume)
     ).items():
@@ -719,17 +776,17 @@ async def _class_targets(
         things.setdefault(concept, class_id)
     if own is not None:
         things[await _concept_of(conn, table_id)] = own  # its own thing first, where both name one
-    for r in rows:
-        if r.column_name in out:
+    for column, business in named:
+        if column in out:
             continue
-        wanted = normalize_term(r.alias or r.column_name, table_context=context)
+        wanted = normalize_term(business, table_context=context)
         thing = things.get(wanted)
-        if thing is None and r.column_name in soft:
+        if thing is None and column in soft:
             thing = await _class_named(conn, wanted, table.domain_id)
             if thing is None:
                 thing = own
         if thing is not None:
-            out[r.column_name] = thing
+            out[column] = thing
     return out
 
 
@@ -795,6 +852,7 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
     row = (
         await conn.execute_core(
             select(
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
@@ -803,7 +861,7 @@ async def _concept_of(conn: "Connection", table_id: int) -> str:
     ).fetchone()
     if row is None:
         raise ValueError(f"table {table_id} is not registered")
-    return table_concept(_business(row))
+    return _concept(row)
 
 
 async def _table_domain(conn: "Connection", table_id: int) -> str:
@@ -948,25 +1006,82 @@ async def own_grain(conn: "Connection", table_id: int) -> bool:
     return True
 
 
+class _Adopted(NamedTuple):
+    """A view a domain adopted an entity's records as, and what its Class is decided by."""
+
+    term_id: int | None  # the entity's term; None until a configuration has declared the entity
+    in_service: bool  # the entity is there, and neither it nor the view is retired
+    has_attributes: bool
+
+    @property
+    def class_term(self) -> int | None:
+        """The Class the view is a table of, or None when it is of none."""
+        return self.term_id if self.in_service and self.has_attributes else None
+
+
+async def _adopted(conn: "Connection", table_id: int) -> _Adopted | None:
+    """The adoption ``table_id`` is (``registered_tables.golden_record``), or None for every other
+    table. REQ-2281 (amended 2026-12-29, ADOPTION ADMITS THE ENTITY TO THE MODEL): its Class is its
+    entity's term when the entity has attributes, and it has none otherwise (REQ-2141, ADOPTED
+    ENTITIES); neither its name nor its lineage decides it. A configuration registers its tables
+    before it declares its entities, which settles the views adopting them (``declared.declare``)."""
+    view = (
+        await conn.execute_core(
+            select(registered_tables.c.golden_record, registered_tables.c.retired).where(
+                registered_tables.c.id == table_id
+            )
+        )
+    ).one()
+    if view.golden_record is None:
+        return None
+    entity = (
+        await conn.execute_core(
+            select(entities.c.term_id, entities.c.retired).where(
+                entities.c.name == view.golden_record["entity"]
+            )
+        )
+    ).one_or_none()
+    if entity is None:
+        return _Adopted(None, False, False)
+    from provisa.entities.groundings import entity_attributes
+
+    return _Adopted(
+        entity.term_id,
+        not view.retired and not entity.retired,
+        bool(await entity_attributes(conn, entity.term_id)),
+    )
+
+
+async def _adopted_class(conn: "Connection", table_id: int, adopted: _Adopted) -> int | None:
+    """The Class adopted view ``table_id`` is a table of (:func:`_adopted`): its entity's term. None
+    when the entity has no attributes, and when its term holds attribute columns of its own, which
+    the class_and_attribute finding reports (REQ-2141)."""
+    term_id = adopted.class_term
+    if term_id is None or await _non_key_refs(conn, term_id, also_grounding={table_id}):
+        return None
+    return term_id
+
+
 async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
     """The keyed tables of ``concept`` in ``domain`` with no Class term: each derives the
-    concept's draft Class on its own sync (REQ-2141)."""
+    concept's draft Class on its own sync (REQ-2141). An adopted view is not one: its entity
+    decides its Class (:func:`_adopted`)."""
     rows = (
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
                 registered_tables.c.view_sql,
             ).where(
                 registered_tables.c.domain_id == domain,
                 registered_tables.c.class_term_id.is_(None),
+                registered_tables.c.golden_record.is_(None),
             )
         )
     ).fetchall()
-    return {
-        r.id for r in rows if table_concept(_business(r)) == concept and await table_key(conn, r.id)
-    }
+    return {r.id for r in rows if _concept(r) == concept and await table_key(conn, r.id)}
 
 
 async def _derive_class(conn: "Connection", table_id: int, concept: str, domain: str) -> int | None:
@@ -989,6 +1104,26 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     # an entity view.
     if await excluded_from_ontology(conn, table_id) or await library_table(conn, table_id):
         return None
+    adopted = await _adopted(conn, table_id)
+    term_id = (
+        await _concept_class(conn, table_id, concept, domain)
+        if adopted is None
+        else await _adopted_class(conn, table_id, adopted)
+    )
+    if term_id is None:
+        return None
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(class_term_id=term_id, class_term_derived=True)
+    )
+    return term_id
+
+
+async def _concept_class(
+    conn: "Connection", table_id: int, concept: str, domain: str
+) -> int | None:
+    """The Class a keyed table derives from its concept (:func:`_derive_class`), or None."""
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
     # already grounded proposes no new term: it joins its concept's Class when there is one
@@ -1012,19 +1147,12 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     ):
         return None
     if held is None:
-        term_id = await _find_or_create_term(conn, concept, domain)
-    elif await _non_key_refs(
+        return await _find_or_create_term(conn, concept, domain)
+    if await _non_key_refs(
         conn, held, also_grounding={table_id} | await _unclassed_keyed(conn, concept, domain)
     ):
         return None
-    else:
-        term_id = held
-    await conn.execute_core(
-        update(registered_tables)
-        .where(registered_tables.c.id == table_id)
-        .values(class_term_id=term_id, class_term_derived=True)
-    )
-    return term_id
+    return held
 
 
 async def rehome_keys(
@@ -1069,10 +1197,9 @@ async def rehome_keys(
             select(registered_tables.c.id).where(registered_tables.c.view_sql.is_not(None))
         )
     ).fetchall()
-    for view in views:
-        projected = await projected_keys(conn, view.id)
+    for view_id, projected in (await projected_keys_of(conn, [v.id for v in views])).items():
         if any(source in table_ids for source, _ in projected.values()):
-            tables.add(view.id)
+            tables.add(view_id)
     # REQ-2141: a relationship keys its target (relationship.upsert marks the target column the
     # primary key), so a table its first sync found unkeyed -- employees, keyed only by
     # assignments.employee_id -- derives its draft Class here, as its sync would have.
@@ -1093,8 +1220,10 @@ async def rehome_keys(
         if await library_table(conn, table_id):
             continue
         # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a traced column's ref is its source's.
-        targets = await _held_targets(conn, table_id)
-        soft = await _soft_identifiers(conn, table_id)
+        facts = await _key_facts(conn, table_id)
+        targets = await _held_targets(conn, table_id, facts=facts)
+        soft = facts.soft
+        computed = await computed_names(conn, table_id)  # REQ-2378: stored on the table's row
         rows = (
             await conn.execute_core(
                 select(
@@ -1107,13 +1236,17 @@ async def rehome_keys(
                     registered_tables.c.view_sql,
                     registered_tables.c.domain_id,
                 )
-                .join(
+                .outerjoin(
                     table_columns,
                     (table_columns.c.table_id == glossary_term_refs.c.table_id)
                     & (table_columns.c.column_name == glossary_term_refs.c.column_name),
                 )
                 .join(registered_tables, glossary_term_refs.c.table_id == registered_tables.c.id)
-                .where(glossary_term_refs.c.table_id == table_id)
+                .where(
+                    glossary_term_refs.c.table_id == table_id,
+                    table_columns.c.id.is_not(None)
+                    | glossary_term_refs.c.column_name.in_(computed),
+                )
             )
         ).fetchall()
         for r in rows:
@@ -1257,6 +1390,23 @@ async def _sync_refs(
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
+    # REQ-2281 (amended 2026-12-29): an adopted view leaves a Class the system gave it when its
+    # entity stands for another term or has no attributes any more, and when it is removed; a
+    # person's stays.
+    adopted = None if left_out else await _adopted(conn, table_id)
+    if adopted is not None:
+        held_class = await _class_term_of(conn, table_id)
+        if (
+            held_class is not None
+            and held_class != adopted.class_term
+            and await _class_derived(conn, table_id)
+        ):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(class_term_id=None, class_term_derived=False)
+            )
+            withdrawn.add(held_class)
     lineage = await lineage_terms(conn, table_id) if columns else {}
     if lineage:
         # REQ-1387 (amended 2026-12-10): a term a person grounded on a column keeps that ref on
@@ -1283,6 +1433,7 @@ async def _sync_refs(
         held_class = await _class_term_of(conn, table_id)
         if (
             held_class is not None
+            and adopted is None
             and await _derived_here_only(conn, table_id, held_class)
             and not await _term_curated(conn, held_class)
             and not await own_grain(conn, table_id)
@@ -1293,6 +1444,20 @@ async def _sync_refs(
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
+    if adopted is not None and adopted.term_id is not None and not adopted.in_service:
+        # "With no adopted view and no other table the term is a Concept again" (REQ-2281): the
+        # columns carried from the entity's hub leave its term with the view. A ref a person put on
+        # another term is theirs and stays (REQ-2248).
+        columns = [c for c in columns if lineage.get(c[0]) != adopted.term_id]
+        held_graph = await _load_graph(conn)
+        placed |= {
+            c
+            for c, t in existing.items()
+            if c not in excluded
+            and t != adopted.term_id
+            and t in held_graph.terms
+            and _is_curated(held_graph, held_graph.terms[t])
+        }
     current = {physical for physical, _ in columns} | placed
     departed = [c for c in existing if c not in current]
     if departed:
@@ -1307,9 +1472,10 @@ async def _sync_refs(
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
     if await _class_term_of(conn, table_id) is None and table_context is not None:
         if await table_key(conn, table_id):
-            await _derive_class(conn, table_id, table_concept(table_context), domain)
-    targets = {**await _class_targets(conn, table_id), **lineage}
-    soft = await _soft_identifiers(conn, table_id)
+            await _derive_class(conn, table_id, await _concept_of(conn, table_id), domain)
+    facts = await _key_facts(conn, table_id)
+    targets = {**await _class_targets(conn, table_id, facts=facts), **lineage}
+    soft = facts.soft
     graph = await _load_graph(conn) if existing else None
     for physical, business in columns:
         target = targets.get(physical)
@@ -1348,8 +1514,20 @@ async def _sync_refs(
             update_columns=["term_id"],
         )
         orphaned.discard(term_id)
+    if adopted is not None and adopted.term_id is not None:
+        # Its entity stands on the term, so it is a Concept again, never deprecated or dropped.
+        orphaned.discard(adopted.term_id)
     if orphaned:
         await _settle_terms(conn, orphaned, domains_before=domains_before)
+
+
+async def lacks_computed_ref(conn: "Connection", table_id: int) -> bool:
+    """Whether a computed column of the table (REQ-2378) has no ref: one of a table no save has
+    synced since its computed columns are grounded, or of a table whose sync gives it none."""
+    held = await conn.execute_core(
+        select(glossary_term_refs.c.column_name).where(glossary_term_refs.c.table_id == table_id)
+    )
+    return not set(await computed_names(conn, table_id)) <= {r.column_name for r in held.fetchall()}
 
 
 async def resync_table_refs(conn: "Connection", table_id: int) -> None:
@@ -1410,7 +1588,10 @@ async def _resync_refs(conn: "Connection", table_id: int) -> None:
     await _sync_refs(
         conn,
         table_id,
-        [(c.column_name, c.alias or c.column_name) for c in stored],
+        [
+            *((c.column_name, c.alias or c.column_name) for c in stored),
+            *((name, name) for name in await computed_names(conn, table_id)),  # REQ-2378
+        ],
         domain=row.domain_id,
         table_context=_business(row),
     )
@@ -1579,6 +1760,7 @@ class _TermGraph:
         terms: dict[int, dict],
         edges: list[tuple[int, int, str]],
         metric_grounds: "dict[int, list[str]] | None" = None,
+        found_in_text: "frozenset[int]" = frozenset(),
     ):
         self.terms = terms
         self.edges = edges
@@ -1586,6 +1768,9 @@ class _TermGraph:
         # term, by name. They root the term for its grounding only, never its ``rooted`` flag:
         # the term is still a Concept (REQ-2141), and settling its refs is unchanged.
         self.metric_grounds = metric_grounds or {}
+        # REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): the terms whose entity holds names
+        # found in text, a source like any other. They root the term as a metric does.
+        self.found_in_text = found_in_text
 
     def remove(self, term_id: int) -> None:
         self.terms.pop(term_id, None)
@@ -1670,6 +1855,7 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
         await conn.execute_core(select(glossary_term_experts.c.term_id).distinct())
     ).fetchall()
     with_experts = {r.term_id for r in expert_rows}
+    linked = {link.term_id for link in await _command_links(conn)}  # REQ-2178
     # REQ-2145: a tag on a term is a curator's.
     tagged = {
         r.term_id
@@ -1692,6 +1878,7 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
             "deprecation_asserted": bool(r.deprecation_asserted),
             "iri": r.iri,
             "has_expert": r.id in with_experts,
+            "has_command": r.id in linked,
             "tagged": r.id in tagged,
             "ref_count": counts.get(r.id, 0),
             "rooted": counts.get(r.id, 0) > 0 or r.id in classes or r.id in valued,
@@ -1702,7 +1889,18 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
         terms,
         [(r.from_term_id, r.to_term_id, r.rel_type) for r in edge_rows],
         await metric_groundings_of(conn),
+        await _found_in_text(conn),
     )
+
+
+async def _found_in_text(conn: "Connection") -> frozenset[int]:
+    """The terms whose entity in service holds the names found in text of a type (REQ-2282)."""
+    from provisa.core.schema_org import entities
+
+    stmt = select(entities.c.term_id).where(
+        entities.c.text_type.is_not(None) & entities.c.retired.is_(False)
+    )
+    return frozenset(r.term_id for r in (await conn.execute_core(stmt)).fetchall())
 
 
 async def metric_groundings_of(conn: "Connection") -> dict[int, list[str]]:
@@ -1773,9 +1971,10 @@ async def _metric_table_refs(conn: "Connection") -> list[dict]:
 
 def _rooted(graph: _TermGraph) -> set[int]:
     """The terms holding data for grounding (REQ-1387): those holding a column, a value or a
-    table, and those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM)."""
+    table, those a metric grounds (amended 2026-12-19, A METRIC GROUNDS ITS TERM), and those whose
+    entity holds names found in text (REQ-2281, amended 2026-12-27, ONE KIND OF ENTITY)."""
     return {tid for tid, node in graph.terms.items() if node["rooted"]} | {
-        tid for tid in graph.metric_grounds if tid in graph.terms
+        tid for tid in (*graph.metric_grounds, *graph.found_in_text) if tid in graph.terms
     }
 
 
@@ -1815,6 +2014,7 @@ def _is_curated(graph: _TermGraph, node: dict) -> bool:
     deprecated instead — kept, out of service, and revived by ``_find_or_create_term`` if its
     column comes back. ``retired`` counts too: a curator's withdrawal is itself the work, and so
     does a tag on the term (REQ-2145): sync never re-derives the term's columns away from it.
+    So does a link to a command (REQ-2178), a steward's as an expert is.
     So does an IRI (REQ-2237): a steward aligned the term with an imported concept as the same
     entity, and that alignment is lost with the row.
     """
@@ -1823,6 +2023,7 @@ def _is_curated(graph: _TermGraph, node: dict) -> bool:
         or node["iri"]
         or node["retired"]
         or node["has_expert"]
+        or node["has_command"]
         or node["tagged"]
         or any(node["id"] in (a, b) for a, b, _ in graph.edges)
     )
@@ -2108,13 +2309,21 @@ async def named_bindings(conn: "Connection") -> list[dict]:
     return out
 
 
+#: REQ-2281 (THE GLOSSARY SAYS WHAT THINGS MEAN, THE TABLES SAY HOW THEY CONNECT): a stored proposal
+#: of a type no relationship kind proposes, which nobody confirmed or rejected. The next derivation
+#: removes it (:func:`propose_term_edges`); until then nothing counts it.
+_NO_LONGER_PROPOSED = (glossary_term_edges.c.status == PROPOSED) & (
+    glossary_term_edges.c.rel_type.not_in(sorted(PROPOSED_TYPES))
+)
+
+
 async def relationship_counts(conn: "Connection") -> dict[int, int]:
     """REQ-2277 (amended 2026-12-23): how many relationships each term is on, either end, as its
     detail lists them: proposed and confirmed, never rejected (REQ-2281 rule 2)."""
     rows = (
         await conn.execute_core(
             select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
-                glossary_term_edges.c.status != REJECTED
+                glossary_term_edges.c.status != REJECTED, ~_NO_LONGER_PROPOSED
             )
         )
     ).fetchall()
@@ -2177,6 +2386,8 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
         )
     ).fetchall()
     term["command_refs"] = [dict(r._mapping) for r in command_refs]
+    # REQ-2178: the commands that carry the term out, by name.
+    term["commands"] = [r.command_name for r in await _command_links(conn, term_id)]
     # REQ-2141: the tables this term grounds as a class.
     term["table_count"] = (
         await conn.execute_core(
@@ -2199,7 +2410,6 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
             select(
                 glossary_term_edges.c.to_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
-                glossary_term_edges.c.alias,  # REQ-2281 rule 3
                 glossary_term_edges.c.status,  # REQ-2281 rule 2: proposed or confirmed
                 other.c.name,
             )
@@ -2212,7 +2422,6 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
             select(
                 glossary_term_edges.c.from_term_id.label("term_id"),
                 glossary_term_edges.c.rel_type,
-                glossary_term_edges.c.alias,  # REQ-2281 rule 3
                 glossary_term_edges.c.status,  # REQ-2281 rule 2: proposed or confirmed
                 other.c.name,
             )
@@ -2783,11 +2992,21 @@ async def _mark_retired(
     # term takes its entity with it, retired with the same who, when and why.
     from provisa.core.schema_org import entities
 
-    await conn.execute_core(
-        update(entities)
-        .where((entities.c.term_id == term_id) & entities.c.retired.is_(False))
-        .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
-    )
+    in_service = (entities.c.term_id == term_id) & entities.c.retired.is_(False)
+    entity = (
+        await conn.execute_core(select(entities.c.name, entities.c.text_type).where(in_service))
+    ).fetchone()
+    if entity is not None:
+        await conn.execute_core(
+            update(entities)
+            .where(in_service)
+            .values(retired=True, status_reason=reason, status_by=by, status_at=func.now())
+        )
+        from provisa.entities.store import ignore_text_type, resolve_no_longer_against
+
+        await resolve_no_longer_against(conn, entity.name, by=by)
+        if entity.text_type is not None:  # REQ-2282 (amended 2026-12-27, RETIRING)
+            await ignore_text_type(conn, entity.text_type, by=by)
     if successor is not None:
         await add_edge(conn, successor, term_id, "REPLACES")
     model_change.name(  # REQ-1524
@@ -2850,7 +3069,12 @@ async def retire_due(conn: "Connection", today: "date") -> list[int]:
     (REQ-2146). Returns the ids retired."""
     due = (
         await conn.execute_core(
-            select(glossary_terms.c.id, glossary_terms.c.name)
+            select(
+                glossary_terms.c.id,
+                glossary_terms.c.name,
+                glossary_terms.c.status_reason,
+                glossary_terms.c.status_by,
+            )
             .where(glossary_terms.c.deprecation_asserted & ~glossary_terms.c.retired)
             .where(glossary_terms.c.retire_on <= today)
         )
@@ -2864,17 +3088,7 @@ async def retire_due(conn: "Connection", today: "date") -> list[int]:
                 r.name,
             )
             continue
-        await conn.execute_core(
-            update(glossary_terms)
-            .where(glossary_terms.c.id == r.id)
-            .values(
-                retired=True,
-                approved=False,
-                deprecation_asserted=False,
-                status_at=func.now(),
-                changed_at=_now(),
-            )
-        )
+        await _mark_retired(conn, r.id, reason=r.status_reason, successor=None, by=r.status_by)
         retired.append(r.id)
     return retired
 
@@ -3032,6 +3246,58 @@ async def delete_term(  # REQ-1918, REQ-2248
     return True
 
 
+async def place_ref(conn: "Connection", table_id: int, column_name: str, to_term_id: int) -> bool:
+    """Ground a column that holds no term -- a view's computed column, which table sync leaves
+    ungrounded (REQ-2141, DERIVED BY LINEAGE) -- in ``to_term_id``, as a person's own grounding,
+    which a resync keeps on a curated term (REQ-1387 amended 2026-12-10). False when the table
+    has no such column. Refused as :func:`move_ref` refuses, and for a column left out of the
+    ontology; a Class takes only a column it would hold by derivation (:func:`_class_targets`)."""
+    column = (
+        await conn.execute_core(
+            select(table_columns.c.id).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+                & table_columns.c.retired.is_(False)
+            )
+        )
+    ).fetchone()
+    if column is None:
+        return False
+    await refuse_excluded_table(conn, table_id)
+    if column_name in await excluded_columns(conn, table_id):
+        raise ColumnNotDraftable(
+            "glossary.column_excluded",
+            f"column {column_name!r} is tagged technical or not modeled, so it holds no term",
+        )
+    if (await _class_targets(conn, table_id)).get(column_name) != to_term_id:
+        await refuse_property_on_class(conn, to_term_id)
+    await conn.execute_core(
+        insert(glossary_term_refs).values(
+            term_id=to_term_id, table_id=table_id, column_name=column_name
+        )
+    )
+    return True
+
+
+async def _soft_on_class(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> bool:
+    """Whether the column is a soft identifier and ``to_term_id`` a Class: any Class may hold it."""
+    return column_name in await _soft_identifiers(conn, table_id) and bool(
+        await _term_table_ids(conn, to_term_id)
+    )
+
+
+async def key_class(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> int | None:
+    """The Class the column's ref follows as a key does (REQ-2141), so that :func:`move_ref`
+    refuses to move it to ``to_term_id``; None where the ref is a curator's to move there."""
+    if await _soft_on_class(conn, table_id, column_name, to_term_id):
+        return None
+    return (await _key_targets(conn, table_id)).get(column_name)
+
+
 async def move_ref(
     conn: "Connection", table_id: int, column_name: str, to_term_id: int
 ) -> dict | None:
@@ -3063,29 +3329,59 @@ async def move_ref(
     await refuse_excluded_table(conn, table_id)  # REQ-2141 (amended 2026-12-08)
     # REQ-2141: a key's ref is placed by derivation alone, and a Class takes no ref by hand but a
     # soft identifier's (amended 2026-12-07): any Class may hold one, whatever table it is in.
-    if not (
-        column_name in await _soft_identifiers(conn, table_id)
-        and await _term_table_ids(conn, to_term_id)
-    ):
-        key_class = (await _key_targets(conn, table_id)).get(column_name)
-        if key_class is not None:
-            table = (
-                await conn.execute_core(
-                    select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
-                )
-            ).fetchone()
-            raise KeyColumnDerived(column_name, _address(table), await term_name(conn, key_class))
+    follows = await key_class(conn, table_id, column_name, to_term_id)
+    if follows is not None:
+        table = (
+            await conn.execute_core(
+                select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
+            )
+        ).fetchone()
+        raise KeyColumnDerived(column_name, _address(table), await term_name(conn, follows))
+    if not await _soft_on_class(conn, table_id, column_name, to_term_id):
         await refuse_property_on_class(conn, to_term_id)
+    return {"source_term_removed": await _put_ref(conn, row.id, row.term_id, to_term_id)}
+
+
+async def _put_ref(conn: "Connection", ref_id: int, from_term_id: int, to_term_id: int) -> bool:
+    """Put the ref on ``to_term_id`` and settle the term it leaves; whether that term went."""
     # REQ-1591: before the move, so a losing term the settle keeps is stamped with the domains it
     # held rather than the empty set it is left with.
     domains_before = await term_domains(conn)
     await conn.execute_core(
         update(glossary_term_refs)
-        .where(glossary_term_refs.c.id == row.id)
+        .where(glossary_term_refs.c.id == ref_id)
         .values(term_id=to_term_id)
     )
-    removed = await _settle_terms(conn, {row.term_id}, domains_before=domains_before)
-    return {"source_term_removed": row.term_id in removed}
+    return from_term_id in await _settle_terms(conn, {from_term_id}, domains_before=domains_before)
+
+
+async def derived_term(conn: "Connection", table_id: int, column_name: str) -> int | None:
+    """The term derivation puts the column's ref on (:func:`_held_targets`): the Class it keys or
+    names, or its source column's; None for a column that is a Property's."""
+    return (await _held_targets(conn, table_id)).get(column_name)
+
+
+async def place_derived(
+    conn: "Connection", table_id: int, column_name: str, to_term_id: int
+) -> None:
+    """Put the column's ref on ``to_term_id``, the Class it keys or the term derivation gives it,
+    where a curated term still holds it: the column became a key, or its table's Class changed,
+    after it was grounded there, and a resync moves no ref off a curated term
+    (:func:`rehome_keys`). For no other term, which :func:`move_ref` moves a ref to or refuses."""
+    assert to_term_id in {
+        await derived_term(conn, table_id, column_name),
+        (await _key_targets(conn, table_id)).get(column_name),
+    }
+    held = (
+        await conn.execute_core(
+            select(glossary_term_refs.c.id, glossary_term_refs.c.term_id).where(
+                (glossary_term_refs.c.table_id == table_id)
+                & (glossary_term_refs.c.column_name == column_name)
+            )
+        )
+    ).one()
+    if held.term_id != to_term_id:
+        await _put_ref(conn, held.id, held.term_id, to_term_id)
 
 
 async def ground_command_column(
@@ -3440,6 +3736,57 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
     ]
 
 
+async def _command_links(conn: "Connection", term_id: "int | None" = None) -> list[Any]:
+    """The links of terms to the commands that carry them out (REQ-2178), ``(term_id,
+    command_name)`` in name order: ``term_id``'s, or every term's."""
+    links = glossary_term_commands
+    query = select(links.c.term_id, links.c.command_name).order_by(links.c.command_name)
+    if term_id is not None:
+        query = query.where(links.c.term_id == term_id)
+    return list((await conn.execute_core(query)).fetchall())
+
+
+async def link_command(conn: "Connection", term_id: int, command_name: str) -> None:
+    """Link ``term_id`` to a command that carries it out (REQ-2178). A term of any role takes the
+    link, and it grounds nothing: it is no ref. A link already held changes nothing."""
+    if not await term_exists(conn, term_id):
+        raise TermNotFound(f"term {term_id} not found")
+    if command_name in {r.command_name for r in await _command_links(conn, term_id)}:
+        return
+    await conn.execute_core(
+        insert(glossary_term_commands).values(term_id=term_id, command_name=command_name)
+    )
+    await _touch(conn, term_id)
+
+
+async def unlink_command(conn: "Connection", term_id: int, command_name: str) -> bool:
+    """Remove a link of :func:`link_command`. False when the term holds none."""
+    links = glossary_term_commands
+    removed = await conn.execute_core(
+        _delete(links).where((links.c.term_id == term_id) & (links.c.command_name == command_name))
+    )
+    if not removed.rowcount:
+        return False
+    await _touch(conn, term_id)
+    return True
+
+
+async def terms_of_command(conn: "Connection", command_name: str) -> list[dict]:
+    """The terms a command carries out (REQ-2178), by name: each its id, name and domains. A
+    retired term keeps its links as the record of what it was, and is not told of here."""
+    links = glossary_term_commands
+    rows = (
+        await conn.execute_core(
+            select(glossary_terms.c.id, glossary_terms.c.name)
+            .join(links, links.c.term_id == glossary_terms.c.id)
+            .where(links.c.command_name == command_name, glossary_terms.c.retired.is_(False))
+            .order_by(glossary_terms.c.name, glossary_terms.c.id)
+        )
+    ).fetchall()
+    scopes = await term_domains(conn)
+    return [{"id": r.id, "name": r.name, "domains": scopes.get(r.id, set())} for r in rows]
+
+
 async def command_column_terms(conn: "Connection", command_name: str) -> dict[str, dict]:
     """The term each of a command's output columns means (REQ-1159), by column: its id and name."""
     refs = glossary_term_refs
@@ -3476,18 +3823,13 @@ async def add_edge(
     from_term_id: int,
     to_term_id: int,
     rel_type: str,
-    alias: str | None = None,
 ) -> None:
     """Add (or restate) the edge, confirmed: a person stating an edge confirms it, a proposed one
-    included (REQ-2281 rule 2). ``alias`` is its optional entity edge name (REQ-2281 rule 3). Only
-    a PART_OF edge may relate a term to itself: a hierarchy among the term's own members (a
-    customer CHILD_OF its parent customer), which entity edges are read from (REQ-2281 rule 3,
-    amended 2026-12-06); every other self-edge is refused."""
+    included (REQ-2281 rule 2). Only a PART_OF edge may relate a term to itself: a hierarchy among
+    the term's own members (a customer and its parent customer; REQ-2281, amended 2026-12-06);
+    every other self-edge is refused."""
     if rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
-    refused = edge_alias_refusal(rel_type, alias)
-    if refused is not None:
-        raise ValueError(refused)
     if from_term_id == to_term_id and rel_type != SELF_EDGE_TYPE:
         raise ValueError(f"a term cannot relate to itself by {rel_type}; only {SELF_EDGE_TYPE} can")
     for tid in (from_term_id, to_term_id):
@@ -3502,11 +3844,10 @@ async def add_edge(
             "from_term_id": from_term_id,
             "to_term_id": to_term_id,
             "rel_type": rel_type,
-            "alias": alias,
             "status": CONFIRMED,
         },
         index_elements=["from_term_id", "to_term_id", "rel_type"],
-        update_columns=["alias", "status"],
+        update_columns=["status"],
     )
     await _touch(conn, from_term_id, to_term_id)
 
@@ -3517,40 +3858,6 @@ def _edge_where(from_term_id: int, to_term_id: int, rel_type: str) -> Any:
         & (glossary_term_edges.c.to_term_id == to_term_id)
         & (glossary_term_edges.c.rel_type == rel_type)
     )
-
-
-async def edge_alias(
-    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
-) -> str | None:
-    """The edge's alias (REQ-2281 rule 3); None when it has none."""
-    row = (
-        await conn.execute_core(
-            select(glossary_term_edges.c.alias).where(
-                _edge_where(from_term_id, to_term_id, rel_type)
-            )
-        )
-    ).fetchone()
-    return None if row is None else row.alias
-
-
-async def set_edge_alias(
-    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str, alias: str | None
-) -> bool:
-    """REQ-2281 rule 3 (amended 2026-12-03): name (or with None unname) the edge's entity edges.
-    Refused (ValueError) for a type that produces no entity edges or a name that is not upper
-    snake case. False when there is no such edge."""
-    refused = edge_alias_refusal(rel_type, alias)
-    if refused is not None:
-        raise ValueError(refused)
-    result = await conn.execute_core(
-        update(glossary_term_edges)
-        .where(_edge_where(from_term_id, to_term_id, rel_type))
-        .values(alias=alias)
-    )
-    if (result.rowcount or 0) == 0:
-        return False
-    await _touch(conn, from_term_id, to_term_id)
-    return True
 
 
 async def confirm_edge(
@@ -3606,7 +3913,8 @@ async def propose_term_edges(conn: "Connection") -> list[tuple[int, int, str]]:
     """REQ-2281 rule 2 (amended 2026-12-03): write the term edges the table relationships' kinds
     propose (:func:`provisa.core.term_edge_proposals.proposals`) that no edge states yet, as
     proposed, and return them. A rejected edge is an edge stated, so its pair and type are never
-    proposed again. Current with the model: run whenever the term edges are read for
+    proposed again. A proposal of a type no kind proposes (RELATED_TO, once proposed by the kind
+    related) is removed; a confirmed or a rejected edge of it stays. Current with the model: run whenever the term edges are read for
     a steward, so a new relationship, kind, class term or approval shows its proposal."""
     rels = [
         dict(r._mapping)
@@ -3637,18 +3945,21 @@ async def propose_term_edges(conn: "Connection") -> list[tuple[int, int, str]]:
         for r in (await conn.execute_core(select(glossary_terms))).fetchall()
         if term_status(r._mapping) == "approved"
     }
-    existing = [
-        (r.from_term_id, r.to_term_id, r.rel_type)
-        for r in (
-            await conn.execute_core(
-                select(
-                    glossary_term_edges.c.from_term_id,
-                    glossary_term_edges.c.to_term_id,
-                    glossary_term_edges.c.rel_type,
-                )
+    edges = (
+        await conn.execute_core(
+            select(
+                glossary_term_edges.c.from_term_id,
+                glossary_term_edges.c.to_term_id,
+                glossary_term_edges.c.rel_type,
+                glossary_term_edges.c.status,
             )
-        ).fetchall()
-    ]
+        )
+    ).fetchall()
+    # A read proposes, so nothing is written where there is nothing to remove; the statement states
+    # the status again, so an edge a steward confirms meanwhile stays.
+    if any(r.status == PROPOSED and r.rel_type not in PROPOSED_TYPES for r in edges):
+        await conn.execute_core(_delete(glossary_term_edges).where(_NO_LONGER_PROPOSED))
+    existing = [(r.from_term_id, r.to_term_id, r.rel_type) for r in edges]
     found = proposals(rels, class_terms, approved, existing)
     for a, b, rel_type in found:
         await conn.upsert(
@@ -3673,12 +3984,9 @@ async def retype_edge(
     """
     if new_rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
-    alias = await edge_alias(conn, from_term_id, to_term_id, rel_type)
     if not await remove_edge(conn, from_term_id, to_term_id, rel_type):
         return False
-    # REQ-2281 rule 3: the alias stays while the new type still produces entity edges.
-    kept = alias if new_rel_type in ALIASED_EDGE_TYPES else None
-    await add_edge(conn, from_term_id, to_term_id, new_rel_type, kept)
+    await add_edge(conn, from_term_id, to_term_id, new_rel_type)
     return True
 
 
@@ -4129,7 +4437,11 @@ async def _non_key_columns(
 
 
 async def _held_targets(
-    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+    conn: "Connection",
+    table_id: int,
+    *,
+    assume: "dict[int, int] | None" = None,
+    facts: _KeyFacts | None = None,
 ) -> dict[str, int]:
     """Where each column of ``table_id`` a Class may hold puts its ref: :func:`_class_targets`,
     and each column traced by lineage to a column grounded elsewhere on that column's term
@@ -4139,7 +4451,7 @@ async def _held_targets(
     not a value column making it a Property. The same merge the table sync places refs by
     (:func:`sync_table_refs`)."""
     return {
-        **await _class_targets(conn, table_id, assume=assume),
+        **await _class_targets(conn, table_id, assume=assume, facts=facts),
         **await lineage_terms(conn, table_id),
     }
 
@@ -4325,7 +4637,8 @@ async def role_conflicts(conn: "Connection") -> dict:
     - ``terms``: each Class holding column refs a Class may not -- refs other than its tables'
       primary keys and the key columns landing on it by name -- with its tables and those columns;
     - ``tables``: each keyed table with no Class term because its concept is already a Property
-      holding non-key refs, with that term and its columns.
+      holding non-key refs, with that term and its columns; for an adopted view, because its
+      entity's term is (:func:`_adopted`).
 
     Tables and columns are named as the logical model names them (:func:`table_label`): each
     table ``{table_id, name}``, each column ``{table_id, name}`` named domain.table.column."""
@@ -4354,8 +4667,10 @@ async def role_conflicts(conn: "Connection") -> dict:
         await conn.execute_core(
             select(
                 registered_tables.c.id,
+                registered_tables.c.class_name,
                 registered_tables.c.alias,
                 registered_tables.c.view_sql,
+                registered_tables.c.golden_record,
                 *_TABLE_ADDRESS,
             )
             .where(registered_tables.c.id.in_(keyed))
@@ -4371,8 +4686,13 @@ async def role_conflicts(conn: "Connection") -> dict:
     }
     tables = []
     for t in ungrounded:
-        concept = table_concept(_business(t))
-        term_id = by_name.get(concept)
+        adopted = None if t.golden_record is None else await _adopted(conn, t.id)
+        if adopted is None:
+            concept = _concept(t)
+            term_id = by_name.get(concept)
+        else:
+            term_id = adopted.class_term
+            concept = None if term_id is None else await term_name(conn, term_id)
         if term_id is None:
             continue
         columns = await reads.non_key(term_id, also_grounding=(t.id,))
@@ -4478,6 +4798,72 @@ async def term_tables(conn: "Connection", term_id: int) -> list[dict]:
         )
     ).fetchall()
     return [dict(r._mapping) for r in rows]
+
+
+async def table_relationships(conn: "Connection", term_id: int) -> list[dict]:
+    """REQ-2281 (THE TABLES SAY HOW THEY CONNECT): the table relationships in service that a table
+    ``term_id`` grounds takes part in, as the source, the target or the junction, each by its own
+    name (its stored Cypher type, REQ-351). ``source`` and ``target``: each end's table and the term
+    it grounds, if any. ``from``: the table whose rows state the relationship -- the junction, else
+    the one holding the reference, on the many side."""
+    source = registered_tables.alias("source_table")
+    target = registered_tables.alias("target_table")
+    via = registered_tables.alias("via_table")
+    ends = {"source": source, "target": target, "via": via}
+    fields = ("id", "table_name", "alias", "domain_id", "class_term_id")
+    terms = {end: glossary_terms.alias(f"{end}_term") for end in ("source", "target")}
+    rows = (
+        await conn.execute_core(
+            select(
+                relationships.c.id,
+                relationships.c.cypher_type,
+                relationships.c.cardinality,
+                *(t.c[f].label(f"{end}_{f}") for end, t in ends.items() for f in fields),
+                *(t.c.name.label(f"{end}_term_name") for end, t in terms.items()),
+            )
+            .select_from(
+                relationships.join(source, source.c.id == relationships.c.source_table_id)
+                .join(target, target.c.id == relationships.c.target_table_id)
+                .outerjoin(via, via.c.id == relationships.c.via_table_id)
+                .outerjoin(terms["source"], terms["source"].c.id == source.c.class_term_id)
+                .outerjoin(terms["target"], terms["target"].c.id == target.c.class_term_id)
+            )
+            .where(
+                relationships.c.retired.is_(False),
+                or_(*(t.c.class_term_id == term_id for t in ends.values())),
+            )
+            .order_by(relationships.c.cypher_type, relationships.c.id)
+        )
+    ).fetchall()
+
+    def table(row: Any, end: str) -> dict:
+        return {
+            "table_id": row[f"{end}_id"],
+            "table_name": row[f"{end}_table_name"],
+            "alias": row[f"{end}_alias"],
+            "domain_id": row[f"{end}_domain_id"],
+        }
+
+    def grounded(row: Any, end: str) -> dict:
+        held = row[f"{end}_class_term_id"]
+        return table(row, end) | {
+            "term": None if held is None else {"id": held, "name": row[f"{end}_term_name"]}
+        }
+
+    out = []
+    for r in (row._mapping for row in rows):
+        junction = r["via_id"] is not None
+        holder = "target" if r["cardinality"] == "one-to-many" else "source"
+        out.append(
+            {
+                "id": r["id"],
+                "name": r["cypher_type"],
+                "source": grounded(r, "source"),
+                "target": grounded(r, "target"),
+                "from": table(r, "via" if junction else holder),
+            }
+        )
+    return out
 
 
 async def _keyed_table(conn: "Connection", table_id: int) -> str:
@@ -4641,6 +5027,11 @@ async def declare_class_terms(conn: "Connection", groundings: "Mapping[int, int]
         await _ground(conn, table_id, term_id)
     for table_id in sorted(resync):
         await resync_table_refs(conn, table_id)
+    # A key grounded before its ref's term became a Class left that ref where a curated Property's
+    # stay (rehome_keys): with every Class now standing, it goes to its own table's.
+    misplaced = {t for term_id in by_term for t, _, _ in await _non_key_columns(conn, term_id)}
+    if misplaced:
+        await rehome_keys(conn, misplaced)
     for term_id in by_term:
         await refuse_class_on_property_held(conn, term_id)
 
@@ -4767,6 +5158,8 @@ async def get_term_by_ref(conn: "Connection", table_id: int, column_name: str) -
 async def column_queried_as(conn: "Connection", table_id: int, name: str) -> str | None:
     """The physical column a consumer queries as ``name``: the one whose SQL alias is ``name``, or,
     unaliased, whose column name is (REQ-2158, amended 2026-11-25). None when no column is."""
+    if name in await computed_names(conn, table_id):  # REQ-2378: read by its own name
+        return name
     unaliased = table_columns.c.alias.is_(None) | (table_columns.c.alias == "")
     return (
         await conn.execute_core(
@@ -4920,6 +5313,7 @@ async def search_terms(
     *,
     limit: int = 25,
     domains: "frozenset[str] | None" = None,
+    commands: "Mapping[str, dict] | None" = None,
 ) -> list[dict]:
     """Term lookup for the MCP surface (REQ-1387): match on name or definition, among the terms
     an agent may see by name (``core.glossary.agent_view``) -- an approved term on a path to data,
@@ -4932,19 +5326,45 @@ async def search_terms(
 
     ``domains`` narrows to the terms the caller's role may reach (REQ-1591), by the same ANY rule
     the admin list uses; ``None`` is an unlimited caller and narrows nothing.
+
+    ``commands`` are the commands the caller may call, by registered name, each as a hit tells of
+    it; a hit's ``commands`` are those its term is linked to (REQ-2178), and a link to any other is
+    not told. An approved term linked to one of them is a hit though it reaches no data, with its
+    own grounding and no path: term discovery answers approved terms whether or not they are
+    grounded (REQ-1387, amended 2026-10-27, TWO KINDS OF SEARCH). ``None``: the caller calls none.
     """
     from provisa.core.glossary import agent_paths
 
     graph = await _load_graph(conn)
     rooted = _rooted(graph)
     view = agent_view(graph.terms.values(), graph.edges, rooted)
-    if not view.named:
+    callable_by_term: dict[int, list[dict]] = {}
+    for link in await _command_links(conn):
+        if commands is not None and link.command_name in commands:
+            callable_by_term.setdefault(link.term_id, []).append(commands[link.command_name])
+    # REQ-2178: the approved terms on no path to data that a command the caller may call carries out.
+    carried_out = {
+        tid
+        for tid in callable_by_term
+        if tid not in view.named and term_status(graph.terms[tid]) == "approved"
+    }
+    scope = await term_domains(conn)
+    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
+    readable = {
+        tid
+        for tid in {*view.named, *carried_out}
+        if readable_term(domains, scope.get(tid, set()))
+        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
+        and not term_excluded_from_ontology(scope.get(tid, set()), technical)
+    }
+    if not readable:
         return []
     pattern = f"%{query.lower()}%"
+    # Only the terms the caller may read are matched, so ``limit`` counts those alone.
     rows = (
         await conn.execute_core(
             select(glossary_terms.c.id)
-            .where(glossary_terms.c.id.in_(sorted(view.named)))
+            .where(glossary_terms.c.id.in_(sorted(readable)))
             .where(
                 glossary_terms.c.name.ilike(pattern) | glossary_terms.c.definition.ilike(pattern)
             )
@@ -4953,8 +5373,6 @@ async def search_terms(
         )
     ).fetchall()
     grounded = term_grounding(graph.terms.values(), graph.edges, rooted)
-    scope = await term_domains(conn)
-    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
     addresses = await _binding_addresses(conn)
 
     def step(tid: int) -> dict:
@@ -4967,20 +5385,12 @@ async def search_terms(
             node["bindings"] = addresses.get(tid, [])
         return node
 
-    # REQ-2385: a link's other end is shown only where the hit itself could be -- a term an agent
-    # may see by name, in the caller's read scope.
-    shown = {
-        tid
-        for tid in view.named
-        if readable_term(domains, scope.get(tid, set()))
-        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
-        and not term_excluded_from_ontology(scope.get(tid, set()), technical)
-    }
+    # REQ-2385: a link's other end is shown only where it is a term an agent may see by name, in
+    # the caller's read scope.
+    shown = readable & set(view.named)
     names = {tid: node["name"] for tid, node in graph.terms.items()}
     out = []
     for r in rows:
-        if r.id not in shown:
-            continue
         term = await get_term(conn, r.id)
         if term is None:
             continue
@@ -4989,8 +5399,9 @@ async def search_terms(
                 "id": r.id,
                 "name": term["name"],
                 "definition": term["definition"],
-                "status": view.named[r.id],
+                "status": "approved" if r.id in carried_out else view.named[r.id],
                 "grounding": grounded[r.id],
+                "commands": callable_by_term.get(r.id, []),  # REQ-2178
                 "refs": term["refs"],
                 "bindings": addresses.get(r.id, []),
                 "experts": term["experts"],

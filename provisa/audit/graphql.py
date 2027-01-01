@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import collections
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import current_audit_identity
@@ -60,7 +62,10 @@ def document_table_ids(query: str, ctx: "CompilationContext") -> tuple[int, ...]
     """The registered tables a GraphQL document reads or writes, in first-reference order: each
     root field's table, and the target of every relationship field selected beneath it. A field
     that names no registered table (an action, an aggregate wrapper, ``__typename``) contributes
-    nothing — the same rule the SQL surfaces' ``resolve_table_ids`` applies."""
+    nothing — the same rule the SQL surfaces' ``resolve_table_ids`` applies.
+
+    A fragment is read once per document for each type it is spread under: what it reaches
+    depends on that type alone, and its tables are in the list from the first read on."""
     from graphql import GraphQLSyntaxError, parse
     from graphql.language import ast as gql
 
@@ -72,6 +77,8 @@ def document_table_ids(query: str, ctx: "CompilationContext") -> tuple[int, ...]
         d.name.value: d for d in document.definitions if isinstance(d, gql.FragmentDefinitionNode)
     }
     ids: list[int] = []
+    # The fragments read, each with the type it was read under and whether in a mutation.
+    read: set[tuple[str, str | None, bool]] = set()
 
     def _walk(selection_set: Any, table: "TableMeta | None", mutation: bool) -> None:
         if selection_set is None:
@@ -79,7 +86,9 @@ def document_table_ids(query: str, ctx: "CompilationContext") -> tuple[int, ...]
         for sel in selection_set.selections:
             if isinstance(sel, gql.FragmentSpreadNode):
                 fragment = fragments.get(sel.name.value)
-                if fragment is not None:
+                spread = (sel.name.value, None if table is None else table.type_name, mutation)
+                if fragment is not None and spread not in read:
+                    read.add(spread)
                     _walk(fragment.selection_set, table, mutation)
             elif isinstance(sel, gql.InlineFragmentNode):
                 _walk(sel.selection_set, table, mutation)
@@ -118,6 +127,44 @@ def _kept_table_ids(key: tuple[str, int, str, str], ctx: "CompilationContext") -
         while len(_resolved) > _RESOLVED_MAX:
             _resolved.popitem(last=False)
     return ids
+
+
+@contextmanager
+def unoffered_writes_recorded(
+    query: str, role_id: str, ctx: "CompilationContext", state: Any
+) -> Iterator[None]:
+    """Record the refusal of a mutation ``query`` at validation. The schema offers a role only the
+    mutations it holds a grant for (REQ-2074), so one it holds none for is refused before the
+    request, or any statement of it, has a record to end."""
+    from provisa.audit.pipeline import write_denial
+    from provisa.pgwire.statement_shape import now
+
+    try:
+        yield
+    except PermissionError:
+        if _holds_a_mutation(query):
+            # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
+            now(
+                write_denial(
+                    query,
+                    role_id,
+                    None,
+                    None,
+                    state,
+                    named=document_table_ids(query, ctx),
+                    language="graphql",
+                )
+            )
+        raise
+
+
+def _holds_a_mutation(query: str) -> bool:
+    from graphql import OperationDefinitionNode, OperationType, parse
+
+    return any(
+        isinstance(d, OperationDefinitionNode) and d.operation == OperationType.MUTATION
+        for d in parse(query).definitions
+    )
 
 
 def start_graphql_request(
@@ -166,18 +213,37 @@ def audit_graphql_request(
     ``outcome`` is what the request's own terminal noted (``provisa.audit.context``): the route
     its fields were answered by, why, the sources and data they were answered from, and the rows
     returned. A request whose statement already wrote a row of its own — an action field's
-    governed statement — is not recorded a second time: that row is the request's record. At
+    governed statement — is not recorded a second time: that row is the request's record, unless
+    a write of the request was refused after it: this row is then its denial (REQ-1386). At
     Guaranteed it is: ``start`` (:func:`start_graphql_request`) is in the log, and this row is its
     outcome (REQ-2410)."""
     identity = current_audit_identity()
     if identity is None:
         return
-    if start is None and outcome is not None and outcome.statements_audited:
+    if (
+        start is None
+        and outcome is not None
+        and outcome.statements_audited
+        and not outcome.refusal_left
+    ):
         return
     ctx = surface.context
     ok = status_code == 200  # noqa: PLR2004 - HTTP OK
     key = (str(state.schema_boot_id), int(state.schema_version), role_id, query)
     from provisa.audit.provenance import enforced_for_request
+
+    refused = outcome is not None and outcome.refusal_left and not ok
+    if refused:
+        # REQ-1386: a statement of the request was refused, and this row is its denial, whatever
+        # the client is answered for it (a complexity guard's 413): policy_denials reads 403s.
+        status_code = 403
+    # The tables a refused statement read, which a field naming no table (``_entities``, a command
+    # field) does not give from the document.
+    named = tuple(outcome.refused_tables) if refused and outcome is not None else ()
+
+    def _table_ids() -> tuple[int, ...]:
+        ids = _kept_table_ids(key, ctx)
+        return ids + tuple(t for t in dict.fromkeys(named) if t not in ids)
 
     # The request's fields were governed one by one; what the role's governance enforces on the
     # tables the request read is built on the writer's thread from inputs captured now.
@@ -190,10 +256,10 @@ def audit_graphql_request(
             role_id=role_id,
             query_text=query,
             language="graphql",
-            table_ids=lambda: _kept_table_ids(key, ctx),
+            table_ids=_table_ids,
             started=started,
             model_stamp=state.model_stamp,
-            enforced=lambda: summary(_kept_table_ids(key, ctx)),
+            enforced=lambda: summary(_table_ids()),
             approval_remembered=outcome is not None and outcome.approval_remembered,
             start=start,
         ),

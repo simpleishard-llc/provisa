@@ -8,6 +8,7 @@
 // its navigation link, with the address naming it as when it was opened.
 
 import { test, expect } from "./coverage";
+import { openListRow } from "./source-to-query-helpers";
 
 // The identity bootstrap (app boot, /setup/status, /auth/me, roles) precedes the list.
 test.describe.configure({ timeout: 120_000 });
@@ -17,7 +18,7 @@ test("a relationship's detail is open again after a visit to Tables", async ({ p
   const rows = page.locator('[data-testid="relationships-list"] tr.list-row');
   await expect(rows.first()).toBeVisible({ timeout: 60_000 });
 
-  await rows.first().click();
+  await openListRow(rows.first());
   await expect(page).toHaveURL(/[?&]relationship=[^&]+/);
   const opened = new URL(page.url()).searchParams.get("relationship");
   expect(opened).not.toBeNull();
@@ -34,8 +35,8 @@ test("a relationship's detail is open again after a visit to Tables", async ({ p
   await expect(selected).toHaveCount(1);
   await expect(selected).toBeInViewport();
 
-  // Closed, it is not reopened on the next return.
-  await selected.click();
+  // Closed (a click on the open item's row), it is not reopened on the next return.
+  await openListRow(selected);
   await expect(page).toHaveURL(/\/relationships$/);
   await page.locator('[data-tour="nav-tables"]').click();
   await expect(page).toHaveURL(/\/tables(\?|$)/);

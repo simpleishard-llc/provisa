@@ -22,8 +22,10 @@ pub struct Body<'a> {
     /// named by its number, a name no variable of the request has.
     pub written: Vec<Range<usize>>,
     /// Of a SQL request: whether it is one page its caller bounds, and whether it came with a
-    /// list of values, which one with none is not. None for a GraphQL request.
+    /// list of values, which one with none is not. None for any other request.
     pub sql: Option<(bool, bool)>,
+    /// Of a SPARQL request: how it was asked, and the form of answer it accepts (sparql.rs).
+    pub sparql: Option<crate::sparql::Asked<'a>>,
 }
 
 impl Body<'_> {
@@ -65,7 +67,7 @@ pub fn body(text: &[u8]) -> Option<Body<'_>> {
         return None;
     }
     let written = written(&query);
-    Some(Body { query, operation, variables, written, sql: None })
+    Some(Body { query, operation, variables, written, sql: None, sparql: None })
 }
 
 /// The name a SQL request's value is read as: its placeholder's.
@@ -95,8 +97,31 @@ pub fn sql(text: &[u8]) -> Option<(Body<'_>, Option<Cow<'_, str>>)> {
     let named = params.unwrap_or_default().into_iter().enumerate();
     let mut variables: Vec<(Cow<'_, str>, &str)> = named.map(|(n, value)| (Cow::Owned(placeholder(n + 1)), value)).collect();
     variables.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    let body = Body { query, operation: None, variables, written: Vec::new(), sql: Some((paged, given)) };
+    let body = Body { query, operation: None, variables, written: Vec::new(), sql: Some((paged, given)), sparql: None };
     Some((body, role))
+}
+
+/// A Cypher request whose last statement's result is asked for, and its parameters; None for any
+/// other body.
+pub fn cypher(text: &[u8]) -> Option<Body<'_>> {
+    let mut at = Reader { text: std::str::from_utf8(text).ok()?, at: 0 };
+    let (mut query, mut variables) = (None, Vec::new());
+    for (name, value) in at.object(0)? {
+        let mut value = Reader { text: value, at: 0 };
+        match &*name {
+            "query" => query = Some(value.string()?),
+            "params" => variables = value.object(0)?,
+            "results" if value.string()? != "last" => return None,
+            _ => {}
+        }
+    }
+    at.end()?;
+    // A name that is a number is a written value's (`Body::variable`), and this has none.
+    if variables.iter().any(|(name, _)| name.starts_with(|c: char| c.is_ascii_digit())) {
+        return None;
+    }
+    let query = query.filter(|q| !q.is_empty())?;
+    Some(Body { query, operation: None, variables, written: Vec::new(), sql: None, sparql: None })
 }
 
 /// The value of a variable that may be bound, not compiled into the statement: a GraphQL Int, or
@@ -194,18 +219,18 @@ pub fn kept(meta: &[u8]) -> Option<Kept<'_>> {
     Some(Kept { at: named("cached_at")?.parse().ok()?, reads: items(all)?, all })
 }
 
-/// A SQL answer as the response cache keeps it encoded (provisa/cache/encoded.py, `pack`).
+/// An answer as the response cache keeps it encoded (provisa/cache/encoded.py, `pack`).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Encoding<'a> {
     /// How many rows it answers with.
     pub rows: u64,
-    /// The JSON of its rows, its columns and their types.
-    pub parts: [&'a [u8]; 3],
+    /// The JSON of each part of the document that is the answer's own, in their order.
+    pub parts: Vec<&'a [u8]>,
 }
 
-/// What Python kept encoded: a header behind its length, then the parts. None for one that says
-/// something of itself, or for anything Python does not write for a SQL answer.
-pub fn encoded(data: &[u8]) -> Option<Encoding<'_>> {
+/// What Python kept encoded: a header behind its length, then `count` parts. None for one that says
+/// something of itself, or for anything Python does not write for an answer of rows.
+pub fn encoded(data: &[u8], count: usize) -> Option<Encoding<'_>> {
     let (size, data) = data.split_first_chunk::<4>()?;
     let (header, data) = data.split_at_checked(u32::from_be_bytes(*size) as usize)?;
     let object = |text| {
@@ -223,12 +248,26 @@ pub fn encoded(data: &[u8]) -> Option<Encoding<'_>> {
             _ => return None,
         }
     }
-    let lengths: [&str; 3] = lengths?.try_into().ok()?;
-    let (mut parts, mut rest) = ([&b""[..]; 3], data);
-    for (part, length) in parts.iter_mut().zip(lengths) {
-        (*part, rest) = rest.split_at_checked(length.parse().ok()?)?;
+    let lengths = lengths?;
+    if lengths.len() != count {
+        return None;
+    }
+    let (mut parts, mut rest) = (Vec::new(), data);
+    for length in lengths {
+        let part;
+        (part, rest) = rest.split_at_checked(length.parse().ok()?)?;
+        parts.push(part);
     }
     rest.is_empty().then_some(Encoding { rows: rows?, parts })
+}
+
+/// A list of objects, each its names with their values' texts, slices of `text`; None for any other
+/// JSON, and for one Python reads otherwise.
+pub fn entries(text: &str) -> Option<Vec<Vec<(Cow<'_, str>, &str)>>> {
+    let mut at = Reader { text, at: 0 };
+    let list = at.value(0)?;
+    at.end()?;
+    items(list)?.into_iter().map(|entry| Reader { text: entry, at: 0 }.object(1)).collect()
 }
 
 fn segment(text: &str) -> Option<Segment<'_>> {
@@ -518,6 +557,26 @@ mod tests {
     }
 
     #[test]
+    fn a_cypher_request_keeps_each_parameter_as_it_was_sent() {
+        let read = cypher(br#"{"query":"RETURN $a","params":{"b":[1],"a":1.50},"results":"last","x":1}"#).unwrap();
+        assert_eq!((&*read.query, read.sql), ("RETURN $a", None));
+        assert_eq!((read.variable("a"), read.variable("b"), read.variable("0")), (Some("1.50"), Some("[1]"), None));
+        assert!(cypher(br#"{"query":"q"}"#).unwrap().variables.is_empty());
+        for text in [
+            r#"{"query":""}"#,
+            r#"{"sql":"q"}"#,
+            r#"{"query":"q","results":"each"}"#,
+            r#"{"query":"q","results":null}"#,
+            r#"{"query":"q","params":null}"#,
+            r#"{"query":"q","params":[1]}"#,
+            r#"{"query":"q","params":{"0":1}}"#,
+            r#"{"query":"q","params":{"a":1,"a":2}}"#,
+        ] {
+            assert!(cypher(text.as_bytes()).is_none(), "{text}");
+        }
+    }
+
+    #[test]
     fn a_value_the_statement_may_hold_as_text_is_not_bound() {
         assert_eq!(bindable("142"), Some(Value::Int(142)));
         assert_eq!(bindable("-7"), Some(Value::Int(-7)));
@@ -557,8 +616,8 @@ mod tests {
             [&(header.len() as u32).to_be_bytes()[..], header.as_bytes(), parts.as_bytes()].concat()
         };
         let data = packed(r#"{"lengths":[9,5,4],"facts":{"rows":1},"warnings":[]}"#, r#"[{"a":1}]["a"]null"#);
-        let parts = [&br#"[{"a":1}]"#[..], br#"["a"]"#, b"null"];
-        assert_eq!(encoded(&data), Some(Encoding { rows: 1, parts }));
+        let parts = vec![&br#"[{"a":1}]"#[..], br#"["a"]"#, b"null"];
+        assert_eq!(encoded(&data, 3), Some(Encoding { rows: 1, parts }));
         for (header, parts) in [
             (r#"{"lengths":[1,1,1],"facts":{},"warnings":[]}"#, "abc"),
             (r#"{"lengths":[1,1,1],"facts":{"rows":1},"warnings":[{"code":"c"}]}"#, "abc"),
@@ -567,10 +626,10 @@ mod tests {
             (r#"{"lengths":[1,2],"facts":{"rows":1},"warnings":[]}"#, "abc"),
             ("[]", ""),
         ] {
-            assert_eq!(encoded(&packed(header, parts)), None, "{header}");
+            assert_eq!(encoded(&packed(header, parts), 3), None, "{header}");
         }
         for short in [&b""[..], b"\0\0\0", b"\0\0\0\x09{}"] {
-            assert_eq!(encoded(short), None);
+            assert_eq!(encoded(short, 3), None);
         }
     }
 

@@ -86,6 +86,17 @@ def _reads(tree: Any, columns: list[str], key: list[str]) -> _Read:
     gives)."""
     from provisa.core.env_changes import DELETE, TRUNCATE, UPSERT
 
+    if tree.args.get("from_") or tree.args.get("using"):
+        raise PermissionError(
+            f"{tree.key.upper()} ... {'USING' if tree.args.get('using') else 'FROM'} is not kept in "
+            "an environment's change log; name the rows it writes in a query in its WHERE"
+        )
+    for part, named in (("order", "ORDER BY"), ("limit", "LIMIT")):
+        if tree.args.get(part):
+            raise PermissionError(
+                f"{tree.key.upper()} ... {named} is not kept in an environment's change log; name "
+                "the rows it writes in a query in its WHERE"
+            )
     if isinstance(tree, exp.TruncateTable):
         return None, TRUNCATE, []  # one marker: nothing to read
     if isinstance(tree, exp.Insert):
@@ -177,14 +188,35 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
     return steps
 
 
+def log_types(columns: Any, store: Any, state: Any) -> list[tuple[str, str]]:
+    """The (stored name, IR type) of each column of a change log held in the state store ``store``:
+    typed as that store lands it, a decimal with its declared size (REQ-826, A COPY KEEPS A
+    DECIMAL'S SIZE). An embedding is typed as the engine's replica holds it (REQ-424): a read puts
+    the log's rows and the replica's in one column, and PostgreSQL unites no JSON with a vector."""
+    from provisa.federation.residency import landed_type
+
+    return [
+        (
+            c["column_name"],
+            landed_type(
+                c["data_type"],
+                state.federation_engine.dialect if c["embedding"] else store.capabilities.dialect,
+                native_type=c["native_type"],
+                embedding=c["embedding"],
+            ),
+        )
+        for c in columns
+    ]
+
+
 async def keep(mutation: KeptMutation, state: Any) -> Any:
     """Keep ``mutation`` in its table's change log; the result a write gives: the rows affected."""
     from provisa.api.app import _rebuild_schemas
     from provisa.core import env_changes
     from provisa.core.environments import org_schema
-    from provisa.core.ir_types import landing_type
     from provisa.core.request_context import active_env, require_current_org
     from provisa.executor.result import QueryResult
+    from provisa.federation.replica_target import vector_text
     from provisa.pgwire._pipeline import _execute_plan
     from provisa.pgwire.own_statement import govern_own_statement
 
@@ -224,13 +256,16 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
             result = await _execute_plan(plan, state)
             rows = [dict(zip(given, r, strict=True)) for r in result.rows]
         found.append((op, rows))
-    # The log is a table of the environment's state store: each column typed as that store lands
-    # it, a decimal with its declared size (REQ-826, A COPY KEEPS A DECIMAL'S SIZE).
-    dialect = state.tenant_db.capabilities.dialect
-    types = [
-        (c["column_name"], landing_type(c["data_type"], dialect, c.get("native_type")))
+    types = log_types(table["columns"], state.tenant_db, state)
+    typed = dict(types)
+    as_text = [
+        c["column_name"]
         for c in table["columns"]
+        if c["embedding"] and typed[c["column_name"]] == "text"
     ]
+    for _op, rows in found:
+        for row in rows:
+            row.update({c: vector_text(row[c]) for c in as_text if c in row})
     schema = org_schema(require_current_org(), active_env())
     first = mutation.table_id not in state._active_runtime().kept
     kept = 0

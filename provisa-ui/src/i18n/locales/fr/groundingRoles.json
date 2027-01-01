@@ -5,9 +5,11 @@
       "identifier": "Identifiant",
       "attribute": "Attribut",
       "alias": "Alias",
-      "key": "Clé de référence"
+      "key": "Clé de référence",
+      "locator": "Relation d’identité"
     },
-    "none": "Pas une source",
+    "none": "Exclure",
+    "keepAttribute": "Attribut (valeur conservée, sans rapprochement)",
     "undecided": "Non décidé",
     "columnOf": "Ancre {{term}} · {{type}} · suggéré : {{suggested}}",
     "typeUnknown": "type inconnu",

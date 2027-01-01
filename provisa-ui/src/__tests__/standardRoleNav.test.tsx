@@ -18,7 +18,7 @@
  *
  * - REQ-1634: Data Products is shown to every holder of data_product_read, whether or not the
  *   Data group is drawn.
- * - REQ-2259 (amended 2026-12-05): the bar reads Data, Context, Products, Explore, with Security set
+ * - REQ-2259 (amended 2026-12-05): the bar reads Data, Context, Products, Explore, Agents, with Security set
  *   apart at the far right. Sources, Tables and Relationships are Data's sub-tabs with the pages
  *   Derived held, so the bar shows Data to a holder of any of them.
  * - REQ-1327 (amended 2026-11-14): `/` opens the first navigation page the acting role holds the
@@ -110,21 +110,25 @@ import { NAV_GROUPS } from "../components/navGroups";
 import { meetsRequirement } from "../lib/capabilities";
 import { HomeEntry } from "../App";
 
-// The bar's labels, in English. REQ-2259 (amended 2026-12-05): Data, Context, Products, Explore,
+// The bar's labels, in English. REQ-2259 (amended 2026-12-05): Data, Context, Products, Explore, Agents,
 // then Security set apart.
 const DATA = "Data";
 const CONTEXT = "Context";
 const PRODUCTS = "Products";
 const SECURITY = "Security";
 const EXPLORE = "Explore";
+const AGENTS = "Agents";
 
-const EVERY_ENTRY = [DATA, CONTEXT, PRODUCTS, EXPLORE, SECURITY];
-const READER = [CONTEXT, PRODUCTS];
+const EVERY_ENTRY = [DATA, CONTEXT, PRODUCTS, EXPLORE, AGENTS, SECURITY];
+// REQ-2469: every role built on viewer holds chat, whose page stands under Agents (REQ-2465).
+const READER = [CONTEXT, PRODUCTS, AGENTS];
 // REQ-1327 (amended 2026-11-14): a holder of command_execution or create_view is shown the
 // derived pages, now Data's sub-tabs.
-const COMMAND_READER = [DATA, CONTEXT, PRODUCTS, EXPLORE];
-const BUILDER = [DATA, CONTEXT, PRODUCTS, EXPLORE];
-const GOVERNOR = [DATA, CONTEXT, PRODUCTS, SECURITY];
+const BUILDER = [DATA, CONTEXT, PRODUCTS, EXPLORE, AGENTS];
+const COMMAND_READER = BUILDER;
+// Without query development, Explore holds no page of theirs.
+const SOURCE_BUILDER = [DATA, CONTEXT, PRODUCTS, AGENTS];
+const GOVERNOR = [...SOURCE_BUILDER, SECURITY];
 
 // role → [the bar's entries in order, whether the user menu offers Admin, the landing page]
 const EXPECTED: Record<string, [string[], boolean, string]> = {
@@ -137,8 +141,8 @@ const EXPECTED: Record<string, [string[], boolean, string]> = {
   security_admin: [GOVERNOR, true, "/tables"],
   data_steward: [EVERY_ENTRY, true, "/tables"],
   dq_steward: [READER, true, "/context/health"],
-  source_admin: [[DATA, CONTEXT, PRODUCTS], true, "/sources"],
-  member_admin: [[CONTEXT, PRODUCTS, SECURITY], true, "/context/health"],
+  source_admin: [SOURCE_BUILDER, true, "/sources"],
+  member_admin: [[CONTEXT, PRODUCTS, AGENTS, SECURITY], true, "/context/health"],
   org_operator: [READER, true, "/context/health"],
   org_admin: [EVERY_ENTRY, true, "/sources"],
   sandbox: [EVERY_ENTRY, true, "/sources"],

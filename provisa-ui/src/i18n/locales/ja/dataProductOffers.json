@@ -94,7 +94,7 @@
     "consumerKind_person": "個人",
     "consumerKind_team": "チーム",
     "consumerKind_data_product": "別のデータプロダクト",
-    "consumerKind_agent": "エージェント",
+    "consumerKind_agent": "AI クライアント",
     "bidPurpose": "目的",
     "bidPurposeHint": "オファーに記載された用途から始まります。このリクエストの目的を記入してください。",
     "agreeToTerms": "このオファーの利用条件に同意します",

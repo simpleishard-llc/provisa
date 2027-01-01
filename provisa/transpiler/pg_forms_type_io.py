@@ -36,7 +36,7 @@ from provisa.core.pg_error import END, MARK
 from provisa.transpiler import pg_forms_hash as hashing
 from provisa.transpiler import pg_type_literals as literals
 from provisa.transpiler.pg_forms_json import jsonb_text
-from provisa.transpiler.metadata_server_forms import RAISE_DIALECTS, SERVER_FORM_RAISE
+from provisa.transpiler.metadata_server_forms import RAISE_DIALECTS, SERVER_FORM_RAISE, marked_state
 from provisa.transpiler.form_templates import fill
 from provisa.transpiler.pg_forms_types import CASTS_UNCHECKED, REFUSED, refused
 
@@ -1554,7 +1554,8 @@ def _said_refusal(refusal: literals.Refused, dialect: str | None) -> exp.Expr:
     message = exp.Literal.string(refusal.message)
     if dialect in RAISE_DIALECTS or dialect in CASTS_UNCHECKED:
         return exp.Anonymous(
-            this=SERVER_FORM_RAISE, expressions=[exp.Literal.string(refusal.sqlstate), message]
+            this=SERVER_FORM_RAISE,
+            expressions=[exp.Literal.string(marked_state(refusal.sqlstate)), message],
         )
     # refused's form (pg_forms_types), of the message's literal.
     return fill(

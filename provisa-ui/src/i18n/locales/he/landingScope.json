@@ -15,6 +15,11 @@
     "readWaitTimed": "המתנה עד לזמן מוגדר",
     "readWaitNoRows": "החזרת אפס שורות והתחלת הטעינה",
     "readWaitSeconds": "המתנה (שניות)",
-    "readWaitUpTo": "ממתינה עד {{seconds}} שניות"
+    "readWaitUpTo": "ממתינה עד {{seconds}} שניות",
+    "guaranteeHelp": "מה עושה קריאה כאשר העותק של טבלה זו כבר אינו עדכני. מובטח: היא ממתינה לרענון. לא מובטח: היא נענית מהעותק הקיים, והרענון רץ ברקע. כברירת מחדל הטבלה פועלת לפי המקור שלה.",
+    "guaranteeOn": "מובטח",
+    "guaranteeOff": "לא מובטח",
+    "guaranteeSourceOn": "כמו המקור: מובטח",
+    "guaranteeSourceOff": "כמו המקור: לא מובטח"
   }
 }

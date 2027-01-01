@@ -37,9 +37,10 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 
 from provisa.core.demo_bundles import store_namespaces
-import yaml
+from tests.launched_server import launch_server
 
 pytestmark = [pytest.mark.integration]
 
@@ -163,6 +164,7 @@ def server(stack, tmp_path_factory):
         await_flight=True,
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         yield srv
     finally:
@@ -234,7 +236,7 @@ def consumer(stack, landed):
         # the demo's own broker), as the compose file hands the producer.
         "TOPIC_SUFFIX": stack.env["PROVISIONING_KAFKA_NS"],
     }
-    proc = subprocess.Popen(
+    proc = launch_server(
         [sys.executable, str(_DEMO / "consumer.py")],
         env=env,
         stdout=subprocess.PIPE,

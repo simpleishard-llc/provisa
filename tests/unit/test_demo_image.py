@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import socket
@@ -253,6 +254,96 @@ def test_a_release_build_stages_a_bundle_built_at_or_after_its_demos_last_change
     staged = stager.stage(["weblogs"], head, tmp_path / "out", registry, release=True)
     assert staged.demos == {"weblogs": _v("10000", change)}
     assert capsys.readouterr().err == ""
+
+
+def test_the_demos_to_build_are_the_published_ones_older_than_their_last_change(
+    changed_demo, monkeypatch, capsys
+):
+    """The run that was to build 28 demos on 25 December 2026 was cancelled, no later one built
+    them, and the nightly's packaging refused them all (run 51781719799)."""
+    built, change, head = changed_demo
+    named = stager._REPO / "demo" / "named"
+    for name, published in (("reviews", "true"), ("banking", "false"), ("files", "true")):
+        (named / name).mkdir()
+        (named / name / "demo.yaml").write_text(f"published: {published}\n")
+    _git(stager._REPO, "add", "demo")
+    _git(stager._REPO, "commit", "-q", "-m", "more demos")
+    head = _git(stager._REPO, "rev-parse", "HEAD")
+    published = {
+        "weblogs": [_v("10000", built)],  # older than its change
+        "reviews": [_v("20000", head)],  # built with it
+        # files was never built; banking is not published
+    }
+    registry = _Registry(published)
+    monkeypatch.setattr(stager, "_NAMED", named)
+    assert stager.stale_demos(head, registry, named) == ["files", "weblogs"]
+    said = capsys.readouterr().err
+    assert "demo files: no bundle" in said
+    assert f"demo weblogs: {_v('10000', built)}" in said and change[:9] in said
+
+    published["weblogs"].append(_v("20000", change))
+    published["files"] = [_v("20000", head)]
+    assert stager.stale_demos(head, registry, named) == []
+
+
+def _bundles_workflow() -> dict:
+    return yaml.safe_load((_REPO / ".github" / "workflows" / "demo-bundles.yml").read_text())
+
+
+@pytest.mark.parametrize(
+    ("event", "built"),
+    [("push", ["reviews", "weblogs"]), ("schedule", ["weblogs"])],
+)
+def test_a_push_or_a_night_builds_the_stale_demos_beside_those_the_push_changed(
+    event, built, changed_demo, tmp_path
+):
+    """The plan step itself, run on a push that changed ``reviews`` while ``weblogs`` is stale."""
+    _built, _change, before = changed_demo
+    repo = stager._REPO
+    (repo / "demo" / "named" / "reviews").mkdir()
+    (repo / "demo" / "named" / "reviews" / "demo.yaml").write_text("published: true\n")
+    _git(repo, "add", "demo")
+    _git(repo, "commit", "-q", "-m", "reviews")
+    (plan,) = [s for s in _bundles_workflow()["jobs"]["plan"]["steps"] if s.get("id") == "plan"]
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    asked = tmp_path / "asked"
+    (tools / "uv").write_text(f'#!/bin/bash\necho "$@" > {asked}\necho weblogs\n')
+    (tools / "uv").chmod(0o755)
+    out = tmp_path / "output"
+    head = _git(repo, "rev-parse", "HEAD")
+    subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", plan["run"]],
+        cwd=repo,
+        check=True,
+        env={
+            **os.environ,
+            "PATH": f"{tools}:{os.environ['PATH']}",
+            "EVENT": event,
+            "NAMED": "",
+            "BEFORE": before if event == "push" else "",
+            "GITHUB_SHA": head,
+            "GITHUB_OUTPUT": str(out),
+        },
+    )
+    assert json.loads(out.read_text().removeprefix("demos=")) == built
+    assert asked.read_text().split()[-4:] == ["scripts/demo_image.py", "stale", "--commit", head]
+
+
+def test_stale_bundles_are_built_every_night_before_the_nightly_pins_its_commit():
+    def hour(name: str) -> int:
+        workflow = yaml.safe_load((_REPO / ".github" / "workflows" / name).read_text())
+        (entry,) = workflow[True]["schedule"]
+        return int(entry["cron"].split()[1])
+
+    # A bundle job may run 150 minutes.
+    assert hour("nightly-main.yml") - hour("demo-bundles.yml") >= 3
+
+
+def test_no_bundle_run_cancels_another():
+    concurrency = _bundles_workflow()["concurrency"]
+    assert concurrency["cancel-in-progress"] is False
+    assert "github.run_id" in concurrency["group"]  # each dispatch is a group of its own
 
 
 def test_only_the_release_build_stages_as_a_release():

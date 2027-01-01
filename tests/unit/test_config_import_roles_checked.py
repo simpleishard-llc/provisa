@@ -40,8 +40,14 @@ HELD_ROLE = {
 }
 
 
+class _NoRows:
+    def fetchall(self) -> list:
+        return []
+
+
 class _Conn:
-    pass
+    async def execute_core(self, _statement: Any) -> _NoRows:
+        return _NoRows()  # the org holds no column transform and no code command (REQ-2516)
 
 
 class _Pool:
@@ -94,7 +100,7 @@ def _wire(monkeypatch, caps: set[str]) -> dict:
 
     monkeypatch.setattr(ir, "_require_residency_of_import", _residency)
 
-    async def _apply(_config, *, applied_by):  # noqa: ARG001
+    async def _apply(_config, *, applied_by, contract_right):  # noqa: ARG001
         seen["applied"] = True
 
     monkeypatch.setattr(loaders, "apply_configuration", _apply)

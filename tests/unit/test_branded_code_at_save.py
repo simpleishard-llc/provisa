@@ -24,13 +24,13 @@ from __future__ import annotations
 import base64
 import json
 import os
-import sys
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import httpx
 import pytest
 import respx
+from fastapi import Request
 from sqlalchemy import insert, select
 
 from provisa.api.admin import graphql_remote_router as router_mod
@@ -121,6 +121,7 @@ async def org(control_plane, tmp_path, monkeypatch):
 
     runtime = OrgRuntime(org_id=ORG)
     state = SimpleNamespace(
+        auth_middleware_active=False,  # no sign-in configured (AppState.auth_middleware_active)
         _active_runtime=lambda: runtime,
         model_db=control_plane.org(),
         admin_db=admin,
@@ -210,16 +211,21 @@ async def _vault_value(state, reference: str) -> str:
     return await value_of(state.admin_db, ORG, name, owner_id=ORG_OWNER)
 
 
-def _code_config(source_id: str) -> tuple[Any, dict, str]:
+def _code_config(source_id: str, recorded: str) -> tuple[Any, dict, str]:
     from provisa.codesource import builtin
     from provisa.graphql_remote import discovered
 
-    directory = builtin.code_directory(ORG, source_id)
+    directory = builtin.code_directory(ORG, source_id, recorded)
     return (
         directory,
         discovered.load_config(directory),
         (directory / discovered.CONFIG_FILE).read_text(),
     )
+
+
+def _request() -> Request:
+    """A request of a deployment with no sign-in: every right check admits it."""
+    return Request({"type": "http", "headers": []})
 
 
 async def _add_brand(brand_id: str, source_id: str) -> dict:
@@ -230,7 +236,7 @@ async def _add_brand(brand_id: str, source_id: str) -> dict:
         setup=brand.setup,
         auth={"type": "bearer", "token": TOKEN},
     )
-    return await register_graphql_remote_source(cast(Any, SimpleNamespace()), body)
+    return await register_graphql_remote_source(_request(), body)
 
 
 @pytest.mark.parametrize("brand_id", sorted(BRANDS))
@@ -262,7 +268,7 @@ async def test_a_branded_save_records_its_code_from_the_shipped_schema_with_a_va
     assert TOKEN not in json.dumps(row, default=str)
 
     # The code is the brand's shipped schema, and holds no credential, value or reference.
-    _, config, text = _code_config(source_id)
+    _, config, text = _code_config(source_id, mapping["content_hash"])
     assert config["schema"] == brand_schema(brand_id)
     assert config["url"] == brand.url
     assert TOKEN not in text and reference not in text
@@ -273,44 +279,38 @@ async def test_a_branded_save_records_its_code_from_the_shipped_schema_with_a_va
 
 
 @pytest.mark.parametrize("brand_id", sorted(BRANDS))
-@respx.mock
-async def test_an_attached_read_of_a_branded_source_sends_the_token(org, brand_id, monkeypatch):
-    """The code reads its declared credential at each call (provisa_services.secrets.get, which
-    the services proxy answers from the reference the source declares): the read carries the
-    token the vault holds."""
-    import importlib
-
+async def test_an_attached_read_of_a_branded_source_sends_the_token(
+    org, brand_id, monkeypatch, tmp_path
+):
+    """The code reads its declared credential at each call (Provisa's secrets service, which the
+    services proxy answers from the reference the source declares): the read carries the token
+    the vault holds, sent by Provisa's Rust worker (REQ-2267)."""
+    from provisa.codesource import services
     from provisa.graphql_remote import discovered
-    from provisa.python.source import HOST
+    from tests.graphql_worker import Served, remote_graphql
 
     brand = BRANDS[brand_id]
-    called: list = []
-    _remote(brand.url, brand.header, brand.sent, brand.answer, called)
     source_id = f"read-{brand_id}"
-    await _add_brand(brand_id, source_id)
-    declared = (await _row(org, source_id))["mapping"]["secrets"]
+    with respx.mock:
+        _remote(brand.url, brand.header, brand.sent, brand.answer, [])
+        await _add_brand(brand_id, source_id)
+    mapping = (await _row(org, source_id))["mapping"]
+    declared = mapping["secrets"]
     vault = {name: await _vault_value(org, ref) for name, ref in declared.items()}
+    monkeypatch.setattr(services, "read_secret", lambda _grant, name: vault[name])
 
-    monkeypatch.syspath_prepend(str(HOST.parent / "services"))
-    ps = importlib.import_module("provisa_services")
-    try:
-        monkeypatch.setattr(ps.secrets, "get", staticmethod(lambda name: vault[name]))
-        _, config, _ = _code_config(source_id)
-        auth = discovered._auth(config)
-        from provisa.graphql_remote.executor import execute_remote
+    def answer(_body: dict):
+        return 200, {"data": brand.answer}, {}
 
-        before = len(called)
-        await execute_remote(
-            url=config["url"],
-            auth=auth,
-            field_name=brand.verify,
-            columns=list(brand.answer[brand.verify]),
-            limit=config["max_list_items"],
-        )
-    finally:
-        sys.modules.pop("provisa_services", None)
-    read = called[before:]
-    assert read and all(r.headers.get(brand.header) == brand.sent for r in read)
+    _, config, _ = _code_config(source_id, mapping["content_hash"])
+    with remote_graphql(answer) as served_at:
+        plan = discovered.plan({**config, "url": served_at.url})
+        served = Served(tmp_path, plan, dict.fromkeys(declared, ""))
+        try:
+            served.table(discovered.apply_sql_name(brand.verify))
+        finally:
+            served.stop()
+    assert served_at.headers and all(h[brand.header] == brand.sent for h in served_at.headers)
 
 
 @respx.mock
@@ -324,7 +324,7 @@ async def test_a_reference_entered_on_the_form_is_kept_as_the_sources_reference(
     body = GraphQLRemoteSourceRequest(
         source_id="gh-ref", brand="github", auth={"type": "bearer", "token": reference}
     )
-    await register_graphql_remote_source(cast(Any, SimpleNamespace()), body)
+    await register_graphql_remote_source(_request(), body)
     row = await _row(org, "gh-ref")
     assert row["password_ref"] == reference
     assert row["mapping"]["secrets"] == {"credential": reference}
@@ -342,7 +342,7 @@ async def test_a_plain_authenticated_remote_introspects_with_its_credential_and_
         namespace="plain",
         auth={"type": "header", "header": "X-Api-Key", "token": TOKEN},
     )
-    await register_graphql_remote_source(cast(Any, SimpleNamespace()), body)
+    await register_graphql_remote_source(_request(), body)
 
     row = await _row(org, "plain")
     reference = row["password_ref"]
@@ -357,6 +357,6 @@ async def test_a_plain_authenticated_remote_introspects_with_its_credential_and_
     introspections = [r for r in called if "__schema" in json.loads(r.content)["query"]]
     assert len(introspections) == 2
     assert all(r.headers.get("x-api-key") == TOKEN for r in introspections)
-    _, config, text = _code_config("plain")
+    _, config, text = _code_config("plain", mapping["content_hash"])
     assert [t["name"] for t in config["schema"]["types"]] == ["Query", "User"]
     assert TOKEN not in text

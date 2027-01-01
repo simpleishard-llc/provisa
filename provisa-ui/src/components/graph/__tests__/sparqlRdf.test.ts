@@ -77,6 +77,11 @@ describe("a term shown", () => {
   it("is the whole IRI where no prefix starts it", () => {
     expect(shownIri("https://elsewhere.example/x", P)).toBe("<https://elsewhere.example/x>");
     expect(shownIri(P.sales, P)).toBe(`<${P.sales}>`);
+    // A name is read as it was given; a query is written with its escapes.
+    expect(shownIri(`${P.sales}caf%C3%A9%20order`, P)).toBe("sales:café order");
+    expect(compactIri(`${P.sales}caf%C3%A9%20order`, P)).toBe("sales:caf%C3%A9%20order");
+    // An escape that is no text stays as written.
+    expect(shownIri(`${P.sales}a%FF%20b%2`, P)).toBe("sales:a%FF%20b%2");
   });
 
   it("is a plain string or an integer plainly, a tag or a datatype compactly", () => {

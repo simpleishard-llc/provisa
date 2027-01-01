@@ -1,0 +1,23 @@
+# REQ-2444: SQLite files read by the compiled adapter: one file's read-only connections, each
+# statement prepared once per connection, run up to the request's deadline, and let go while this
+# process writes the file. SQLite itself is rusqlite's bundled copy (public domain; rusqlite is MIT).
+# Interface and rules: docs/arch/compiled-operations.md. The core names no pyo3, so it cannot take
+# the GIL; the `python` feature (rust/encoders turns it on) adds provisa._encoders.sqliteexec.
+# Member of rust/encoders' workspace: one lock.
+[package]
+name = "ops_sqliteexec"
+version = "0.1.0"
+edition = "2021"
+publish = false
+workspace = "../../encoders"
+
+[lib]
+name = "ops_sqliteexec"
+crate-type = ["rlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "0.25", optional = true }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache", "hooks"] }

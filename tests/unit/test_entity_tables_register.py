@@ -146,3 +146,43 @@ async def test_a_reading_hands_each_asker_its_own_list(control_plane):
             closure = await groundings.kind_of_closure(conn, ids["customer"])
             closure.append(-1)
             assert await groundings.kind_of_closure(conn, ids["customer"]) == [ids["customer"]]
+
+
+async def test_a_reload_registers_the_entity_views_in_a_model_change(control_plane, monkeypatch):
+    """REQ-1524: a worker reloading another's change runs the build outside any model change scope,
+    where a model write is refused (ModelChangeOutsideScope) and the reload fails at every check.
+    What the build finds to write -- a view, the columns an entity's values are read from -- is a
+    change of its own."""
+    from sqlalchemy.sql.dml import UpdateBase
+
+    from provisa.core import model_change
+
+    outside: list[str] = []
+    writes = 0
+    execute = Connection.execute_core
+
+    async def watched(self, stmt, *args, **kwargs):
+        nonlocal writes
+        if isinstance(stmt, UpdateBase):
+            writes += 1
+            if model_change._SCOPE.get() is None:
+                outside.append(str(stmt))
+        return await execute(self, stmt, *args, **kwargs)
+
+    async with _conn(control_plane) as conn:
+        await _model(conn)
+        await _tables(conn)  # the derived source, and every view registered once
+        supplier = await store.get_entity(conn, "supplier")
+        assert supplier is not None and supplier["value_sources"]
+        from sqlalchemy import update
+
+        from provisa.core.schema_org import entities
+
+        await conn.execute_core(
+            update(entities).where(entities.c.name == "supplier").values(value_sources=[])
+        )
+        monkeypatch.setattr(Connection, "execute_core", watched)
+        await views.sync(conn)
+        again = await store.get_entity(conn, "supplier")
+    assert again is not None and again["value_sources"] == supplier["value_sources"]
+    assert writes and outside == []

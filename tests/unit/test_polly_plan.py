@@ -18,6 +18,7 @@ import pytest
 
 from provisa.api import search_commands
 from provisa.api.mcp import chat as chat_mod
+from provisa.api.mcp import polly_plan
 from tests.system_commands import catalog_hit
 from tests.unit.test_mcp_chat import (  # the chat's fakes, and the key its vendor is configured with
     _a_configured_vendor_key,  # noqa: F401  (autouse fixture: the readiness check needs a key)
@@ -192,8 +193,82 @@ async def test_a_simple_question_shows_no_plan(chat):
     assert plans(events) == []
 
 
+NOT_RESTATED = "Your plan was not restated"
+
+
+async def test_several_steps_worked_on_at_once_are_all_shown_running(chat):
+    both = {**NEXT, "status": "running"}
+    events, _ = await chat(("", [plan(RUN, both), SEARCH, SEARCH]), ("Here.", []))
+    assert plans(events) == [[RUN, both]]
+
+
+async def test_work_that_leaves_the_plan_unstated_is_asked_for_it(chat):
+    """The list moves only when the model restates it, so a reply that works on without doing so is
+    told, beside its results, what the user still sees."""
+    events, made = await chat(
+        ("", [plan(RUN, NEXT), SEARCH]),
+        ("", [SEARCH]),
+        ("", [plan(DONE, {**NEXT, "status": "running"}), SEARCH]),
+        ("Here.", []),
+    )
+    sent = [json.dumps(m["messages"], default=str) for m in made]
+    assert NOT_RESTATED not in sent[1]
+    assert sent[2].count(NOT_RESTATED) == 1 and "running: Register the table." in sent[2]
+    assert "orders" in str(made[2]["messages"][-1])  # the result itself is still there
+    # What was sent stays as it was sent; the reply that restated it is asked nothing.
+    assert sent[3].count(NOT_RESTATED) == 1
+    assert len(plans(events)) == 2
+
+
+async def test_no_plan_or_an_ended_one_is_not_asked_for(chat):
+    _, made = await chat(
+        ("", [SEARCH]), ("", [plan(DONE, CHARTED), SEARCH]), ("", [SEARCH]), ("Here.", [])
+    )
+    assert not any(NOT_RESTATED in json.dumps(m["messages"], default=str) for m in made)
+
+
+def _wire(*rounds):
+    convo = [{"role": "user", "content": "register orders and chart it"}]
+    for n, (calls, results) in enumerate(rounds):
+        uses = [
+            {"type": "tool_use", "id": f"t{n}_{i}", "name": name, "input": args}
+            for i, (name, args) in enumerate(calls)
+        ]
+        convo.append({"role": "assistant", "content": uses})
+        convo.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": u["id"], "content": r}
+                    for u, r in zip(uses, results, strict=True)
+                ],
+            }
+        )
+    return convo
+
+
+def test_the_browsers_calls_are_asked_too_and_the_conversation_is_left_as_it_is():
+    picture = [{"type": "image", "source": {"type": "base64", "data": "x"}}]
+    convo = _wire(([plan(RUN, NEXT), SEARCH], ["Shown.", "ok"]), ([("navigate", {})], [picture]))
+    before = json.dumps(convo)
+    sent = polly_plan.progress_asked(convo)
+    assert json.dumps(convo) == before
+    [result] = sent[-1]["content"]
+    assert result["content"][0] == picture[0] and NOT_RESTATED in result["content"][1]["text"]
+    # A longer conversation repeats what was sent before it, and the next question starts afresh.
+    longer = [
+        *convo,
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": "And?"},
+    ]
+    longer += _wire(([SEARCH], ["ok"]))[1:]
+    again = polly_plan.progress_asked(longer)
+    assert again[: len(sent)] == sent and again[len(sent) :] == longer[len(sent) :]
+
+
 def test_polly_is_told_when_to_plan():
     prompt = chat_mod._SYSTEM
     assert "show_plan" in prompt
     assert "A simple question gets no plan" in prompt
     assert "never wait for approval" in prompt
+    assert "several at once when you work on several" in " ".join(prompt.split())

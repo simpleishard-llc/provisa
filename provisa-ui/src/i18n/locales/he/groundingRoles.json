@@ -5,9 +5,11 @@
       "identifier": "מזהה",
       "attribute": "מאפיין",
       "alias": "כינוי",
-      "key": "מפתח סמכותי"
+      "key": "מפתח סמכותי",
+      "locator": "קשר זהות"
     },
-    "none": "לא מקור",
+    "none": "השמטה",
+    "keepAttribute": "מאפיין (הערך נשמר, ללא התאמה)",
     "undecided": "לא הוחלט",
     "columnOf": "מעגן את {{term}} · {{type}} · מוצע: {{suggested}}",
     "typeUnknown": "סוג לא ידוע",

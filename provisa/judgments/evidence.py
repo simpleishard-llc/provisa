@@ -29,9 +29,9 @@ COLUMN_FACTS = ("data_type", "family", "null_share", "distinct_ratio")
 
 def _at(table: Any, schema: str | None) -> Any:
     """``table`` addressed in ``schema``; as it is (the connection's search path) when None."""
-    import sqlalchemy as sa
+    from provisa.core.statement_cache import addressed
 
-    return table if schema is None else table.to_metadata(sa.MetaData(), schema=schema)
+    return table if schema is None else addressed(table, schema)
 
 
 async def latest_run(conn: Any, schema: str | None, reg: dict) -> tuple[int, str] | None:

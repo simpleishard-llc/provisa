@@ -112,6 +112,9 @@ _STAGES: dict[tuple[str, str], str] = {
     ("provisa/executor/drivers/postgresql.py", "execute"): "execute:pg_source.execute",
     ("provisa/executor/drivers/postgresql.py", "_open"): "execute:pg_source.stream_open",
     ("provisa/executor/drivers/postgresql.py", "fetch"): "execute:pg_source.fetch",
+    ("provisa/executor/drivers/sqlalchemy_driver.py", "_run"): "execute:sqlalchemy.run",
+    ("provisa/executor/drivers/sqlalchemy_driver.py", "open_stream"): "execute:sqlalchemy.open",
+    ("provisa/executor/drivers/sqlalchemy_driver.py", "fetch"): "execute:sqlalchemy.fetch",
     ("provisa/pgwire/pg_passthrough.py", "open_passthrough"): "execute:pg_passthrough.open",
     ("provisa/pgwire/pg_passthrough.py", "fetch"): "send:pg_passthrough.fetch",
     ("provisa/executor/trino_flight.py", "execute_trino_flight"): "execute:trino",
@@ -132,7 +135,7 @@ _STAGES: dict[tuple[str, str], str] = {
     ("provisa/api/flight/server.py", "_license_stream_gen"): "send:flight.stream",
     ("provisa/grpc/server.py", "_encoded"): "encode:grpc.message",
     ("provisa/grpc/server.py", "_meter_msg"): "send:grpc.message",
-    ("provisa/bolt/session.py", "send_record"): "send:bolt.record",
+    ("provisa/bolt/session.py", "send_records"): "send:bolt.record",
     ("provisa/bolt/session.py", "handle_pull"): "send:bolt.pull",
     ("provisa/core/request_thread.py", "thread_send"): "send:http.asgi-send",
 }

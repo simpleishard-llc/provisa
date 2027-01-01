@@ -58,7 +58,7 @@ describe("a 3D network graph's Grid toggle", () => {
     made.scenes.length = 0;
   });
 
-  const open = (subject: string | null = null, testId = "x") => (
+  const open = (subject = "term:1", testId = "x") => (
     <GraphExplorer
       data={g}
       scope={ONTOLOGY_SCOPE}
@@ -104,7 +104,7 @@ describe("a 3D network graph's Grid toggle", () => {
         scope={ONTOLOGY_SCOPE}
         preset="ontology"
         depth={2}
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,

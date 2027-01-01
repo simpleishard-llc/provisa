@@ -31,6 +31,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from provisa.api.admin._platform_guard import is_unsecured_user
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
 from provisa.api.errors import ApiError
@@ -69,7 +70,7 @@ def _db() -> Any:
 def _actor(request: Request) -> str | None:
     identity = getattr(request.state, "identity", None)
     user = getattr(identity, "user_id", None)
-    return None if user in (None, "anonymous") else user
+    return None if is_unsecured_user(user) else user
 
 
 def _require_any(request: Request, rights: tuple[str, ...]) -> None:

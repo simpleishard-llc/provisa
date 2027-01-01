@@ -1,6 +1,7 @@
 # REQ-2445: the threads of provisa._encoders. One shared pool for work handed off the request
 # path, and one background thread for recorded work (spans, audit), with the point a recorder
-# registers at. No other crate of the workspace starts threads of its own for such work.
+# registers at, and a serving thread for each long-lived loop it is asked to run (the listener's).
+# No other crate of the workspace starts a thread.
 # The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
 # on) adds the module provisa._encoders.runtime serves. Member of rust/encoders' workspace: one lock.
 [package]

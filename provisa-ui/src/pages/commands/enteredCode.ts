@@ -15,6 +15,7 @@
 // that source by naming its declared function, and the server reads its kind, arguments and
 // columns from the declaration.
 
+import { contractOf } from "./freshnessContract";
 import type { Source } from "../../types/admin";
 import type { saveFunction } from "../../api/actions";
 import { codeFieldsFromMapping, codeMappingJson } from "../sources/codeSource";
@@ -96,6 +97,8 @@ export function enteredCommandInput(
     materialize: false,
     requiresApproval: form.requiresApproval,
     languageBindings: form.languageBindings,
+    hints: form.hints,
+    freshnessContract: contractOf(form), // REQ-858
   };
 }
 

@@ -390,7 +390,7 @@ class _SyncEngine(RendersTrees):
         self.asked.append(self.ran(statement))
         if isinstance(self._rows, Exception):
             raise self._rows
-        return SimpleNamespace(rows=lambda: self._rows)
+        return QueryResult(rows=self._rows, column_names=["id"])
 
 
 def _drain(monkeypatch, plan, batches, engine) -> list:
@@ -544,16 +544,13 @@ def test_the_audit_row_says_what_the_limit_did_to_the_answer():
     audit row holds it -- in ``enforced``, beside the limit itself."""
     plan = _plan()
     was = {"row_cap": 3, "table_caps": {}}
-    assert _pipeline._enforced_with_limit_outcome(was, plan) is was  # whole: nothing added
-    plan.limit_outcome = "cut"
+    assert _pipeline._enforced_with_limit_outcome(was, plan, None) is was  # whole: nothing added
     said = {"limit": 3, "kind": "role", "outcome": "cut"}
-    assert _pipeline._enforced_with_limit_outcome(was, plan)() == {**was, "row_limit": said}
+    assert _pipeline._enforced_with_limit_outcome(was, plan, "cut")() == {**was, "row_limit": said}
     # ``enforced`` may be a resolver the audit writer calls on its own thread.
-    assert _pipeline._enforced_with_limit_outcome(lambda: was, plan)()["row_limit"] == said
-    plan.limit_outcome = "unchecked"
-    assert (
-        _pipeline._enforced_with_limit_outcome(was, plan)()["row_limit"]["outcome"] == "unchecked"
-    )
+    assert _pipeline._enforced_with_limit_outcome(lambda: was, plan, "cut")()["row_limit"] == said
+    unchecked = _pipeline._enforced_with_limit_outcome(was, plan, "unchecked")
+    assert unchecked()["row_limit"]["outcome"] == "unchecked"
 
 
 def test_the_buffered_answer_is_checked_before_its_audit_row_is_written():
@@ -663,7 +660,7 @@ def test_the_streams_second_read_is_authorized_by_the_plans_own_stamp(monkeypatc
     class Engine(_SyncEngine):
         def execute_engine_sync(self, sql, *, session_hints=None, authorization=None):
             seen["authorization"] = authorization
-            return SimpleNamespace(rows=lambda: [])
+            return QueryResult(rows=[], column_names=["id"])
 
     plan = _plan()
     plan.stamp = "governed-stamp"
@@ -708,17 +705,34 @@ def test_every_grpc_stream_settles_the_cut_before_its_audit_row():
     assert source.count("settle_cut_at_stream_end(plan, ") == 2
 
 
-def test_flights_cypher_read_settles_the_cut_itself_before_its_audit_row():
-    """Flight's Cypher read drains the engine directly: neither the buffered chokepoint nor a
-    stream's drain sees it."""
-    import inspect
+def test_flights_cypher_read_settles_the_cut_itself_before_its_audit_row(monkeypatch):
+    """Flight's Cypher read counts the rows it reads, not those it sends (the rows of one path are
+    one row sent), so it settles the cut itself, before its drain writes the audit row."""
+    from types import SimpleNamespace
 
-    from provisa.api.flight.server import ProvisaFlightServer
+    from provisa.api.flight.cypher_stream import CypherStream
+    from provisa.audit import pipeline as audit_pipeline
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire._pipeline import audit_on_drain
+    from tests.helpers import stand_in_plan
 
-    source = inspect.getsource(ProvisaFlightServer._do_get_cypher)
-    settle, audit = "_stream_answer_whole(plan, len(raw_rows))", "self._finalize_audit(plan, 200)"
-    assert settle in source and source.index(settle) < source.index(audit)
-    assert source.index(audit) < source.index("self._cypher_stream(raw_rows, graph_vars, plan.w")
+    said: list = []
+    monkeypatch.setattr(
+        audit_pipeline,
+        "complete_audit_record",
+        lambda _record, _started, status, rows: said.append(("audited", status, rows)),
+    )
+    rows = CypherStream(
+        QueryResult(rows=[(1,), (2,), (3,)], column_names=["id"]),
+        {},
+        number=lambda given: given,
+        whole_numbers=frozenset(),
+        at_end=lambda read: said.append(("settled", read)),
+    )
+    plan = stand_in_plan(audit_deferred=SimpleNamespace(enforced=None))
+    sent = sum(b.num_rows for b in audit_on_drain(plan, rows, rows_in=lambda b: b.num_rows))
+    assert sent == 3
+    assert said == [("settled", 3), ("audited", 200, 3)]
 
 
 def test_grpc_carries_what_the_one_statement_of_a_group_by_says():

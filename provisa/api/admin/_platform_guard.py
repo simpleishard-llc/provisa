@@ -20,6 +20,7 @@ no gate here ever tests a role name.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from fastapi import Request
 
@@ -32,10 +33,14 @@ from provisa.security.rights import (
     OrgAdminGrantError,
     PlatformRoleGrantError,
     check_role_grant,
+    is_tenant_org,
     platform_rights_in,
     role_domain_problem,
     unknown_capabilities,
 )
+
+if TYPE_CHECKING:
+    from provisa.api.admin.env_rights import EnvRights
 
 _ANONYMOUS = "anonymous"
 
@@ -51,6 +56,17 @@ class _DeploymentRoleDefinitions:
         return state.platform_roles
 
 
+def _bound_to_tenant_org() -> bool:  # REQ-1297
+    """Whether this request is bound to an org other than the deployment's own. The platform plane
+    binds none, and a single-tenant deployment has no tenant org."""
+    from provisa.api.app import state
+    from provisa.auth.held_assignments import root_org_id
+    from provisa.core.request_context import current_org
+
+    org_id = current_org.get()
+    return org_id is not None and state.multitenancy and is_tenant_org(org_id, root_org_id(state))
+
+
 def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
     """The PLATFORM rights (``platform_settings``, ``cross_org``) ``identity`` acts with, read from
     the DEPLOYMENT org's role definitions, where the platform grants live.
@@ -60,10 +76,25 @@ def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
     (``state.roles``) are never where these rights are read. Reading them there failed "No active
     org bound" and answered 500 where the gate owed a decision. Resolved as every other right is
     (the roles the request acts as, ``_resolved_capabilities``), against those definitions.
+
+    They are the rights of roles HELD in that org too: a request bound to a tenant org acts as
+    roles the tenant granted, so it carries none (REQ-1297). A role id says nothing across orgs.
     """
     from provisa.api.admin.capabilities import _resolved_capabilities
 
+    if _bound_to_tenant_org():
+        return set()
     return platform_rights_in(_resolved_capabilities(identity, _DeploymentRoleDefinitions()))
+
+
+def refuse_token_for_another_env(request: Request) -> None:  # REQ-1503
+    """Refuse a token issued for another environment than prod from what no environment holds: the
+    deployment's settings, the organizations it hosts, and a person's account and the
+    organizations it belongs to. The one rule of every platform and account route: whatever its
+    owner may do there, a token acts only in the environment it was issued for."""
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
+    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))
 
 
 def require_platform_settings(request: Request) -> None:  # REQ-1337
@@ -75,8 +106,11 @@ def require_platform_settings(request: Request) -> None:  # REQ-1337
     federation engine, cache storage, encryption provider, auth provider, the config file, or the
     query-engine lifecycle. platform_admin holds it in both modes.
 
+    A token issued for another environment than prod is refused first (REQ-1503).
+
     Dev mode (no auth configured — anonymous identity) is allowed, matching every other admin gate.
     """
+    refuse_token_for_another_env(request)
     if has_platform_settings(request):
         return
     raise ApiError(
@@ -93,7 +127,8 @@ def has_platform_settings(request: Request) -> bool:  # REQ-1349
     """
     if is_anonymous(request):
         return True  # dev mode — no auth configured
-    return Capability.PLATFORM_SETTINGS.value in platform_rights(request.state.identity)
+    identity = getattr(request.state, "identity", None)
+    return Capability.PLATFORM_SETTINGS.value in platform_rights(identity)
 
 
 def _require_right(request: Request, right: str) -> None:
@@ -101,9 +136,9 @@ def _require_right(request: Request, right: str) -> None:
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.app import state
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_anonymous(request):
         return  # dev mode — no auth configured
+    identity = getattr(request.state, "identity", None)
     caps = _resolved_capabilities(identity, state)
     if right in caps:
         return
@@ -122,9 +157,9 @@ def has_right(request: Request, right: str) -> bool:  # REQ-1592
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.app import state
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_anonymous(request):
         return True  # dev mode — no auth configured
+    identity = getattr(request.state, "identity", None)
     caps = _resolved_capabilities(identity, state)
     return right in caps
 
@@ -140,6 +175,22 @@ def require_org_settings(request: Request) -> None:  # REQ-1349
     _require_right(request, Capability.ORG_SETTINGS.value)
 
 
+async def require_org_wide_settings(request: Request) -> None:  # REQ-1349, REQ-1503, REQ-1539
+    """:func:`require_org_settings` for what the organization keeps beside every environment --
+    its key, its file folder, its storage, its redaction rules: the right as prod defines and
+    assigns it (``env_rights.org_rights``), whichever environment serves the request."""
+    from provisa.api.admin._guards import require_active_org_id
+    from provisa.api.admin.capabilities import _resolved_capabilities
+    from provisa.api.admin.env_rights import org_rights
+
+    if is_anonymous(request):
+        return  # dev mode — no auth configured
+    held = await org_rights(request, require_active_org_id(request))
+    right = Capability.ORG_SETTINGS.value
+    if right not in _resolved_capabilities(held.identity, held):
+        raise ApiError(403, "platform.right_required", f"{right} capability required", right=right)
+
+
 def require_observability(request: Request) -> None:  # REQ-1349
     """Raise 403 unless the caller holds ``observability`` (read-only performance and health)."""
     _require_right(request, Capability.OBSERVABILITY.value)
@@ -147,8 +198,32 @@ def require_observability(request: Request) -> None:  # REQ-1349
 
 def is_anonymous(request: Request) -> bool:  # REQ-1913
     """Whether the caller is the anonymous identity of a deployment with no auth provider."""
+    return is_unsecured(getattr(request.state, "identity", None))
+
+
+def is_unsecured_user(user_id: str | None) -> bool:  # REQ-1265, REQ-1913
+    """Whether ``user_id`` is that of the one caller of a deployment with no sign-in configured:
+    the one place the id is compared with that word. Under a configured sign-in a user id is only a
+    name, whatever word a directory gives as one, and a caller with none is nobody."""
+    if user_id not in (None, _ANONYMOUS):
+        return False
+    from provisa.api.app import state
+
+    return not state.auth_middleware_active
+
+
+def is_unsecured(identity) -> bool:  # REQ-1265, REQ-1913
+    """:func:`is_unsecured_user` of the identity a request carries, None where it carries none."""
+    return is_unsecured_user(getattr(identity, "user_id", None))
+
+
+def request_identity(request: Request):  # REQ-1265
+    """The identity ``request`` carries, for a gate that has let the unsecured caller by; 401 where
+    it carries none, so that nobody is never taken for that caller."""
     identity = getattr(request.state, "identity", None)
-    return identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS
+    if identity is None:
+        raise ApiError(401, "auth.authentication_required", "Authentication required")
+    return identity
 
 
 def granter_capabilities(request: Request) -> frozenset[str]:  # REQ-1337
@@ -167,11 +242,26 @@ def granter_capabilities(request: Request) -> frozenset[str]:  # REQ-1337
 
     if is_anonymous(request):
         return DEPLOYMENT_GRANTER  # dev mode — no auth configured
-    identity = request.state.identity
+    identity = getattr(request.state, "identity", None)
     held = platform_rights(identity)
     if current_org.get() is not None:
         held |= _resolved_capabilities(identity, state) - PLATFORM_RIGHTS
     return frozenset(held)
+
+
+def granter_capabilities_in(
+    request: Request, held: "EnvRights"
+) -> frozenset[str]:  # REQ-1337, REQ-1539
+    """:func:`granter_capabilities` with the org's own rights read from ``held`` (an
+    ``env_rights.EnvRights``: the caller as one environment defines and assigns them) in place of
+    the environment serving the request -- for a grant into another environment than that one,
+    such as the organization's own (``env_rights.org_rights``)."""
+    from provisa.api.admin.capabilities import _resolved_capabilities
+
+    if is_anonymous(request):
+        return DEPLOYMENT_GRANTER  # dev mode — no auth configured
+    held_rights = _resolved_capabilities(held.identity, held) - PLATFORM_RIGHTS
+    return frozenset(platform_rights(held.identity) | held_rights)
 
 
 def has_deployment_settings(request: Request) -> bool:  # REQ-1913
@@ -180,7 +270,7 @@ def has_deployment_settings(request: Request) -> bool:  # REQ-1913
     deployment-wide blocks rather than refusing the request (ordinary pages read it)."""
     if is_anonymous(request):
         return True  # dev mode — no auth configured
-    held = platform_rights(request.state.identity)
+    held = platform_rights(getattr(request.state, "identity", None))
     return Capability.PLATFORM_SETTINGS.value in held and Capability.CROSS_ORG.value in held
 
 
@@ -194,10 +284,12 @@ def require_deployment_settings(request: Request) -> None:  # REQ-1913, REQ-1337
     withdrawn from every role but platform_admin in both tenancy modes), so the catalog needs
     ``platform_settings`` AND ``cross_org``.
 
+    A token issued for another environment than prod is refused first (REQ-1503).
+
     Dev mode (no auth configured — anonymous identity) is allowed, matching every other admin
     gate; the guarded settings are refused for that caller where they are stored.
     """
-
+    refuse_token_for_another_env(request)
     if has_deployment_settings(request):
         return
     raise ApiError(
@@ -212,8 +304,15 @@ def require_role_grantable(  # REQ-1337
 ) -> None:
     """Raise 403 unless the caller may confer (or remove) ``role_id`` — the HTTP form of
     ``rights.check_role_grant``, which is the one rule every grant path asks."""
+    _require_grantable(role_id, role_capabilities, granter_capabilities(request))
+
+
+def _require_grantable(
+    role_id: str, role_capabilities: Iterable[str] | None, granter: Iterable[str]
+) -> None:
+    """``rights.check_role_grant`` for a granter holding ``granter``, refusals as HTTP 403s."""
     try:
-        check_role_grant(role_id, role_capabilities, granter_capabilities(request))
+        check_role_grant(role_id, role_capabilities, granter)
     except PlatformRoleGrantError as exc:
         raise ApiError(
             403,
@@ -238,15 +337,23 @@ def require_roles_removable(request: Request, role_ids: Iterable[str]) -> None: 
         )
 
 
-async def require_held_roles_removable(request: Request, model_db, user_id: str) -> None:
+async def require_held_roles_removable(
+    request: Request, model_db, user_id: str, held: "EnvRights | None"
+) -> None:
     """Raise 403 unless the caller may remove every role ``user_id`` holds in force in the org
-    whose model database is ``model_db``.
+    whose model database is ``model_db``: prod's, read with ``held``, the caller's rights there
+    and prod's definitions (``env_rights.org_rights``, REQ-1539).
 
     REQ-1327 (amended 2026-11-16): removing a person from an organization removes every role they
     hold there, so it asks what removing each would ask; a holder of user_management alone cannot
-    remove an organization's administrators that way either.
+    remove an organization's administrators that way either. ``held`` is None only for the
+    anonymous caller, which grants as the deployment.
     """
     from sqlalchemy import select
+
+    if held is None:
+        assert is_anonymous(request)
+        return  # dev mode — no auth configured: DEPLOYMENT_GRANTER removes any role
 
     from provisa.auth.role_grants import in_force
     from provisa.core.schema_org import user_role_assignments as t
@@ -257,7 +364,46 @@ async def require_held_roles_removable(request: Request, model_db, user_id: str)
                 select(t.c.role_id).where(t.c.user_id == user_id, in_force()).distinct()
             )
         ).fetchall()
-    require_roles_removable(request, [r[0] for r in rows])
+    require_roles_removable_in(request, [r[0] for r in rows], held)
+
+
+def require_roles_removable_in(
+    request: Request, role_ids: Iterable[str], held: "EnvRights | None"
+) -> None:  # REQ-1337, REQ-1539
+    """:func:`require_roles_removable` for roles of another environment than the one serving the
+    request, such as the organization's own: each read against its definition there, and the
+    caller granting with what ``held`` (``env_rights.EnvRights``) gives. ``held`` is None only for
+    the anonymous caller, which grants as the deployment."""
+    if held is None:
+        assert is_anonymous(request)
+        return  # dev mode — no auth configured: DEPLOYMENT_GRANTER removes any role
+    granter = granter_capabilities_in(request, held)
+    for role_id in role_ids:
+        _require_grantable(role_id, (held.roles.get(role_id) or {}).get("capabilities"), granter)
+
+
+def require_account_roles_grantable(
+    request: Request,
+    role_ids: Iterable[str],
+    held: "EnvRights | None",
+    beside_prod: dict[str, dict[str, dict]],
+) -> None:  # REQ-1337, REQ-1539
+    """Raise 403 unless the caller may confer (or remove) each of ``role_ids`` on an account
+    (``local_users.roles``): a claims source the sign-in reads in every environment, so each role
+    is read against every environment's definition of it -- prod's in ``held`` and each other's
+    in ``beside_prod`` (``env_rights.definitions_beside_prod``) -- the caller granting with what
+    ``held`` (prod's rights, ``env_rights.org_rights``) gives. ``held`` is None only for the
+    anonymous caller, which grants as the deployment."""
+    if held is None:
+        assert is_anonymous(request)
+        return  # dev mode — no auth configured: DEPLOYMENT_GRANTER grants any role
+    role_ids = list(role_ids)
+    require_roles_removable_in(request, role_ids, held)
+    granter = granter_capabilities_in(request, held)
+    for defined in beside_prod.values():
+        for role_id in role_ids:
+            if role_id in defined:
+                _require_grantable(role_id, defined[role_id].get("capabilities"), granter)
 
 
 def org_admin_refusal(missing: Iterable[str]) -> ApiError:  # REQ-1327

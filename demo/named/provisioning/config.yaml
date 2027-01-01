@@ -51,14 +51,14 @@ roles:
   parents: [data_writer]
   description: "The finance team: every order, margins included."
   # A team pulls the whole dataset over Flight, not the default row limit's first rows.
-  capabilities: [data_product_read, full_results, glossary_read, query_development]
+  capabilities: [data_product_read, full_results, glossary_read, chat, query_development]
   domain_access:
   - provisioning
 # The data science team's feature store: margins masked, product orders only.
 - id: data_science
   parents: [data_writer]
   description: "The data science team's feature store: product orders only, margins masked."
-  capabilities: [data_product_read, full_results, glossary_read, query_development]
+  capabilities: [data_product_read, full_results, glossary_read, chat, query_development]
   domain_access:
   - provisioning
 server:
@@ -261,6 +261,8 @@ rls_rules:
 - {description: "Data science builds features from product orders: service orders are not its to see.", table_id: view_order_margins, role_id: data_science, filter: "category <> 'services'"}
 relationships:
 - {id: order-to-product, relation_kind: related, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: sku, target_table_id: products, target_column: sku}
+# A materialized view is a table of its own (REQ-603, REQ-1922): close_by_category joins it along this.
+- {id: margin-to-product, relation_kind: related, alias: EARNED_ON, graphql_alias: sold_product, cardinality: many-to-one, source_table_id: view_order_margins, source_column: sku, target_table_id: products, target_column: sku}
 - {id: stock-to-product, relation_kind: identity, alias: STOCK_OF, cardinality: one-to-one, source_table_id: inventory, source_column: sku, target_table_id: products, target_column: sku}
 - {id: price-to-product, relation_kind: identity, alias: PRICE_OF, cardinality: one-to-one, source_table_id: prices, source_column: sku, target_table_id: products, target_column: sku}
 - {id: pull-to-notice, relation_kind: related, alias: ANSWERS, cardinality: many-to-one, source_table_id: pulls, source_column: notice_id, target_table_id: notices, target_column: notice_id}
@@ -326,7 +328,7 @@ glossary_terms:
 metrics:
 - name: total_margin
   description: Revenue less the cost of the goods sold, in USD
-  expression: SUM(order_margins.margin)
+  expression: SUM(view_order_margins.margin)
   datatype: decimal
   term: margin
   visible_to: [data_steward, finance]

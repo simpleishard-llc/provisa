@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useMcpChat } from "../hooks/useMcpChat";
@@ -37,12 +38,13 @@ describe("useMcpChat current_route", () => {
         "analyst",
         {
           navigate: vi.fn(),
-          confirm: vi.fn(),
           runMutation: vi.fn(),
-          presentChoice: vi.fn(),
           runAdminMutation: vi.fn(),
           chooseFile: vi.fn(),
+          refusals: new RefusedChanges(),
+          refusedBefore: String,
           changed: vi.fn(),
+          refuse: () => null,
         },
         "/admin/ai-models",
       ),
@@ -66,12 +68,13 @@ describe("useMcpChat current_route", () => {
     const { result } = renderHook(() =>
       useMcpChat("analyst", {
         navigate: vi.fn(),
-        confirm: vi.fn(),
         runMutation: vi.fn(),
-        presentChoice: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
+        refusals: new RefusedChanges(),
+        refusedBefore: String,
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -107,12 +110,13 @@ describe("useMcpChat streaming text accumulation", () => {
     const { result } = renderHook(() =>
       useMcpChat("analyst", {
         navigate: vi.fn(),
-        confirm: vi.fn(),
         runMutation: vi.fn(),
-        presentChoice: vi.fn(),
         runAdminMutation: vi.fn(),
         chooseFile: vi.fn(),
+        refusals: new RefusedChanges(),
+        refusedBefore: String,
         changed: vi.fn(),
+        refuse: () => null,
       }),
     );
 
@@ -124,6 +128,90 @@ describe("useMcpChat streaming text accumulation", () => {
       const assistant = result.current.messages.find((m) => m.role === "assistant");
       expect(assistant?.text).toBe("Let me find the answer.");
     });
+  });
+});
+
+// REQ-2470: lookups run together, so two calls of one tool may be running when one ends.
+describe("useMcpChat tool strip", () => {
+  const chat = (navigate: () => void = vi.fn()) =>
+    renderHook(() =>
+      useMcpChat("analyst", {
+        navigate,
+        runMutation: vi.fn(),
+        runAdminMutation: vi.fn(),
+        chooseFile: vi.fn(),
+        refusals: new RefusedChanges(),
+        refusedBefore: String,
+        changed: vi.fn(),
+        refuse: () => null,
+      }),
+    );
+  const sent = (sql: string, id: string) => ({
+    type: "tool_use",
+    id,
+    name: "run_sql",
+    input: { sql },
+  });
+  const ended = (id: string, is_error: boolean) => ({
+    type: "tool_result",
+    id,
+    name: "run_sql",
+    is_error,
+  });
+
+  it("marks the first of two calls of one tool when the first fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      sseResponse([sent("SELECT nope", "q1"), sent("SELECT 1", "q2"), ended("q1", true)]),
+    );
+    const { result } = chat();
+    await act(async () => {
+      await result.current.send("compare them");
+    });
+    expect(result.current.tools).toEqual([
+      {
+        id: "q1",
+        name: "run_sql",
+        input: { sql: "SELECT nope" },
+        running: false,
+        error: true,
+        client: false,
+      },
+      { id: "q2", name: "run_sql", input: { sql: "SELECT 1" }, running: true, client: false },
+    ]);
+  });
+
+  it("ends each of two calls the browser runs as its own", async () => {
+    const calls = ["/sources", "/domains"].map((route, i) => ({
+      type: "tool_use",
+      id: `n${i + 1}`,
+      name: "navigate",
+      input: { route },
+    }));
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        sseResponse([
+          ...calls.map((c) => ({ ...c, client: true })),
+          {
+            type: "awaiting_client_tools",
+            assistant_content: calls,
+            server_tool_results: [],
+            pending: calls.map(({ id, name, input }) => ({ id, name, input })),
+          },
+          { type: "done" },
+        ]),
+      )
+      .mockResolvedValueOnce(sseResponse([{ type: "text", text: "Done." }, { type: "done" }]));
+    const navigate = vi.fn().mockImplementationOnce(() => {
+      throw new Error("the page could not be opened");
+    });
+    const { result } = chat(navigate);
+    await act(async () => {
+      await result.current.send("open them");
+    });
+    expect(result.current.tools.map(({ id, running, error }) => ({ id, running, error }))).toEqual([
+      { id: "n1", running: false, error: true },
+      { id: "n2", running: false, error: false },
+    ]);
   });
 });
 
@@ -151,16 +239,18 @@ describe("useMcpChat history", () => {
   }
 
   const chat = (navigate: () => void = vi.fn()) =>
-    renderHook(({ role }) =>
-      useMcpChat(role, {
-        navigate,
-        confirm: vi.fn(),
-        runMutation: vi.fn(),
-        presentChoice: vi.fn(),
-        runAdminMutation: vi.fn(),
-        chooseFile: vi.fn(),
-        changed: vi.fn(),
-      }),
+    renderHook(
+      ({ role }) =>
+        useMcpChat(role, {
+          navigate,
+          runMutation: vi.fn(),
+          runAdminMutation: vi.fn(),
+          chooseFile: vi.fn(),
+          refusals: new RefusedChanges(),
+          refusedBefore: String,
+          changed: vi.fn(),
+          refuse: () => null,
+        }),
       { initialProps: { role: "analyst" } },
     );
 
@@ -177,7 +267,7 @@ describe("useMcpChat history", () => {
   const opened = { type: "tool_use", id: "n1", name: "navigate", input: { route: "/sources" } };
   const paused = () =>
     sseResponse([
-      { type: "tool_use", name: "navigate", input: opened.input, client: true },
+      { ...opened, client: true },
       {
         type: "awaiting_client_tools",
         assistant_content: [opened],
@@ -210,6 +300,29 @@ describe("useMcpChat history", () => {
     expect(resumed.slice(1, 3)).toEqual(searched);
     expect(resumed[3]).toEqual({ role: "assistant", content: [opened] });
     expect(resumed[4].content).toMatchObject([{ type: "tool_result", tool_use_id: "n1" }]);
+  });
+
+  // https://github.com/simpleishard-llc/provisa/issues/471
+  it("resends what the server ran for an answer that never waited for the browser", async () => {
+    const answered = () =>
+      sseResponse([
+        { type: "text", text: "No orders." },
+        { type: "done", prior_messages: searched },
+      ]);
+    const posted = answering(answered, says("Yes, one search."));
+    const { result } = chat();
+    await act(async () => {
+      await result.current.send("find orders");
+    });
+    await act(async () => {
+      await result.current.send("did you search?");
+    });
+    expect(posted[1]).toEqual([
+      { role: "user", content: "find orders" },
+      ...searched,
+      { role: "assistant", content: "No orders." },
+      { role: "user", content: "did you search?" },
+    ]);
   });
 
   it("keeps what a turn did when the turn fails after its tool round", async () => {
@@ -308,7 +421,10 @@ describe("useMcpChat history", () => {
     await act(async () => result.current.send("open the sources page"));
     expect(posted[1]).toEqual([
       { role: "user", content: "open the sources page" },
-      { role: "user", content: expect.stringContaining('environment changed from "prod" to "dev"') },
+      {
+        role: "user",
+        content: expect.stringContaining('environment changed from "prod" to "dev"'),
+      },
     ]);
     await act(async () => result.current.send("thanks"));
     expect(posted[2]).toEqual([

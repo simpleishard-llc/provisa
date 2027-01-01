@@ -32,7 +32,7 @@
     "lastPage": "Ultima pagina",
     "pageOf": "Pagina {{page}} / {{totalPages}}",
     "purposeTitle": "A cosa servono le relazioni",
-    "purposeBody": "Una relazione dichiara come si uniscono due tabelle, anche tra origini diverse. Una volta dichiarata, una query, un agente o il diagramma ER possono passare da una tabella all'altra senza indovinare un join. I join sono governati, quindi un ruolo attraversa solo le relazioni su cui ha diritti.",
+    "purposeBody": "Una relazione dichiara come si uniscono due tabelle, anche tra origini diverse. Una volta dichiarata, una query, l'IA o il diagramma ER possono passare da una tabella all'altra senza indovinare un join. I join sono governati, quindi un ruolo attraversa solo le relazioni su cui ha diritti.",
     "purposeAdd": "Dichiarala a mano quando conosci le chiavi, oppure usa Suggerisci con l'IA per proporre candidate e accettare o rifiutare ciascuna.",
     "purposeAria": "Informazioni sulle relazioni",
     "erdHelpTitle": "Diagramma entità-relazione",

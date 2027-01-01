@@ -28,6 +28,8 @@ references the levels below hold; the outer level gives every column its own nam
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import sqlglot.expressions as exp
 
 from provisa.fakes.kinds import Ordered, Sql
@@ -94,17 +96,22 @@ def faked_projection(
     fingerprint: str,
     row_filter: exp.Expr | None,  # pyright: ignore[reportPrivateImportUsage]
     carried: dict[str, exp.Expr] | None = None,  # pyright: ignore[reportPrivateImportUsage]
+    held: Callable[[str], exp.Column] | None = None,
 ) -> exp.Select:  # REQ-1494, REQ-913
     """The projection, built on the AST. ``base`` is the base relation, ``columns`` every column
-    as (name, data type, family), ``fakes`` the faked ones by name, and ``row_filter`` the role's
+    as (name, data type, family), ``held`` how the base relation is read for one (by its name
+    where not given), ``fakes`` the faked ones by name, and ``row_filter`` the role's
     filter qualified by ``alias``. ``carried``: further outputs (name -> expression over the real
     row, qualified by ``alias``), computed before any fake and given as they are -- a meta-role's
     member flags and the real values its members read (REQ-1620)."""
 
     def real(name: str) -> exp.Column:
-        return exp.column(name, table=alias, quoted=True)
+        return exp.column(name, table=alias, quoted=True) if held is None else held(name)
 
-    inner: list[exp.Expr] = [real(name) for name, _, _ in columns]  # pyright: ignore[reportPrivateImportUsage]
+    inner: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
+    for name, _, _ in columns:
+        value = real(name)
+        inner.append(value if value.name == name else exp.alias_(value, name, quoted=True))
     for name, col in fakes.items():
         # REQ-2279: a JSON column is digested as its JSON text.
         value = digest(fingerprint, real(name), json_value=is_json(col.data_type))

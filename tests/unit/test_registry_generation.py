@@ -178,3 +178,59 @@ def test_every_table_the_registry_is_read_from_advances_the_stamp_other_workers_
     for table in registry_generation.TABLES:
         assert config_stamp.TENANT_TABLES[table] == config_stamp.MODEL
         assert table not in config_stamp.NOT_READ_BY_THE_BUILD
+
+
+async def test_the_first_types_recorded_leave_the_next_request_nothing_to_read(
+    worker, fetches, model_builds
+):
+    """The check that records them is detached and no build follows it, so a generation moved by
+    its write was the next request's to pay for: the first after a worker reported ready."""
+    from provisa.core.listed_types import Listed
+    from provisa.core.repositories.table import record_first_listed
+
+    before = await config_stamp.read(worker.db)
+    async with worker.db.acquire() as conn:
+        await record_first_listed(conn, {("gh", "s", "gh__issues", "id"): Listed("ID")})
+        held = (await conn.execute_core(select(table_columns.c.listed_type))).scalars().all()
+    assert held == ["ID"]
+    assert (await config_stamp.read(worker.db))[config_stamp.MODEL] > before[config_stamp.MODEL]
+
+    # The watcher's check takes the new model stamp, and builds nothing.
+    await config_watch.check([t for t in model_reload.targets() if t.kind == config_stamp.MODEL])
+
+    assert await _bound(worker) == 1000
+    assert fetches == [] and model_builds.builds == []
+
+
+async def test_a_write_that_sets_more_than_the_recorded_type_moves_the_generation(worker):
+    column = update(table_columns).where(table_columns.c.table_id == 1)
+    async with worker.db.acquire() as conn:
+        before = registry_generation.current()
+        await conn.execute_core(column.values(listed_type="ID", listed_by=None))
+        assert registry_generation.current() == before
+        await conn.execute_core(column.values(listed_type="Int", alias="key"))
+        assert registry_generation.current() == before + 1
+        # Raw SQL does not say what it sets.
+        await conn.execute("UPDATE table_columns SET listed_type = $1 WHERE table_id = $2", "ID", 1)
+        assert registry_generation.current() == before + 2
+
+
+async def test_the_registry_carries_no_column_whose_first_value_leaves_the_build_stamp(worker):
+    """Another worker reads the registry again only when the build stamp moves, and the first type
+    recorded of a column moves it on no worker (REQ-2320): what is kept must not hold it. Nor any
+    column whose write leaves the generation of the worker that made it."""
+    from provisa.api.admin.db_queries import fetch_tables
+    from provisa.federation.registry_view import _build_registered_tables
+
+    async with worker.db.acquire() as conn:
+        rows = await fetch_tables(conn)
+    assert any(row["columns"] for row in rows)
+    before = _build_registered_tables(rows)
+    for table, columns in config_stamp.FIRST_RECORDED.items():
+        assert registry_generation.NOT_CARRIED[table] >= set(columns)
+    for table, columns in registry_generation.NOT_CARRIED.items():
+        assert table == "table_columns"
+        for row in rows:
+            for column in row["columns"]:
+                column.update(dict.fromkeys(columns, "recorded"))
+    assert _build_registered_tables(rows) == before

@@ -26,6 +26,7 @@ from fastapi import Request
 
 import provisa.api.app as appmod
 from provisa.api.admin import data_product_offers_router as offers_router
+from provisa.api.admin import env_rights
 from provisa.api.admin import invites_router as inv
 from provisa.api.admin import local_users_router as users_router
 from provisa.api.admin import orgs_router
@@ -81,9 +82,15 @@ def _stop(*_a, **_k):
     raise RuntimeError("past the gate")
 
 
+async def _prod_alone(_org_id: str) -> dict:
+    """The org holds prod alone, so no other environment defines a role (REQ-1539)."""
+    return {}
+
+
 @pytest.fixture(autouse=True)
 def _state(monkeypatch):
     monkeypatch.setattr(appmod.state, "roles", _ROLES, raising=False)
+    monkeypatch.setattr(env_rights, "definitions_beside_prod", _prod_alone)
     monkeypatch.setattr(inv, "_pool", lambda _request: _Membership())
     monkeypatch.setattr(orgs_router, "_admin_pool", _stop)
     monkeypatch.setattr(users_router, "_admin_pool", _stop)

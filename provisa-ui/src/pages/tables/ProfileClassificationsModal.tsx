@@ -231,6 +231,7 @@ export function ProfileClassificationsModal({
                       ) : (
                         <Group gap={4} wrap="nowrap">
                           <Button
+                            data-changes="true"
                             size="compact-xs"
                             onClick={() => decide(s, "accepted")}
                             data-testid={`classification-accept-${i}`}
@@ -238,6 +239,7 @@ export function ProfileClassificationsModal({
                             {t("profileClassificationsModal.accept")}
                           </Button>
                           <Button
+                            data-changes="true"
                             size="compact-xs"
                             variant="default"
                             onClick={() => decide(s, "rejected")}
@@ -303,6 +305,7 @@ export function ProfileClassificationsModal({
                 </Table.Td>
                 <Table.Td>
                   <Button
+                    data-changes="true"
                     size="compact-xs"
                     variant="default"
                     onClick={() => withdraw(d)}

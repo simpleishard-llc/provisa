@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { missingRequired, secretPlaceholder } from "./secretFields";
 import { Alert, Checkbox, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
@@ -84,7 +85,7 @@ export function AuthTab() {
 
   if (forbidden) return <PlatformRequired />;
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s || !common) return <Text>{t("authTab.loading")}</Text>;
+  if (!s || !common) return <PageLoading message={t("authTab.loading")} />;
 
   const setField = (key: string, value: string) =>
     setConfig((c) => ({ ...c, [provider]: { ...(c[provider] ?? {}), [key]: value } }));

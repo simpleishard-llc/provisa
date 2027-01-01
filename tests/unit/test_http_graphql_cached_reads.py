@@ -42,13 +42,16 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 
 from provisa.api import kept_reads
 from provisa.cache.store import RedisCacheStore
+from provisa.cache.write_marks import MARK_PREFIX
 from provisa.executor.serialize import to_one_truncated
 from provisa.federation.query_residency import old_copy_warning
+from tests.frozen_heap import least_cost
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.served_redis import ServedRedis
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
     _PYTHONS,
+    _STATS,
     _TRIPS_COLUMNS,
     _TRIPS_TABLE,
     READS,
@@ -62,8 +65,11 @@ from tests.unit.test_http_graphql_adapter import (
     _send,
     _set,
     _signed_in,
+    _kept,
     _state,
+    _with_stats,
     _write,
+    made_hot,
     postgres,  # noqa: F401 -- a fixture
 )
 from tests.unit.test_http_graphql_large_reads import _TABLES, _role, _table
@@ -99,9 +105,42 @@ def records(server):
     return Records(server)
 
 
+def _emptied(url: str) -> None:
+    """The store at ``url`` holding no answer. Its write marks stay: rows held hot whose mark is
+    gone are read again before they answer (REQ-231). Its server answers one command at a time,
+    as long as the runner makes each take: no limit of redis-py's own (5 s) is put on the answer,
+    and a server that never answers is dumped by faulthandler_timeout."""
+    held = redis.Redis.from_url(url, socket_timeout=None)
+    for key in held.scan_iter("*"):
+        if not key.startswith(MARK_PREFIX.encode()):
+            held.delete(key)
+
+
 @pytest.fixture(autouse=True)
 def _nothing_cached(store):
-    redis.Redis.from_url(store.url()).flushall()
+    for database in range(8):  # one for each server these tests and the SQL ones start
+        _emptied(store.url(database))
+
+
+def test_the_store_is_emptied_however_long_its_server_takes_to_answer(store):
+    """Unit run 52239112523: the store's server, one command at a time, answered a SCAN of
+    ``_emptied`` after more than the 5 s redis-py 8 waits unless told otherwise, and a test's setup
+    failed on a limit no one chose."""
+    url = store.url(7)
+    redis.Redis.from_url(url).set("answer", "1")
+    taken = threading.Event()
+
+    def busy() -> None:
+        with store._turn:  # another client's command, as long as the runner makes it
+            taken.set()
+            time.sleep(6.0)
+
+    holder = threading.Thread(target=busy)
+    holder.start()
+    taken.wait()
+    _emptied(url)
+    holder.join()
+    assert redis.Redis.from_url(url).keys() == []
 
 
 def _cached(query: str) -> str:
@@ -147,10 +186,12 @@ def _answered_as_python_does(
     role: str,
     replicas: list[str] | None = None,
     held: list[str] | None = None,
+    views: list[str] | None = None,
 ) -> None:
     """The adapter's answer from the cache, its headers and its records are Python's. ``replicas``:
-    the tables each field's rows were read from a replica of, and ``held`` those read from their
-    rows held in memory, which its record names (REQ-1920)."""
+    the tables each field's rows were read from a replica of, ``held`` those read from their rows
+    held in memory, and ``views`` the views read from their stored rows, which its record names
+    (REQ-1920)."""
     missed = _ask(boot, query, variables, role=role)
     assert ("x-provisa-cache", "MISS") in missed.headers, missed
     pythons, _ = _aged(_ask(boot, query, variables, role=role, **_PYTHONS))
@@ -171,9 +212,11 @@ def _answered_as_python_does(
         for age in [r["data_age"] for r in rows]:  # the request's own too, its last
             assert age.pop("cache_age_seconds") == said
             assert age.pop("cached_region") == rows[0]["region"]
-            assert list(age) == ["replicas"] * bool(replicas) + ["in_memory"] * bool(held)
+            named = {"replicas": replicas, "views": views, "in_memory": held}
+            assert list(age) == [kind for kind, read in named.items() if read]
             assert [r["table"] for r in age.get("replicas", [])] == (replicas or [])
             assert [r["table"] for r in age.get("in_memory", [])] == (held or [])
+            assert [r["view"].split(".")[-1] for r in age.get("views", [])] == (views or [])
     assert kept == expected
 
 
@@ -182,6 +225,30 @@ def _answered_as_python_does(
 def test_a_cached_answer_is_given_and_recorded_as_python_does(server, records, name, role):
     query, variables, fields = READS[name]
     _answered_as_python_does(server, records, _cached(query), variables, fields, role)
+
+
+@pytest.mark.parametrize("name", ["rows", "two roots", "an aggregate"])
+def test_a_cached_answer_is_the_adapters_with_query_stats_on(server, name):
+    """REQ-2441 (amended 2026-12-22): as an uncached read's is. No statement ran, so the stats
+    name none, as Python's do."""
+    query, variables, _ = READS[name]
+    query = _cached(query)
+    _hit(server, query, variables)
+    (_, pythons), stats = _with_stats(server, query, variables, **_PYTHONS)
+    assert stats == {"total_elapsed_ms": None, "sources": []}
+    served = _state(server)["served"]
+    (headers, ours), said = _with_stats(server, query, variables)
+    assert ("x-provisa-cache", "HIT") in headers
+    assert (ours, said) == (pythons, stats)
+    assert _state(server)["served"] == served + 1
+
+
+def test_a_cached_answers_stats_are_refused_a_role_that_may_not_be_shown_them(server):
+    query = _cached("{ s__orders(order_by: {id: asc}) { id } }")
+    _hit(server, query, role="reader")
+    served = _state(server)["served"]
+    assert _ask(server, query, role="reader", **_STATS).status == 403
+    assert _state(server)["served"] == served
 
 
 def test_a_cached_answer_names_the_replicas_its_entry_was_built_from(server, records, store):
@@ -419,10 +486,33 @@ def _timed(boot: WorkerBoot, what: str, query: str, variables: Any, by: str, cap
     return each
 
 
+def _takes_the_adapter_under_a_millisecond(
+    boot: WorkerBoot, what: str, query: str, variables: Any, by: str, capsys: Any
+) -> None:
+    """REQ-2404. Python's time is printed beside it."""
+    if by == "python":
+        _timed(boot, what, query, variables, by, capsys)
+        return
+    each = least_cost(lambda: _timed(boot, what, query, variables, by, capsys), 1.0)
+    assert each < 1.0
+
+
 @pytest.mark.parametrize("by", ["python", "adapter"])
 def test_the_processors_time_a_cached_answer_takes(server, by, capsys):
-    each = _timed(server, "trips_1", *_TRIP, by, capsys)
-    assert by == "python" or each < 1.0
+    _takes_the_adapter_under_a_millisecond(server, "trips_1", *_TRIP, by, capsys)
+
+
+def test_a_core_shared_during_one_measurement_is_no_cost_of_the_answer():
+    """Unit run 51768231321 measured 1.247 ms for 3,000 answers the adapter gave, every one of
+    them; the same runner takes 0.49 ms with its other cores idle and 0.73 ms with them busy (run
+    51844380255)."""
+    measured = iter([1.247, 0.49])
+    assert least_cost(lambda: next(measured), 1.0) == 0.49
+
+
+def test_an_answer_that_costs_too_much_each_time_is_over_the_bound():
+    measured = iter([1.4, 1.2, 1.3])
+    assert least_cost(lambda: next(measured), 1.0) == 1.2
 
 
 def test_a_signed_in_callers_cached_answer_ends_with_their_grant(postgres, store):  # noqa: F811
@@ -633,6 +723,16 @@ INSERT INTO public.yards VALUES (1, 'Upper'), (2, 'Lower')
 """
 
 
+def _stored_view_built(boot: WorkerBoot) -> None:
+    """REQ-1922: a materialized view is read from its stored rows alone, so it is read once its
+    first build, which the first read asks for, has finished."""
+    deadline = time.monotonic() + 60
+    while (answer := _ask(boot, FEDERATED["a stored view"], **_PYTHONS)).status != 200:
+        assert b"data.view_not_built" in answer.body, answer
+        assert time.monotonic() < deadline, answer
+        time.sleep(0.2)
+
+
 @pytest.fixture(scope="module")
 def federated(postgres, store):  # noqa: F811
     """A server whose reads the engine answers, of three PostgreSQL sources and an API."""
@@ -738,9 +838,20 @@ def federated(postgres, store):  # noqa: F811
                     "role_id": "masked",
                     "filter": "id < 2",
                 }
-                for table in ("orders", "trips", "zones", "hubs", "shipments", "docks", "yards")
+                # REQ-1922: the stored view's own too, as its sources' row rules are not its readers'.
+                for table in (
+                    "orders",
+                    "trips",
+                    "zones",
+                    "hubs",
+                    "shipments",
+                    "docks",
+                    "yards",
+                    "view_carried",
+                )
             ],
         ) as boot:
+            _stored_view_built(boot)
             yield boot
     finally:
         shipping.shutdown()
@@ -775,7 +886,33 @@ def federated_records(federated):
 
 @pytest.fixture
 def _no_federated_answer(store):
-    redis.Redis.from_url(store.url(4)).flushdb()
+    _emptied(store.url(4))
+
+
+def test_a_direct_read_of_a_table_a_join_made_hot_stays_the_adapters(federated, federated_records):
+    """REQ-236, REQ-2404: ``orders`` is held for the engine's joins, and a statement that reads it
+    alone goes straight to its source: the adapter answers it, before a join and after it, and its
+    record names no table held in memory."""
+    query = "{ s__orders(%s) { id region } }" % ORDERED
+    join = (
+        "SELECT o.id, s.carrier FROM sales.orders o JOIN sales.shipments s ON s.id = o.id "
+        "ORDER BY o.id"
+    )
+    _kept(federated, query)
+    made_hot(federated, federated_records, join, {"orders"})
+    _kept(federated, query)
+    federated_records.settled()
+    served = _state(federated)["served"]
+    for _ in range(3):
+        assert _ask(federated, query).status == 200
+    assert _state(federated)["served"] == served + 3
+    direct = federated_records.take(6)
+    made_hot(federated, federated_records, join, {"orders"})  # held still
+    assert _ask(federated, query).status == 200
+    assert _state(federated)["served"] == served + 4
+    direct += federated_records.take(2)
+    assert {r["route"] for r in direct} == {"direct"}
+    assert not [r for r in direct if "in_memory" in (r["data_age"] or {})]
 
 
 @pytest.mark.usefixtures("_no_federated_answer")
@@ -787,7 +924,10 @@ def test_a_cached_answer_of_the_engines_is_given_and_recorded_as_python_does(
     query = _cached(FEDERATED[name])
     replicas = ["zones"] if name in ("a replica", "a replica joined to a source") else []
     held = ["hubs"] if name == "a hot table joined to a source" else []
-    _answered_as_python_does(federated, federated_records, query, None, 1, role, replicas, held)
+    views = ["view_carried"] if name == "a stored view" else []
+    _answered_as_python_does(
+        federated, federated_records, query, None, 1, role, replicas, held, views
+    )
     if role == "masked" and name != "an API asked with a parameter":
         (rows,) = json.loads(_ask(federated, query, role=role).body)["data"].values()
         assert [r["id"] for r in rows] == [1]  # its row filter
@@ -895,8 +1035,8 @@ def test_a_cached_answers_record_names_every_source_it_was_read_from(
 @pytest.mark.parametrize("by", ["python", "adapter"])
 @pytest.mark.parametrize("name", ["a replica joined to a source", "a hot table joined to a source"])
 def test_the_processors_time_a_cached_answer_of_the_engines_takes(federated, name, by, capsys):
-    each = _timed(federated, name, _cached(FEDERATED[name]), None, by, capsys)
-    assert by == "python" or each < 1.0
+    query = _cached(FEDERATED[name])
+    _takes_the_adapter_under_a_millisecond(federated, name, query, None, by, capsys)
 
 
 def _scratch(boot: WorkerBoot) -> list[str]:

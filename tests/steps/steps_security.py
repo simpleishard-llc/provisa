@@ -824,42 +824,43 @@ def output_is_ansi_regardless_of_dialect(shared_data: dict) -> None:
 @given("a masking rule configured with an incompatible type")
 def masking_rule_incompatible_type(shared_data: dict) -> None:
     shared_data["invalid_cases"] = [
-        (MaskingRule(mask_type=MaskType.regex, pattern=".", replace="x"), "age", "integer", True),
-        (MaskingRule(mask_type=MaskType.truncate, precision="month"), "name", "varchar", True),
-        (MaskingRule(mask_type=MaskType.constant, value=None), "id", "integer", False),
+        (MaskingRule(mask_type=MaskType.regex, pattern=".", replace="x"), "age", "integer"),
+        (MaskingRule(mask_type=MaskType.truncate, precision="month"), "name", "varchar"),
     ]
-    shared_data["valid_case"] = (
-        MaskingRule(mask_type=MaskType.regex, pattern=".+@", replace="***@"),
-        "email",
-        "varchar",
-        True,
-    )
+    shared_data["valid_cases"] = [
+        (
+            MaskingRule(mask_type=MaskType.regex, pattern=".+@", replace="***@"),
+            "email",
+            "varchar",
+        ),
+        # REQ-742 (amended 2026-11-20): a NULL constant mask is allowed on a NOT NULL column.
+        (MaskingRule(mask_type=MaskType.constant, value=None), "id", "integer"),
+    ]
 
 
 @when("config is loaded")
 def masking_config_loaded(shared_data: dict) -> None:
     errors: list[Exception | None] = []
-    for rule, col, dtype, nullable in shared_data["invalid_cases"]:
+    for rule, col, dtype in shared_data["invalid_cases"]:
         try:
-            validate_masking_rule(rule, col, dtype, nullable)
+            validate_masking_rule(rule, col, dtype)
             errors.append(None)
         except MaskingValidationError as exc:
             errors.append(exc)
     shared_data["validation_errors"] = errors
 
-    rule, col, dtype, nullable = shared_data["valid_case"]
-    validate_masking_rule(rule, col, dtype, nullable)
+    for rule, col, dtype in shared_data["valid_cases"]:
+        validate_masking_rule(rule, col, dtype)
     shared_data["valid_accepted"] = True
 
 
-@then("validation rejects the rule (e.g., regex on integer, truncate on varchar, NULL on NOT NULL)")
+@then("validation rejects the rule (e.g., regex on integer, truncate on varchar)")
 def validation_rejects_incompatible(shared_data: dict) -> None:
     errors = shared_data["validation_errors"]
     assert all(isinstance(e, MaskingValidationError) for e in errors), errors
-    assert len(errors) == 3
+    assert len(errors) == 2
     assert "integer" in str(errors[0])
     assert "varchar" in str(errors[1])
-    assert "NOT NULL" in str(errors[2])
     assert shared_data["valid_accepted"] is True
 
 

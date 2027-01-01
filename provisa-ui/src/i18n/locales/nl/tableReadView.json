@@ -53,6 +53,10 @@
     "deleteConsequence": "De registratie van de tabel wordt verwijderd.",
     "withdrawConsequence": "Geen rol leest haar via welke interface ook, geen engine koppelt haar en haar replica wordt verwijderd. Definitie, rechten en relaties blijven, en Terugzetten herstelt haar zoals ze was.",
     "withdrawnNote": "Teruggetrokken: geen rol leest deze tabel totdat ze wordt teruggezet. Het voorbeeld leest haar nog wel.",
-    "sourceWithdrawnNote": "Haar bron {{source}} is teruggetrokken: geen rol leest deze tabel totdat de bron wordt teruggezet."
+    "sourceWithdrawnNote": "Haar bron {{source}} is teruggetrokken: geen rol leest deze tabel totdat de bron wordt teruggezet.",
+    "generatedFrom": "SQL gegenereerd uit",
+    "generatedFromEntities": "De entiteiten van de organisatie",
+    "generatedFromLibrary": "De referentiebibliotheek",
+    "generatedFromMetrics": "De metrieken en dimensies"
   }
 }

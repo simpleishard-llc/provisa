@@ -160,6 +160,9 @@ class GovernedModel:
     # REQ-2282: the stored views a domain owns (its library documents and sections), among the
     # stored views: read as tables of the domain, their definitions judged for no reader.
     owned_view_reads: set[str] = field(default_factory=set)
+    # REQ-1922: the views declared materialized: each judged as the table it is, by its own rules
+    # alone, whatever it is built from.
+    own_rules_views: set[str] = field(default_factory=set)
     # REQ-2163: the ontology schema's Class tables by name, each read through a body made for its
     # reader (compiler.ontology_classes), and each Class that could not be offered, with why.
     class_tables: dict[str, dict] = field(default_factory=dict)
@@ -225,6 +228,8 @@ class GovernedModel:
     idp_entitlements: dict[str, dict[str, dict[str, tuple[str, ...]]]] = field(default_factory=dict)
     # REQ-2219: the data products (id, domain id) a list can name.
     data_product_refs: tuple[tuple[str, str], ...] = ()
+    # REQ-2465: (name, domain id, the roles granted it) of every agent, which an agents list can name.
+    agent_refs: tuple[tuple[str, str, tuple[str, ...]], ...] = ()
     # REQ-2219, OWNER KINDS: (name, domain ids) of every glossary term and the id of every
     # judgment basis, which a term_owner or judgment_basis_owner list can name.
     glossary_term_refs: tuple[tuple[str, tuple[str, ...]], ...] = ()

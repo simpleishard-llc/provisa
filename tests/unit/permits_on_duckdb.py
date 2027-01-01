@@ -89,12 +89,14 @@ def cypher_answer(text: str, model: tuple, rows: list[dict]) -> list:
 
 def cypher_answer_rows(text: str, model: tuple, rows: list[dict]) -> list[dict]:
     """Cypher ``text``'s answer, through the Cypher front end, over a permits table of ``rows``,
-    a row a map of its columns."""
+    a row a map of its columns, each cell as the front end answers it (assemble_rows: a returned
+    map is its decoded JSON)."""
     from provisa.cypher.parser import parse_cypher
+    from provisa.gql.assembler import assemble_rows
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.translator import cypher_to_sql
 
     _ctx, lm, _view_sql = model
     sql, _params, graph_vars = cypher_to_sql(parse_cypher(text), lm, {})
     sql = apply_graph_rewrites(sql, graph_vars, lm)
-    return answer_rows(sql.sql(dialect="postgres"), [], model, rows)
+    return assemble_rows(answer_rows(sql.sql(dialect="postgres"), [], model, rows), graph_vars)

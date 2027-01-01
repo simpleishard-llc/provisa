@@ -250,6 +250,7 @@ def _target(assignment: TagAssignment) -> dict:
         "rls_rule_id": assignment.rls_rule_id,  # REQ-2208
         "role_id": assignment.role_id,
         "metric_name": assignment.metric_name,
+        "agent_name": assignment.agent_name,  # REQ-2465
         "domain_id": assignment.domain_id,  # REQ-1375 (amended 2026-12-08)
     }
 
@@ -312,6 +313,32 @@ async def propose_from_document(conn: "Connection", assignment: TagAssignment) -
         return False
     await _put(conn, assignment, MODEL)
     return True
+
+
+async def stands(conn: "Connection", assignment: TagAssignment) -> bool:
+    """Whether assigning ``assignment`` would change nothing a person states of it: the same tag,
+    with the same reason, end date and why, is on the object already."""
+    from provisa.judgments.why import given_part
+
+    held_in = _held_in(assignment.object_type)
+    found = (
+        await conn.execute_core(
+            select(held_in).where(
+                (held_in.c.base_tag_id == assignment.base_tag_id())
+                & (held_in.c.object_key == assignment.object_key())
+            )
+        )
+    ).fetchone()
+    if found is None:
+        return False
+    held = dict(found._mapping)
+    if any(held[f] != getattr(assignment, f) for f in ("tag_id", "reason", "expires_on")):
+        return False
+    # A why it does not state is kept as it is (_stamped_why).
+    if assignment.why is None:
+        return True
+    given = {k: v for k, v in given_part(assignment.why).items() if k != "reason"}
+    return given == given_part(why_of(held))
 
 
 async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:
@@ -414,6 +441,8 @@ async def _follow_exclusion(
     # REQ-2141 (amended 2026-12-07): an identifier-tagged column follows its table's Class, and
     # an untagged one leaves it, at once.
     elif moves_identifiers(tag_id, object_type):
+        if await glossary_repo.lacks_computed_ref(conn, table_id):  # REQ-2378
+            await glossary_repo.resync_table_refs(conn, table_id)
         await glossary_repo.rehome_keys(conn, {table_id})
 
 
@@ -838,6 +867,7 @@ async def list_library_assignments(conn: "Connection") -> list[dict]:  # REQ-220
         "rls_rule",
         "role_id",
         "metric_name",
+        "agent_name",
     )
     rows = []
     for r in result.fetchall():

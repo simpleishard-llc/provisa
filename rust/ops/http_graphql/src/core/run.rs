@@ -9,6 +9,7 @@ use ops_pgexec::stop::{GRACE, LAST_ROWS};
 use ops_pgexec::{socket, After, Cancelled, Exchange, Failure, RawResult, Step, Stop, Wait};
 use tokio::io::unix::AsyncFd;
 use tokio::io::Interest;
+use tokio::sync::oneshot;
 use tokio::time::{sleep_until, timeout};
 
 /// The client a request came from, for as long as it is owed the answer.
@@ -61,6 +62,20 @@ impl AsRawFd for Socket {
     }
 }
 
+/// What `work` gives, run on the module's shared pool (REQ-2445) while the event loop serves its
+/// other connections. None when it panicked, or no thread could take it.
+pub(crate) async fn on_the_pool<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (done, given) = oneshot::channel();
+    ops_runtime::submit(move || {
+        // All that `work` held is let go before its answer is given.
+        let answer = work();
+        // A request that has ended takes no answer.
+        let _ = done.send(answer);
+    })
+    .ok()?;
+    given.await.ok()
+}
+
 pub(crate) fn cut_off(why: Cancelled) -> Failure {
     match why {
         Cancelled::Deadline => Failure::Deadline,
@@ -82,20 +97,26 @@ pub struct Running {
     waited: Option<AsyncFd<Socket>>,
     exchange: Exchange,
     stop: Stop,
+    until: Instant,
 }
 
 impl Running {
-    /// `stop` is the exchange's.
-    pub fn new(exchange: Exchange, stop: Stop) -> Self {
-        Self { waited: None, exchange, stop }
+    /// `stop` is the exchange's. It ends at `until`, or sooner when it is told to (`cancel`).
+    pub fn new(exchange: Exchange, stop: Stop, until: Instant) -> Self {
+        Self { waited: None, exchange, stop, until }
     }
 
-    /// What it gives next. The request's deadline, or its client's leaving, ends it.
-    pub async fn next<C: Client>(&mut self, limits: &mut Limits<'_, C>) -> Result<Given, Failure> {
+    /// Its request ends first: the statement is cancelled at the server, and `next` says so.
+    pub fn cancel(&self, why: Cancelled) {
+        self.stop.cancel(why);
+    }
+
+    /// What it gives next. Dropped unfinished and called again, it has lost nothing.
+    pub async fn next(&mut self) -> Result<Given, Failure> {
         loop {
             // Looked at here too: rows that keep arriving leave nothing to wait for.
             match self.stop.asked() {
-                None if Instant::now() >= limits.until => self.stop.cancel(Cancelled::Deadline),
+                None if Instant::now() >= self.until => self.stop.cancel(Cancelled::Deadline),
                 Some((why, at)) if Instant::now() >= at + GRACE => return Err(cut_off(why)),
                 _ => {}
             }
@@ -124,15 +145,10 @@ impl Running {
             };
             loop {
                 let asked = self.stop.asked();
-                let until = asked.map_or(limits.until, |(_, at)| at + GRACE);
-                let over = limits.over;
+                let until = asked.map_or(self.until, |(_, at)| at + GRACE);
                 let mut guard = tokio::select! {
                     biased;
                     ready = fd.ready(interest) => ready.map_err(lost)?,
-                    why = limits.ended(), if !over => {
-                        self.stop.cancel(why);
-                        continue;
-                    }
                     () = sleep_until(until.into()) => match asked {
                         None => {
                             self.stop.cancel(Cancelled::Deadline);
@@ -159,25 +175,55 @@ impl Running {
     /// Reads no more of it. One the server has ended ends by itself, since a cancel would outlive
     /// it and take the connection with it; any other is cancelled, and what it still sends is
     /// dropped.
-    pub async fn abandon<C: Client>(&mut self, limits: &mut Limits<'_, C>) {
+    pub async fn abandon(&mut self) {
         if self.stop.asked().is_none() {
-            let rest = async { while let Ok(Given::Rows(_)) = self.next(limits).await {} };
+            let rest = async { while let Ok(Given::Rows(_)) = self.next().await {} };
             if timeout(LAST_ROWS, rest).await.is_ok() {
                 return;
             }
         }
         self.stop.cancel(Cancelled::Deadline);
-        while let Ok(Given::Rows(_)) = self.next(limits).await {}
+        while let Ok(Given::Rows(_)) = self.next().await {}
     }
 
     /// What its connection is fit for, now that it has ended.
     pub async fn over(self) -> After {
-        let Self { waited, mut exchange, stop } = self;
+        let Self { waited, mut exchange, stop, .. } = self;
         drop(waited);
         if stop.asked().is_none() {
             return exchange.after();
         }
-        // It waits for the cancel request to have been sent.
-        tokio::task::spawn_blocking(move || exchange.after()).await.unwrap_or(After::Discard)
+        // It waits for the cancel request to have been sent, which the pool was given before this.
+        on_the_pool(move || exchange.after()).await.unwrap_or(After::Discard)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn work_on_the_pool_lets_go_of_what_it_held_before_its_answer_is_given() {
+        struct Slow(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Slow {
+            fn drop(&mut self) {
+                std::thread::sleep(Duration::from_millis(50));
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let gone = std::sync::Arc::default();
+        let mut held = Slow(std::sync::Arc::clone(&gone));
+        let on = on_the_pool(move || {
+            let _held = &mut held;
+            std::thread::current().name().map(str::to_owned)
+        });
+        let on = on.await.flatten().expect("a named thread");
+        assert!(on.starts_with("provisa-pool"), "{on}");
+        assert!(gone.load(std::sync::atomic::Ordering::SeqCst), "still held");
+    }
+
+    #[tokio::test]
+    async fn work_that_panics_gives_nothing() {
+        assert_eq!(on_the_pool(|| -> u8 { panic!("the work's panic") }).await, None);
     }
 }

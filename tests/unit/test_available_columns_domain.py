@@ -18,7 +18,6 @@ states. The listing asked without them, so it raised for every derived view."""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import insert
@@ -26,6 +25,7 @@ from sqlalchemy import insert
 from provisa.api.admin import schema_query
 from provisa.api.app import state
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import registered_tables, table_columns
 from provisa.entities import served, views
 from tests.unit.test_entity_machinery_technical import _pets, _views
@@ -46,7 +46,7 @@ def listing(monkeypatch):
             async def acquire(self):
                 yield conn
 
-        monkeypatch.setattr(schema_query, "_get_pool", AsyncMock(return_value=_Pool()))
+        monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
         return await schema_query.resolve_available_columns_metadata(
             DERIVED_SOURCE_ID, schema_name, table_name
         )
@@ -83,13 +83,18 @@ async def test_an_entity_views_columns_are_listed_technical(control_plane, listi
     async with _conn(control_plane) as conn:
         await _pets(conn)
         await views.sync(conn)
-        registered = (await _views(conn)).values()
-        assert {v.kind for v in registered} >= {served.HUB, served.LINKS, served.VALUES}
-        for view in registered:
+        registered = await _views(conn)
+        kinds = {v.kind for v in registered.values()}
+        assert kinds >= {served.HUB, served.LINKS, served.VALUES, served.GOLDEN}
+        for table_id, view in registered.items():
+            # A golden record's columns are its entity's, so its registration names them.
+            names = (
+                [c["column_name"] for c in await table_repo.load_columns(conn, table_id)]
+                if view.kind == served.GOLDEN
+                else [name for name, _ in view.columns]
+            )
             columns = await listing(conn, view.schema_name, view.table_name)
-            assert {c.name: c.supplied_tags for c in columns} == {
-                name: ["technical"] for name, _ in view.columns
-            }
+            assert {c.name: c.supplied_tags for c in columns} == {n: ["technical"] for n in names}
 
 
 async def test_a_view_not_registered_lists_none(control_plane, listing):

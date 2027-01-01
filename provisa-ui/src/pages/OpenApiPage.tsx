@@ -19,10 +19,12 @@ import { useBringDomains } from "../hooks/useQueryDomains";
 import { domainInPath } from "../lib/queryNames/names";
 import { useScreenInputsReader } from "../mcp/screenState";
 import {
+  bodyHeld,
   bodyInput,
   clearOtherParams,
   findOperation,
   hasParam,
+  paramsNotHeld,
   parseCall,
   revealOperation,
   setParam,
@@ -40,6 +42,9 @@ const RESPONSE_WAIT_MS = 60000;
 // took longer than the 2 s the other waits allow, the call was never made, and its tour step
 // waited out its time ("taking longer than expected").
 const DOCS_WAIT_MS = 60000;
+// How long the docs may take to hold what was typed into them: 350 ms and a render, and on a loaded
+// page a render of a large operation takes seconds.
+const HELD_WAIT_MS = 10000;
 
 export function OpenApiPage() {
   const { t } = useTranslation();
@@ -208,29 +213,31 @@ export function OpenApiPage() {
         // The call is the one handed over, no wider and no narrower: what it does not name is empty.
         await clearOtherParams(block, new Set(paramKeys), waitFor);
 
-        if (body !== undefined) {
+        const bodyText = body === undefined ? null : JSON.stringify(body, null, 2);
+        if (bodyText !== null) {
           await waitFor(() => !!bodyInput(block));
           const input = bodyInput(block);
           if (!input) {
             setDriveError(`${named} takes no request body`);
             return;
           }
-          typeInto(input, JSON.stringify(body, null, 2));
+          typeInto(input, bodyText);
         }
         if (!autoRun) return;
 
-        // The native-setter + dispatchEvent hack updates the DOM input immediately, but the actual
-        // request Swagger UI builds on execute is driven by its own Redux store, which only picks
-        // up the change a render cycle later. The live curl preview reflects that same store, so
-        // wait for it to show every param before executing — otherwise execute can fire against
-        // the pre-update state even though the inputs already display the right values.
-        await waitFor(() => {
-          const curlText =
-            block.querySelector(".curl-command, .opblock-body pre.curl, .curl")?.textContent ?? "";
-          return [...navParams.entries()].every(([key, value]) =>
-            curlText.includes(`${key}=${encodeURIComponent(value)}`),
+        // A field shows what was typed at once, but Execute sends what Swagger UI's store holds,
+        // which the field reports to it later. Pressed before then, or when the store never takes
+        // a value, the call that ran would not be the one handed over.
+        const notHeld = () => [
+          ...paramsNotHeld(block, navParams),
+          ...(bodyText === null || bodyHeld(block, bodyText) ? [] : ["the request body"]),
+        ];
+        if (!(await waitFor(() => notHeld().length === 0, HELD_WAIT_MS))) {
+          setDriveError(
+            `the docs do not hold ${notHeld().join(", ")} as ${named} was handed it, so it was not run`,
           );
-        });
+          return;
+        }
 
         await waitFor(() => !!block.querySelector(".btn.execute.opblock-control__btn"));
         (block.querySelector(".btn.execute.opblock-control__btn") as HTMLElement | null)?.click();

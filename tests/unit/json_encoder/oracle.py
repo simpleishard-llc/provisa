@@ -70,12 +70,13 @@ import orjson
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from provisa.api.json_response import Fragment, dumps
+from provisa.api.json_response import Fragment
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_arrow import column_values as product_column_values
 from provisa.core.ir_types import infinite_date, infinite_timestamp, infinity_of
 from provisa.executor.serialize import JsonNumber, json_float_text, to_one_truncated
 from provisa.executor.serialize import column_value as _product_column_value
+from tests.unit.json_encoder.python_writer import dumps
 
 # ------------------------------------------------------------------ reading Arrow
 

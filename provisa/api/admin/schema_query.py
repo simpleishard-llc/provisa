@@ -17,6 +17,7 @@ import asyncio
 import datetime
 import logging
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, cast
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
@@ -134,6 +135,7 @@ from provisa.api.admin.types import (
     SystemHealthType,
     TableAccessType,
     TextProposalType,
+    EmbeddingEstimateType,
     LibraryCitationType,
     TagAssignmentType,
     TagParamValueType,
@@ -142,6 +144,7 @@ from provisa.api.admin.types import (
     TagType,
     OwnerFieldType,
     UserSummaryType,
+    ViewMetricsInput,
 )
 
 from provisa.api.admin.schema_helpers import (
@@ -220,7 +223,8 @@ def _engine_reaches_live(state: Any, source_type: str) -> bool:
 # (hive_s3: its S3 endpoint). That address is the ENGINE-visible one, so under an engine that reads
 # the type live (Trino's hive connector) the app is not the reader and the listing goes through the
 # engine's catalog, as the column metadata already does (resolve_available_columns_metadata).
-_ENGINE_ADDRESSED_LISTERS = frozenset({"hive_s3"})
+# mongodb likewise: the app lists its collections only where no engine attach does.
+_ENGINE_ADDRESSED_LISTERS = frozenset({"hive_s3", "mongodb"})
 
 
 async def _engine_lists(state: Any, source_id: str, source_type: str) -> bool:
@@ -363,7 +367,12 @@ def _trim_table(
             "id": table.id,
             "domain_id": table.domain_id,
             "columns": [
-                {"column_name": c.column_name, "visible_to": c.visible_to, "scope": c.scope}
+                {
+                    "column_name": c.column_name,
+                    "visible_to": c.visible_to,
+                    "scope": c.scope,
+                    "native_filter_type": c.native_filter_type,
+                }
                 for c in table.columns
             ],
         }
@@ -373,12 +382,16 @@ def _trim_table(
     if scope.governance and not scope.whole and table.view_sql is not None:
         shown = judge.shown(table.view_sql, lambda table_id: scope.served.get(table_id, set()))
         table.view_sql, table.view_sql_withheld = shown.sql, shown.withheld
+        if shown.withheld is not None:  # REQ-1922: nor named as what its columns' rules came from
+            for column in table.columns:
+                column.masks_copied_from = column.readers_copied_from = None
     if not scope.governance:
         table.view_sql = None
         table.write_grants = None  # REQ-2074: who may write is governance, as who may read is
         for column in table.columns:
             column.visible_to = None
             column.masks = None
+            column.masks_copied_from = column.readers_copied_from = None
     return table
 
 
@@ -393,6 +406,19 @@ def _sees_metric(info: StrawberryInfo, row: Any) -> bool:
         return True
     granted = list(row["visible_to"])
     return scope.role is not None and any(r in granted for r in acting_roles(state, scope.role))
+
+
+def _sees_agent(info: StrawberryInfo, row: Any) -> bool:
+    """REQ-2465: an agent is named to a caller entitled to it (within the roles it is granted to),
+    and to one who may define agents in its domain."""
+    from provisa.api.admin.capabilities import holds_right_in_domains
+    from provisa.api.app import state
+    from provisa.entitlements.runtime import reaches_agent
+
+    scope = catalog_scope(info)
+    if scope.whole or holds_right_in_domains(info, "agent_rw", {row["domain_id"]}):
+        return True
+    return scope.role is not None and reaches_agent(state, scope.role, row)
 
 
 #: The source "column" of a HAS_TABLE row: the table's own id, a literal, no column of it.
@@ -637,9 +663,9 @@ async def _assignments_in_scope(conn, rows: list[dict], scope: frozenset[str]) -
             return row["rls_rule_id"] in rule_domains and all(
                 reachable(d) for d in rule_domains[row["rls_rule_id"]]
             )
-        # REQ-2208: a role is in no domain, and a metric is listed by its grant, not its domains
-        # (_assignments_on_readable).
-        return kind in ("role", "metric")
+        # REQ-2208: a role is in no domain, and a metric or an agent (REQ-2465) is listed by its
+        # grant, not its domains (_assignments_on_readable).
+        return kind in ("role", "metric", "agent")
 
     from provisa.api.admin.domain_guard import DomainLookupError
     from provisa.api.admin.domain_guard import rule_domains as _rule_domains
@@ -704,7 +730,9 @@ async def _assignments_on_readable(
     """The tag assignments whose object the caller may read: a tag on a row rule is read only by
     a reader of row rules (access_config, the rules' own listing gate), one on a role only by
     whoever may read the role's definition, one on a metric only by a caller the metric is
-    granted to. Every other assignment is left to the domain scope."""
+    granted to, one on an agent only by whoever may read the agent. Every other assignment is
+    left to the domain scope."""
+    from provisa.core.repositories import agent as agent_repo
     from provisa.core.repositories import metric as metric_repo
 
     kinds = {r["object_type"] for r in rows}
@@ -717,6 +745,7 @@ async def _assignments_on_readable(
     metric_rows = (
         {m["name"]: m for m in await metric_repo.list_all(conn)} if "metric" in kinds else {}
     )
+    agent_rows = {a["name"]: a for a in await agent_repo.list_all(conn)} if "agent" in kinds else {}
 
     def readable(row: dict) -> bool:
         kind = row["object_type"]
@@ -727,6 +756,9 @@ async def _assignments_on_readable(
         if kind == "metric":
             metric = metric_rows.get(row["metric_name"])
             return metric is not None and _sees_metric(info, metric)
+        if kind == "agent":  # REQ-2465
+            agent = agent_rows.get(row["agent_name"])
+            return agent is not None and _sees_agent(info, agent)
         return True
 
     return [r for r in rows if readable(r)]
@@ -745,6 +777,48 @@ async def _visible_triggers(info: StrawberryInfo) -> list[dict]:
         rows = await trigger_repo.list_all(conn)
     reads = _names_read(state, catalog_scope(info))
     return [row for row in rows if row["on_table"] is None or reads(row["on_table"])]
+
+
+async def erd_relationships(
+    conn: Any, info: Any, include_withdrawn: bool = False
+) -> list[RelationshipType]:
+    """Every relationship the ERD lists to the caller behind ``info``: the registered ones, those
+    the entities generate and the system's own (``all_relationships``)."""
+    from provisa.api.admin.generated_relationships import (
+        generated_relationships,
+        ops_links,
+    )
+
+    _st = registered_tables.alias("st")
+    _tt = registered_tables.alias("tt")
+    # REQ-1586: same junction resolution as `relationships` — the ERD reads these rows too.
+    _vt = registered_tables.alias("vt")
+    _res = await conn.execute_core(
+        select(
+            relationships,
+            _st.c.table_name.label("source_table_name"),
+            _st.c.domain_id.label("source_domain_id"),
+            _tt.c.table_name.label("target_table_name"),
+            _vt.c.table_name.label("via_table_name"),
+        )
+        .select_from(
+            relationships.join(_st, relationships.c.source_table_id == _st.c.id)
+            .join(_tt, relationships.c.target_table_id == _tt.c.id, isouter=True)
+            .join(_vt, relationships.c.via_table_id == _vt.c.id, isouter=True)
+        )
+        .where(
+            relationships.c.id.not_like("gql_auto__%"),
+            relationships.c.retired.is_(False),  # REQ-2248
+        )
+        .order_by(relationships.c.id)
+    )
+    scope = catalog_scope(info)
+    listed = [dict(r._mapping) for r in _res.fetchall()]
+    listed += await generated_relationships(cast("Connection", conn))  # REQ-2281
+    listed += ops_links(scope)
+    rows = await _with_withdrawn(conn, info, include_withdrawn, listed)
+    rows.extend(await _has_table_synthetic_relationships(conn))
+    return await _listed_relationships(conn, scope, rows)
 
 
 @strawberry.type
@@ -824,12 +898,15 @@ class Query:  # REQ-021, REQ-042
         (REQ-1317); fact-derived metrics carry ``from_fact`` (REQ-1320). Every caller sees the
         metrics its acting role is granted (``visible_to``; a meta-role by any member), the
         right that saves one included (REQ-2152)."""
+        from provisa.api.admin._metric_links import MetricLinks
         from provisa.api.admin.domain_guard import derived_metric_domains
+        from provisa.api.admin.read_rights import reader_for
         from provisa.compiler.metric_dimensions import metric_dimensions, served_dimensions
         from provisa.core.models import Metric
         from provisa.core.repositories import metric as metric_repo
         from provisa.core.repositories import relationship as relationship_repo
         from provisa.core.repositories import table as table_repo
+        from provisa.core.repositories.glossary import term_domains
         from provisa.entitlements.owners import METRICS, fields_of
 
         pool = await _get_pool()
@@ -839,6 +916,7 @@ class Query:  # REQ-021, REQ-042
             relationships = await relationship_repo.list_all(cast("Connection", conn))
             # REQ-2342: the people each metric's Owner field names.
             owner_fields = await fields_of(cast("Connection", conn), METRICS)
+            domains_of_term = await term_domains(cast("Connection", conn))
         # REQ-1319: each metric's dimensions, from the model, against every registered metric
         # (a fact's sibling measures are never a dimension).
         models = {
@@ -849,32 +927,44 @@ class Query:  # REQ-021, REQ-042
         scope = catalog_scope(info)
         # REQ-1319 (amended 2026-12-04): each metric's domains, derived from the tables it reads.
         table_domains = {t["table_name"]: t["domain_id"] for t in tables}
-        return [
-            MetricType(
-                name=r["name"],
-                expression=r["expression"],
-                datatype=r["datatype"],
-                description=r["description"],
-                ai_context=r["ai_context"],
-                visible_to=list(r["visible_to"]) if scope.governance else None,
-                from_fact=r["from_fact"],
-                term=r["term"],  # REQ-2243
-                # REQ-1958: named only by the columns the caller is answered.
-                dimensions=served_dimensions(
-                    metric_dimensions(models[r["name"]], tables, relationships, models.values()),
-                    tables,
-                    scope.lists_column,
-                ),
-                domains=sorted(
-                    derived_metric_domains(
-                        r["name"], r["expression"], r["from_fact"], models, table_domains
-                    )
-                ),
-                owners=list(owner_fields[r["name"]].people),
-                public=r["public"],  # REQ-2319
+        links = MetricLinks(scope, reader_for(info), tables, domains_of_term)
+        out: list[MetricType] = []
+        for r in rows:
+            # REQ-1958: named only by the columns the caller is answered.
+            dimensions = served_dimensions(
+                metric_dimensions(models[r["name"]], tables, relationships, models.values()),
+                tables,
+                scope.lists_column,
             )
-            for r in rows
-        ]
+            metric_domains = sorted(
+                derived_metric_domains(
+                    r["name"], r["expression"], r["from_fact"], models, table_domains
+                )
+            )
+            out.append(
+                MetricType(
+                    name=r["name"],
+                    expression=r["expression"],
+                    datatype=r["datatype"],
+                    description=r["description"],
+                    ai_context=r["ai_context"],
+                    visible_to=list(r["visible_to"]) if scope.governance else None,
+                    from_fact=r["from_fact"],
+                    term=r["term"],  # REQ-2243
+                    dimensions=dimensions,
+                    domains=metric_domains,
+                    owners=list(owner_fields[r["name"]].people),
+                    public=r["public"],  # REQ-2319
+                    # REQ-2259: what the metric's panel links to.
+                    term_id=links.term_id(r["term_id"]),
+                    fact_table_id=links.fact_table_id(r["from_fact"]),
+                    listed_domains=links.listed_domains(metric_domains),
+                    expression_parts=links.expression_parts(r["name"], r["expression"]),
+                    dimension_columns=links.dimension_columns(dimensions),
+                    dependent_views=links.dependent_views(r["name"]),
+                )
+            )
+        return out
 
     @strawberry.field
     async def creation_requests(
@@ -891,7 +981,7 @@ class Query:  # REQ-021, REQ-042
 
         from provisa.core.repositories import creation_request as cr_repo
 
-        from provisa.api.admin import access_requests
+        from provisa.api.admin import access_requests, improvement_requests, materialize_right
         from provisa.api.admin import relationship_approvals as rule
         from provisa.api.admin.capabilities import _identity_from_info, right_reach
         from provisa.api.admin.request_queue import deciding_right
@@ -909,6 +999,19 @@ class Query:  # REQ-021, REQ-042
                 if access_requests.is_access_request(r):  # REQ-2340
                     if await access_requests.may_decide(
                         cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif improvement_requests.is_improvement(r):  # REQ-2467
+                    if await improvement_requests.may_decide(
+                        cast("Connection", conn), state, identity, r
+                    ):
+                        decidable.add(r["id"])
+                elif materialize_right.is_materialize(r):  # REQ-2516
+                    if (
+                        await materialize_right.decision_refusal(
+                            cast("Connection", conn), state, identity, r
+                        )
+                        is None
                     ):
                         decidable.add(r["id"])
                 elif r["request_type"] != rule.REQUEST_TYPE:
@@ -938,11 +1041,43 @@ class Query:  # REQ-021, REQ-042
         ]
 
     @strawberry.field
+    async def materialize_view_becomes_request(  # REQ-2516
+        self,
+        info: StrawberryInfo,
+        domain_id: str,
+        view_sql: str | None = None,
+        view_metrics: ViewMetricsInput | None = None,
+        reads: list[str] | None = None,
+        table_id: int | None = None,
+    ) -> bool:
+        """Whether the caller's save of this materialized view would wait as a request, which the
+        view, entity, fact and code resolver forms say before it is made. ``reads``: the tables a
+        form that writes the view's SQL itself reads. ``table_id``: the view being changed."""
+        from provisa.api.admin.capabilities import _identity_from_info, require_right_in_domains
+        from provisa.api.admin.materialize_right import MAY_OPEN_A_VIEW_FORM, becomes_request
+        from provisa.api.app import state
+
+        # Those who open one of the forms: a code resolver's is create_relationship's.
+        require_right_in_domains(info, MAY_OPEN_A_VIEW_FORM, ())
+        async with (await _get_pool()).acquire() as conn:
+            return await becomes_request(
+                cast("Connection", conn),
+                _identity_from_info(info),
+                state,
+                domain_id=domain_id,
+                view_sql=view_sql,
+                view_metrics=view_metrics,
+                reads=reads or [],
+                table_id=table_id,
+            )
+
+    @strawberry.field
     def hold_on_failing_checks_source(self, info: StrawberryInfo) -> str:  # REQ-2133
         """The built-in preflight a materialized view's Hold on failing checks option applies, as a
         steward may copy it into the view's own preflight. Read on the view's edit form, gated as
-        that form's other reads are."""
-        require_capability(info, "table_registration")
+        that form's other reads are: by table registration, or by authoring views (REQ-1327)."""
+        if not has_capability(info, "create_view"):
+            require_capability(info, "table_registration")
         from provisa.mv.hold_checks import SOURCE
 
         return SOURCE
@@ -1428,6 +1563,7 @@ class Query:  # REQ-021, REQ-042
                 rls_rule_id=r.get("rls_rule_id"),  # REQ-2208
                 role_id=r.get("role_id"),
                 metric_name=r.get("metric_name"),
+                agent_name=r.get("agent_name"),  # REQ-2465
                 domain_id=r.get("domain_id"),  # REQ-1375 (amended 2026-12-08)
                 object_key=r["object_key"],  # REQ-2208
                 citations=[citation_type(c) for c in _cited(r)],
@@ -1445,11 +1581,15 @@ class Query:  # REQ-021, REQ-042
         through its source) is left out; ``include_withdrawn`` lists it, marked withdrawn, to a
         caller who may preview it (table registration reaching its domain)."""
         with _stage(_tracer, "admin.schema_introspect"):
-            from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+            from provisa.api.admin.capabilities import (
+                _identity_from_info,
+                _resolved_capabilities,
+                no_rights_asked,
+            )
             from provisa.api.app import state as _state
 
             identity = _identity_from_info(info)
-            if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+            if no_rights_asked(info):
                 user_can_deploy = True  # dev mode — no auth, allow all
             else:
                 caps = _resolved_capabilities(identity, _state)
@@ -1542,7 +1682,10 @@ class Query:  # REQ-021, REQ-042
         self, info: StrawberryInfo, include_withdrawn: bool = False
     ) -> list[RelationshipType]:  # REQ-019, REQ-020, REQ-1958
         """REQ-1921: a withdrawn relationship is left out; ``include_withdrawn`` lists it, marked
-        withdrawn, to a caller who may preview its withdrawn ends (:func:`_with_withdrawn`)."""
+        withdrawn, to a caller who may preview its withdrawn ends (:func:`_with_withdrawn`).
+        REQ-2281: the ones the entities generate are listed too, marked generated."""
+        from provisa.api.admin.generated_relationships import generated_relationships
+
         pool = await _get_pool()
         _st = registered_tables.alias("st")
         _tt = registered_tables.alias("tt")
@@ -1571,9 +1714,9 @@ class Query:  # REQ-021, REQ-042
                 .order_by(relationships.c.id)
             )
             scope = catalog_scope(info)
-            rows = await _with_withdrawn(
-                conn, info, include_withdrawn, [dict(r._mapping) for r in _res.fetchall()]
-            )
+            listed = [dict(r._mapping) for r in _res.fetchall()]
+            listed += await generated_relationships(cast("Connection", conn))  # REQ-2281
+            rows = await _with_withdrawn(conn, info, include_withdrawn, listed)
             return await _listed_relationships(conn, scope, rows)
 
     @strawberry.field
@@ -1617,38 +1760,11 @@ class Query:  # REQ-021, REQ-042
     ) -> list[RelationshipType]:  # REQ-019, REQ-020, REQ-1958
         """All relationships including system-generated meta:% entries (used by ERD). REQ-1921:
         a withdrawn one is left out; ``include_withdrawn`` lists it, marked withdrawn, to a caller
-        who may preview its withdrawn ends (:func:`_with_withdrawn`)."""
+        who may preview its withdrawn ends (:func:`_with_withdrawn`). REQ-2281: the ones the
+        entities generate are listed too, marked generated."""
         pool = await _get_pool()
-        _st = registered_tables.alias("st")
-        _tt = registered_tables.alias("tt")
-        # REQ-1586: same junction resolution as `relationships` — the ERD reads these rows too.
-        _vt = registered_tables.alias("vt")
         async with pool.acquire() as conn:
-            _res = await conn.execute_core(
-                select(
-                    relationships,
-                    _st.c.table_name.label("source_table_name"),
-                    _st.c.domain_id.label("source_domain_id"),
-                    _tt.c.table_name.label("target_table_name"),
-                    _vt.c.table_name.label("via_table_name"),
-                )
-                .select_from(
-                    relationships.join(_st, relationships.c.source_table_id == _st.c.id)
-                    .join(_tt, relationships.c.target_table_id == _tt.c.id, isouter=True)
-                    .join(_vt, relationships.c.via_table_id == _vt.c.id, isouter=True)
-                )
-                .where(
-                    relationships.c.id.not_like("gql_auto__%"),
-                    relationships.c.retired.is_(False),  # REQ-2248
-                )
-                .order_by(relationships.c.id)
-            )
-            scope = catalog_scope(info)
-            rows = await _with_withdrawn(
-                conn, info, include_withdrawn, [dict(r._mapping) for r in _res.fetchall()]
-            )
-            rows.extend(await _has_table_synthetic_relationships(conn))
-            return await _listed_relationships(conn, scope, rows)
+            return await erd_relationships(conn, info, include_withdrawn)
 
     @strawberry.field
     async def roles(
@@ -2030,6 +2146,24 @@ class Query:  # REQ-021, REQ-042
 
         require_source_readable(info, source_id)
         return await text_proposal(source_id, schema_name, table_name, key)
+
+    @strawberry.field
+    async def embedding_estimate(  # REQ-2282
+        self,
+        info: StrawberryInfo,
+        source_id: str,
+        schema_name: str,
+        table_name: str,
+        columns: list[str],
+    ) -> EmbeddingEstimateType:
+        """How many texts ``columns`` of a table would have embedded, at what rate and price, and
+        the embedding service they go to (amended 2026-12-12, ESTIMATE)."""
+        require_capability(info, "table_registration")
+        from provisa.api.admin._embedding_estimate import embedding_estimate
+        from provisa.api.admin.describe_subject import require_source_readable
+
+        require_source_readable(info, source_id)
+        return await embedding_estimate(source_id, schema_name, table_name, columns)
 
     @strawberry.field
     async def table_access(
@@ -2815,6 +2949,8 @@ class Query:  # REQ-021, REQ-042
                     kind=row["kind"],  # REQ-1003
                     sql=row["sql"],
                     command=row["command"],
+                    agent=row["agent"],
+                    person=row["person"],
                     role=row["role"],
                     enabled=row["enabled"],
                     last_run_at=run["ran_at"].isoformat() if run is not None else None,
@@ -3363,6 +3499,20 @@ async def _cosmosdb_columns(source_id: str, container: str) -> list[AvailableCol
     ]
 
 
+async def _mongodb_columns(
+    source_id: str, database: str, collection: str
+) -> list[AvailableColumnType]:
+    """REQ-1730: a collection's columns as its documents suggest them."""
+    from provisa.api.app import state
+    from provisa.mongodb import introspect as _mongo
+
+    suggested = await _mongo.columns(state, source_id, database, collection)
+    return [
+        AvailableColumnType(name=c.name, data_type=c.data_type, comment=None, path=c.path)
+        for c in suggested or []
+    ]
+
+
 async def _code_columns(source_id: str, function: str) -> list[AvailableColumnType]:
     """REQ-1984, REQ-1993: a code table's columns as its function declares them (or, for a loosely
     typed row, as a preview suggests them), its parameters as query_arg parameters."""
@@ -3584,6 +3734,33 @@ async def _derived_view_columns(schema_name: str, table_name: str) -> list[Avail
     ]
 
 
+#: REQ-2320: set while the column check lists the registered tables. It compares the types a source
+#: states, so an operation answering a map, whose columns the spec types only as its values, is not
+#: called: its registered columns are listed with the spec's type of a value.
+listing_without_calls: ContextVar[bool] = ContextVar("listing_without_calls", default=False)
+
+
+async def _registered_map_columns(
+    source_id: str, schema_name: str, table_name: str, query: Any
+) -> list[dict]:
+    """The registered columns of an operation answering a map, but its parameters, each typed as
+    its spec types the map's values (:data:`listing_without_calls`)."""
+    from provisa.api.admin.introspect import openapi_parameter_columns
+    from provisa.api.admin.schema_helpers import map_value_type
+    from provisa.core.repositories.table import registered_columns
+
+    parameters = {c["name"] for c in openapi_parameter_columns(query)}
+    value_type = map_value_type(query)
+    pool = await _get_pool()
+    async with pool.acquire() as conn:
+        rows = await registered_columns(conn, source_id, schema_name, table_name)
+    return [
+        {"name": r["column_name"], "type": value_type}
+        for r in rows
+        if r["column_name"] not in parameters
+    ]
+
+
 # REQ-2234: Register Table reads the columns of every table it lists, one after another, and an
 # OpenAPI table's columns come from its source's parsed spec. Parsing Stripe's spec (273 read
 # operations) took seconds, once per table read. A loaded spec is parsed once; a spec loaded again
@@ -3671,6 +3848,8 @@ async def _introspect_available_columns(
             return await _elasticsearch_columns(source_id, table_name)
         if source_type == "cosmosdb":
             return await _cosmosdb_columns(source_id, table_name)
+        if source_type == "mongodb":
+            return await _mongodb_columns(source_id, schema_name, table_name)
         if source_type == "qdrant":
             return await _qdrant_columns(source_id, table_name)
         if source_type in CODE_SOURCE_TYPES:
@@ -3797,18 +3976,25 @@ async def _introspect_available_columns(
     # column. Removed rather than patched: "files" now falls through to the same generic
     # _source_for_introspection + introspect_columns path below that sharepoint/splunk already
     # use correctly, instead of maintaining a second, divergent construction of the same call.
-    if schema_name == "openapi" and await _ensure_openapi_spec(source_id):
+    # An OpenAPI source's tables are its spec's operations under any schema name: a configuration
+    # may name another than the "openapi" the picker offers, and spell the operation in snake case.
+    if "openapi" in (source_type, schema_name) and await _ensure_openapi_spec(source_id):
         from provisa.api.admin.introspect import openapi_parameter_columns
+        from provisa.api_source.openapi_endpoint import normalize_op_id
         from provisa.openapi.register import _schema_to_columns
 
         queries = _spec_queries(source_id, state.openapi_specs[source_id]["spec"])
-        q = next((q for q in queries if q.operation_id == table_name), None)
+        wanted = normalize_op_id(table_name)
+        q = next((q for q in queries if normalize_op_id(q.operation_id) == wanted), None)
         if q is None:
             return []
         cols = _schema_to_columns(q.response_schema)
         if not cols and not q.path_params and (q.response_schema or {}).get("additionalProperties"):
-            spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
-            cols = await _dynamic_openapi_columns(spec["base_url"], q)
+            if listing_without_calls.get():
+                cols = await _registered_map_columns(source_id, schema_name, table_name, q)
+            else:
+                spec = state.openapi_specs.now("the Sources page lists columns").get(source_id)
+                cols = await _dynamic_openapi_columns(spec["base_url"], q)
         existing = {c["name"] for c in cols}
         cols += [c for c in openapi_parameter_columns(q) if c["name"] not in existing]
         return [
@@ -3904,7 +4090,12 @@ async def _introspect_available_columns(
                 )
             if described:
                 return [
-                    AvailableColumnType(name=name, data_type=str(dtype).lower(), comment=None)
+                    AvailableColumnType(
+                        name=name,
+                        data_type=str(dtype).lower(),
+                        comment=None,
+                        listed_by=state.federation_engine.engine.dialect,
+                    )
                     for name, dtype in described.items()
                 ]
     catalog = state.catalog_for(source_id)
@@ -3946,7 +4137,11 @@ async def _introspect_available_columns(
         )
         cols_meta = [
             AvailableColumnType(
-                name=row[0], data_type=row[1], comment=row[2], is_primary_key=row[0] in pk_cols
+                name=row[0],
+                data_type=row[1],
+                comment=row[2],
+                is_primary_key=row[0] in pk_cols,
+                listed_by=state.federation_engine.engine.dialect,
             )
             for row in col_res.rows
         ]
@@ -3954,9 +4149,23 @@ async def _introspect_available_columns(
 
 
 async def offered_tables(source_id: str, schema_name: str) -> list[AvailableTableType]:
-    """The tables a source offers under ``schema_name``: native introspection first, else the
-    bound engine's listing. What the Register Table form offers, and what a files source's
-    registration is checked against (REQ-788)."""
+    """The tables a source offers under ``schema_name``. What the Register Table form offers, and
+    what a files source's registration is checked against (REQ-788)."""
+    from provisa.api.app import state
+
+    listed = await _tables_as_listed(source_id, schema_name)
+    if state.source_types.get(source_id) != "files":
+        return listed
+    from provisa.api.admin._file_glob import tables_inside
+
+    pool = await _get_pool()
+    async with pool.acquire() as config_conn, _bound_to_request_org():
+        return await tables_inside(config_conn, source_id, listed)
+
+
+async def _tables_as_listed(source_id: str, schema_name: str) -> list[AvailableTableType]:
+    """The tables listed under ``schema_name``: native introspection first, else the bound
+    engine's listing."""
     from provisa.api.app import state
     from provisa.api.admin.introspect import native_tables
 

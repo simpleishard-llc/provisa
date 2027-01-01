@@ -12,9 +12,9 @@
 PostgreSQL holds (REQ-1867, REQ-2171).
 
 ClickHouse writes a ``Time64`` to Arrow as its raw bytes (``output_format_arrow_unsupported_types_
-as_binary``) and an interval of a minute or longer as a bare count of its unit (3 days is 3). The
+as_binary``), or from 26.11 as an Arrow time of the type's own unit, and an interval of a minute or longer as a bare count of its unit (3 days is 3). The
 Arrow carries no type of ClickHouse's, so the answer's own types are read of the statement
-(``DESCRIBE``) where a column could be one: an ``int64`` or a ``binary``. A Time64 is a time to the
+(``DESCRIBE``) where a column could be one: an ``int64``, a ``binary`` or a time. A Time64 is a time to the
 microsecond, floored to it as PostgreSQL holds one; an interval its months, days and microseconds,
 each unit in the field PostgreSQL's ``interval 'N unit'`` holds it in. Every other column is as the
 engine gave it."""
@@ -58,7 +58,17 @@ def may_need(schema: pa.Schema) -> bool:
     form of."""
     import pyarrow as pa
 
-    return any(pa.types.is_int64(f.type) or pa.types.is_binary(f.type) for f in schema)
+    return any(
+        pa.types.is_int64(f.type) or pa.types.is_binary(f.type) or _other_time(f.type)
+        for f in schema
+    )
+
+
+def _other_time(held: pa.DataType) -> bool:
+    """Whether ``held`` is an Arrow time of another unit than PostgreSQL's microsecond."""
+    import pyarrow as pa
+
+    return pa.types.is_time(held) and held != pa.time64("us")
 
 
 def asks_types(statement: BoundStatement) -> bool:
@@ -93,6 +103,8 @@ def retypes(schema: pa.Schema, types: Sequence[str]) -> dict[int, tuple[pa.DataT
         time64 = _TIME64.fullmatch(held)
         if time64 is not None and pa.types.is_binary(field.type):
             plan[i] = (pa.time64("us"), _time64(int(time64.group(1)), field.name))
+        elif _other_time(field.type):
+            plan[i] = (pa.time64("us"), _to_micros)
         elif held in _UNITS and pa.types.is_int64(field.type):
             plan[i] = (pa.month_day_nano_interval(), _interval(*_UNITS[held]))
     return plan
@@ -129,6 +141,13 @@ def _time64(scale: int, name: str) -> Retype:
         return pa.array(micros, type=pa.time64("us"), mask=~valid)
 
     return read
+
+
+def _to_micros(column: pa.Array) -> pa.Array:
+    """An Arrow time to the microsecond, floored to it: ClickHouse writes none outside a day."""
+    import pyarrow as pa
+
+    return column.cast(pa.time64("us"), safe=False)
 
 
 def _interval(field: int, each: int) -> Retype:

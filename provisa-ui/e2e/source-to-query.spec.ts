@@ -24,8 +24,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test, expect } from "./coverage";
-import { E2E_HOST_PORTS, removeDemoSources, startDemoSources } from "./demo-source-containers";
-import { sourceToQueryNeeds } from "./resolve-needed-sources";
+import {
+  E2E_HOST_PORTS,
+  removeDemoSources,
+  startDemoSources,
+  type DemoSource,
+} from "./demo-source-containers";
 import {
   E2E_CASSANDRA_PORT,
   E2E_ES_PORT,
@@ -70,428 +74,467 @@ function provisionExtraSources(cmd: "up" | "down"): void {
     PROVISA_DEMO_MYSQL_PORT: String(E2E_MYSQL_PORT),
     PROVISA_DEMO_TRINO_PORT: String(E2E_TRINO_SOURCE_PORT),
   };
-  try {
-    execFileSync(PYTHON, [PROVISION, cmd, "--prefix", EXTRA_PREFIX, "mysql", "trino"], {
-      stdio: "pipe",
-      env,
-    });
-  } catch (e) {
-    if (cmd === "down") return; // a project that was never started removes nothing
-    throw e;
-  }
+  execFileSync(PYTHON, [PROVISION, cmd, "--prefix", EXTRA_PREFIX, "mysql", "trino"], {
+    stdio: "pipe",
+    env,
+  });
 }
 
-// The demo sources this file reads, up for it alone: started before its first test unless the run
-// holds them up already (global-setup.ts, PROVISA_E2E_RUN_DEMO_SOURCES), removed after its last.
-const RUN_DEMO_SOURCES = (process.env.PROVISA_E2E_RUN_DEMO_SOURCES ?? "").split(",");
-const OWN_DEMO_SOURCES = sourceToQueryNeeds().filter((s) => !RUN_DEMO_SOURCES.includes(s));
+/** The enclosing describe's cases read demo source `name`: up before the first of them, removed after
+ * the last, so one demo source is up at a time. Held up together for the whole file, the eight took
+ * about 4 GB of the 16 GB runner through every later case, eight of which read no container at all
+ * (run 51940763419: 11.3 GB used, 7.2 GB once they were gone). */
+function readsDemoSource(name: DemoSource): void {
+  test.beforeAll(() => {
+    // Splunk's first start is the slowest: about three minutes to a healthy container.
+    test.setTimeout(900000);
+    startDemoSources([name]);
+  });
+  test.afterAll(() => {
+    test.setTimeout(300000);
+    removeDemoSources([name]);
+  });
+}
 
-test.beforeAll(() => {
-  // Splunk's first start is the slowest of the set: about three minutes to a healthy container.
-  test.setTimeout(900000);
-  startDemoSources(OWN_DEMO_SOURCES);
-});
-
-test.afterAll(() => {
-  test.setTimeout(300000);
-  removeDemoSources(OWN_DEMO_SOURCES);
-});
+// What one case may take: it adds a source, registers a table and queries it, up to three saves
+// that each build the whole model, with that build's role warm-up running beside the pages the case
+// opens next. The cases walk the same steps, so they share one budget (Splunk's slow server has its
+// own). The trino case took 99 s on a fast runner (run 51322970400) and passed 180 s, still typing
+// its SQL, on one half as fast (run 51834042768: npm install 28 s against 15 s).
+const CASE_BUDGET_MS = 300000;
 
 test.describe("source to query through the UI (REQ-1671)", () => {
-  // Each test's tables are retired when the test ends, also after a failure, and its source is
+  // Each test's tables are retired when the test ends, also after a failure and before its demo
+  // source goes down (an outer afterEach runs before an inner afterAll), and its source is
   // kept (REQ-2248): left to the next describe's afterAll, all of this block's were handled
   // inside that one hook's budget.
   test.afterEach(async () => {
     await retireTestSourcesTables();
   });
 
-  test("neo4j: add the source, register a Cypher table, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_neo4j_${stamp}`;
-    const tableName = `adopter_${stamp}`;
+  test.describe("neo4j", () => {
+    readsDemoSource("neo4j");
 
-    // 1. Sources form
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("neo4j");
-    await page.getByTestId("neo4j-host-input").fill("localhost");
-    await page.getByTestId("neo4j-port-input").fill(String(E2E_NEO4J_HTTP_PORT));
-    await page.getByTestId("neo4j-database-input").fill("neo4j");
-    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
-    await setSourceCacheTtl(page, 300);
-    await submitSourceAndExpectListed(page, sourceId);
+    test("neo4j: add the source, register a Cypher table, query it on the SQL page", async ({
+      page,
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_neo4j_${stamp}`;
+      const tableName = `adopter_${stamp}`;
 
-    // 2. Register Table form: name + Cypher, preview, submit
-    await openRegisterForm(page, sourceId);
-    await expect(page.getByTestId("register-table-schema-select")).toHaveCount(0);
-    await page.getByTestId("register-table-neo4j-table-name").fill(tableName);
-    await page
-      .getByTestId("register-table-neo4j-cypher")
-      .fill(
-        "MATCH (a:Adopter) RETURN a.adopter_id AS adopter_id, a.name AS name, a.city AS city " +
-          "ORDER BY a.adopter_id",
+      // 1. Sources form
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("neo4j");
+      await page.getByTestId("neo4j-host-input").fill("localhost");
+      await page.getByTestId("neo4j-port-input").fill(String(E2E_NEO4J_HTTP_PORT));
+      await page.getByTestId("neo4j-database-input").fill("neo4j");
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form: name + Cypher, preview, submit
+      await openRegisterForm(page, sourceId);
+      await expect(page.getByTestId("register-table-schema-select")).toHaveCount(0);
+      await page.getByTestId("register-table-neo4j-table-name").fill(tableName);
+      await page
+        .getByTestId("register-table-neo4j-cypher")
+        .fill(
+          "MATCH (a:Adopter) RETURN a.adopter_id AS adopter_id, a.name AS name, a.city AS city " +
+            "ORDER BY a.adopter_id",
+        );
+      await page.getByTestId("register-table-neo4j-preview").click();
+      await expect(page.getByTestId("register-table-neo4j-preview-rows")).toBeVisible({
+        timeout: 60000,
+      });
+      // A column's data type and primary key are on the Type and keys tab of the column editor.
+      await page.getByTestId("column-tab-type").click();
+      await expect(page.getByTestId("register-table-col-datatype-adopter_id")).toHaveValue(
+        "integer",
       );
-    await page.getByTestId("register-table-neo4j-preview").click();
-    await expect(page.getByTestId("register-table-neo4j-preview-rows")).toBeVisible({
-      timeout: 60000,
-    });
-    // A column's data type and primary key are on the Type and keys tab of the column editor.
-    await page.getByTestId("column-tab-type").click();
-    await expect(page.getByTestId("register-table-col-datatype-adopter_id")).toHaveValue("integer");
-    await expect(page.getByTestId("register-table-col-datatype-name")).toHaveValue("text");
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
+      await expect(page.getByTestId("register-table-col-datatype-name")).toHaveValue("text");
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
 
-    // 3. SQL page: the seed graph (demo/sources/neo4j/seed.cypher) comes back through the table
-    const rows = await runSqlOnPage(
-      page,
-      `SELECT adopter_id, name, city FROM pet_store.${registered} ORDER BY adopter_id`,
-    );
-    expect(rows).toHaveLength(8);
-    expect(rows[0]).toEqual(["1", "Sara Kim", "Portland"]);
-    expect(rows[7]).toEqual(["8", "Mark Torres", "Tacoma"]);
-  });
-
-  test("mongodb: add the source, register a collection, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_mongodb_${stamp}`;
-    const tableName = "product_reviews";
-
-    // 1. Sources form (host/port/database are the shared RDBMS-style inputs)
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("mongodb");
-    await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
-    await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_MONGO_PORT));
-    await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("provisa");
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form: the engine's introspection lists the collection as a table
-    await openRegisterForm(page, sourceId);
-    await pickSchemaAndTable(page, "provisa", tableName);
-    // Columns and their types come from the engine's view of the collection (db/mongo-init.js
-    // seeds the _schema collection the connector types them from).
-    await expectDiscoveredColumns(page, ["reviewer"], 60000);
-    await expectDiscoveredColumns(page, ["rating"]);
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the ten reviews db/mongo-init.js seeds
-    const rows = await runSqlOnPage(
-      page,
-      `SELECT product_id, reviewer, rating FROM pet_store.${registered} ORDER BY reviewer`,
-    );
-    expect(rows).toHaveLength(10);
-    expect(rows[0]).toEqual(["1", "alice", "5"]);
-    expect(rows[9]).toEqual(["7", "jack", "1"]);
-  });
-
-  test("elasticsearch: add the source, register an index, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_es_${stamp}`;
-    const tableName = "support_tickets";
-
-    // 1. Sources form — read over HTTP by the native engine (REQ-1672)
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("elasticsearch");
-    await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
-    await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_ES_PORT));
-    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
-    await setSourceCacheTtl(page, 300);
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form — the live indices list under "default"; columns come from the mapping
-    await openRegisterForm(page, sourceId);
-    await pickSchemaAndTable(page, "default", tableName);
-    await expectDiscoveredColumns(page, ["ticket_id"], 60000);
-    await expectDiscoveredColumns(page, ["status"]);
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the six tickets demo/sources/elasticsearch/prime.py loads
-    const rows = await runSqlOnPage(
-      page,
-      `SELECT ticket_id, status, priority FROM pet_store.${registered} ORDER BY ticket_id`,
-    );
-    expect(rows).toHaveLength(6);
-    expect(rows[0]).toEqual(["T-1001", "open", "2"]);
-    expect(rows[5]).toEqual(["T-1006", "open", "2"]);
-  });
-
-  test("elasticsearch: register a native search with an argument, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_es_search_${stamp}`;
-    const tableName = `ticket_search_${stamp}`;
-
-    // 1. Sources form, as for an index table
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("elasticsearch");
-    await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
-    await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_ES_PORT));
-    await setSourceCacheTtl(page, 300);
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form: Search mode, the native search, its argument and a sample, preview
-    await openRegisterForm(page, sourceId);
-    await page
-      .getByTestId("register-table-elasticsearch-mode")
-      .getByText("Search", { exact: true })
-      .click();
-    await page.getByTestId("register-table-elasticsearch-table-name").fill(tableName);
-    await page.getByTestId("register-table-elasticsearch-pipeline").fill(
-      JSON.stringify({
-        index: "support_tickets",
-        query: { match: { subject: "{{word}}" } },
-        highlight: { fields: { subject: {} } },
-      }),
-    );
-    await page.getByTestId("register-table-pipeline-arg-add").click();
-    const arg = page.getByTestId("register-table-pipeline-arg-0");
-    await arg.getByRole("textbox", { name: "Parameter" }).fill("word");
-    await arg.getByRole("textbox", { name: "Sample value" }).fill("adoption");
-    await arg.getByRole("switch", { name: "word is required" }).check({ force: true });
-    await page.getByTestId("register-table-elasticsearch-preview").click();
-    await expect(page.getByTestId("register-table-elasticsearch-preview-rows")).toBeVisible({
-      timeout: 60000,
-    });
-    // The columns are the mapping's fields the hits hold, with the hit's id, score and highlight.
-    await expectDiscoveredColumns(page, ["ticket_id"], 60000);
-    await expectDiscoveredColumns(page, ["highlight_subject"]);
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the argument is an equality on its parameter column
-    const rows = await runSqlOnPage(
-      page,
-      `SELECT ticket_id, status FROM pet_store.${registered} WHERE _nf_word = 'adoption' ` +
-        "ORDER BY ticket_id",
-    );
-    expect(rows).toEqual([
-      ["T-1001", "open"],
-      ["T-1005", "closed"],
-    ]);
-  });
-
-  test("redis: add the source, register a key prefix, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_redis_${stamp}`;
-    const tableName = "support_agent";
-
-    // 1. Sources form — read natively over redis-py (REQ-1675)
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("redis");
-    await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
-    await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_REDIS_PORT));
-    await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("0"); // the form requires one; Redis's db index
-    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
-    await setSourceCacheTtl(page, 300);
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form — the key prefixes list under "default"; columns are the hash fields
-    await openRegisterForm(page, sourceId);
-    await pickSchemaAndTable(page, "default", tableName);
-    await expectDiscoveredColumns(page, ["name"], 60000);
-    await expectDiscoveredColumns(page, ["team"]);
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the five agents demo/sources/redis/prime.py writes
-    const rows = await runSqlOnPage(
-      page,
-      `SELECT agent_id, name, team FROM pet_store.${registered} ORDER BY agent_id`,
-    );
-    expect(rows).toHaveLength(5);
-    expect(rows[0]).toEqual(["1", "Ann Lee", "tier1"]);
-    expect(rows[4]).toEqual(["5", "Eli Stone", "escalations"]);
-  });
-
-  test("cassandra: add the source, register a keyspace table, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_cassandra_${stamp}`;
-    const tableName = "intake_events";
-
-    // 1. Sources form — read natively over CQL (REQ-1676)
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("cassandra");
-    await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
-    await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_CASSANDRA_PORT));
-    await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("shelter_ops"); // the form requires one; the keyspace
-    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
-    await setSourceCacheTtl(page, 300);
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form — keyspaces are the schemas; columns come from the cluster metadata
-    await openRegisterForm(page, sourceId);
-    await pickSchemaAndTable(page, "shelter_ops", tableName);
-    await expectDiscoveredColumns(page, ["event_id"], 60000);
-    await expectDiscoveredColumns(page, ["animal_name"]);
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the seven events demo/sources/cassandra/prime.py writes
-    const rows = await runSqlOnPage(
-      page,
-      `SELECT event_id, event_type, animal_name FROM pet_store.${registered} ORDER BY event_id`,
-    );
-    expect(rows).toHaveLength(7);
-    expect(rows[0]).toEqual(["1", "intake", "Buddy"]);
-    expect(rows[6]).toEqual(["7", "adoption", "Mittens"]);
-  });
-
-  test("sparql: add the source, register a SELECT projection, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_sparql_${stamp}`;
-    const tableName = `volunteer_${stamp}`;
-
-    // 1. Sources form — the endpoint URL is the source (REQ-1683)
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("sparql");
-    await page
-      .getByTestId("sparql-endpoint-input")
-      .fill(`http://localhost:${E2E_SPARQL_PORT}/provisa/query`);
-    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
-    await setSourceCacheTtl(page, 300);
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form: name + SPARQL, preview, submit
-    await openRegisterForm(page, sourceId);
-    await expect(page.getByTestId("register-table-schema-select")).toHaveCount(0);
-    await page.getByTestId("register-table-sparql-table-name").fill(tableName);
-    await page
-      .getByTestId("register-table-sparql-query")
-      .fill(
-        "PREFIX s: <http://provisa.dev/shelter#> SELECT ?volunteer_id ?name ?program " +
-          "WHERE { ?v a s:Volunteer ; s:id ?volunteer_id ; s:name ?name ; s:program ?program } " +
-          "ORDER BY ?volunteer_id",
+      // 3. SQL page: the seed graph (demo/sources/neo4j/seed.cypher) comes back through the table
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT adopter_id, name, city FROM pet_store.${registered} ORDER BY adopter_id`,
       );
-    await page.getByTestId("register-table-sparql-preview").click();
-    await expect(page.getByTestId("register-table-sparql-preview-rows")).toBeVisible({
-      timeout: 60000,
+      expect(rows).toHaveLength(8);
+      expect(rows[0]).toEqual(["1", "Sara Kim", "Portland"]);
+      expect(rows[7]).toEqual(["8", "Mark Torres", "Tacoma"]);
     });
-    // A column's data type and primary key are on the Type and keys tab of the column editor.
-    await page.getByTestId("column-tab-type").click();
-    await expect(page.getByTestId("register-table-col-datatype-name")).toHaveValue("text");
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the six volunteers demo/sources/sparql/prime.py loads
-    const rows = await runSqlOnPage(
-      page,
-      `SELECT volunteer_id, name, program FROM pet_store.${registered} ORDER BY volunteer_id`,
-    );
-    expect(rows).toHaveLength(6);
-    expect(rows[0]).toEqual(["V-01", "Grace Hall", "adoption"]);
-    expect(rows[5]).toEqual(["V-06", "Noah Bryce", "fostering"]);
   });
 
-  test("prometheus: add the source, register a metric, query it on the SQL page", async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-    const stamp = Date.now();
-    const sourceId = `e2e_prometheus_${stamp}`;
-    const tableName = "up";
+  test.describe("mongodb", () => {
+    readsDemoSource("mongodb");
 
-    // 1. Sources form — the server URL is the source (REQ-1689)
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("prometheus");
-    await page.getByTestId("prometheus-url-input").fill(`http://localhost:${E2E_PROMETHEUS_PORT}`);
-    // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
-    await setSourceCacheTtl(page, 300);
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form — the metrics list under "default"; columns come from the labels
-    await openRegisterForm(page, sourceId);
-    await pickSchemaAndTable(page, "default", tableName);
-    await expectDiscoveredColumns(page, ["job"], 60000);
-    await expectDiscoveredColumns(page, ["value"]);
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the server scrapes itself, so `up` has one series, job="prometheus", value 1.
-    // Sample counts grow with time; the assertion is per series.
-    const rows = await runSqlOnPage(
+    test("mongodb: add the source, register a collection, query it on the SQL page", async ({
       page,
-      `SELECT job, CAST(MAX(value) AS INTEGER) AS healthy FROM pet_store.${registered} GROUP BY job ORDER BY job`,
-    );
-    expect(rows).toEqual([["prometheus", "1"]]);
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_mongodb_${stamp}`;
+      const tableName = "product_reviews";
+
+      // 1. Sources form (host/port/database are the shared RDBMS-style inputs)
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("mongodb");
+      await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
+      await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_MONGO_PORT));
+      await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("provisa");
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form: the engine's introspection lists the collection as a table
+      await openRegisterForm(page, sourceId);
+      await pickSchemaAndTable(page, "provisa", tableName);
+      // Columns and their types come from the engine's view of the collection (db/mongo-init.js
+      // seeds the _schema collection the connector types them from).
+      await expectDiscoveredColumns(page, ["reviewer"], 60000);
+      await expectDiscoveredColumns(page, ["rating"]);
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the ten reviews db/mongo-init.js seeds
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT product_id, reviewer, rating FROM pet_store.${registered} ORDER BY reviewer`,
+      );
+      expect(rows).toHaveLength(10);
+      expect(rows[0]).toEqual(["1", "alice", "5"]);
+      expect(rows[9]).toEqual(["7", "jack", "1"]);
+    });
   });
 
-  test("splunk: add the source, register a data model, query it on the SQL page", async ({
-    page,
-  }) => {
-    // A full Splunk init under amd64 emulation, then the Calcite pgwire bundle's JVM boot on the
-    // first Register Table introspection, then Splunk's eventually-consistent data-model
-    // summaries — none of which fits the 300s the other cases use.
-    test.setTimeout(900000);
-    const stamp = Date.now();
-    const sourceId = `e2e_splunk_${stamp}`;
-    const tableName = "shelter_alerts";
+  test.describe("elasticsearch", () => {
+    readsDemoSource("elasticsearch");
 
-    // 1. Sources form — host/port and the container's own admin account (demo/sources/splunk/
-    // compose.yml fixes both values, so no fixture has to hand them over), plus SSL validation off
-    // for its self-signed certificate (REQ-724); the checkbox is what puts disable_ssl_validation
-    // in the mapping. The password typed here is persisted as a reference into the org's secret
-    // vault (REQ-1695) — the whole reason this case can drive the form at all.
-    await openSourcesForm(page);
-    await page.getByTestId("sources-id-input").fill(sourceId);
-    await page.getByTestId("sources-type-select").selectOption("splunk");
-    await page.getByTestId("splunk-host-input").fill("localhost");
-    await page.getByTestId("splunk-port-input").fill(String(E2E_SPLUNK_PORT));
-    await page.getByTestId("splunk-auth-mode-select").click();
-    await page.getByRole("option", { name: "Username / Password" }).click();
-    await page.getByTestId("splunk-username-input").fill("admin");
-    await page.getByTestId("splunk-password-input").fill("Provisa_2026!");
-    await page.getByTestId("splunk-disable-ssl-checkbox").check();
-    await submitSourceAndExpectListed(page, sourceId);
-
-    // 2. Register Table form — on the native engine the source is reached by ATTACHing the
-    // connector's bundled Calcite pgwire server (REQ-1690), so the schema is the sql-normalized
-    // source id and the tables are Splunk's Data Models.
-    await openRegisterForm(page, sourceId);
-    await pickSchemaAndTable(page, sourceId, tableName);
-    await expectDiscoveredColumns(page, ["alert_id"], 120000);
-    await expectDiscoveredColumns(page, ["animal_name"]);
-    const registered = await submitRegisterAndExpectListed(page, sourceId);
-
-    // 3. SQL page: the seven alert events demo/sources/splunk/prime.py sends over HEC, read live
-    // out of Splunk through the attached endpoint.
-    const rows = await runSqlOnPage(
+    test("elasticsearch: add the source, register an index, query it on the SQL page", async ({
       page,
-      `SELECT alert_type, COUNT(*) AS alerts FROM pet_store.${registered} ` +
-        `GROUP BY alert_type ORDER BY alert_type`,
-    );
-    expect(rows).toEqual([
-      ["adoption_hold", "1"],
-      ["intake", "2"],
-      ["medical", "2"],
-      ["transfer", "2"],
-    ]);
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_es_${stamp}`;
+      const tableName = "support_tickets";
+
+      // 1. Sources form — read over HTTP by the native engine (REQ-1672)
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("elasticsearch");
+      await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
+      await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_ES_PORT));
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form — the live indices list under "default"; columns come from the mapping
+      await openRegisterForm(page, sourceId);
+      await pickSchemaAndTable(page, "default", tableName);
+      await expectDiscoveredColumns(page, ["ticket_id"], 60000);
+      await expectDiscoveredColumns(page, ["status"]);
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the six tickets demo/sources/elasticsearch/prime.py loads
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT ticket_id, status, priority FROM pet_store.${registered} ORDER BY ticket_id`,
+      );
+      expect(rows).toHaveLength(6);
+      expect(rows[0]).toEqual(["T-1001", "open", "2"]);
+      expect(rows[5]).toEqual(["T-1006", "open", "2"]);
+    });
+
+    test("elasticsearch: register a native search with an argument, query it on the SQL page", async ({
+      page,
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_es_search_${stamp}`;
+      const tableName = `ticket_search_${stamp}`;
+
+      // 1. Sources form, as for an index table
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("elasticsearch");
+      await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
+      await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_ES_PORT));
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form: Search mode, the native search, its argument and a sample, preview
+      await openRegisterForm(page, sourceId);
+      await page
+        .getByTestId("register-table-elasticsearch-mode")
+        .getByText("Search", { exact: true })
+        .click();
+      await page.getByTestId("register-table-elasticsearch-table-name").fill(tableName);
+      await page.getByTestId("register-table-elasticsearch-pipeline").fill(
+        JSON.stringify({
+          index: "support_tickets",
+          query: { match: { subject: "{{word}}" } },
+          highlight: { fields: { subject: {} } },
+        }),
+      );
+      await page.getByTestId("register-table-pipeline-arg-add").click();
+      const arg = page.getByTestId("register-table-pipeline-arg-0");
+      await arg.getByRole("textbox", { name: "Parameter" }).fill("word");
+      await arg.getByRole("textbox", { name: "Sample value" }).fill("adoption");
+      await arg.getByRole("switch", { name: "word is required" }).check({ force: true });
+      await page.getByTestId("register-table-elasticsearch-preview").click();
+      await expect(page.getByTestId("register-table-elasticsearch-preview-rows")).toBeVisible({
+        timeout: 60000,
+      });
+      // The columns are the mapping's fields the hits hold, with the hit's id, score and highlight.
+      await expectDiscoveredColumns(page, ["ticket_id"], 60000);
+      await expectDiscoveredColumns(page, ["highlight_subject"]);
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the argument is an equality on its parameter column
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT ticket_id, status FROM pet_store.${registered} WHERE _nf_word = 'adoption' ` +
+          "ORDER BY ticket_id",
+      );
+      expect(rows).toEqual([
+        ["T-1001", "open"],
+        ["T-1005", "closed"],
+      ]);
+    });
+  });
+
+  test.describe("redis", () => {
+    readsDemoSource("redis");
+
+    test("redis: add the source, register a key prefix, query it on the SQL page", async ({
+      page,
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_redis_${stamp}`;
+      const tableName = "support_agent";
+
+      // 1. Sources form — read natively over redis-py (REQ-1675)
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("redis");
+      await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
+      await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_REDIS_PORT));
+      await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("0"); // the form requires one; Redis's db index
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form — the key prefixes list under "default"; columns are the hash fields
+      await openRegisterForm(page, sourceId);
+      await pickSchemaAndTable(page, "default", tableName);
+      await expectDiscoveredColumns(page, ["name"], 60000);
+      await expectDiscoveredColumns(page, ["team"]);
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the five agents demo/sources/redis/prime.py writes
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT agent_id, name, team FROM pet_store.${registered} ORDER BY agent_id`,
+      );
+      expect(rows).toHaveLength(5);
+      expect(rows[0]).toEqual(["1", "Ann Lee", "tier1"]);
+      expect(rows[4]).toEqual(["5", "Eli Stone", "escalations"]);
+    });
+  });
+
+  test.describe("cassandra", () => {
+    readsDemoSource("cassandra");
+
+    test("cassandra: add the source, register a keyspace table, query it on the SQL page", async ({
+      page,
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_cassandra_${stamp}`;
+      const tableName = "intake_events";
+
+      // 1. Sources form — read natively over CQL (REQ-1676)
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("cassandra");
+      await page.getByLabel(/^Host/).and(page.locator(FORM_FIELD)).fill("localhost");
+      await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_CASSANDRA_PORT));
+      await page.getByLabel(/^Database/).and(page.locator(FORM_FIELD)).fill("shelter_ops"); // the form requires one; the keyspace
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form — keyspaces are the schemas; columns come from the cluster metadata
+      await openRegisterForm(page, sourceId);
+      await pickSchemaAndTable(page, "shelter_ops", tableName);
+      await expectDiscoveredColumns(page, ["event_id"], 60000);
+      await expectDiscoveredColumns(page, ["animal_name"]);
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the seven events demo/sources/cassandra/prime.py writes
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT event_id, event_type, animal_name FROM pet_store.${registered} ORDER BY event_id`,
+      );
+      expect(rows).toHaveLength(7);
+      expect(rows[0]).toEqual(["1", "intake", "Buddy"]);
+      expect(rows[6]).toEqual(["7", "adoption", "Mittens"]);
+    });
+  });
+
+  test.describe("sparql", () => {
+    readsDemoSource("sparql");
+
+    test("sparql: add the source, register a SELECT projection, query it on the SQL page", async ({
+      page,
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_sparql_${stamp}`;
+      const tableName = `volunteer_${stamp}`;
+
+      // 1. Sources form — the endpoint URL is the source (REQ-1683)
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("sparql");
+      await page
+        .getByTestId("sparql-endpoint-input")
+        .fill(`http://localhost:${E2E_SPARQL_PORT}/provisa/query`);
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form: name + SPARQL, preview, submit
+      await openRegisterForm(page, sourceId);
+      await expect(page.getByTestId("register-table-schema-select")).toHaveCount(0);
+      await page.getByTestId("register-table-sparql-table-name").fill(tableName);
+      await page
+        .getByTestId("register-table-sparql-query")
+        .fill(
+          "PREFIX s: <http://provisa.dev/shelter#> SELECT ?volunteer_id ?name ?program " +
+            "WHERE { ?v a s:Volunteer ; s:id ?volunteer_id ; s:name ?name ; s:program ?program } " +
+            "ORDER BY ?volunteer_id",
+        );
+      await page.getByTestId("register-table-sparql-preview").click();
+      await expect(page.getByTestId("register-table-sparql-preview-rows")).toBeVisible({
+        timeout: 60000,
+      });
+      // A column's data type and primary key are on the Type and keys tab of the column editor.
+      await page.getByTestId("column-tab-type").click();
+      await expect(page.getByTestId("register-table-col-datatype-name")).toHaveValue("text");
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the six volunteers demo/sources/sparql/prime.py loads
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT volunteer_id, name, program FROM pet_store.${registered} ORDER BY volunteer_id`,
+      );
+      expect(rows).toHaveLength(6);
+      expect(rows[0]).toEqual(["V-01", "Grace Hall", "adoption"]);
+      expect(rows[5]).toEqual(["V-06", "Noah Bryce", "fostering"]);
+    });
+  });
+
+  test.describe("prometheus", () => {
+    readsDemoSource("prometheus");
+
+    test("prometheus: add the source, register a metric, query it on the SQL page", async ({
+      page,
+    }) => {
+      test.setTimeout(CASE_BUDGET_MS);
+      const stamp = Date.now();
+      const sourceId = `e2e_prometheus_${stamp}`;
+      const tableName = "up";
+
+      // 1. Sources form — the server URL is the source (REQ-1689)
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("prometheus");
+      await page.getByTestId("prometheus-url-input").fill(`http://localhost:${E2E_PROMETHEUS_PORT}`);
+      // REQ-1907: the native engine serves this source from a replica — it needs a landing clock.
+      await setSourceCacheTtl(page, 300);
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form — the metrics list under "default"; columns come from the labels
+      await openRegisterForm(page, sourceId);
+      await pickSchemaAndTable(page, "default", tableName);
+      await expectDiscoveredColumns(page, ["job"], 60000);
+      await expectDiscoveredColumns(page, ["value"]);
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the server scrapes itself, so `up` has one series, job="prometheus", value 1.
+      // Sample counts grow with time; the assertion is per series.
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT job, CAST(MAX(value) AS INTEGER) AS healthy FROM pet_store.${registered} GROUP BY job ORDER BY job`,
+      );
+      expect(rows).toEqual([["prometheus", "1"]]);
+    });
+  });
+
+  test.describe("splunk", () => {
+    readsDemoSource("splunk");
+
+    test("splunk: add the source, register a data model, query it on the SQL page", async ({
+      page,
+    }) => {
+      // A full Splunk init under amd64 emulation, then the Calcite pgwire bundle's JVM boot on the
+      // first Register Table introspection, then Splunk's eventually-consistent data-model
+      // summaries — none of which fits the 300s the other cases use.
+      test.setTimeout(900000);
+      const stamp = Date.now();
+      const sourceId = `e2e_splunk_${stamp}`;
+      const tableName = "shelter_alerts";
+
+      // 1. Sources form — host/port and the container's own admin account (demo/sources/splunk/
+      // compose.yml fixes both values, so no fixture has to hand them over), plus SSL validation off
+      // for its self-signed certificate (REQ-724); the checkbox is what puts disable_ssl_validation
+      // in the mapping. The password typed here is persisted as a reference into the org's secret
+      // vault (REQ-1695) — the whole reason this case can drive the form at all.
+      await openSourcesForm(page);
+      await page.getByTestId("sources-id-input").fill(sourceId);
+      await page.getByTestId("sources-type-select").selectOption("splunk");
+      await page.getByTestId("splunk-host-input").fill("localhost");
+      await page.getByTestId("splunk-port-input").fill(String(E2E_SPLUNK_PORT));
+      await page.getByTestId("splunk-auth-mode-select").click();
+      await page.getByRole("option", { name: "Username / Password" }).click();
+      await page.getByTestId("splunk-username-input").fill("admin");
+      await page.getByTestId("splunk-password-input").fill("Provisa_2026!");
+      await page.getByTestId("splunk-disable-ssl-checkbox").check();
+      await submitSourceAndExpectListed(page, sourceId);
+
+      // 2. Register Table form — on the native engine the source is reached by ATTACHing the
+      // connector's bundled Calcite pgwire server (REQ-1690), so the schema is the sql-normalized
+      // source id and the tables are Splunk's Data Models.
+      await openRegisterForm(page, sourceId);
+      await pickSchemaAndTable(page, sourceId, tableName);
+      await expectDiscoveredColumns(page, ["alert_id"], 120000);
+      await expectDiscoveredColumns(page, ["animal_name"]);
+      const registered = await submitRegisterAndExpectListed(page, sourceId);
+
+      // 3. SQL page: the seven alert events demo/sources/splunk/prime.py sends over HEC, read live
+      // out of Splunk through the attached endpoint.
+      const rows = await runSqlOnPage(
+        page,
+        `SELECT alert_type, COUNT(*) AS alerts FROM pet_store.${registered} ` +
+          `GROUP BY alert_type ORDER BY alert_type`,
+      );
+      expect(rows).toEqual([
+        ["adoption_hold", "1"],
+        ["intake", "2"],
+        ["medical", "2"],
+        ["transfer", "2"],
+      ]);
+    });
   });
 
   test("files: add the source, register a CSV table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_files_${stamp}`;
     const tableName = "widgets";
@@ -543,7 +586,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
       !process.env.SP_SITE_URL,
       "no live SharePoint credentials: set the SP_* block in the root .env",
     );
-    test.setTimeout(300000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_sharepoint_${stamp}`;
     const tableName = "documents";
@@ -597,7 +640,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   // already reads, under a fresh source_id, so this is a genuine second live registration of the
   // same file rather than a rename of the existing one.
   test("sqlite: add the source, register a table, query it on the SQL page", async ({ page }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_sqlite_${stamp}`;
 
@@ -615,12 +658,12 @@ test.describe("source to query through the UI (REQ-1671)", () => {
     await expectDiscoveredColumns(page, ["email"]);
     const registered = await submitRegisterAndExpectListed(page, sourceId);
 
-    // 3. SQL page — the 10 users demo/files/inquiries.sqlite seeds
+    // 3. SQL page — the 13 users demo/files/inquiries.sqlite seeds
     const rows = await runSqlOnPage(
       page,
       `SELECT id, name, email FROM pet_store.${registered} ORDER BY id`,
     );
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(13);
     expect(rows[0]).toEqual(["1", "Alice Nguyen", "alice@example.com"]);
     expect(rows[9]).toEqual(["10", "Jay Singh", "jay@example.com"]);
   });
@@ -633,7 +676,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("csv: add the source, register its one table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_csv_${stamp}`;
 
@@ -662,7 +705,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("parquet: add the source, register its one table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_parquet_${stamp}`;
 
@@ -697,7 +740,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("graphql_remote: add the source, register one of its tables, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_gql_${stamp}`;
     const namespace = `e2e_gql_${stamp}`;
@@ -748,7 +791,7 @@ test.describe("source to query through the UI (REQ-1671)", () => {
   test("openapi: add the source, register an operation, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_openapi_${stamp}`;
     // petstore-api's own `path` already IS the full spec URL (…/openapi.json); base_url is that
@@ -824,7 +867,7 @@ test.describe("source to query through the UI, extra RDBMS coverage (REQ-1732)",
   // mysql itself had zero coverage — mariadb/tidb (MySQL wire-compatible siblings) were already
   // tested, mysql was not.
   test("mysql: add the source, register a table, query it on the SQL page", async ({ page }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_mysql_${stamp}`;
 
@@ -865,7 +908,7 @@ test.describe("source to query through the UI, extra RDBMS coverage (REQ-1732)",
   test("trino-as-a-source: add the source, register a tpch table, query it on the SQL page", async ({
     page,
   }) => {
-    test.setTimeout(180000);
+    test.setTimeout(CASE_BUDGET_MS);
     const stamp = Date.now();
     const sourceId = `e2e_trino_src_${stamp}`;
 

@@ -1,8 +1,8 @@
 // The replicas a kept statement reads. Each request judges them by the facts this worker holds of
 // them, before anything runs (docs/arch/compiled-operations.md, "Replica facts"): a fresh copy
-// answers it, and so does an old one whose refresh has been asked for, with the warning that the
-// refresh failed when it did. Anything else is Python's, which asks for the refresh. No verdict is
-// kept with the plan, and nothing is asked for here.
+// answers it, and so does an old one that may be served, with the warning that the last
+// refresh failed when it did: the facts remember that it was read, and the worker's background
+// reader asks for its refresh after. Anything else is Python's. No verdict is kept with the plan.
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -136,7 +136,7 @@ mod tests {
         }
     }
 
-    fn publish(table: &Held, name: &str, built: f64, failed: bool) -> u64 {
+    fn publish(table: &Held, name: &str, built: f64, failed: bool, old: Option<Old>) {
         let key = vec!["src".to_owned(), "public".into(), name.into()];
         let facts = Facts {
             completed_at: Some(built),
@@ -144,16 +144,16 @@ mod tests {
             built_store: Some("here".into()),
             fits: true,
             failed,
+            pending: false,
         };
-        table.0.publish(key.clone(), Entry { facts, read_at: 0.0, record: () }, None, None, None);
-        table.0.known(&key).unwrap().1
+        table.0.publish(key.clone(), Entry { facts, read_at: 0.0, record: () }, old, None, None);
     }
 
     #[test]
     fn each_request_is_judged_by_what_the_facts_say_at_that_moment() {
         let table = Arc::new(Held(Table::new()));
-        publish(&table, "timed", BUILT, false);
-        publish(&table, "standing", BUILT, false);
+        publish(&table, "timed", BUILT, false, None);
+        publish(&table, "standing", BUILT, false, None);
         let read = [replica(&table, "timed", Rule::Timed(60.0)), replica(&table, "standing", Rule::Standing)];
         let built = |judged: Judged| judged.read.iter().map(|r| r.built_us).collect::<Vec<_>>();
         let first = BUILT as i64 * 1_000_000;
@@ -163,7 +163,7 @@ mod tests {
         assert!(judged(&read, at(61.0)).is_none());
         assert!(judged(&read[1..], at(61.0)).is_some());
         // Refreshed: the same kept read, of the new copy.
-        publish(&table, "timed", BUILT + 61.5, false);
+        publish(&table, "timed", BUILT + 61.5, false, None);
         assert_eq!(built(judged(&read, at(62.0)).unwrap()), [first + 61_500_000, first]);
         // Of no facts, or a clock before 1970: Python's.
         assert!(judged(&[replica(&table, "other", Rule::Standing)], at(0.0)).is_none());
@@ -172,20 +172,20 @@ mod tests {
     }
 
     #[test]
-    fn an_old_copy_is_served_while_its_permission_lasts_and_says_so_only_when_its_refresh_failed() {
+    fn an_old_copy_is_served_under_its_permission_and_says_so_only_when_its_refresh_failed() {
         let table = Arc::new(Held(Table::new()));
         let read = [replica(&table, "t", Rule::Timed(1.0))];
         for warn in [false, true] {
-            let seq = publish(&table, "t", BUILT, warn);
-            let old = Old { until: BUILT + 10.2, warn, state: "s".into() };
-            assert!(table.0.grant_old(&read[0].key, seq, old));
+            publish(&table, "t", BUILT, warn, Some(Old { warn }));
             let given = judged(&read, at(10.1)).unwrap();
             assert_eq!(given.read[0].past, warn);
             let said: &[&str] = &[
                 r#"{"t":"2026-12-23T04:26:40.000123+00:00","as of ":"2026-12-23T04:26:40.000123+00:00"}"#,
             ];
             assert_eq!(given.warnings.iter().map(|w| &**w).collect::<Vec<_>>(), if warn { said } else { &[] });
-            // Nobody re-read the record since: the permission lapses.
+            assert_eq!(table.0.take_past().len(), 1);
+            // Published again with none: Python's.
+            publish(&table, "t", BUILT, warn, None);
             assert!(judged(&read, at(10.2)).is_none());
         }
     }

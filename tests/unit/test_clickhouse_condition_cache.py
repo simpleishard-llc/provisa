@@ -100,7 +100,7 @@ def test_a_server_without_the_setting_is_sent_nothing(monkeypatch):
 
 def test_the_native_client_sends_it_with_every_statement():
     backend = _NativeBackend(host="127.0.0.1", port=9000, username="u", password="p")
-    assert backend._client.settings == {SETTING: 0}
+    assert backend._client.settings == {SETTING: 0, "join_use_nulls": "1"}
     assert backend._client.connection.settings_is_important is False
 
 

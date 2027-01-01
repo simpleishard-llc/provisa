@@ -31,14 +31,12 @@ import {
 import { DataMultiSelect as MultiSelect, Select } from "../components/Select";
 import {
   AlertCircle,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   ChevronUp,
-  Copy,
   Download,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -59,6 +57,7 @@ import "./JsonApiPage.css";
 import { ExploreMain, ExploreShell, ExploreSide } from "../components/explore/ExploreShell";
 import { ResultPanel } from "../components/explore/ResultPanel";
 import { ShortcutButton } from "../components/shortcut/ShortcutButton";
+import { CopyButton } from "../components/CopyButton";
 import { Tip } from "../components/Tip";
 import { ParamsSection } from "./jsonapi/ParamsSection";
 import { CommandCallPanel } from "./jsonapi/CommandCallPanel";
@@ -138,7 +137,6 @@ export function JsonApiPage() {
   const [viewTab, setViewTab] = useState<"summary" | "raw">("summary");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string>("");
-  const [copied, setCopied] = useState(false);
   const [fieldsOpen, setFieldsOpen] = useState(false);
   const [includeOpen, setIncludeOpen] = useState(false);
 
@@ -498,7 +496,7 @@ export function JsonApiPage() {
         });
         const json = await res.json();
         if (!res.ok) {
-          setError(serverMessage(json.errors?.[0], JSON.stringify(json)));
+          setError(serverMessage(json.errors?.[0] ?? json, requestFailed("JSON:API", res.status)));
           setParsedDoc(null);
         } else {
           setParsedDoc(json);
@@ -563,14 +561,6 @@ export function JsonApiPage() {
   async function handlePaginate(target: string | null) {
     if (!target) return;
     await fetchUrl(target);
-  }
-
-  function handleCopy() {
-    const copyTarget = activeUrl || url;
-    if (!copyTarget) return;
-    void navigator.clipboard.writeText(window.location.origin + copyTarget);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
   }
 
   const relationshipTitle = useCallback(
@@ -931,6 +921,7 @@ export function JsonApiPage() {
           }
           loading={running}
           mt="sm"
+          data-changes="true"
           data-testid="jsonapi-run-button"
         >
           {running ? t("jsonApiPage.runningButton") : t("jsonApiPage.runButton")}
@@ -944,18 +935,11 @@ export function JsonApiPage() {
           </Badge>
           <span className="jsonapi-url">{displayUrl || "—"}</span>
           {displayUrl && (
-            <Tip text={copied ? t("jsonApiPage.copied") : t("jsonApiPage.copyUrlAria")} named>
-              <ActionIcon
-                className="jsonapi-copy-btn"
-                variant="subtle"
-                size="sm"
-                aria-label={copied ? t("jsonApiPage.copied") : t("jsonApiPage.copyUrlAria")}
-                onClick={handleCopy}
-                data-testid="jsonapi-copy-button"
-              >
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-              </ActionIcon>
-            </Tip>
+            <CopyButton
+              text={window.location.origin + displayUrl}
+              hint={t("jsonApiPage.copyUrlAria")}
+              testId="jsonapi-copy-button"
+            />
           )}
         </div>
 

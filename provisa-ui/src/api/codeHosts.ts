@@ -13,6 +13,7 @@
 // switches the source to built mode), its host's status, re-pinning, and going back to dev.
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -104,7 +105,7 @@ export async function connectHost(
 }
 
 export async function backToDev(orgId: string, sourceId: string): Promise<void> {
-  await ok(await post(`${base(orgId, sourceId)}/dev`), "backToDev");
+  await ok(await changesTables(post(`${base(orgId, sourceId)}/dev`)), "backToDev");
 }
 
 export async function fetchHostStatus(orgId: string, sourceId: string): Promise<HostStatus> {
@@ -116,7 +117,10 @@ export async function repin(
   sourceId: string,
   codeHash: string,
 ): Promise<{ content_hash: string }> {
-  return ok(await post(`${base(orgId, sourceId)}/repin`, { code_hash: codeHash }), "repin");
+  return ok(
+    await changesTables(post(`${base(orgId, sourceId)}/repin`, { code_hash: codeHash })),
+    "repin",
+  );
 }
 
 /** A function the source's code exports, and what it is. */

@@ -76,6 +76,21 @@ def _kept(schema: str, name: str) -> str:
     return f"{_KEPT[schema]}.{name}"
 
 
+def placements(names: dict, schemas: tuple[str, ...]) -> list[tuple[str, str, str]]:
+    """Where each of ``names``' functions is a table: ``(schema, relation name, function)``. A
+    function is a table of its own name in every one of ``schemas``; one its code binds to a
+    relation (REQ-2486, ``@relation``) is that relation, in its schema alone."""
+    placed: list[tuple[str, str, str]] = []
+    for schema in schemas:
+        for function, table in sorted(names.items()):
+            bound = table["relation"]
+            if bound is None:
+                placed.append((schema, function, function))
+            elif bound[0] == schema:
+                placed.append((schema, bound[1], function))
+    return placed
+
+
 def build(db: Any, names: dict, schemas: tuple[str, ...]) -> dict[str, list[int]]:
     """The catalog of ``names``' functions in ``db``, each a table of every one of ``schemas``
     (the schemas the attaching Provisa registered the source's tables under); each function's
@@ -100,34 +115,34 @@ def build(db: Any, names: dict, schemas: tuple[str, ...]) -> dict[str, list[int]
     formatted = [(oid, format_type(oid)) for oid in TYPES]
     oids: dict[str, list[int]] = {}
     classes, attributes, standard_tables, standard_columns, tables_view = [], [], [], [], []
-    placed = [(s, f, t) for s in schemas for f, t in sorted(names.items())]
-    for index, (schema, function, table) in enumerate(placed):
+    for index, (schema, relation, function) in enumerate(placements(names, schemas)):
+        table = names[function]
         oid = _FIRST_TABLE_OID + 2 * index
         rowtype = oid + 1
         oids.setdefault(function, []).append(oid)
         columns = [*table["columns"], *table["parameters"]]
-        classes.append(_class(oid, function, namespaces[schema], rowtype, len(columns)))
+        classes.append(_class(oid, relation, namespaces[schema], rowtype, len(columns)))
         types.append(
             pg_type_row(
-                (rowtype, function, namespaces[schema], -1, "c", "C", False, 0, False, "d", "x"),
+                (rowtype, relation, namespaces[schema], -1, "c", "C", False, 0, False, "d", "x"),
                 array=0,
                 relid=oid,
             )
         )
-        formatted.append((rowtype, function))
+        formatted.append((rowtype, relation))
         standard_tables.append(
-            {"table_catalog": DATABASE, "table_schema": schema, "table_name": function,
+            {"table_catalog": DATABASE, "table_schema": schema, "table_name": relation,
              "table_type": "BASE TABLE"}
         )  # fmt: skip
         tables_view.append(
-            {"schemaname": schema, "tablename": function, "tableowner": OWNER,
+            {"schemaname": schema, "tablename": relation, "tableowner": OWNER,
              "hasindexes": False, "hasrules": False, "hastriggers": False, "rowsecurity": False}
         )  # fmt: skip
         for number, column in enumerate(columns, start=1):
             type_oid = ir_type_oid(column["type"])
             attributes.append(_attribute(oid, column["name"], type_oid, number))
             standard_columns.append(
-                {"table_catalog": DATABASE, "table_schema": schema, "table_name": function,
+                {"table_catalog": DATABASE, "table_schema": schema, "table_name": relation,
                  "column_name": column["name"], "ordinal_position": number, "is_nullable": "YES",
                  "data_type": standard_type_name(type_oid), "udt_schema": "pg_catalog",
                  "udt_name": typname(type_oid)}

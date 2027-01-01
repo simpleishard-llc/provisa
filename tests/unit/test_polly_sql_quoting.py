@@ -100,7 +100,15 @@ class TestTheChatQuotesWhatItHandsOn:
         seen = {}
 
         async def _run_sql(
-            state, role, sql, limit=None, offset=0, *, redirect=False, redirect_format=None
+            state,
+            role,
+            sql,
+            limit=None,
+            offset=0,
+            *,
+            redirect=False,
+            redirect_format=None,
+            params=None,
         ):
             seen["sql"] = sql
             return {"columns": [], "rows": [], "row_count": 0, "truncated": False}
@@ -118,7 +126,15 @@ class TestTheChatQuotesWhatItHandsOn:
         seen = {}
 
         async def _run_sql(
-            state, role, sql, limit=None, offset=0, *, redirect=False, redirect_format=None
+            state,
+            role,
+            sql,
+            limit=None,
+            offset=0,
+            *,
+            redirect=False,
+            redirect_format=None,
+            params=None,
         ):
             seen["sql"] = sql
             return {"columns": [], "rows": [], "row_count": 0, "truncated": False}

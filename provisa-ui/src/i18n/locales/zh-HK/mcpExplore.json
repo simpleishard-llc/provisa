@@ -1,6 +1,6 @@
 {
   "mcpExplore": {
-    "intro": "與 AI 助理對話，它會透過外部代理程式所用的受治理 MCP 工具瀏覽目錄並為你執行 SQL。",
+    "intro": "與 AI 助理對話，它會透過 AI 用戶端所用的受治理 MCP 工具瀏覽目錄並為你執行 SQL。",
     "roleNote": "目前角色：{{role}}",
     "noRole": "（無角色）",
     "thinking": "助理處理中…",
@@ -14,8 +14,8 @@
     "toolErrorTooltip": "{{name}} 失敗。助理已收到該錯誤，可能會改用其他引數重試。",
     "roleNoteHelpTitle": "本工作階段所使用的角色",
     "toolExplainTooltip": "{{name}} 已完成。點擊查看它發送的語句和實際執行的語句。",
-    "explainTitle": "智能體的查詢執行了甚麼",
-    "explainSent": "智能體發送的語句",
+    "explainTitle": "助理的查詢執行了甚麼",
+    "explainSent": "助理發送的語句",
     "explainRan": "實際執行的語句,已按 {{role}} 管治"
   }
 }

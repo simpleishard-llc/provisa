@@ -21,6 +21,9 @@ attaches (codehost.residual).
   the same. Nulls last is DuckDB's own order in either direction, and needs no key. Only a
   SELECT's own ORDER BY: a window's or an aggregate's is no scan's, and a UNION's orders the
   union's rows, which no one scan answers (DuckDB takes no expression key there).
+- A PostgreSQL array literal (``'{3,4}'::integer[]``, as postgres_fdw sends an IN list as
+  ``x = ANY (...)``) is written as an array of its elements, each cast to the element type:
+  DuckDB reads no ``{...}`` text as an array and refused the statement (REQ-2489).
 
 Each is idempotent.
 
@@ -49,20 +52,27 @@ def _engine_errors() -> dict[str, type[Exception]]:
     does not load it; one that streams DuckDB's answers has it loaded already."""
     import duckdb
 
-    return {
+    errors: dict[str, type[Exception]] = {
         name.removesuffix("Exception").lower(): cls
         for name, cls in vars(duckdb).items()
         if name.endswith("Exception") and isinstance(cls, type) and issubclass(cls, duckdb.Error)
     }
+    # DuckDB names a transaction's error "TransactionContext Error" and raises it as a
+    # TransactionException (a database name already used by another database in the transaction).
+    errors["transactioncontext"] = duckdb.TransactionException
+    # What an extension throws in its own words, a kind DuckDB has no exception for.
+    errors["invalid"] = duckdb.Error
+    return errors
 
 
 def engine_error(error: OSError) -> Exception:
     """The exception DuckDB raises for the error its Arrow reader raised as ``error``; ``error``
-    itself where its message names no kind DuckDB has an exception for."""
+    itself where its message names no kind DuckDB has an exception for. An extension's own error
+    ("Invalid Error: ...") is told in its words alone, as DuckDB raises it."""
     message = str(error)
     kind, sep, _ = message.partition(" Error: ")
     raised = _engine_errors().get(kind.replace(" ", "").lower()) if sep else None
-    return error if raised is None else raised(message)
+    return error if raised is None else raised(message.removeprefix("Invalid Error: "))
 
 
 def escape_likes(tree: exp.Expr) -> exp.Expr:
@@ -112,6 +122,92 @@ def _returned(key: exp.Expr, select: exp.Select) -> exp.Expr:
     return key
 
 
+class NotArrayLiteral(ValueError):
+    """Text that is no one-dimensional PostgreSQL array literal."""
+
+
+def pg_array_elements(text: str) -> list[str | None]:
+    """The elements of a one-dimensional PostgreSQL array literal (``{3,4}``, ``{"a b",NULL}``),
+    each its text, None for a NULL; :class:`NotArrayLiteral` for any other text, a nested
+    array's among it."""
+    if not (text.startswith("{") and text.endswith("}")):
+        raise NotArrayLiteral(text)
+    body = text[1:-1]
+    if not body.strip():
+        return []
+    elements: list[str | None] = []
+    i = 0
+    while True:
+        while i < len(body) and body[i].isspace():
+            i += 1
+        if i < len(body) and body[i] == '"':
+            i += 1
+            held: list[str] = []
+            while i < len(body) and body[i] != '"':
+                if body[i] == "\\":
+                    i += 1
+                if i < len(body):
+                    held.append(body[i])
+                    i += 1
+            if i >= len(body):
+                raise NotArrayLiteral(text)
+            elements.append("".join(held))
+            i += 1
+            while i < len(body) and body[i].isspace():
+                i += 1
+        else:
+            end = body.find(",", i)
+            end = len(body) if end < 0 else end
+            raw = body[i:end].strip()
+            if not raw or raw[0] in '{"':
+                raise NotArrayLiteral(text)
+            elements.append(None if raw.upper() == "NULL" else raw)
+            i = end
+        if i >= len(body):
+            return elements
+        if body[i] != ",":
+            raise NotArrayLiteral(text)
+        i += 1
+
+
+def array_literal(node: exp.Expr) -> tuple[list[str | None], exp.DataType] | None:
+    """A cast of PostgreSQL array text to an array type (``'{3,4}'::integer[]``): its elements
+    (:func:`pg_array_elements`) and its element type; None for any other node."""
+    if not (
+        isinstance(node, exp.Cast)
+        and isinstance(node.this, exp.Literal)
+        and node.this.is_string
+        and node.to.is_type(exp.DataType.Type.ARRAY)
+        and len(node.to.expressions) == 1
+    ):
+        return None
+    try:
+        return pg_array_elements(node.this.this), node.to.expressions[0]
+    except NotArrayLiteral:
+        return None
+
+
+def arrays_as_elements(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each PostgreSQL array literal written as an array of its elements, each a
+    cast of its text to the element type (a NULL a null)."""
+
+    def _elements(node: exp.Expr) -> exp.Expr:
+        found = array_literal(node)
+        if found is None:
+            return node
+        elements, kind = found
+        return exp.Array(
+            expressions=[
+                exp.Null()
+                if element is None
+                else exp.Cast(this=exp.Literal.string(element), to=kind.copy())
+                for element in elements
+            ]
+        )
+
+    return tree.transform(_elements)
+
+
 def as_duckdb(tree: exp.Expr) -> str:
     """``tree`` (parsed in any dialect) as DuckDB text that answers as PostgreSQL does."""
-    return null_order_as_key(escape_likes(tree)).sql(dialect="duckdb")
+    return null_order_as_key(escape_likes(arrays_as_elements(tree))).sql(dialect="duckdb")

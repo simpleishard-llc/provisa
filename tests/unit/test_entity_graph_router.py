@@ -192,6 +192,8 @@ async def plane(monkeypatch, control_plane):
         await store.create_entity(conn, region, by="u-entity_steward")
     monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
+    # None of the plane's tables is in a build: SERVED below says what a reader is served.
+    monkeypatch.setattr(appmod.state, "tables", [], raising=False)
     monkeypatch.setattr(appmod.state, "role_build_inputs", {"withdrawn_tables": []}, raising=False)
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
     # The columns the last build serves a role reaching the gleif domain.
@@ -547,7 +549,17 @@ def hub(monkeypatch):
 
     governed, roles = _hub_store(_HUB_ROWS, _HUB_VALUES)
     monkeypatch.setattr(_entity_rows, "_governed", governed)
+    _built(monkeypatch, {"lei"})
     return roles
+
+
+def _built(monkeypatch, entities: set[str]) -> None:
+    """The entities whose hubs stand built."""
+
+    async def built(_state, _kind) -> set[str]:
+        return entities
+
+    monkeypatch.setattr("provisa.api.mcp.entity_tools._built", built)
 
 
 async def _found(q: str, role: str = "gleif_steward") -> list[str]:
@@ -614,9 +626,18 @@ async def test_blank_text_answers_the_first_rows_by_name_and_says_there_are_more
     many = [(f"k{i:02}", f"Name {i:02}") for i in range(_entity_rows.ROWS_SHOWN + 1)]
     governed, _roles = _hub_store([*many, ("z", "Retired Ltd")], [])
     monkeypatch.setattr(_entity_rows, "_governed", governed)
+    _built(monkeypatch, {"lei"})
     answer = await router.find_rows(_request("gleif_steward"), "lei", " ")  # type: ignore[arg-type]
     assert [r["display_name"] for r in answer["rows"]] == [n for _, n in many[:-1]]
     assert answer["more"] is True
+
+
+@pytest.mark.parametrize("text", ["", "alpha"])
+async def test_an_entity_not_built_yet_has_no_rows_to_find(plane, hub, monkeypatch, text):
+    # Between its definition and its first build a read of its hub is refused (ViewAgeUnknown).
+    _built(monkeypatch, set())
+    assert await _found(text) == []
+    assert hub == []
 
 
 async def test_finding_a_hub_row_needs_the_entities_domain_and_the_entity(plane, hub):

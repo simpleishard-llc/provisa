@@ -174,11 +174,13 @@ jobs:
       # not one line of error text, no artifact). Stopped by its own limit it prints every
       # failure and writes the HTML and JSON reports, which the steps after this one upload.
       # A named spec that is not there fails here: with --pass-with-no-tests a mistyped one would
-      # otherwise run nothing and pass.
+      # otherwise run nothing and pass. So does a file:line target no test of the lane starts at
+      # (require-line-targets.sh); a whole file with no test in this job stays allowed.
       # `pyspy` (dispatch input, off by default): every backend recorded by py-spy into pyspy/,
       # uploaded with the report; each recording is written when its backend exits at Playwright's end.
       run: >-
-        for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}" || { echo "::error::no spec ${spec%%:*}"; exit 1; }; done; 
+        for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}" || { echo "::error::no spec ${spec%%:*}"; exit 1; }; done;
+        bash ../scripts/ci/lanes/require-line-targets.sh "$PROVISA_E2E_SPECS" --project=core --project=core-provisioning;
         if [ -n "$PROVISA_PYSPY" ]; then uv pip install --python ../.venv/bin/python py-spy; { nohup bash ../scripts/ci/lanes/pyspy-watch.sh "$PWD/pyspy" "$PWD/../.venv/bin/py-spy" > pyspy-watch.log 2>&1 & }; fi;
         PLAYWRIGHT_JSON_OUTPUT_NAME=playwright-results.json
         npx playwright test --project=core --shard=$PROVISA_E2E_SHARD --global-timeout=5700000 --reporter=line,html,json $PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}
@@ -256,12 +258,14 @@ jobs:
       # not one line of error text, no artifact). Stopped by its own limit it prints every
       # failure and writes the HTML and JSON reports, which the steps after this one upload.
       # A named spec that is not there fails here: with --pass-with-no-tests a mistyped one would
-      # otherwise run nothing and pass.
+      # otherwise run nothing and pass. So does a file:line target no test of the lane starts at
+      # (require-line-targets.sh); a whole file with no test in this job stays allowed.
       # The shard's files are handed to Playwright as a test list (provisioning_shards.py), not as
       # positional files: named files would have global setup start the demo sources each one
       # reads (e2e/resolve-needed-sources.ts), and a dispatch's named specs narrow the list.
       run: >-
         for spec in $PROVISA_E2E_SPECS; do test -f "${spec%%:*}" || { echo "::error::no spec ${spec%%:*}"; exit 1; }; done;
+        bash ../scripts/ci/lanes/require-line-targets.sh "$PROVISA_E2E_SPECS" --project=core --project=core-provisioning;
         PROVISA_E2E_TEST_LIST=$(../.venv/bin/python ../scripts/ci/lanes/provisioning_shards.py $PROVISA_E2E_SHARD provisioning-shard.txt) || exit 1;
         PLAYWRIGHT_JSON_OUTPUT_NAME=playwright-results.json
         npx playwright test --project=core-provisioning --workers=1 --global-timeout=7500000 --reporter=line,html,json $PROVISA_E2E_TEST_LIST $PROVISA_E2E_SPECS ${PROVISA_E2E_SPECS:+--pass-with-no-tests}

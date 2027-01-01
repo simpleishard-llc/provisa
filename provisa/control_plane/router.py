@@ -11,21 +11,34 @@ clients — ``app.include_router`` sat behind a ``state.multitenancy`` branch th
 f61d2974), so every one of these paths 404'd for the whole life of the prefix.
 """
 
-# Requirements: REQ-073, REQ-1355
+# Requirements: REQ-073, REQ-1355, REQ-1913
 
 from __future__ import annotations
 
 import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from provisa.api.admin._platform_guard import require_deployment_settings
 from provisa.api.errors import ApiError
 from provisa.control_plane.entitlements import UnknownTierError, parse_tier
 from provisa.control_plane.models import DataPlane, Org
 from provisa.control_plane.store import control_plane_store
 
-router = APIRouter(prefix="/control-plane", tags=["control-plane"])
+
+async def _platform_administrator(request: Request) -> None:  # REQ-1913, REQ-1337
+    """The registry of organizations and data planes is the platform's, reads included. ``async``
+    so it runs on the request's own thread, as the handlers below do (REQ-1882)."""
+    require_deployment_settings(request)
+
+
+# On the router, so a route added here is asked for the same right.
+router = APIRouter(
+    prefix="/control-plane",
+    tags=["control-plane"],
+    dependencies=[Depends(_platform_administrator)],
+)
 
 _store = control_plane_store()
 

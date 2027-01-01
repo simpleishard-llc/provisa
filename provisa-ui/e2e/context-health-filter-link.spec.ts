@@ -17,7 +17,7 @@ import { test, expect } from "./coverage";
 // The identity bootstrap (app boot, /setup/status, /auth/me, roles) precedes the list.
 test.describe.configure({ timeout: 120_000 });
 
-test("the Visible to agents count opens the term list with no term, at 1280px", async ({
+test("the Visible to AI count opens the term list with no term, at 1280px", async ({
   page,
   request,
 }) => {

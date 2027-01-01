@@ -77,6 +77,7 @@ export function EnvironmentActions({
             <Menu.Dropdown>
               {ENVIRONMENT_STAGES.map((stage) => (
                 <Menu.Item
+                  data-changes="true"
                   key={stage}
                   disabled={stage === e.stage}
                   onClick={() => onStage(stage)}
@@ -90,6 +91,7 @@ export function EnvironmentActions({
           {/* REQ-1504: a protected environment takes merges and pulls as proposals. The button
             says what pressing it does. */}
           <Button
+            data-changes="true"
             disabled={!canAdminister}
             leftSection={
               e.protected ? <LockOpen size={14} aria-hidden /> : <Lock size={14} aria-hidden />
@@ -101,7 +103,12 @@ export function EnvironmentActions({
           </Button>
           {/* REQ-1524: the repair for a drifted projection, offered where the drift is shown. */}
           {e.drifted && (
-            <Button loading={busy} onClick={onRebuild} data-testid={`env-panel-rebuild-${e.name}`}>
+            <Button
+              data-changes="true"
+              loading={busy}
+              onClick={onRebuild}
+              data-testid={`env-panel-rebuild-${e.name}`}
+            >
               {t("environmentsTab.rebuild")}
             </Button>
           )}
@@ -116,6 +123,7 @@ export function EnvironmentActions({
             to take what the remote holds. Both are asked for here rather than run on a timer. */}
           <Tip text={t("environmentsTab.push")} named>
             <ActionIcon
+              data-changes="true"
               loading={busy}
               onClick={onPush}
               aria-label={t("environmentsTab.push")}
@@ -126,6 +134,7 @@ export function EnvironmentActions({
           </Tip>
           <Tip text={t("environmentsTab.pull")} named>
             <ActionIcon
+              data-changes="true"
               loading={busy}
               onClick={onPull}
               aria-label={t("environmentsTab.pull")}

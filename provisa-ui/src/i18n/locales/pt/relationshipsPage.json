@@ -32,7 +32,7 @@
     "lastPage": "Última página",
     "pageOf": "Página {{page}} / {{totalPages}}",
     "purposeTitle": "Para que servem os relacionamentos",
-    "purposeBody": "Um relacionamento declara como duas tabelas se juntam, inclusive entre fontes diferentes. Com um declarado, uma consulta, um agente ou o diagrama ER podem passar de uma tabela a outra sem adivinhar uma junção. As junções são governadas, então uma função só percorre os relacionamentos sobre os quais tem direitos.",
+    "purposeBody": "Um relacionamento declara como duas tabelas se juntam, inclusive entre fontes diferentes. Com um declarado, uma consulta, a IA ou o diagrama ER podem passar de uma tabela a outra sem adivinhar uma junção. As junções são governadas, então uma função só percorre os relacionamentos sobre os quais tem direitos.",
     "purposeAdd": "Declare um à mão quando souber as chaves, ou use Sugerir com IA para propor candidatos e aceitar ou rejeitar cada um.",
     "purposeAria": "Sobre os relacionamentos",
     "erdHelpTitle": "Diagrama entidade-relacionamento",

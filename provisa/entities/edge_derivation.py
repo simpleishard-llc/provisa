@@ -80,7 +80,6 @@ class TermEdge:
     from_term_id: int
     to_term_id: int
     rel_type: str
-    alias: str | None = None
 
 
 def referenced_end(
@@ -463,18 +462,18 @@ async def association_relationships(conn: "Connection") -> list[dict]:
 
 
 async def confirmed_term_edges(conn: "Connection") -> list[TermEdge]:
-    """Every confirmed PART_OF and RELATED_TO term edge (REQ-2281 rule 3)."""
-    from provisa.core.glossary import ALIASED_EDGE_TYPES
+    """Every confirmed PART_OF and RELATED_TO term edge (REQ-2281, amended 2026-12-23)."""
+    from provisa.core.glossary import ENTITY_MEANING_EDGE_TYPES
     from provisa.core.schema_org import glossary_term_edges as e
 
     rows = (
         await conn.execute_core(
-            select(e.c.from_term_id, e.c.to_term_id, e.c.rel_type, e.c.alias)
-            .where(e.c.rel_type.in_(ALIASED_EDGE_TYPES) & (e.c.status == "confirmed"))
+            select(e.c.from_term_id, e.c.to_term_id, e.c.rel_type)
+            .where(e.c.rel_type.in_(ENTITY_MEANING_EDGE_TYPES) & (e.c.status == "confirmed"))
             .order_by(e.c.id)
         )
     ).fetchall()
-    return [TermEdge(r.from_term_id, r.to_term_id, r.rel_type, r.alias) for r in rows]
+    return [TermEdge(r.from_term_id, r.to_term_id, r.rel_type) for r in rows]
 
 
 async def _inputs(

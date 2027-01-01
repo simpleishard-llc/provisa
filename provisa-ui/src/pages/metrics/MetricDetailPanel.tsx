@@ -9,18 +9,21 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Group, Stack, Text } from "@mantine/core";
+import { Fragment } from "react";
+import { ActionIcon, Badge, Group, Stack, Text } from "@mantine/core";
 import { Pencil } from "lucide-react";
-import type { Metric } from "../../types/admin";
+import type { Metric, MetricDimension } from "../../types/admin";
 import { PanelActions } from "../../components/list/SplitPane";
 import { PanelDelete } from "../../components/list/PanelDelete";
 import { PanelDuplicate } from "../../components/list/PanelDuplicate";
+import { FavoriteButton } from "../../components/FavoriteButton";
 import { Tip } from "../../components/Tip";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { TagControl } from "../../components/TagControl";
 import { EntityLink } from "../../components/EntityLink";
+import { commaSeparated, entityName } from "../../components/entityName";
+import { EntryRoles } from "../../components/RestrictedToCell";
 import { MetricQueryLinks } from "./MetricQueryLinks";
-import { dimensionLabel } from "./metricQueries";
 
 interface MetricDetailPanelProps {
   /** REQ-2259: the Context group's Metrics page -- no Edit, Duplicate or Delete, no tag edits,
@@ -29,7 +32,6 @@ interface MetricDetailPanelProps {
   m: Metric;
   /** REQ-1319: the role Explore runs as; the Query it line offers the surfaces it is served. */
   actingRole: string | null;
-  dependentViews: string[];
   /** REQ-1319 (amended 2026-12-04): the metric's domains the user does not reach; while any is
    * named, Edit and Delete are disabled, as the server refuses them. */
   outOfReach: string[];
@@ -40,15 +42,17 @@ interface MetricDetailPanelProps {
   onDelete: () => Promise<boolean | void>;
 }
 
-// A metric's Edit, Duplicate and Delete. In the page's detail panel they sit in its pinned head
+// A metric's star, Edit, Duplicate and Delete; read-only, the star alone. In the page's detail panel they sit in its pinned head
 // (PanelActions); the form's Save and Cancel take their place while it is open.
 function MetricActions({
+  readOnly,
   m,
   outOfReach,
   onEdit,
   onDuplicate,
   onDelete,
 }: {
+  readOnly: boolean;
   m: Metric;
   outOfReach: string[];
   onEdit: () => void;
@@ -67,41 +71,115 @@ function MetricActions({
     <PanelActions>
       <fieldset className="panel-action-set">
         <Group gap="xs">
-          <Tip text={blocked ?? t("metricsPage.editMetric", { name: m.name })} named={!blocked}>
-            {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
-            <span>
-              <ActionIcon
-                aria-label={t("metricsPage.editMetric", { name: m.name })}
-                data-testid={`metric-detail-edit-${m.name}`}
+          {/* REQ-2425: whoever reads the metric keeps it. */}
+          <FavoriteButton
+            label={m.name}
+            target={{ kind: "metric", objectId: m.name }}
+            data-testid={`metric-detail-favorite-${m.name}`}
+          />
+          {!readOnly && (
+            <>
+              <Tip text={blocked ?? t("metricsPage.editMetric", { name: m.name })} named={!blocked}>
+                {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
+                <span>
+                  <ActionIcon
+                    aria-label={t("metricsPage.editMetric", { name: m.name })}
+                    data-testid={`metric-detail-edit-${m.name}`}
+                    disabled={blocked !== null}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEdit();
+                    }}
+                  >
+                    <Pencil size={14} />
+                  </ActionIcon>
+                </span>
+              </Tip>
+              <PanelDuplicate
+                name={m.name}
+                onDuplicate={onDuplicate}
+                testId={`metric-detail-duplicate-${m.name}`}
+              />
+              <PanelDelete
+                itemKey={m.name}
+                title={t("metricsPage.deleteTitle")}
+                consequence={t("metricsPage.deleteConfirm", { name: m.name })}
+                ariaLabel={t("metricsPage.deleteMetric", { name: m.name })}
+                testId={`metric-detail-delete-${m.name}`}
+                confirmTestId="metric-delete-modal"
+                onDelete={onDelete}
                 disabled={blocked !== null}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onEdit();
-                }}
-              >
-                <Pencil size={14} />
-              </ActionIcon>
-            </span>
-          </Tip>
-          <PanelDuplicate
-            name={m.name}
-            onDuplicate={onDuplicate}
-            testId={`metric-detail-duplicate-${m.name}`}
-          />
-          <PanelDelete
-            itemKey={m.name}
-            title={t("metricsPage.deleteTitle")}
-            consequence={t("metricsPage.deleteConfirm", { name: m.name })}
-            ariaLabel={t("metricsPage.deleteMetric", { name: m.name })}
-            testId={`metric-detail-delete-${m.name}`}
-            confirmTestId="metric-delete-modal"
-            onDelete={onDelete}
-            disabled={blocked !== null}
-            tip={blocked ?? undefined}
-          />
+                tip={blocked ?? undefined}
+              />
+            </>
+          )}
         </Group>
       </fieldset>
     </PanelActions>
+  );
+}
+
+/** The expression as written, each table and column it names a link to it (REQ-2259). */
+function Expression({ m }: { m: Metric }) {
+  return (
+    <Text component="span" size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>
+      {m.expressionParts.map((part, i) => (
+        <Fragment key={i}>
+          {part.tableId === null ? (
+            part.text
+          ) : part.column === null ? (
+            <EntityLink kind="table" id={part.tableId}>
+              {part.text}
+            </EntityLink>
+          ) : (
+            <EntityLink kind="column" id={part.column} table={part.tableId}>
+              {part.text}
+            </EntityLink>
+          )}
+        </Fragment>
+      ))}
+    </Text>
+  );
+}
+
+/** The dimensions by table, in the server's order; a role-playing table once per path. */
+function byTable(dimensions: readonly MetricDimension[]): [string, MetricDimension[]][] {
+  const tables = new Map<string, MetricDimension[]>();
+  for (const d of dimensions) {
+    const key = [...d.path, d.tableId].join(".");
+    const held = tables.get(key);
+    if (held) held.push(d);
+    else tables.set(key, [d]);
+  }
+  return [...tables];
+}
+
+/** REQ-1319, REQ-2259: what the metric can be grouped by: each table, a link, with its columns as
+ * chips that link to them. A role-playing table names its path beside it. */
+function Dimensions({ m }: { m: Metric }) {
+  return (
+    <Stack gap={6} data-testid={`metric-dimensions-${m.name}`}>
+      {byTable(m.dimensionColumns).map(([key, columns]) => {
+        const { tableId, table, path } = columns[0];
+        return (
+          <Group key={key} gap={4} data-testid={`metric-dimensions-${m.name}-${key}`}>
+            <Text component="span" size="sm" ff="monospace">
+              <EntityLink kind="table" id={tableId}>
+                {table}
+              </EntityLink>
+              {path.length > 0 && ` (${path.join(" → ")})`}
+            </Text>
+            {columns.map((d) => (
+              <Badge key={d.name} size="sm" variant="light" ff="monospace" tt="none">
+                <EntityLink kind="column" id={d.column} table={d.tableId}>
+                  {d.column}
+                </EntityLink>
+              </Badge>
+            ))}
+          </Group>
+        );
+      })}
+    </Stack>
   );
 }
 
@@ -111,7 +189,6 @@ export function MetricDetailPanel({
   readOnly = false,
   m,
   actingRole,
-  dependentViews,
   outOfReach,
   onEdit,
   onDuplicate,
@@ -121,15 +198,14 @@ export function MetricDetailPanel({
 
   return (
     <Stack gap="sm" data-testid={`metric-detail-${m.name}`}>
-      {!readOnly && (
-        <MetricActions
-          m={m}
-          outOfReach={outOfReach}
-          onEdit={onEdit}
-          onDuplicate={onDuplicate}
-          onDelete={onDelete}
-        />
-      )}
+      <MetricActions
+        readOnly={readOnly}
+        m={m}
+        outOfReach={outOfReach}
+        onEdit={onEdit}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+      />
       <MetricQueryLinks metric={m.name} dimensions={m.dimensions} actingRole={actingRole} />
       {/* Every value of the metric, under its form's labels. */}
       <DetailFields
@@ -147,32 +223,55 @@ export function MetricDetailPanel({
           },
           {
             label: t("metricsPage.fieldExpression"),
-            value: (
-              <Text component="span" size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>
-                {m.expression}
-              </Text>
-            ),
+            value: <Expression m={m} />,
           },
           { label: t("metricsPage.fieldDatatype"), value: m.datatype },
           { label: t("metricsPage.fieldDescription"), value: m.description },
           { label: t("metricsPage.fieldAiContext"), value: m.aiContext },
           // REQ-2243: the glossary term the metric names.
-          { label: t("metricsPage.fieldTerm"), value: m.term },
+          {
+            label: t("metricsPage.fieldTerm"),
+            value:
+              m.term !== null && m.termId !== null ? (
+                <EntityLink kind="term" id={m.termId}>
+                  {m.term}
+                </EntityLink>
+              ) : (
+                m.term
+              ),
+          },
           // REQ-2208: a metric carries tags as the model's objects do.
           {
             label: t("metricsPage.fieldTags"),
-            value: <TagControl objectType="metric" metricName={m.name} readOnly={readOnly} />,
+            value: (
+              <TagControl objectType="metric" metricName={m.name} readOnly={readOnly} asField />
+            ),
           },
           {
             label: t("metricsPage.builderFact"),
-            value: m.fromFact ?? t("metricsPage.detail.handAuthored"),
+            value:
+              m.fromFact === null ? (
+                t("metricsPage.detail.handAuthored")
+              ) : m.factTableId === null ? (
+                m.fromFact
+              ) : (
+                <EntityLink kind="table" id={m.factTableId}>
+                  {m.fromFact}
+                </EntityLink>
+              ),
           },
           // REQ-1319 (amended 2026-12-04): its domains, derived from the tables it reads.
           {
             label: t("metricsPage.fieldDomains"),
             value: (
               <Text component="span" size="sm" data-testid={`metric-domains-${m.name}`}>
-                {m.domains.length ? m.domains.join(", ") : t("metricsPage.detail.noDomains")}
+                {m.domains.length
+                  ? commaSeparated(
+                      m.domains.map((d) =>
+                        m.listedDomains.includes(d) ? entityName("domain", d) : d,
+                      ),
+                    )
+                  : t("metricsPage.detail.noDomains")}
               </Text>
             ),
           },
@@ -197,17 +296,10 @@ export function MetricDetailPanel({
           // REQ-1319: what it can be grouped by, the server's list, before it is queried.
           {
             label: t("metricsPage.fieldDimensions"),
-            value: (
-              <Text
-                component="span"
-                size="sm"
-                ff="monospace"
-                data-testid={`metric-dimensions-${m.name}`}
-              >
-                {m.dimensions.length
-                  ? m.dimensions.map(dimensionLabel).join(", ")
-                  : t("metricsPage.detail.noDimensions")}
-              </Text>
+            value: m.dimensionColumns.length ? (
+              <Dimensions m={m} />
+            ) : (
+              t("metricsPage.detail.noDimensions")
             ),
           },
           // REQ-1958: null is "not shown to you" (no view_governance), not "granted to everyone".
@@ -217,12 +309,25 @@ export function MetricDetailPanel({
               m.visibleTo === null
                 ? t("tableReadView.notShown")
                 : m.visibleTo.length
-                  ? m.visibleTo.join(", ")
+                  ? commaSeparated(
+                      // "*" is every role, and no role of its own to open.
+                      m.visibleTo.map((entry) =>
+                        entry === "*" ? entry : <EntryRoles entry={entry} />,
+                      ),
+                    )
                   : "*",
           },
           {
             label: t("metricsPage.detail.field.dependentViews"),
-            value: dependentViews.join(", "),
+            value: m.dependentViews.length
+              ? commaSeparated(
+                  m.dependentViews.map((v) => (
+                    <EntityLink kind="view" id={v.tableId}>
+                      {v.name}
+                    </EntityLink>
+                  )),
+                )
+              : null,
           },
         ]}
       />

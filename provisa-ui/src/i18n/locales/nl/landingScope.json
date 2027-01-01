@@ -15,6 +15,11 @@
     "readWaitTimed": "Wachten tot een ingestelde tijd",
     "readWaitNoRows": "Nul rijen teruggeven en landing starten",
     "readWaitSeconds": "Wachttijd (seconden)",
-    "readWaitUpTo": "Wacht tot {{seconds}} s"
+    "readWaitUpTo": "Wacht tot {{seconds}} s",
+    "guaranteeHelp": "Wat een leesactie doet als de kopie van deze tabel niet meer actueel is. Gegarandeerd: ze wacht op de verversing. Niet gegarandeerd: ze wordt beantwoord uit de bestaande kopie en de verversing loopt op de achtergrond. Standaard volgt de tabel haar bron.",
+    "guaranteeOn": "Gegarandeerd",
+    "guaranteeOff": "Niet gegarandeerd",
+    "guaranteeSourceOn": "Zoals de bron: gegarandeerd",
+    "guaranteeSourceOff": "Zoals de bron: niet gegarandeerd"
   }
 }

@@ -15,6 +15,11 @@
     "readWaitTimed": "等待至设定时间",
     "readWaitNoRows": "返回零行并启动落地",
     "readWaitSeconds": "等待（秒）",
-    "readWaitUpTo": "最多等待 {{seconds}} 秒"
+    "readWaitUpTo": "最多等待 {{seconds}} 秒",
+    "guaranteeHelp": "当此表的副本已过时效时，读取如何处理。保证：读取等待刷新完成。不保证：用现有副本应答，刷新在后台运行。默认情况下，表沿用其数据源的设置。",
+    "guaranteeOn": "保证",
+    "guaranteeOff": "不保证",
+    "guaranteeSourceOn": "沿用数据源：保证",
+    "guaranteeSourceOff": "沿用数据源：不保证"
   }
 }

@@ -36,9 +36,9 @@ account of the Python path are in that branch's `RESULTS.md`.
 | `graphql` | `encode_aggregate(batches, columns, aggregate_alias)` | an aggregate field's `{aggregate, nodes}` | the same |
 | `rest` | `encode(batches, columns, aggregate_alias=None)` -> `(body, truncated)` | `{"data": rows}` / `{"data": aggregate}` | `rest_table_endpoint` |
 | `rest` | `encode_csv(batches, columns)` -> `(body, truncated)` | `text/csv` | the same |
-| `jsonapi` | `encode(...)` -> `(body, truncated)` | the compound document: data, relationships, included, meta (total, warnings), links | `_jsonapi_table_endpoint` |
-| `jsonapi` | `encode_group_by(...)`, `encode_aggregate(...)` | `?groupBy=`, `?aggregate` | the same |
-| `odata` | `encode(...)`, `encode_navigation(...)` | an entity set read (expansions with their own nextLinks); `set(key)/navigation` | `odata/router._read`, `_navigate` |
+| `jsonapi` | `document(...)` -> `Document`: `write(batches)` -> `(body, truncated)` | the compound document: data, relationships, included, meta (total, warnings), links | `_jsonapi_table_endpoint` |
+| `jsonapi` | `group_by_document(...)`, `aggregate_document(...)` | `?groupBy=`, `?aggregate` | the same |
+| `odata` | `document(...)`, `navigation_document(...)` | an entity set read (expansions with their own nextLinks); `set(key)/navigation` | `odata/router._read`, `_navigate` |
 
 `joined` is each relationship's matched rows (a to-many's elements, a to-one's objects), which the
 GraphQL stats read instead of walking Python rows; `truncated` is each to-one path that matched

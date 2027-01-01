@@ -1121,9 +1121,7 @@ def copy_formats_supported_binary_rejected(shared_data):
         f"COPY FROM text must be parsed as 'text'; got {shared_data['fmt_from_text']!r}"
     )
 
-    # binary is parsed but _queryresult_to_copy_bytes / _arrow_table_to_copy_bytes only
-    # implement text and csv; binary format falls through to text (no explicit support).
-    # Verify the format value is "binary" — callers must reject it.
+    # FORMAT binary is written by the Rust encoder (REQ-2498); text and csv are written here.
     from provisa.pgwire.copy_handler import _rows_to_copy_text, _rows_to_copy_csv
 
     # text and csv serialisers are callable without error

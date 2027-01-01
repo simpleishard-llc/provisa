@@ -42,6 +42,14 @@ const SHORTCUTS = {
     label: (mac: boolean) => (mac ? "\u2318\\" : "Ctrl+\\"),
     ariaKeys: (mac: boolean) => (mac ? "Meta+\\" : "Control+\\"),
   },
+  /** REQ-2436: ask Polly about what has focus, in a box anchored there. Not Mod-I: CodeMirror's
+   *  default keymap selects the enclosing syntax node with it. */
+  askPolly: {
+    hotkey: "mod+'",
+    keymapKey: "Mod-'",
+    label: (mac: boolean) => (mac ? "\u2318'" : "Ctrl+'"),
+    ariaKeys: (mac: boolean) => (mac ? "Meta+'" : "Control+'"),
+  },
 } satisfies Record<string, Shortcut>;
 
 export type ShortcutId = keyof typeof SHORTCUTS;
@@ -91,4 +99,27 @@ export function useShortcut(id: ShortcutId, run: () => void, enabled: boolean) {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [id, enabled, latest]);
+}
+
+/**
+ * REQ-2436: while `enabled`, the shortcut presses the trigger (`[triggerAttr]`) of the region
+ * (`[hostAttr]`) that holds focus: one binding for every place that offers it, each region saying
+ * which of its buttons the keys press. The trigger shows the keys in its tooltip.
+ */
+export function useShortcutForFocus(
+  id: ShortcutId,
+  hostAttr: string,
+  triggerAttr: string,
+  enabled: boolean,
+) {
+  useShortcut(
+    id,
+    () => {
+      const focused = document.activeElement;
+      const host = focused instanceof Element ? focused.closest(`[${hostAttr}]`) : null;
+      const trigger = host?.querySelector<HTMLElement>(`[${triggerAttr}]`);
+      trigger?.click();
+    },
+    enabled,
+  );
 }

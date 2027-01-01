@@ -106,7 +106,11 @@ const SOURCES = vi.hoisted(() => ({
 vi.mock("../../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/actions")>()),
   fetchActions: vi.fn(async () => held.actions),
-  saveFunction: vi.fn().mockResolvedValue(undefined),
+  // The save reads the tables and what the role is served again, as the real one does.
+  saveFunction: vi.fn(async () => {
+    const { changesTables } = await import("../../api/servedTables");
+    await changesTables(Promise.resolve());
+  }),
 }));
 
 vi.mock("../../api/admin", async (importOriginal) => ({
@@ -120,7 +124,7 @@ vi.mock("../../context/AuthContext", async (importOriginal) => ({
     role: "admin",
     selectedRoles: ["admin"],
     actingRoles: "admin",
-    capabilities: ["admin", "table_registration"],
+    capabilities: ["chat", "query_development", "admin", "table_registration"],
     domainAccess: ["*"],
     activeOrgId: "acme",
   }),

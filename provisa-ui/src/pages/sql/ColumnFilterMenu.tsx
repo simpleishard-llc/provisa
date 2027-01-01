@@ -39,6 +39,7 @@ import {
   type FilterSpec,
 } from "./columnFilter";
 import { Tip } from "../../components/Tip";
+import { ROW_VALUES_ATTR } from "../../mcp/screenState";
 
 interface Props {
   col: string;
@@ -150,7 +151,13 @@ export function ColumnFilterMenu({
           </ActionIcon>
         </Tip>
       </Popover.Target>
-      <Popover.Dropdown onClick={(e) => e.stopPropagation()} data-testid={`${id}-menu`}>
+      {/* REQ-2430: a filter changes only what the grid shows, so Apply asks no one to confirm it
+          when Polly presses it. */}
+      <Popover.Dropdown
+        onClick={(e) => e.stopPropagation()}
+        data-testid={`${id}-menu`}
+        data-changes="false"
+      >
         <Stack gap="xs">
           <Select
             size="xs"
@@ -200,7 +207,8 @@ export function ColumnFilterMenu({
                 </Group>
               )}
               <ScrollArea.Autosize mah={180}>
-                <Stack gap={4}>
+                {/* REQ-2430: labelled with the result's own values, never read by read_screen. */}
+                <Stack gap={4} {...{ [ROW_VALUES_ATTR]: "" }}>
                   {shown.length === 0 && (
                     <Text size="xs" c="dimmed">
                       {t("columnFilter.noValues")}

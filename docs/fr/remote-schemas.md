@@ -331,7 +331,7 @@ Les requêtes ad hoc sur des tables distantes sont autorisées sur les seuls dro
 
 **Colonnes de type OBJECT.** Lorsqu'une colonne correspond à un OBJECT GQL inline non gouverné ou à un type d'objet OpenAPI, son type Provisa est `jsonb`. La colonne stocke le blob JSON imbriqué intégral. Lorsque des sous-champs sont déclarés (`gql_object_fields` ou `object_fields`), la correspondance `gql_object_columns` est peuplée au moment de la construction du schéma. Le générateur SQL utilise cette correspondance pour émettre des expressions d'extraction `->>` pour les sous-champs lorsqu'une requête les sélectionne.
 
-**Arguments obligatoires en tant que paramètres de filtre natif.** Les champs de requête racine dotés d'arguments non nuls et sans valeur par défaut injectent des colonnes supplémentaires sur la table enregistrée. Ces colonnes portent `native_filter_type: query_param`. Le traducteur Cypher réécrit `WHERE n.id = $val` en `WHERE n._nf_id = $val`, et l'exécuteur GraphQL les récupère comme variables à transmettre au endpoint distant.
+**Arguments obligatoires en tant que paramètres de filtre natif.** Les champs de requête racine dotés d'arguments non nuls et sans valeur par défaut injectent des colonnes supplémentaires sur la table enregistrée. Ces colonnes portent `native_filter_type: query_param`. En Cypher, `WHERE n.id = $val` donne sa valeur à l'argument, et l'exécuteur GraphQL la transmet au endpoint distant comme variable.
 
 ---
 

@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "Colonne"
+    "section_columns": "Colonne",
+    "template": "Modello del risultato",
+    "templateHint": "Un file HTML in cui viene mostrato il risultato del comando, nella chat di Provisa e in qualsiasi client MCP che supporta MCP Apps. Riceve le righe restituite dal comando e non può raggiungere alcun indirizzo.",
+    "templateChoose": "Scegli file",
+    "templateRemove": "Rimuovi modello",
+    "templateColumns": "Colonne di output necessarie",
+    "templateNeeds": "Richiede: {{columns}}"
   }
 }

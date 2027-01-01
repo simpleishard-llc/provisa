@@ -56,10 +56,10 @@ _SUBJECT = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^)]+)\))?!?:\s*(?P<text
 _INTERNAL_FIX_SCOPES = {"tests", "test", "ci", "e2e", "ui-e2e"}
 _CANARY = re.compile(r"\bcanar(?:y|ies)\b", re.IGNORECASE)
 # REQ-12, REQ-12..14, REQ-12-14
-_CITE = re.compile(r"REQ-(\d+)(?:\s*(?:\.\.|–)\s*(?:REQ-)?(\d+))?")
+_CITE = re.compile(r"REQ-(\d+)(?:\s*(?:\.\.|–)\s*(?:REQ-)?(\d+))?", re.IGNORECASE)
 # A parenthesis holding only requirement ids, or a bare id with the punctuation that joins it.
-_REQ_PAREN = re.compile(r"\s*\((?:see\s+)?REQ-\d+[^()]*\)")
-_REQ_BARE = re.compile(r"\s*\bREQ-\d+(?:\s*(?:\.\.|–|-)\s*\d+)?(?:\s*[,:;])?")
+_REQ_PAREN = re.compile(r"\s*\((?:see\s+)?REQ-\d+[^()]*\)", re.IGNORECASE)
+_REQ_BARE = re.compile(r"\s*\bREQ-\d+(?:\s*(?:\.\.|–|-)\s*\d+)?(?:\s*[,:;])?", re.IGNORECASE)
 _ANY_REQ = re.compile(r"REQ-?\d", re.IGNORECASE)
 # A work item's id (R508g3, J1185) used as a commit scope names no part of the product.
 _WORK_ITEM_SCOPE = re.compile(r"[RJ]\d+[a-z0-9]*", re.IGNORECASE)

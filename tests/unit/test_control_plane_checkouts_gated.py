@@ -61,6 +61,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
     ("executor/drivers/sqlalchemy_driver.py", "_sqlite_write", "engine"): _SOURCE,
     ("executor/drivers/sqlalchemy_driver.py", "_transaction", "engine"): _SOURCE,
     ("executor/drivers/sqlalchemy_driver.py", "__init__", "engine"): _SOURCE,
+    ("executor/drivers/sqlalchemy_driver.py", "sqlite_file", "engine"): _SOURCE,
     ("federation/placed_rows.py", "commit_together", "sa_engine"): _PLACED,
     ("federation/replica_locks.py", "__init__", "self._engine"): _LOCK_SESSION,
     ("federation/singlestore_kafka.py", "ensure", "sa_engine"): _SINGLESTORE,

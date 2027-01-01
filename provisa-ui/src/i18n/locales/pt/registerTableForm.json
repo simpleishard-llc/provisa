@@ -131,6 +131,8 @@
     "errorSparqlQuery": "Insira a consulta SPARQL que produz as linhas da tabela.",
     "errorQueryPreviewFirst": "Visualize primeiro uma prévia da consulta para que as colunas e seus tipos sejam conhecidos.",
     "previewFailed": "A prévia falhou: {{error}}",
-    "previewNoRows": "A prévia não retornou linhas."
+    "previewNoRows": "A prévia não retornou linhas.",
+    "modeListed": "Da lista",
+    "modeDefined": "Definida aqui"
   }
 }

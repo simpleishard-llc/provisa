@@ -24,9 +24,12 @@ import io
 import json
 import stat
 import subprocess  # nosec B404
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -764,8 +767,18 @@ def test_license_apply_gives_a_document(monkeypatch, capsys, tmp_path):
 @pytest.fixture
 def _no_sleep(monkeypatch):
     slept: list[float] = []
-    monkeypatch.setattr(cli_operate.time, "sleep", slept.append)
+    # cli_operate's own name for the module, not time.sleep itself: that one is every thread's.
+    own = SimpleNamespace(sleep=slept.append, monotonic=time.monotonic)
+    monkeypatch.setattr(cli_operate, "time", own)
     return slept
+
+
+def test_another_threads_sleep_is_not_the_commands(_no_sleep):
+    """Run 52298390801: 132 waits of 30.0 the CLI never made were counted as its own."""
+    other = threading.Thread(target=time.sleep, args=(0,))
+    other.start()
+    other.join()
+    assert _no_sleep == []
 
 
 def test_wait_ready_returns_when_the_instance_answers(monkeypatch, capsys, _no_sleep):

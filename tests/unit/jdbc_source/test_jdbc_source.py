@@ -23,6 +23,9 @@ from types import SimpleNamespace
 import pytest
 import sqlglot
 
+# The API layer says at import whether the deployment holds many organizations, and a refusal's words
+# import it: imported here, it says so before a test says otherwise and not in the middle of one.
+import provisa.api.app  # noqa: F401
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
 from provisa.core import org_files, secrets_providers
 from provisa.core.models import Source, SourceType
@@ -367,14 +370,10 @@ def _upload_client(monkeypatch):
     async def _reprovision(*_args):
         return None
 
-    async def _pool():
-        return None
-
     monkeypatch.setattr(source_files_router, "require_capability_request", lambda *_: None)
     # What the router reaches once the file is kept: a stand-in for the running server's.
-    monkeypatch.setitem(sys.modules, "provisa.api.app", SimpleNamespace(state=SimpleNamespace()))
     monkeypatch.setitem(
-        sys.modules, "provisa.api.admin.schema_helpers", SimpleNamespace(_get_pool=_pool)
+        sys.modules, "provisa.api.app", SimpleNamespace(state=SimpleNamespace(model_db=object()))
     )
     monkeypatch.setitem(
         sys.modules,

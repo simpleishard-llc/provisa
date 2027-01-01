@@ -35,7 +35,7 @@ ENV MAVEN_ARGS="-Daether.connector.http.retryHandler.count=5 -Daether.connector.
 # (`dependency:`) is resolved by reading the plugin groups' maven-metadata.xml from Maven Central,
 # and a failed read of it is reported only as "No plugin found for prefix 'dependency'" (run
 # 44379779451, kafka lane, after 752 s of retries). CI builds this image once per change to this
-# directory and every lane loads it (.github/actions/zaychik-image).
+# directory, keeps it in the registry by its content, and pulls it (.github/actions/zaychik-image).
 ARG DEPENDENCY_PLUGIN=org.apache.maven.plugins:maven-dependency-plugin:3.11.0
 # Separate dependency download so it's cached independently of source changes.
 # Run 45456550808: the arm64 build failed here on "Could not find artifact

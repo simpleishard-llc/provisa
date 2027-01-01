@@ -54,6 +54,7 @@
       "mailboxes_failed": "Mailboxes whose read failed part way: {{total}}. What was read of them is kept and their read continues at the next refresh. They are: {{accounts}}",
       "place_not_kept": "This replica is complete, but where its read reached could not be kept, so the next check for changes will ask for the read again: {{reason}}",
       "indexes_not_planned": "This replica is complete and readable, but its indexes could not be planned, so it is read without them until it is built again: {{reason}}",
+      "source_answered_no_rows": "The source answered this refresh with no rows while the copy holds some, so the copy is kept. If the next refresh is answered with no rows too, the copy is emptied. To empty it now, build the copy again from this page.",
       "andMore": "{{ids}} and {{more}} more",
       "other": "The last build noted: {{code}}"
     },

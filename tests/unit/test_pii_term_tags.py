@@ -308,13 +308,10 @@ def mutations(monkeypatch):
     what the tag and the term allow."""
 
     def _granted(db):
-        async def _pool():
-            return db
-
         async def _none(*args, **kwargs):
             return None
 
-        monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+        monkeypatch.setattr("provisa.api.app.state.model_db", db)
         monkeypatch.setattr(
             schema_mutation, "_require_tag_editor", lambda info, object_type=None: None
         )

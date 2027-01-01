@@ -32,12 +32,17 @@ def _encrypt_filter(filter_expr: str) -> bytes:  # REQ-686
     return encryption_service().encrypt(filter_expr.encode("utf-8"))
 
 
+def filter_text(stored: bytes) -> str:  # REQ-686
+    """The SQL of a stored filter."""
+    return encryption_service().decrypt(bytes(stored)).decode("utf-8")
+
+
 def _decrypt_row(row) -> dict:  # REQ-686
     """Return the row as a dict with ``filter_expr`` decrypted back to SQL text."""
     d = dict(row._mapping) if hasattr(row, "_mapping") else dict(row)
     raw = d.get("filter_expr")
     if raw is not None:
-        d["filter_expr"] = encryption_service().decrypt(bytes(raw)).decode("utf-8")
+        d["filter_expr"] = filter_text(raw)
     return d
 
 

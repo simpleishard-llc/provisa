@@ -43,7 +43,6 @@ const NOT_YET_CONVERTED: ReadonlySet<string> = new Set([
   "components/admin/TagsTab.tsx",
   "components/admin/syncing/SyncingTab.tsx",
   "components/entitlements/EntitlementGrants.tsx",
-  "pages/CommandsPage.tsx",
   "pages/RelationshipsPage.tsx",
   "pages/RequestsPage.tsx",
   "pages/SecurityPage.tsx",
@@ -55,6 +54,11 @@ const NOT_YET_CONVERTED: ReadonlySet<string> = new Set([
   "pages/security/SecurityRlsPage.tsx",
   "pages/tables/TableSuggestions.tsx",
 ]);
+
+/** Lists of one kind of a page's objects, drawn by the page under its one strip and filter. */
+const UNDER_THE_PAGES_STRIP: Readonly<Record<string, string>> = {
+  "pages/agents/AgentCommands.tsx": "pages/CommandsPage.tsx",
+};
 
 /** The shared list parts themselves. */
 const LIST_PARTS = new Set(["components/list/ListTable.tsx", "components/list/SortGroupTable.tsx"]);
@@ -140,13 +144,14 @@ describe("REQ-2277 rule 12: every management list draws the count strip above it
   it.each(lists.filter((f) => !NOT_YET_CONVERTED.has(f)))(
     "%s draws CountStrip above its list",
     (file) => {
-      expect(stripAboveList(read(resolve(SRC, file)))).toBe(true);
+      const drawnBy = UNDER_THE_PAGES_STRIP[file] ?? file;
+      expect(stripAboveList(read(resolve(SRC, drawnBy)))).toBe(true);
     },
   );
 
   it("lets the not-yet-converted list only shrink", () => {
     // Lower this with each list converted; never raise it.
-    expect(NOT_YET_CONVERTED.size).toBeLessThanOrEqual(31);
+    expect(NOT_YET_CONVERTED.size).toBeLessThanOrEqual(30);
   });
 
   it("lists as not yet converted only management lists that still lack the strip", () => {

@@ -28,14 +28,16 @@ from provisa.entities import store
 from provisa.entities.governance import (
     held_inputs,
     held_whole,
+    value_inputs,
     with_held_masks,
     with_held_rules,
 )
 from provisa.entities.served import HUB, VALUES
-from provisa.entities.text import found
-from provisa.entities.text.ner import ADD, Proposal
+from provisa.entities.text import decisions, found
+from provisa.entities.text.ner import ADD, REVIEW, Proposal
 from provisa.entities.text.scope import ScanTarget
 from provisa.security.masking import mask_expression
+from tests.helpers import hub_key_of
 from tests.unit import test_entities_build as build
 from tests.unit.test_entities_build import con  # noqa: F401
 from tests.unit.test_entities_router import _create, ground_name, plane  # noqa: F401
@@ -84,11 +86,13 @@ def _entity(**extra) -> dict:
 # -- a name matched through an alias of another column ----------------------------------------------
 
 
-def _shown(con, entity, declared, tables, role):  # noqa: F811
-    inputs = held_inputs([entity], declared, [], [], _IDS, tables, {})
+def _shown(con, entity, declared, tables, role, of="name"):  # noqa: F811
+    """The values of role ``of`` that ``role`` is shown, and the hub's names."""
+    inputs = held_inputs([entity], declared, _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     values = con.execute(
-        f'SELECT value FROM "values_party" WHERE {_where(rules, role, _VALUES)}'
+        f'SELECT value FROM "values_party" WHERE role = ? AND ({_where(rules, role, _VALUES)})',
+        [of],
     ).fetchall()
     # A hub row is served to every role, its name to one reading its source (amended 2026-12-23).
     masks = with_held_masks([], tables, inputs, _roles("a", "b"), {}).get((_HUB, role), {})
@@ -163,8 +167,67 @@ def test_a_name_an_alias_stands_for_is_read_from_both_columns(con, built):  # no
     values, hub = _shown(con, entity, declared, tables, "b")
     assert values <= {"ibm"}
     assert _FULL not in str(hub)
+    # The table it reads is the one source it is told of (amended 2026-12-28).
+    assert _shown(con, entity, declared, tables, "b", of="source")[0] == {"orders"}
     values, _hub = _shown(con, entity, declared, tables, "a")
     assert {"ibm", _FULL} <= values
+
+
+def _two_of_one_name(con, first: str, second: str) -> list[build.Grounding]:  # noqa: F811
+    """Two tables ``people`` of one domain in two schemas, told apart by their aliases, each
+    holding one row's email in the column given."""
+    groundings = []
+    for schema, column, alias in (("s1", first, "sales_people"), ("s2", second, "secret_people")):
+        con.execute(f"CREATE SCHEMA {schema}")
+        con.execute(f"CREATE TABLE {schema}.people (id INTEGER, {column} VARCHAR)")
+        row = 1 if schema == "s1" else 2
+        con.execute(f"INSERT INTO {schema}.people VALUES ({row}, '{schema}@x.com')")
+        groundings.append(
+            build.Grounding(
+                domain_id="crm",
+                table_name="people",
+                table_ref=sqlglot.exp.table_("people", db=schema, quoted=True),
+                column_name=column,
+                role="identifier",
+                key_space="email_address",
+                key_columns=("id",),
+                table_alias=alias,
+            )
+        )
+    return groundings
+
+
+def test_a_reader_of_one_of_two_tables_of_one_name_is_told_of_it_alone(con):  # noqa: F811
+    """REQ-2281 (amended 2026-12-28): each row carries its own table's name, so a reader is never
+    told the name of the other."""
+    build._refresh(con, _two_of_one_name(con, "email", "mail"))
+    declared = [
+        _fed(1, "crm", "people", "email", "identifier"),
+        _fed(2, "crm", "people", "mail", "identifier"),
+    ]
+    tables = [
+        _table(1, "crm", "people", {"email": ["a", "b"]}),
+        _table(2, "crm", "people", {"mail": ["a"]}),
+    ]
+    assert _shown(con, _entity(), declared, tables, "b", of="source")[0] == {"sales_people"}
+    both = {"sales_people", "secret_people"}
+    assert _shown(con, _entity(), declared, tables, "a", of="source")[0] == both
+
+
+def test_two_tables_of_one_name_and_column_each_name_their_own_records(con):  # noqa: F811
+    build._refresh(con, _two_of_one_name(con, "email", "email"))
+    held = con.execute(
+        "SELECT i.value, s.value FROM values_party i JOIN values_party s USING (hub_key) "
+        "WHERE i.role = 'identifier' AND s.role = 'source' ORDER BY ALL"
+    ).fetchall()
+    assert held == [("s1@x.com", "sales_people"), ("s2@x.com", "secret_people")]
+    declared = [_fed(t, "crm", "people", "email", "identifier") for t in (1, 2)]
+    tables = [
+        _table(1, "crm", "people", {"email": ["a", "b"]}),
+        _table(2, "crm", "people", {"email": ["a"]}),
+    ]
+    # Their column goes by one name, so only a role that reads it in both is told of either.
+    assert _shown(con, _entity(), declared, tables, "b", of="source")[0] == set()
 
 
 @pytest.mark.parametrize("built", _BUILT)
@@ -188,7 +251,7 @@ def test_a_source_recorded_with_no_column_is_withheld_whatever_shares_its_refere
         value_sources=[{"ref": "customers.name", "table_id": None, "column_name": None}]
     )
     declared = [_fed(1, "crm", "customers", "name")]
-    inputs = held_inputs([entity], declared, [], [], _IDS, tables, {})
+    inputs = held_inputs([entity], declared, _IDS, tables, {})
     assert held_whole([], tables, inputs, _roles("a"), {}) == frozenset()
 
 
@@ -224,19 +287,46 @@ async def _a_name_of_no_text(conn) -> None:
     )
 
 
-def _reads_found(builtin: list[dict], target: ScanTarget) -> bool:
+def _reads_found(entities: list[dict], target: ScanTarget) -> bool:
+    """Whether a reader of the text reads every row of entity person, all found in text."""
     tables = [_table(target.table_id, "crm", "customers", {"email": ["a"]})]
-    ids = {(HUB, "text_person"): 911, (VALUES, "text_person"): 912}
-    inputs = held_inputs([], [], builtin, [(target.table_id, "email")], ids, tables, {})
+    ids = {(HUB, "person"): 911, (VALUES, "person"): 912}
+    inputs = held_inputs(entities, [], ids, tables, {})
     return held_whole([], tables, inputs, _roles("a"), {}) == {("a", 911), ("a", 912)}
 
 
+def test_a_name_given_to_an_entity_is_read_only_with_the_text_it_came_from(con):  # noqa: F811
+    con.execute("CREATE TABLE orders (order_id INTEGER, buyer VARCHAR)")
+    con.execute("INSERT INTO orders VALUES (1, 'IBM')")
+    build._refresh(
+        con, [build._g("sales", "orders", "buyer", "name")], found=[("globex", "Globex")]
+    )
+    # The name is a hub row of the entity, beside its source's, under the key its mentions take.
+    hub = con.execute('SELECT display_name, hub_key FROM "hub_party" ORDER BY 1').fetchall()
+    assert hub == [
+        ("Globex", hub_key_of("party", "n||globex")),
+        ("IBM", hub_key_of("party", "n||ibm")),
+    ]
+    entity = _entity(
+        value_sources=[{"ref": build.FOUND_SOURCE, "table_id": 3, "column_name": "note"}]
+    )
+    tables = [
+        _table(1, "sales", "orders", {"buyer": ["a", "b"]}),
+        _table(3, "sales", "notes", {"note": ["a"]}),
+    ]
+    declared = [_fed(1, "sales", "orders", "buyer")]
+    assert _shown(con, entity, declared, tables, "a")[0] == {"ibm", "globex"}
+    values, rows = _shown(con, entity, declared, tables, "b")
+    assert values == {"ibm"} and "Globex" not in str(rows)
+    # The approval hook is asked for the text's table too.
+    assert value_inputs([entity], declared, _IDS)[_HUB] == {1, 3}
+
+
 @pytest.mark.asyncio
-async def test_a_found_name_of_no_recorded_text_is_withheld_until_a_scan_finds_it(texts):
+async def test_a_found_name_of_no_recorded_text_is_no_row_until_a_scan_finds_it(texts):
     async with appmod.state.model_db.acquire() as conn:
         await _a_name_of_no_text(conn)
-        await store.record_value_sources(conn, "text_person", ())
-        assert not _reads_found(await found.builtin_held_rows(conn), texts)
+        assert await store.list_entities(conn) == []
 
         recorded = await found.record_proposals(
             conn,
@@ -244,36 +334,35 @@ async def test_a_found_name_of_no_recorded_text_is_withheld_until_a_scan_finds_i
             {("text_person", "Ada Lovelace"): "ada lovelace"},
             texts,
         )
-        # Its hub row is refreshed with it: it holds the name as this text writes it.
-        assert recorded.added == {"text_person"} and recorded.told
+        # Its hub row is built then: it holds the name as this text writes it.
+        assert recorded.added == {"person"} and recorded.sourced
         [row] = await found.found_values(conn)
         assert (row["display_value"], row["mentions"], row["examples"]) == (
             "Ada Lovelace",
             1,
             ["Ada Lovelace"],
         )
-        assert _reads_found(await found.builtin_held_rows(conn), texts)
+        assert await found.names_given(conn, "person") == ["Ada Lovelace"]
+        assert _reads_found(await store.list_entities(conn), texts)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("approved", "whole"), [(True, False), (False, True)])
-async def test_a_name_of_no_recorded_text_is_held_alone_while_it_is_approved(
-    texts, approved, whole
-):
+@pytest.mark.parametrize("approved", [True, False])
+async def test_a_name_of_no_recorded_text_is_no_row_whatever_a_steward_decides(texts, approved):
     async with appmod.state.model_db.acquire() as conn:
         await _a_name_of_no_text(conn)
-        await found.decide_value(conn, "text_person", "ada lovelace", approve=approved, by="s")
-        await found.record_found_sources(conn, "text_person", [(texts.table_id, "email")])
-        assert await found.untold_values(conn, "text_person") == ("ada lovelace",)
-        rows = await found.builtin_held_rows(conn)
-    assert _reads_found(rows, texts) is whole
-    tables = [_table(texts.table_id, "crm", "customers", {"email": ["a"]})]
-    ids = {(HUB, "text_person"): _HUB, (VALUES, "text_person"): _VALUES}
-    inputs = held_inputs([], [], rows, [(texts.table_id, "email")], ids, tables, {})
-    where = _where(with_held_rules([], tables, inputs, _roles("a"), {}), "a", _VALUES)
-    # The entity's other found names are read; that one is not.
-    assert f"'{build.FOUND_SOURCE}'" in where
-    assert build.FOUND_UNTOLD not in where
+        await found.record_proposals(
+            conn,
+            [Proposal("text_person", "Grace Hopper", 0.7, ADD, (0, 12))],
+            {("text_person", "Grace Hopper"): "grace hopper"},
+            texts,
+        )
+        await decisions.settle_as_type(
+            conn, [("text_person", "ada lovelace")], keep=approved, by="s"
+        )
+        # The entity's other found names are read; that one is not among them.
+        assert await found.names_given(conn, "person") == ["Grace Hopper"]
+        assert _reads_found(await store.list_entities(conn), texts)
 
 
 @pytest.mark.asyncio
@@ -300,6 +389,58 @@ async def test_the_found_names_page_shows_only_names_of_a_recorded_text(texts, m
     page = await router.list_found_values(SimpleNamespace(state=SimpleNamespace(role="a")))
     assert [v["display_value"] for v in page["values"]] == ["Grace Hopper"]
     assert page["hidden_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_steward_decides_several_found_names_at_once_or_none(texts, monkeypatch):
+    from provisa.api import _entity_tables, _entity_text
+    from provisa.api.admin import entity_text_router as router
+    from provisa.api.errors import ApiError
+
+    names = [("text_person", "ada"), ("text_organization", "data act")]
+    async with appmod.state.model_db.acquire() as conn:
+        await found.record_proposals(
+            conn,
+            [Proposal(entity, name, 0.7, REVIEW, (0, 3)) for entity, name in names],
+            {(entity, name): name for entity, name in names},
+            texts,
+        )
+    monkeypatch.setattr(router, "_require_steward", lambda _r: None)
+    refreshed: list[set[str]] = []
+
+    async def after(names: set[str]) -> None:
+        if names:
+            refreshed.append(names)
+
+    async def told() -> None:
+        return None
+
+    monkeypatch.setattr(_entity_tables, "after_grounding_change", after)
+    monkeypatch.setattr(_entity_text, "terms_changed", told)
+
+    async def decide(items: list[tuple[str, str]]) -> dict:
+        async def body() -> dict:
+            return {
+                "items": [{"entity": e, "norm_value": n} for e, n in items],
+                "decision": "keep",
+            }
+
+        return await router.decide_found_values(
+            SimpleNamespace(json=body, state=SimpleNamespace(role="a"))
+        )
+
+    async def approved() -> list[bool]:
+        async with appmod.state.model_db.acquire() as conn:
+            return [r["approved"] for r in await found.found_values(conn)]
+
+    with pytest.raises(ApiError) as refused:
+        await decide([*names, ("text_person", "nobody")])
+    assert refused.value.status_code == 404
+    assert (await approved(), refreshed) == ([False, False], [])
+
+    assert await decide(names) == {"decided": 2}
+    # REQ-2282 (amended 2026-12-27): the first name of each type makes its entity, built then.
+    assert (await approved(), refreshed) == ([True, True], [{"person", "organization"}])
 
 
 @pytest.mark.asyncio
@@ -333,14 +474,25 @@ async def test_the_rules_are_read_again_once_a_names_text_is_known(texts, monkey
 
     monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_entities)
     monkeypatch.setattr(appmod, "_rebuild_schemas", rebuild)
+
+    async def no_hub(_state, _name):
+        return (), ()
+
+    async def told():
+        did.append("terms")
+
     monkeypatch.setattr(_entity_text, "_serve_new_link_tables", nothing)
+    # The entity made for the name has no hub until it is refreshed.
+    monkeypatch.setattr(_entity_text, "_hub_rows", no_hub)
+    monkeypatch.setattr(_entity_text, "terms_changed", told)
     async with appmod.state.model_db.acquire() as conn:
         await _a_name_of_no_text(conn)
     source = _entity_text.EngineTextSource(appmod.state)
     await source.settle(texts, [Proposal("text_person", "Ada Lovelace", 0.9, ADD, (0, 12))])
     await _entity_text._after_scan(appmod.state, source)
-    # The hub holds the name as its text writes it before any role is shown it.
-    assert did == [{"text_person"}, "rules"]
+    # A name of no known text is no hub row, so the rule judging it by its text is read first and
+    # the hub holds it, as that text writes it, only then.
+    assert did == ["rules", {"person"}, "terms"]
 
 
 @pytest.mark.asyncio
@@ -356,6 +508,8 @@ async def test_a_clone_is_given_the_record_with_the_tables_built_from_it(plane):
         await conn.execute("CREATE SCHEMA cloned")
         await conn.execute("CREATE TABLE cloned.text_entity_sources (LIKE text_entity_sources)")
         await conn.execute("CREATE TABLE cloned.text_entity_names (LIKE text_entity_names)")
+        await conn.execute("CREATE TABLE cloned.entity_hub_keys (LIKE entity_hub_keys)")
+        await conn.execute("CREATE TABLE cloned.entity_row_keys (LIKE entity_row_keys)")
         await copy_found_texts(conn, "org_default", "cloned")
         rows = await conn.fetch(
             "SELECT entity, table_id, column_name FROM cloned.text_entity_sources"
@@ -370,11 +524,12 @@ async def test_a_clone_withholds_a_name_of_no_recorded_text_as_its_original_does
     from provisa.core.schema_org import text_entity_names
 
     async def read(conn):
-        """What decides who reads the names, and what the next build holds of them."""
+        """Each name with whether its text is known, the names the next build holds, and what
+        decides who reads them."""
         return (
-            await found.builtin_held_rows(conn),
-            await found.approved_values(conn, "text_person"),
-            await found.untold_values(conn, "text_person"),
+            {v["norm_value"]: v["text_recorded"] for v in await found.found_values(conn)},
+            await found.names_given(conn, "person"),
+            await store.list_entities(conn),
         )
 
     async with appmod.state.model_db.acquire() as conn:
@@ -388,8 +543,16 @@ async def test_a_clone_withholds_a_name_of_no_recorded_text_as_its_original_does
         original = await read(conn)
         await conn.execute("CREATE SCHEMA cloned")
         try:
-            for table in ("text_entity_sources", "text_entity_names"):
+            for table in (
+                "text_entity_sources",
+                "text_entity_names",
+                "entity_hub_keys",
+                "entity_row_keys",
+            ):
                 await conn.execute(f"CREATE TABLE cloned.{table} (LIKE {table} INCLUDING DEFAULTS)")
+            # The model copy carries the entities and their terms.
+            for table in ("entities", "glossary_terms"):
+                await conn.execute(f"CREATE TABLE cloned.{table} AS TABLE {table}")
             await copy_found_texts(conn, "org_default", "cloned")
             # The clone alone: the original holds no name any more, and only the clone is read.
             await conn.execute_core(text_entity_names.delete())
@@ -398,10 +561,9 @@ async def test_a_clone_withholds_a_name_of_no_recorded_text_as_its_original_does
                 cloned = await read(conn)
         finally:
             await conn.execute("DROP SCHEMA cloned CASCADE")
-    held, approved, untold = cloned
-    assert untold == ("ada lovelace",)
-    assert not _reads_found(held, texts)
-    assert [n for n, _ in approved] == ["ada lovelace", "grace hopper"]
+    known, rows, held = cloned
+    assert known == {"ada lovelace": False, "grace hopper": True}
+    assert rows == ["Grace Hopper"] and _reads_found(held, texts)
     assert cloned == original
 
 
@@ -486,7 +648,7 @@ def test_a_search_corrects_to_the_names_of_an_entity_whose_sources_are_read(
         _table(2, "hr", "people", {"name": readers}),
     ]
     declared = [_fed(1, "crm", "customers", "name"), _fed(2, "hr", "people", "name")]
-    inputs = held_inputs([_entity()], declared, [], [], _IDS, tables, {})
+    inputs = held_inputs([_entity()], declared, _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a"), {})
     columns = [(c, "varchar") for c in ("display_name", "norm_name", "value")]
     gov = SimpleNamespace(
@@ -494,6 +656,8 @@ def test_a_search_corrects_to_the_names_of_an_entity_whose_sources_are_read(
         all_columns={_HUB: columns, _VALUES: columns},
         visible_columns={_HUB: None, _VALUES: None},  # no column hidden
         masking_rules={},
+        computed_columns={},
+        computed_withheld=frozenset(),
         member_reads={},
     )
     monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: gov)
@@ -579,7 +743,7 @@ async def test_a_text_no_name_was_found_in_is_recorded_with_the_views_of_a_built
         monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
         await views.sync(conn)
     stamps = await config_stamp.read(appmod.state.model_db)
-    await views._record_sources(appmod.state, "text_person", ())
+    await views._record_sources(appmod.state, "person", ())
     assert await config_stamp.read(appmod.state.model_db) == stamps
 
 

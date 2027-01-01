@@ -86,7 +86,22 @@ df = client.flight_df("{ orders { id amount region } }")
 Flight si connette alla porta 8815 per default. Sovrascrivi con `flight_port=`:
 
 ```python
-client = ProvisaClient("http://prod.example.com", flight_port=8815)
+client = ProvisaClient("https://prod.example.com", flight_port=8815)
+```
+
+#### Flight su TLS {: #flight-over-tls }
+
+Il vostro token viaggia sulla connessione Flight, quindi il client la cifra ogni volta che l'URL del server è `https://`. Chiama allora `grpc+tls://` e verifica il certificato e il nome host del server. Un URL `http://` chiama `grpc://` in chiaro.
+
+Se il certificato non supera la verifica, o la porta Flight non serve TLS, la chiamata solleva `pyarrow.flight.FlightUnavailableError`. Il client non riprova mai senza TLS.
+
+`flight_tls=` prevale sulla scelta fatta in base all'URL. Passate `False` quando un'API https sta davanti a una porta Flight non cifrata su una rete privata, o `True` quando solo la porta Flight serve TLS.
+
+Un server il cui certificato viene da un'autorità privata, o è autofirmato, richiede che quell'autorità sia indicata prima dell'avvio di Python. HTTP e Flight leggono variabili diverse:
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.pem                       # HTTP requests
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/path/to/ca.pem    # Arrow Flight
 ```
 
 ### Esplorazione del catalogo {: #catalog-exploration }
@@ -103,6 +118,7 @@ tables_df = client.list_tables()
 | `token` | `None` | Credenziale bearer, cioè un token del provider o un token di accesso personale; ometterlo per l'autenticazione con password |
 | `role` | `None` | Ruolo con cui agire, inviato come `X-Provisa-Role` e rispettato solo se assegnato all'utente; se omesso, la richiesta viene eseguita con il ruolo proprio dell'identità |
 | `flight_port` | `8815` | Porta gRPC di Arrow Flight |
+| `flight_tls` | `None` | Se Flight usa TLS; `None` segue `url`, quindi `https://` significa TLS |
 
 ### Gestione errori {: #error-handling }
 
@@ -150,7 +166,7 @@ df = provisa_client.query("SELECT region, amount FROM shop.orders")
 admin_view = provisa_client.query("SELECT region, amount FROM shop.orders", role="org_admin")
 ```
 
-`role=` agisce con quel ruolo per una lettura, inviato come `X-Provisa-Role`. Il server lo rispetta solo per un ruolo che possedete. La lettura passa per Arrow Flight; impostate `transport` su `http` per inviarla a `/data/query`. `await provisa_client.aquery(...)` ne è la forma awaitable.
+`role=` agisce con quel ruolo per una lettura, inviato come `X-Provisa-Role`. Il server lo rispetta solo per un ruolo che possedete. La lettura passa per Arrow Flight, [cifrata quando l'URL è `https://`](#flight-over-tls); impostate `transport` su `http` per inviarla a `/data/query`, come serve a un deployment https la cui porta Flight non è cifrata. `await provisa_client.aquery(...)` ne è la forma awaitable.
 
 La connessione si legge dal primo posto che nomina ciascuna impostazione:
 
@@ -171,6 +187,26 @@ username = ana
 
 Un `token` è un token di accesso personale o un token di sessione. Se date invece `username` e `password`, il client li scambia con un token di sessione su `POST /auth/login`. Funziona su un deployment il cui provider di accesso accetta una password (basic, simple, LDAP). Tenete la password in `PROVISA_PASSWORD`, fuori dal file. Un accesso rifiutato, un URL mancante o un profilo con nome che non è nel file solleva un errore con il motivo. Provisa non ha un flusso di accesso che un notebook possa guidare in un browser, quindi per i deployment con single sign-on usate un token di accesso personale.
 
+### Scrivere in un file Parquet: `query_to_parquet()` {: #write-to-a-parquet-file-query_to_parquet }
+
+Un risultato troppo grande per la memoria si scrive in un file. Le righe ci vanno man mano che arrivano su Arrow Flight:
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` contiene ciò che il server ha detto del risultato, per esempio che un limite di righe lo ha tagliato. Un file esistente solleva `FileExistsError` a meno che non passiate `replace=True`, e una lettura che fallisce non lascia alcun file con quel nome. `role=` e `variables=` funzionano come in `query()`. `ProvisaClient` ha la stessa chiamata come `flight_parquet(query, path)`.
+
+Richiede un Python desktop e una connessione il cui trasporto sia Arrow Flight. Nel browser, o con `transport` impostato su `http`, solleva un errore che lo dice.
+
+Le colonne si rileggono con `pandas.read_parquet` come le dà `query()`, tranne dove Parquet non ha un tipo corrispondente:
+
+| Colonna | Nel DataFrame | Riletta dal file |
+| --- | --- | --- |
+| Intervallo | `pandas.DateOffset` | Un dict di `months`, `days` e `nanoseconds`; `pandas.DateOffset(**value)` lo ricostruisce |
+| Timestamp in secondi interi | `datetime64[s]` | La stessa ora come `datetime64[ms]` |
+
 ### Magic di cella {: #cell-magics }
 
 ```python
@@ -184,6 +220,8 @@ SELECT region, customer_email FROM shop.orders
 ```
 
 `%%sql`, `%%graphql` e `%%cypher` rispondono alla cella con `query()`. Il DataFrame è il risultato della cella. Un nome dopo il magic lo associa anche nel notebook (`eu` sopra); `--role` agisce con quel ruolo per la cella.
+
+`--parquet FILE` scrive le righe in un file con `query_to_parquet()` invece di creare un DataFrame, e la cella risponde con il percorso, il numero di righe e la dimensione. Aggiungete `--replace` per sostituire un file esistente.
 
 Anche JupySQL (`%load_ext sql`) definisce un `%%sql`. Caricandoli entrambi, `%%sql` appartiene all'estensione caricata per ultima. Quella di Provisa accetta `--role` e legge tramite Arrow Flight. Anche JupySQL funziona, tramite il dialetto SQLAlchemy: `%sql provisa+http://user:password@host:port` si connette, `%sql`/`%%sql` eseguono istruzioni governate, e `%sqlcmd tables -s <domain>` e `%sqlcmd columns -t <table> -s <domain>` elencano il catalogo.
 
@@ -222,7 +260,7 @@ Le risposte GraphQL portano i dati sotto il nome di un campo radice; `query_df()
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow conserva i tipi di colonna. Gli interi restano interi e i timestamp restano timestamp, cosa che JSON non può promettere. Quando lo schema conta, basta questo per preferire Flight.
+Per una query SQL o GraphQL, Arrow conserva i tipi di colonna. Gli interi restano interi e i timestamp restano timestamp, cosa che JSON non può promettere. Quando lo schema conta, basta questo per preferire Flight. Un risultato Cypher ha tipi di colonna propri: vedere [Esportare grandi risultati Cypher con Arrow Flight](cypher-over-flight.md#what-each-value-looks-like-in-arrow).
 
 Flight si connette per impostazione predefinita alla porta 8815. Passate `flight_port=` al costruttore di `ProvisaClient` se il vostro server usa un'altra porta.
 
@@ -420,4 +458,4 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
         table = cur.fetch_arrow_table()
 ```
 
-ADBC si connette al server Flight sulla porta 8815 per default. Passa `port=` per raggiungere un server Flight collegato a una porta non predefinita.
+ADBC si connette al server Flight sulla porta 8815 per default. Passa `port=` per raggiungere un server Flight collegato a una porta non predefinita. Sceglie TLS in base all'URL come fa `ProvisaClient`, con la stessa impostazione `flight_tls=`: vedere [Flight su TLS](#flight-over-tls).

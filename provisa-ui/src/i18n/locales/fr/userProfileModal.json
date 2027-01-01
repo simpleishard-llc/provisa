@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "Un jeton fonctionne dans un seul environnement : celui que vous consultiez lors de son émission. Un nouveau jeton fonctionnera dans {{env}}.",
     "patRoles": "Rôles",
     "patRolesHelp": "Le jeton ne peut agir qu'avec les rôles que vous choisissez ici, et seulement tant que vous les détenez.",
-    "patRolesPlaceholder": "Choisir des rôles"
+    "patRolesPlaceholder": "Choisir des rôles",
+    "preferencesHeading": "Préférences",
+    "pollyHints": "Astuces de Polly",
+    "pollyHintsHelp": "Le bouton de Polly scintille quand elle pourrait faire ce que vous faites à la main."
   }
 }

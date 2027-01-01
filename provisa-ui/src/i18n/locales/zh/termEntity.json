@@ -11,7 +11,6 @@
     "tabTerm": "术语",
     "tabEntity": "实体",
     "kind_resolved": "已解析实体",
-    "kind_keyed": "键控实体",
-    "openMap": "打开实体图"
+    "kind_keyed": "键控实体"
   }
 }

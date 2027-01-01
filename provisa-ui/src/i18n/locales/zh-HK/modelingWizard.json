@@ -227,8 +227,11 @@
       "status": {
         "created": "已建立",
         "failed": "被拒絕",
-        "notReached": "未建立"
-      }
+        "notReached": "未建立",
+        "requested": "已提出要求"
+      },
+      "requested_one": "已發送 {{count}} 個要求，等待批准。",
+      "requested_other": "已發送 {{count}} 個要求，等待批准。"
     },
     "desc": {
       "none": "無",

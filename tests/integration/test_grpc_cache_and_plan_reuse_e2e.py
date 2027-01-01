@@ -13,7 +13,7 @@ repeated request shape is compiled once (REQ-544, REQ-1897, REQ-1877).
 
 One real isolated server (``main:app`` plus the test-only driver/sqlglot tap; DuckDB engine; the
 stack's Redis as the response cache) over two tables: ``orders`` in the stack's Postgres — one
-source on its own driver, the DIRECT route — and ``events`` in a SQLite file, a virtual source
+source on its own driver, the DIRECT route — and ``events`` in a SQLite file whose declared types
 the engine reads, the ENGINE route. The tap records every statement a source driver or the engine
 receives, so a HIT is proven by the statement that never arrived:
 
@@ -48,6 +48,7 @@ import yaml
 from tests import source_login
 from tests.integration.test_grpc_native_read_mask_e2e import _pg
 from tests.integration.test_raw_sql_response_cache_e2e import _entry_keys
+from tests.integration.worker_boot_harness import model_settled
 
 pytestmark = [pytest.mark.integration]
 
@@ -104,7 +105,8 @@ def _seed_postgres() -> None:
 def _seed_sqlite(db: Path) -> None:
     con = sqlite3.connect(db)
     try:
-        con.execute("CREATE TABLE events (id INTEGER, region TEXT, status TEXT)")
+        # REQ-1660: a column declared INT8 is not read from the file itself.
+        con.execute("CREATE TABLE events (id INT8, region TEXT, status TEXT)")
         con.executemany("INSERT INTO events VALUES (?, ?, ?)", _EVENTS)
         con.commit()
     finally:
@@ -256,6 +258,10 @@ def server(tmp_path_factory):
     server = None
     try:
         srv.start(timeout=240)
+        # The types the sources give the columns, first recorded just after a start, are a change of
+        # the model, whose stamp every cached entry is kept under (REQ-1914): recorded between two
+        # requests, they make the second a miss.
+        model_settled(srv.base_url)
         server = _Server(srv, tap)
         yield server
     finally:

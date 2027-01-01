@@ -23,7 +23,6 @@ import {
   Anchor,
   Badge,
   Group,
-  Loader,
   Stack,
   Tabs,
   Text,
@@ -34,6 +33,7 @@ import { ENTERPRISE_DOMAIN, fetchGlossaryEntries } from "../../api/glossary";
 import { FilterInput } from "../../components/admin/FilterInput";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityLink } from "../../components/EntityLink";
+import { PageLoading } from "../../components/PageLoading";
 import {
   buildEntries,
   filterEntries,
@@ -155,7 +155,7 @@ export function GlossaryPage() {
     return (
       <div className="page page-sticky-head">
         {header}
-        <Loader size="sm" />
+        <PageLoading />
       </div>
     );
   }

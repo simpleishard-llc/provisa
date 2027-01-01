@@ -40,6 +40,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin._platform_guard import is_anonymous, request_identity
 from provisa.api.admin import access_requests
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import (
@@ -106,8 +107,9 @@ def _state() -> Any:
 def _caller(request: Request) -> str | None:
     """The caller's user id; None in dev/no-auth mode, where every gate is open -- so never None
     for the org's public visitor. Whose something is: ``require_person``, ``person_or_none``."""
-    user_id = getattr(getattr(request.state, "identity", None), "user_id", _ANONYMOUS)
-    return None if user_id == _ANONYMOUS else str(user_id)
+    if is_anonymous(request):
+        return None
+    return str(request_identity(request).user_id)
 
 
 def _refused(refusal: OfferRefused) -> ApiError:

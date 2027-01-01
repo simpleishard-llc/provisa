@@ -24,7 +24,7 @@ from typing import Callable
 
 import sqlglot.expressions as exp
 
-from provisa.core.pg_error import MARK
+from provisa.core.pg_error import END, MARK
 from provisa.transpiler import function_macros
 from provisa.transpiler.form_templates import fill, raised
 from provisa.transpiler.xml_syntax import (
@@ -116,7 +116,7 @@ def for_dialect(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
 
 
 def _refused(sqlstate: str, message: str) -> Exception:
-    return ValueError(f"{MARK} {sqlstate}: {message}")
+    return ValueError(f"{MARK} {sqlstate}: {message}{END}")
 
 
 #: An expression's own form: its subtree with each call within it written (pg_functions._tree).

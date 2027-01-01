@@ -168,6 +168,8 @@ export interface GNode {
   propertyValues?: Record<string, unknown>;
   /** A SPARQL node's literals' datatypes under the same names, which a value's hover says. */
   propertyDatatypes?: Record<string, string>;
+  /** REQ-2168: made by the statement (apoc.create.vNode), in its answer alone. */
+  virtual?: boolean;
 }
 
 /** What a caption or a size reads of a node's property. */
@@ -194,6 +196,8 @@ export interface GEdge {
   endNode: GNode;
   // REQ-1586: the junction table this edge traversed; absent on an FK/PK-backed edge.
   junctionTable?: string;
+  /** REQ-2168: made by the statement (apoc.create.vRelationship), in its answer alone. */
+  virtual?: boolean;
 }
 
 export function isNode(v: unknown): v is GNode {
@@ -462,6 +466,8 @@ export interface GraphStats {
   outDegree: number;
   degree: number;
   degreeCentrality: number;
+  /** The connected component the node is in; none for one the frame did not return. */
+  componentNo?: number;
   schema_L1?: string;
   schema_L2?: string;
   schema_L3?: string;
@@ -560,7 +566,7 @@ export type FrameStatement = Pick<
   | "sparqlPairing"
 > & { status: "done" | "error" };
 
-// The injected degree metrics are surfaced in the GRAPH STATS section — hide them from PROPERTIES so
+// The injected degree metrics and component number are surfaced in the GRAPH STATS section — hide them from PROPERTIES so
 // they don't appear twice (degreeCentrality was the visible duplicate).
 export const INJECTED_PROPS = new Set([
   "l1Cluster",
@@ -573,4 +579,5 @@ export const INJECTED_PROPS = new Set([
   "degOut",
   "degTotal",
   "degreeCentrality",
+  "componentNo",
 ]);

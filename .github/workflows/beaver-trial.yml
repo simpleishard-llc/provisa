@@ -1,0 +1,86 @@
+name: BEAVER trial
+
+# How much Provisa's model of a database helps an AI agent write correct SQL (bench/beaver/PROTOCOL.md).
+# Started by hand only: it asks a paid model. One smoke shard: with 0 questions it loads the
+# databases and builds the model, calling no AI; with 1 to 5 it asks them of the raw and derived arms,
+# each question capped at $1.25 an arm (claudecode-provisa.patch).
+#
+# The dataset is behind a sign-in and this repository's logs are public: bench/beaver/trial.sh prints
+# counts and scores alone, and no artifact is uploaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      questions:
+        description: "Smoke questions to ask (0: build the model only, no AI)"
+        required: true
+        default: "0"
+        type: choice
+        options: ["0", "1", "2", "3", "4", "5"]
+      dataset:
+        description: "BEAVER database"
+        required: true
+        default: nova
+        type: choice
+        options: [dw, dw_real, nova, neutron]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beaver-trial
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: smoke (${{ inputs.dataset }}, ${{ inputs.questions }} questions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DATASET: ${{ inputs.dataset }}
+      QUESTIONS: ${{ inputs.questions }}
+      # The one model BEAVER's own code has prices for, so the cost it reports is right.
+      MODEL: claude-sonnet-4-5
+      # This runner's own databases, gone with it.
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: beaver-trial
+      PG_HOST: 127.0.0.1
+      PG_PORT: "15432"
+      PG_USER: postgres
+      PG_PASSWORD: beaver-trial
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: BEAVER's own method, patched
+        run: bash bench/beaver/trial.sh setup
+      - name: Start the databases
+        run: bash bench/beaver/trial.sh databases
+      - name: Load the databases
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: bash bench/beaver/trial.sh data
+      - name: Pick the questions
+        run: bash bench/beaver/trial.sh questions
+      - name: Build the derived model alone
+        if: inputs.questions == '0'
+        run: bash bench/beaver/trial.sh build derived
+      - name: Retrieve the tables
+        if: inputs.questions != '0'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: bash bench/beaver/trial.sh retrieve
+      - name: Raw arm
+        if: inputs.questions != '0'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: bash bench/beaver/trial.sh arm raw
+      - name: Derived arm
+        if: inputs.questions != '0'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: bash bench/beaver/trial.sh arm derived

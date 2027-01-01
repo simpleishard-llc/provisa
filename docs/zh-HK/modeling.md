@@ -164,7 +164,7 @@ entity/fact 表單頂部嘅分段控制項可以喺 **Entity (dimension)** 同 *
 | Domain | 是 | 具體化檢視所屬嘅 domain |
 | Entity key | 是 | 以逗號分隔嘅鍵欄位，例如 `id` |
 | Attributes | 否 | 以逗號分隔嘅屬性欄位，例如 `name, region, tier` |
-| History | 否 | `none` / `scd2` / `snapshot`；預設為 `none` |
+| Keep history (Time Travel) | 否 | `Off` 或 `Bitemporal`；預設為 `Off` |
 | Valid time | 啟用歷史時 | 儲存業務賦予該記錄嘅日期嘅欄 |
 | Recorded time | 啟用歷史時 | 儲存該版本幾時輸入或修改嘅欄 |
 
@@ -610,6 +610,42 @@ GROUP BY "order_id", "customer_id"
 模型本身唔會決定方法論。粒度、一致性、SCD 選擇同 hub/satellite 拆分依然係建模者嘅決定。
 Provisa 只負責執行。
 
+## 計算欄位 {: #computed-columns }
+
+**計算欄位**是由同一行的其他欄位得出的值，例如全名或淨額。你在資料表上寫一次，每個讀取它的查詢都得到同樣的定義。
+
+在 Tables 頁面開啟該資料表，編輯它，然後在其 Columns 部分選擇 **Computed column**。給欄位一個名稱和一個運算式，然後儲存該資料表。在設定檔中，把它列在資料表之下：
+
+```yaml
+tables:
+  - source_id: sales-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - name: amount
+      - name: discount
+    computed_columns:
+      - name: net_amount
+        expression: "amount - coalesce(discount, 0)"
+      - name: is_large
+        expression: "net_amount > 10000"
+```
+
+無論資料表由哪個資料庫保存，運算式都是 PostgreSQL SQL。它可以使用另一個計算欄位，就像這裡的 `is_large`。彙總、視窗函數、子查詢以及其他資料表的欄位在儲存時會被拒絕，互相依賴的兩個欄位也是如此。跨多行的彙總應放在[指標](#metrics)中。
+
+在 SQL 中，計算欄位像任何已儲存的欄位一樣按名稱讀取：可用於選取清單、篩選、聯結、分組或排序。它是唯讀的。
+
+```sql
+SELECT is_large, sum(net_amount)
+FROM sales.orders
+GROUP BY is_large;
+```
+
+該值由你的角色可以讀取的內容算出。如果它使用的某個欄位對你遮罩，運算式看到的就是遮罩後的值。如果那個欄位對你隱藏，計算欄位也會隱藏。規則也可以對計算欄位本身進行遮罩或隱藏。
+
+當數據來源能夠精確計算運算式時，Provisa 會把它傳送給數據來源。否則由引擎根據它讀取的欄位計算。`EXPLAIN` 會說明每個計算欄位屬於哪種情況。在[血緣](lineage.md)中，計算欄位作為獨立的一步，位於已儲存的欄位與讀取它的物件之間，其運算式標在連線上。
+
 ## 指標（Metrics） {: #metrics }
 
 **指標**是一個具名、受治理的彙總定義，本身沒有粒度。粒度，即彙總按哪些維度拆分，由呼叫方在查詢時繫結，而不是在定義時確定。這正是指標與檢視的分別：檢視在建立時已固定了粒度，指標則在被查詢之前一直保持開放。
@@ -624,9 +660,10 @@ Provisa 只負責執行。
 | `description` | 否 | 人類可讀嘅業務定義 |
 | `ai_context` | 否 | 供 AI 消費方使用嘅文字 —— 投影到 MCP 工具、pg_description、GraphQL 文檔同 Ossie 匯出 |
 | `visible_to` | 否 | 角色列表；預設為 `["*"]`（所有角色） |
+| `public` | 否 | `true` 會在每個網域中列出該指標，而不只是在其資料表所屬的網域中。它不授予任何權限：誰能讀取它仍由 `visible_to` 決定。預設為 `false` |
 | `from_fact` | — | 當指標係由 fact 度量自動生成時，會自動設置 |
 
-運算式中的資料行參照必須帶上資料表名稱限定（`orders.amount`，而不只是 `amount`）。未限定的資料行在展開指標時會直接報錯，不會只給警告就放行。
+運算式中的資料行參照必須帶上資料表名稱限定（`orders.amount`）。未限定的資料行在展開指標時會直接報錯，不會只給警告就放行。
 
 指標儲存庫喺每次寫入時都會驗證表達式。無法解析或唔包含任何匯總函數嘅表達式會被拒絕，
 永遠唔會被儲存。
@@ -717,10 +754,7 @@ GROUP BY orders.region, orders.month
 按 **Edit** 即可切換到內嵌編輯（冇彈出視窗）。**New Metric** 會喺表格上方打開一張內嵌建立
 卡片。刪除確認係呢個頁面上唯一嘅彈出視窗。
 
-建立／編輯表單為源自 fact 嘅指標提供咗一個三步選擇器建構工具：選擇來源 fact 表（已按
-`modelingRole=fact` 篩選）、一個度量欄位，以及一個匯總函數（`SUM`、`AVG`、`COUNT`、`MIN`、
-`MAX`）。datatype 會自動推導：`COUNT → bigint`、`AVG → numeric`、`SUM/MIN/MAX → the measure column's type`（度量欄位本身嘅類型）。
-表達式文字區依然係任意表達式嘅逃生出口。
+建立／編輯表單為源自 fact 的指標提供一個三步選擇器建構工具：選擇來源 fact 資料表（已按 `modelingRole=fact` 篩選）、一個量度欄位，以及一個彙總函數（`SUM`、`AVG`、`COUNT`、`MIN`、`MAX`）。數據類型會自動推導：`COUNT → bigint`、`AVG → numeric`、`SUM/MIN/MAX → the measure column's type`（量度欄位本身的類型）。其他情況請自己輸入運算式。
 
 ## 引擎之間遷移 {: #moving-between-engines }
 

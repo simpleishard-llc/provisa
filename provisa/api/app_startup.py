@@ -499,13 +499,12 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
     # state run only in the worker holding its region's scheduler lock (provisa/scheduler/holder.py,
     # ``Holders.region``) — each works against the region's own stores, so every region runs its own:
     #   mv-reclamation     shared — drops tables in the region's materialization store.
-    #   hot-table-refresh  shared when a Redis is configured (it rewrites the region's cached rows
-    #                      there); this process's own when Redis is the embedded, in-process one.
     #   replica-hot        shared — it promotes and demotes busy tables in the region's replica
     #                      state (federation/replica_hot.evaluation_loop).
     #   idle reaper        NOT gated — it measures idleness from THIS process's activity.
     #   temp-tables        NOT gated — a session's liveness is known only to the worker holding it;
     #                      each worker renews its own sessions and drops what gone ones left.
+    #   hot-table-refresh  NOT gated — each worker answers from its own hot rows (REQ-231).
     #   replica-facts      NOT gated — each worker keeps the facts of the replicas it reads.
     _holder = _scheduler_holders(state).region
 
@@ -569,29 +568,14 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
             async def _hot_refresh_loop() -> None:
                 while True:
                     await asyncio.sleep(_hot_interval)
-                    if state.redis_url is not None and not _holder.holds():
-                        continue
                     # Read on each pass: a boot whose engine was still waking loads the hot tables
                     # once it serves (app._load_hot_tables), which may be after this loop started.
                     hot_mgr = state.hot_manager
                     if hot_mgr is None:
                         continue
                     assert isinstance(hot_mgr, HotTableManager)
-                    for entry in list(hot_mgr._hot_tables.values()):
-                        if entry.is_api:
-                            continue
-                        try:
-                            await hot_mgr.load_table(
-                                state.federation_engine,
-                                entry.table_id,
-                                entry.table_name,
-                                entry.schema,
-                                entry.catalog,
-                                entry.pk_column,
-                                entry.column_types,
-                            )
-                        except Exception:
-                            _log.exception("Hot table refresh failed: %s", entry.table_name)
+                    # Every worker's own rows, whoever holds the background work's lock.
+                    await hot_mgr.refresh(state.federation_engine)
 
             state._hot_refresh_task = spawn_long_lived(
                 _hot_refresh_loop(), name="hot-table-refresh"
@@ -620,8 +604,8 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
     state._temp_keeper_task = spawn_long_lived(_keep_temp_tables(state), name="temp-tables")
     # REQ-2404: and re-reads the records of the replicas it has read recently, so its replica
-    # facts follow every completion and failure, and an old copy is served only while its
-    # refresh is still asked for.
+    # facts follow every completion and failure, and asks for the refresh of each one read past
+    # its freshness: an old copy is served at once only while this runs.
     from provisa.federation.replica_state_view import keep as _keep_replica_facts
 
     state._replica_facts_task = spawn_long_lived(_keep_replica_facts(state), name="replica-facts")
@@ -1079,6 +1063,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         from provisa.core.cron import cron_trigger
         from apscheduler.triggers.interval import IntervalTrigger
 
+        from provisa.api import column_drift
         from provisa.core import source_indexes
         from provisa.scheduler.jobs import new_scheduler
 
@@ -1089,6 +1074,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         # new_scheduler: a wakeup chain that never inherits a request's trace context -- see there.
         scheduler = new_scheduler(_scheduler_holders(state))
         source_indexes.schedule(scheduler)  # REQ-2404: in every worker, the sandbox tier's too
+        column_drift.schedule(scheduler)  # REQ-2320: likewise
         from provisa.api.sandbox_tier import serves_sandboxes
 
         if serves_sandboxes():

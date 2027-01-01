@@ -85,6 +85,14 @@ NODE_ID = uuid.uuid4().hex
 _MODEL_STAMP = select(stamps.c.stamp).where(stamps.c.kind == config_stamp.MODEL)
 
 
+class WatchStopped(RuntimeError):
+    """This worker has stopped watching its sources (:func:`stop`): it is shutting down, and a
+    model built from now on is not watched (REQ-1914, REQ-1316)."""
+
+    def __init__(self) -> None:
+        super().__init__("this worker has stopped watching its sources: it is shutting down")
+
+
 class Reader(Protocol):
     """What reads the sources of an environment under a model of it (``OrgRuntime``)."""
 
@@ -309,16 +317,21 @@ _lock = threading.Lock()
 #: The watching threads, by the control plane (its engine) each one reads: one that does not
 #: answer holds up no environment of another.
 _threads: dict[int, threading.Thread] = {}
+#: Set by :func:`stop`, from when no watch starts, until :func:`reopen`.
 _stopping = threading.Event()
 
 
 def watch(reader: Reader, db: "Database") -> SourceWatch:
     """The watch of the environment ``db`` holds the model of, telling ``reader`` of every change
     from now: called before ``reader`` reads its sources. Raises when the control plane cannot be
-    read."""
+    read, and :class:`WatchStopped` once this worker has stopped watching (:func:`stop`): a build
+    still running in its shutdown started a thread nothing stopped, which held a connection to a
+    control plane the shutdown had closed (REQ-1316)."""
     plane = id(db.engine)
     key = (plane, db.search_path or db.name)
     with _lock:
+        if _stopping.is_set():
+            raise WatchStopped()
         found = _watches.get(key)
         if found is None:
             found = _watches[key] = SourceWatch(db)
@@ -361,12 +374,11 @@ def _run(plane: int, stopping: threading.Event) -> None:
 
 
 def stop() -> None:
-    """End this worker's watching as it stops: no other worker waits for it. A control plane that
-    does not answer holds the stop up for :data:`_STOP_S` at most."""
-    global _stopping
+    """End this worker's watching as it stops: no other worker waits for it, and no watch starts
+    until :func:`reopen`. A control plane that does not answer holds the stop up for
+    :data:`_STOP_S` at most."""
     with _lock:
         _stopping.set()
-        _stopping = threading.Event()
         held, threads = dict(_watches), dict(_threads)
         _watches.clear()
         _threads.clear()
@@ -381,3 +393,13 @@ def stop() -> None:
             each.leave()
         except Exception:  # allow-ble: a clean stop's boundary -- logged; a worker that changes a source waits until LEASE_S after this one last read, and removes its row
             log.exception("this worker's record of the sources of %s stays", each.name)
+
+
+def reopen() -> None:
+    """Watch again: the shutdown that stopped the watching has closed what it used, or a start
+    opens it (an earlier lifespan in this process whose shutdown raised before reopening), so the
+    start begins clean. A watching not stopped is left as it is: its threads wait on its event."""
+    global _stopping
+    with _lock:
+        if _stopping.is_set():
+            _stopping = threading.Event()

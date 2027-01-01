@@ -80,7 +80,8 @@ class _Deployment:
         orders["columns"][0]["is_primary_key"] = True
         orders["write_grants"] = config_write_grants([_ROLE], ["id", "region"])
         self.files = Path(tempfile.mkdtemp(prefix="provisa-audit-files-"))
-        self.on_file("CREATE TABLE parcels (id integer PRIMARY KEY, region text)")
+        # REQ-1660: a column declared INT8 is read by the engine alone.
+        self.on_file("CREATE TABLE parcels (id INT8 PRIMARY KEY, region text)")
         self.on_file(f"INSERT INTO parcels VALUES {', '.join(map(str, _SEED))}")
         columns = [{k: v for k, v in c.items() if k != "write_grants"} for c in orders["columns"]]
         columns[1]["visible_to"] = [_ROLE]  # the analyst's read of it is a denial
@@ -347,6 +348,8 @@ def test_what_the_compiled_adapter_answers_is_dropped_and_counted_too(best_effor
         for _ in range(30):
             ask()
         assert served() - begun == 30
+        # Told at once, as of a read Python answers: not once the writer takes the adapter's count.
+        assert "audit_records_missing" in best_effort.warnings()
     assert sum(best_effort.settled()) == before + 30 * each
     assert best_effort.missing() > gaps
 

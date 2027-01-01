@@ -34,6 +34,7 @@ import { Tip } from "../../components/Tip";
 import { ServiceNowApiList, type InstanceApi } from "./ServiceNowApiList";
 import { matchesQuery } from "../../lib/searchItems";
 import { sourceToCatalog } from "../../naming";
+import { useShownTableQueries } from "../../hooks/useTableQueries";
 
 interface CompanionImportSet {
   staging: string;
@@ -41,14 +42,18 @@ interface CompanionImportSet {
 }
 
 export function ServiceNowApisSection({ sourceId }: { sourceId: string }) {
+  const refetchTables = useShownTableQueries();
   const { t } = useTranslation();
   const { data, loading, error, refetch } = useQuery<{
     servicenowApis: InstanceApi[];
     servicenowImportSets: CompanionImportSet[];
   }>(ServicenowApis, { variables: { sourceId }, fetchPolicy: "no-cache" });
-  const [setApi] = useMutation<{ setServicenowApi: MutationResult }>(SetServicenowApi);
+  const [setApi] = useMutation<{ setServicenowApi: MutationResult }>(SetServicenowApi, {
+    refetchQueries: refetchTables,
+  });
   const [setImportSet] = useMutation<{ setServicenowImportSet: MutationResult }>(
     SetServicenowImportSet,
+    { refetchQueries: refetchTables },
   );
   const [filter, setFilter] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -124,6 +129,7 @@ export function ServiceNowApisSection({ sourceId }: { sourceId: string }) {
           {t("serviceNowApis.importSetRow", { staging: s.staging, table: s.table })}{" "}
           <Tip text={t("serviceNowApis.removeImportSet")} named>
             <ActionIcon
+              data-changes="true"
               size="sm"
               variant="subtle"
               aria-label={t("serviceNowApis.removeImportSet")}
@@ -173,6 +179,7 @@ export function ServiceNowApisSection({ sourceId }: { sourceId: string }) {
         </FieldGroup>
         <div>
           <Button
+            data-changes="true"
             variant="light"
             disabled={!importSet}
             data-testid="servicenow-import-set-add"

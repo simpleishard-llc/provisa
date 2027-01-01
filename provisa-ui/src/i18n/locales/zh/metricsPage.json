@@ -68,6 +68,57 @@
   "sqlJoinCanvas": {
     "removeMetric": "移除指标 {{metricName}}",
     "dimensionsHeading": "维度",
-    "noDimensions": "未找到相关的维度列"
+    "noDimensions": "未找到相关的维度列",
+    "count": "表: {{tables}} · 联接: {{joins}}",
+    "dropHint": "将表从侧边栏拖到此画布上",
+    "sqlError": "SQL 在第 {{line}} 行第 {{col}} 列有错误: {{message}}。画布显示上次解析时的查询。",
+    "sqlErrorNoPosition": "SQL 有错误: {{message}}。画布显示上次解析时的查询。",
+    "readFailed": "画布无法读取 SQL: {{reason}}",
+    "editRefused": "未更改: {{reason}}",
+    "readOnly": "画布以只读方式显示此查询；请在 SQL 中编辑。",
+    "metricNeedsEmpty": "指标会开始自己的查询：请先清空 SQL。",
+    "notApproved": "不是已批准的关系",
+    "removeJoin": "移除此联接",
+    "changeJoinType": "联接类型：{{type}}。更改",
+    "joinKeeps": {
+      "inner": "仅匹配的行",
+      "left": "也包括在 {{table}} 中无匹配的行",
+      "right": "{{table}} 的所有行，无论是否匹配",
+      "full": "两侧的所有行，无论是否匹配"
+    },
+    "alsoInSql": "SQL 中的其他部分（只读）",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "子查询或其他来源",
+      "select": "表达式",
+      "on": "联接条件",
+      "using": "USING 联接",
+      "union": "UNION 分支",
+      "statement": "语句",
+      "statements": "更多语句"
+    },
+    "onlyMatches": "仅保留匹配项",
+    "onlyMatchesHelp": "关闭：没有匹配的行保留在结果中。开启：每个连接仅保留匹配的行。",
+    "connect": {
+      "ask": "它们如何关联？",
+      "pickHint": "按住 Shift 点击两个或更多表，查看它们如何关联",
+      "heading": "{{tables}} 如何关联？",
+      "headingRest": "{{table}} 如何与其余表关联？",
+      "close": "关闭",
+      "looking": "正在查找关联…",
+      "failed": "无法读取关联：{{reason}}",
+      "none": "没有已批准的关系将这些表关联起来。",
+      "noneInDomains": "在所选域内，没有已批准的关系将这些表关联起来。",
+      "noneWithin": "未找到中间最多经过 {{max}} 个表的关联。",
+      "cut": "可能还有其他方式：仅列出最短的。",
+      "one": "{{from}} 的每一行匹配 {{to}} 的一行。",
+      "many": "{{from}} 的每一行可以匹配 {{to}} 的多行。",
+      "oneThrough": "{{from}} 的每一行通过 {{through}} 匹配 {{to}} 的一行。",
+      "manyThrough": "{{from}} 的每一行可以通过 {{through}} 匹配 {{to}} 的多行。",
+      "allDirect": "这些表彼此直接连接。",
+      "allThrough": "这些表都通过 {{tables}} 关联。",
+      "onCanvas": "已在画布上",
+      "add": "添加这些表"
+    }
   }
 }

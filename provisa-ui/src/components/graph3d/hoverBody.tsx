@@ -17,13 +17,16 @@ import { edgesOf, type GraphData } from "./graphModel";
 import type { GraphHover } from "./graphScene";
 import { kindKey } from "./nodeLook";
 import { NodeFacts } from "./nodeFacts";
+import { edgeText, type SourcesByEntity } from "./entitySources";
 
 /** The hover card's body for what ``h`` points at in ``graph``; with ``facts``, a node's facts
- * read from the whole graph. */
+ * read from the whole graph. ``sources``, the entities' confirmed sources, name an entity's line to a
+ * column by what the column is to it. */
 export function hoverBody(
   graph: GraphData,
   h: GraphHover,
   t: TFunction,
+  sources: SourcesByEntity | null,
   facts?: { data: GraphData; testId: string },
 ): ReactNode {
   if (h.kind === "node") {
@@ -46,7 +49,7 @@ export function hoverBody(
   return (
     <>
       <b>{`${name(e.a)} → ${name(e.b)}`}</b>
-      <span>{e.label ?? t(`graph3d.edge_${e.kind}`)}</span>
+      <span>{edgeText(t, e, sources)}</span>
       {(e.paths ?? 1) > 1 && (
         <span className="p3d-num">{t("graph3d.paths", { count: e.paths })}</span>
       )}

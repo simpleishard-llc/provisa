@@ -14,7 +14,6 @@ from types import SimpleNamespace
 
 import pytest
 
-import provisa.api.admin.schema_mutation as sm
 import provisa.api.admin._refresh_summary as refresh_summary
 import provisa.events.injector as injector
 
@@ -71,7 +70,8 @@ class _Config:
 
 
 class _State:
-    def __init__(self, views, sources):
+    def __init__(self, views, sources, model_db):
+        self.model_db = model_db
         self.mv_registry = _Registry(views)
         self.config = _Config(sources)
         self.org_registry: dict = {}
@@ -98,19 +98,12 @@ def wire(monkeypatch):
         import provisa.api.app as app_mod
 
         source = Source(id="wh", type="postgresql", host="h", database="d")
-        monkeypatch.setattr(sm, "_get_pool", lambda: _awaited(_Pool(_Conn(row))))
-        monkeypatch.setattr(app_mod, "state", _State(views or {}, [source]), raising=False)
+        state = _State(views or {}, [source], _Pool(_Conn(row)))
+        monkeypatch.setattr(app_mod, "state", state, raising=False)
         monkeypatch.setattr(refresh_summary, "_resolve_engine", lambda: engine)
         monkeypatch.setattr(strategy_mod, "federate", lambda _s, _e: strategy)
 
     return _wire
-
-
-def _awaited(value):
-    async def _coro():
-        return value
-
-    return _coro()
 
 
 def _info(monkeypatch):

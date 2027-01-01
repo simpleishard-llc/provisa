@@ -63,6 +63,7 @@ export function HoverBarButton({
   className,
   pressed,
   disabled,
+  changes,
 }: {
   /** Its name, and its tooltip unless `tip` says more. */
   label: string;
@@ -73,6 +74,8 @@ export function HoverBarButton({
   className?: string;
   pressed?: boolean;
   disabled?: boolean;
+  /** Pressing it may change something: Polly asks the person first (uiActions). */
+  changes?: boolean;
 }) {
   return (
     <Tip text={tip ?? label} named={tip === undefined}>
@@ -84,6 +87,7 @@ export function HoverBarButton({
         aria-pressed={pressed}
         disabled={disabled}
         data-testid={testId}
+        data-changes={changes}
         onClick={onClick}
       >
         {icon}

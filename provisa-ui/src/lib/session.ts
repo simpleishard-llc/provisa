@@ -16,6 +16,7 @@ import {
   KNOWN_DOMAINS_KEY,
 } from "./domainFilterKeys";
 import { SUPERUSER_TOKEN_KEY } from "./sessionToken";
+import { POLLY_HINT_SESSION_KEYS } from "./pollyHintKeys";
 import { clearOrgSelectionRequired } from "./orgSelection";
 import {
   endVisit,
@@ -77,6 +78,9 @@ export function clearSessionState(): void {
   }
   for (const key of SESSION_KEYS) removeStored(key, { global: true });
   for (const key of SESSION_SCOPED_KEYS) removeStoredEverywhere(key);
+  // REQ-2432: the Polly hints shown and the questions asked are this session's: the next person
+  // in the tab starts with every hint unshown and none of the previous person's questions.
+  for (const key of POLLY_HINT_SESSION_KEYS) removeStored(key, { global: true, session: true });
   clearPersistedAdminCache();
   // REQ-1935: a refusal for naming no org belongs to the session that drew it. Left set, its
   // non-dismissible prompt stood over the sign-in page the next identity has to use.

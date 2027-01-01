@@ -26,6 +26,9 @@ once per database per engine runtime.
 pg_duckdb holds one MotherDuck server per Postgres instance (a second fails "MotherDuck FDW
 already exists"), so the server is the engine's, whatever it is named, and the engine is signed in
 to one MotherDuck account: a source holding another account's token is refused by name.
+
+DuckDB's motherduck extension is installed before the sign-in (:func:`_install_extension`): the
+sign-in starts the sync worker, and the worker and the signing-in backend would each install it.
 """
 
 # Requirements: REQ-1868
@@ -77,6 +80,24 @@ def _server(cur: Any, options: Mapping[str, str]) -> str:
     return SERVER
 
 
+def _install_extension(cur: Any) -> None:
+    """DuckDB's motherduck extension is in the engine's extension directory.
+
+    DuckDB's install removes the extension's file before it moves its own copy in, so of two
+    processes installing it at once one can find it gone as it loads it ("Extension ... not
+    found"). Before the sign-in nothing else opens MotherDuck, so this install is the only one.
+    An operator who turned pg_duckdb's own installs off, or a role pg_duckdb keeps from the
+    server's files (it can install nothing), is left to what the operator installed."""
+    cur.execute(
+        "SELECT duckdb.raw_query('INSTALL motherduck') "
+        "WHERE current_setting('duckdb.autoinstall_known_extensions')::boolean "
+        "AND pg_has_role('pg_read_server_files', 'MEMBER') "
+        "AND pg_has_role('pg_write_server_files', 'MEMBER')"
+    )
+    # The install opened this backend's DuckDB, on no MotherDuck database; the next use reopens it.
+    cur.execute("CALL duckdb.recycle_ddb()")
+
+
 def _signed_in(cur: Any, server: str, token: str, source_id: str) -> None:
     """The current user's mapping on ``server`` holds ``token``: created when there is none, and
     a mapping holding another token (another MotherDuck account) refuses the source."""
@@ -86,6 +107,7 @@ def _signed_in(cur: Any, server: str, token: str, source_id: str) -> None:
     )
     row = cur.fetchone()
     if row is None:
+        _install_extension(cur)
         # REQ-913: writer -- SQLGlot reads CREATE USER MAPPING only as a command; the token stays a
         # bound parameter, never statement text (pg_quoting's writer would inline it as a literal).
         cur.execute(
@@ -145,8 +167,12 @@ def attach(
     database (``settled`` holds the ones already settled), for the database's synced tables to
     hold still for ``SETTLE_S``; the relation to read, or :class:`MotherDuckAttachError` naming
     the table and what it waited for."""
-    server = _server(cur, motherduck["server_options"])
-    _signed_in(cur, server, motherduck["token"], source_id)
+    from provisa.federation.pg_runtime import _advisory_lock  # imports this module on attach
+
+    # One process of the engine signs in at a time: the others find it installed and signed in.
+    with _advisory_lock(cur, "provisa.motherduck_sign_in"):
+        server = _server(cur, motherduck["server_options"])
+        _signed_in(cur, server, motherduck["token"], source_id)
     database = motherduck["database"]
     expected = synced_schema(database, schema, _default_database(cur))
     deadline = time.monotonic() + wait_s

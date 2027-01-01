@@ -24,12 +24,20 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from provisa.api.data_change_commands import answer
 from provisa.api.mcp import model_tools as mt
 from provisa.api.mcp import tool_commands
 from provisa.api.mcp.model_tool_specs import SPECS, TAG_SPECS
+from provisa.profiler.constraints import CONSTRAINT_KINDS
+from provisa.profiler.schema import RESULT_KINDS
+
+# Offered as the fixed lists they are; a name outside one is refused by the tool, naming them.
+ResultKind = Annotated[str, Field(json_schema_extra={"enum": list(RESULT_KINDS)})]
+ConstraintKind = Annotated[str, Field(json_schema_extra={"enum": list(CONSTRAINT_KINDS)})]
 
 _DESCRIPTIONS = {s["name"]: s["description"] for s in [*SPECS, *TAG_SPECS]}
 
@@ -100,7 +108,7 @@ def register(
     async def get_table_profile(
         table_id: int,
         run_id: str | None = None,
-        kinds: list[str] | None = None,
+        kinds: list[ResultKind] | None = None,
         role: str | None = None,
     ) -> dict:
         return await mt.get_table_profile(*ctx(role), table_id, run_id, kinds)
@@ -112,7 +120,7 @@ def register(
     @described
     async def decide_profile_constraint(
         table_id: int,
-        kind: str,
+        kind: ConstraintKind,
         column: str,
         status: str,
         other_column: str | None = None,

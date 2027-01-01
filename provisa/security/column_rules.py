@@ -32,7 +32,7 @@ stricter result holds -- hidden over masked, masked over plain:
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 #: Marks a mask entry a column rule added to a column's list (REQ-2278); the column's own entries
@@ -62,7 +62,7 @@ class ColumnRule:
     key: Key
     role_id: str
     action: Literal["hide", "mask"]
-    mask: dict | None = None
+    mask: dict | None = field(default=None, hash=False)  # a dict has no hash
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> "ColumnRule":
@@ -104,6 +104,46 @@ def ruled_columns(
         if found:
             out[target] = found
     return out
+
+
+def with_computed_rules(
+    ruled: Mapping[Target, tuple[ColumnRule, ...]], tables: Iterable[dict]
+) -> dict[Target, tuple[ColumnRule, ...]]:
+    """``ruled`` with the rules of each computed column (REQ-2378) on every computed column of its
+    table made from it: hidden with it, and completely masked where it is masked, before any rule
+    of its own, as its value repeats the one under the rule."""
+    from provisa.compiler.computed_expand import made_from
+
+    out = dict(ruled)
+    if not ruled:
+        return out
+    for t in tables:
+        computed = t["computed_columns"]
+        targets: dict[str, Target] = {c["name"]: ("column", t["id"], c["name"]) for c in computed}
+        if not any(target in ruled for target in targets.values()):
+            continue
+        for name, sources in made_from(t["table_name"], computed).items():
+            passed = tuple(
+                replace(rule, mask=None)
+                for source in sorted(sources)
+                if targets[source] in ruled
+                for rule in ruled[targets[source]]
+            )
+            if passed:
+                own = ruled[targets[name]] if targets[name] in ruled else ()
+                out[targets[name]] = (*passed, *own)
+    return out
+
+
+def computed_served(computed: Mapping[str, Any], role_id: str) -> bool:
+    """Whether no hide rule on a table's ``computed`` column (REQ-2378) reaches ``role_id``. It has
+    no grant of its own -- it is served with the columns it reads -- but the one
+    :func:`hide_ruled_tables` gives a ruled one: the roles it is not hidden from."""
+    from provisa.security.rights import column_served
+
+    if "visible_to" not in computed:
+        return True
+    return column_served({"id": role_id}, None, dict(computed), reaches=True)
 
 
 def _hidden_from(entry: str, hidden: frozenset[str], chains: Mapping[str, list[str]]) -> bool:
@@ -155,7 +195,8 @@ def hide_ruled_tables(
     ruled: Mapping[Target, tuple[ColumnRule, ...]],
     chains: Mapping[str, list[str]],
 ) -> None:
-    """Narrow, in place, the grant of every table column a hide rule reaches. Run on the build's
+    """Narrow, in place, the grant of every table column a hide rule reaches, a computed one's
+    (:func:`computed_served`) included. Run on the build's
     own copies, after the grants are folded down the role chains, so a role granted the column
     through an ancestor is hidden it too."""
     if not ruled:
@@ -165,3 +206,12 @@ def hide_ruled_tables(
             rules = ruled.get(("column", t["id"], column["column_name"]))
             if rules:
                 column["visible_to"] = hidden_grant(column.get("visible_to"), rules, chains)
+        for computed in t["computed_columns"]:  # REQ-2378
+            target = ("column", t["id"], computed["name"])
+            if target not in ruled:
+                continue
+            hidden = {r.role_id for r in ruled[target] if r.action == HIDE}
+            if hidden:
+                computed["visible_to"] = [
+                    r for r, chain in chains.items() if not hidden & set(chain)
+                ]

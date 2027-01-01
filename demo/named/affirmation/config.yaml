@@ -49,7 +49,7 @@ roles:
 - id: settlements
   parents: [analyst]
   description: "The settlements desk: every system's records, the break queue and the affirmation log."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access: [postrade]
 vector_models:
 # A local sentence-transformers model: no key, no network once it is cached (provisa[vector],

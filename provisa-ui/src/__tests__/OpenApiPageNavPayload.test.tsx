@@ -51,6 +51,30 @@ function Polly({ path }: { path: string }) {
   );
 }
 
+/** What Swagger UI's store holds, as the docs page offers it (window.ui, openapi_spec.py): each
+ * parameter's value by `query.<name>`. Unless a test says otherwise it is what its field shows, as
+ * a store that has caught up with its fields holds. */
+function docsHold(
+  frame: HTMLIFrameElement,
+  lists: Record<string, () => unknown> = {},
+  requestBody: () => unknown = () => null,
+) {
+  const doc = frame.contentDocument!;
+  const held = () => {
+    const values: Record<string, unknown> = {};
+    for (const row of doc.querySelectorAll("tr[data-param-name]")) {
+      const name = row.getAttribute("data-param-name")!;
+      const field = row.querySelector<HTMLInputElement>("input, textarea");
+      values[`query.${name}`] = name in lists ? lists[name]() : field?.value || null;
+    }
+    return values;
+  };
+  (frame.contentWindow as unknown as { ui: unknown }).ui = {
+    specSelectors: { parameterValues: () => ({ toJS: held }) },
+    oas3Selectors: { requestBodyValue: requestBody },
+  };
+}
+
 /** Swagger UI's operation blocks, as the drive routine finds them; records each one opened. */
 function stockDocs(doc: Document, opened: string[]) {
   doc.body.innerHTML = ["/pet-store/users", "/pet-store/inquiries"]
@@ -97,6 +121,7 @@ describe("OpenApiPage — a hand-off while the page is open", () => {
       frame.contentWindow as unknown as { Element: typeof Element }
     ).Element.prototype.scrollIntoView = () => undefined;
     stockDocs(frame.contentDocument!, opened);
+    docsHold(frame);
     fireEvent.load(frame);
 
     act(() => screen.getByText("/pet-store/users").click());
@@ -142,6 +167,7 @@ describe("OpenApiPage — a handed call's response (REQ-2010)", () => {
     doc.querySelector(".execute")!.addEventListener("click", () => {
       executed = true;
     });
+    docsHold(frame);
     fireEvent.load(frame);
     const page = container.querySelector(".openapi-page")!;
 
@@ -189,6 +215,7 @@ describe("OpenApiPage — a handed call with a table's parameters", () => {
     doc.querySelector(".execute")!.addEventListener("click", () => {
       executed = true;
     });
+    docsHold(frame);
     fireEvent.load(frame);
 
     act(() => screen.getByRole("button", { name: /reviews_matching/ }).click());
@@ -232,6 +259,7 @@ describe("OpenApiPage — docs that render after the frame has loaded", () => {
     await new Promise((resolve) => setTimeout(resolve, 3000));
     expect(opened).toEqual([]);
     stockDocs(frame.contentDocument!, opened);
+    docsHold(frame);
     await waitFor(() => expect(opened).toContain("/pet-store/users"), { timeout: 2000 });
   }, 10000);
 });
@@ -469,7 +497,7 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
         undefined,
         debounced,
       );
-      itemEditor(
+      const filterList = itemEditor(
         doc,
         doc.querySelector('tr[data-param-name="filter"]')!,
         "textarea",
@@ -479,10 +507,14 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
       block.querySelector(".opblock-summary-control")!.addEventListener("click", () => {
         block.classList.add("is-open");
       });
+      // The list the call is built from, as it is when Execute is pressed.
       let executed = false;
+      let sent: string[] = [];
       doc.querySelector(".execute")!.addEventListener("click", () => {
         executed = true;
+        sent = fieldsList();
       });
+      docsHold(frame, { fields: fieldsList, filter: filterList });
       fireEvent.load(frame);
 
       act(() => screen.getByRole("button", { name: /shelter\/assignments/ }).click());
@@ -492,8 +524,8 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
         (i) => i.value,
       );
       expect(typed).toEqual(FIELDS);
-      // The list the call is built from holds every field, each report landed on its own item.
-      await waitFor(() => expect(fieldsList()).toEqual(FIELDS));
+      // It held every field when the call was made, each report landed on its own item.
+      expect(sent).toEqual(FIELDS);
       expect(doc.querySelector<HTMLInputElement>('tr[data-param-name="limit"] input')!.value).toBe(
         "20",
       );
@@ -508,5 +540,94 @@ describe("OpenApiPage — NL's row read with nested fields", () => {
       expect(read.inputs?.parameters).not.toHaveProperty("filter");
     },
     15000,
+  );
+});
+
+// Swagger UI builds the call from its store, and a field reports to it 350 ms after typing pauses
+// (longer on a loaded page). Execute is pressed once the store holds the call handed over, and not
+// pressed at all when it never does: the call that ran would be another one.
+describe("OpenApiPage — Execute waits for the values the docs hold", () => {
+  const PATH = "/meta/commands/provisa.query_metric";
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    window.history.pushState({}, "", "/openapi");
+    HTMLElement.prototype.checkVisibility = () => true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html><body></body></html>", { status: 200 })),
+    );
+  });
+
+  /** The metric command's operation, handed `metric=adoption_rate&dimensions=`; `held` is what the
+   * store holds for each parameter. */
+  async function handed(held: Record<string, () => unknown>) {
+    const { container } = render(
+      <MantineProvider>
+        <MemoryRouter initialEntries={["/openapi"]}>
+          <Polly path={`${PATH}?metric=adoption_rate&dimensions=`} />
+          <OpenApiPage />
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    const frame = await waitFor(() => {
+      const f = container.querySelector("iframe");
+      expect(f).not.toBeNull();
+      return f as HTMLIFrameElement;
+    });
+    (
+      frame.contentWindow as unknown as { Element: typeof Element }
+    ).Element.prototype.scrollIntoView = () => undefined;
+    const doc = frame.contentDocument!;
+    const row = (name: string) =>
+      `<tr data-param-name="${name}" data-param-in="query"><td><input /></td></tr>`;
+    doc.body.innerHTML = `<div class="opblock"><span class="opblock-summary-method">GET</span>
+      <span data-path="${PATH}"></span><button class="opblock-summary-control"></button>
+      <table>${["metric", "dimensions", "filters"].map(row).join("")}</table>
+      <button class="btn execute opblock-control__btn"></button></div>`;
+    const pressed: number[] = [];
+    doc.querySelector(".execute")!.addEventListener("click", () => pressed.push(Date.now()));
+    docsHold(frame, held);
+    fireEvent.load(frame);
+    act(() => screen.getByRole("button", { name: /query_metric/ }).click());
+    return { doc, pressed };
+  }
+
+  it("presses it when the store holds them, however late, an empty value held as none", async () => {
+    let heldAt: number | null = null;
+    const started = Date.now();
+    const { pressed } = await handed({
+      metric: () => {
+        if (Date.now() - started < 3500) return null;
+        heldAt ??= Date.now();
+        return "adoption_rate";
+      },
+    });
+    await waitFor(() => expect(pressed).toHaveLength(1), { timeout: 8000 });
+    expect(heldAt).not.toBeNull();
+    expect(pressed[0]).toBeGreaterThanOrEqual(heldAt!);
+  }, 15000);
+
+  it.each([
+    ["a handed value never held", { metric: () => null }, "metric"],
+    ["a value the call does not name still held", { filters: () => "x > 1" }, "filters"],
+  ])(
+    "does not press it, and says which parameter: %s",
+    async (_name, held, parameter) => {
+      const { pressed } = await handed(held);
+      await waitFor(
+        async () => {
+          const read = await readScreen(1000);
+          if (typeof read === "string") throw new Error(read);
+          expect(read.inputs).toMatchObject({
+            status: "failed",
+            error: `the docs do not hold ${parameter} as GET /data/rest${PATH} was handed it, so it was not run`,
+          });
+        },
+        { timeout: 15000 },
+      );
+      expect(pressed).toEqual([]);
+    },
+    20000,
   );
 });

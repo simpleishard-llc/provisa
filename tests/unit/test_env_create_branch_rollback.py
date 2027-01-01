@@ -143,7 +143,7 @@ async def test_the_endpoint_answers_the_refusal_as_a_409(plane, monkeypatch):
 
     commit_files(ensure_repo(ORG), "synthetic", {"model/a.yaml": "a: 2\n"}, "earlier", None)
 
-    async def _member(request, org_id, *rights):
+    async def _member(request, org_id, *rights, env=None):  # REQ-1539: the environment changed
         return "uid-ada"
 
     async def _org_model_db(org_id):

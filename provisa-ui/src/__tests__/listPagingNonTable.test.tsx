@@ -27,6 +27,7 @@ vi.mock("../api/environments", () => ({
       author: "sam",
       message: `commit ${i}`,
       committed_at: i,
+      requests: [],
     })),
   ),
   fetchRepoFiles: vi.fn(async () =>

@@ -35,10 +35,9 @@ import {
 import { DataMultiSelect as MultiSelect } from "../components/Select";
 import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
-import { GitBranch } from "lucide-react";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { sql as sqlLang, PostgreSQL } from "@codemirror/lang-sql";
+import { semanticSql } from "../components/semanticSql";
 import { EditorView } from "@codemirror/view";
 import { LineageDag } from "../components/lineage/LineageDag";
 import { filterLineage } from "../components/lineage/lineage-filter";
@@ -214,8 +213,8 @@ export function LineagePage(): React.ReactElement {
   );
 
   const sqlExtensions = useMemo(
-    () => [sqlLang({ dialect: PostgreSQL }), EditorView.lineWrapping],
-    [],
+    () => [semanticSql(registeredTables), EditorView.lineWrapping],
+    [registeredTables],
   );
 
   // What the surface shows now: nothing yet, a trace under way, a failure, or which lineage.
@@ -230,12 +229,17 @@ export function LineagePage(): React.ReactElement {
   return (
     // The graph panel grows to the bottom of the page rather than ending at a fixed height, so the
     // canvas is as tall as the window allows and the DAG is not read through a letterbox. Its
-    // padding is the page gutter every page has, so its head stands where theirs do.
-    <Stack gap="md" style={{ flex: 1, minHeight: 0, padding: "var(--page-gutter)" }}>
+    // padding is the page gutter every page has, so its header stands where theirs do.
+    <Stack
+      gap="md"
+      style={{
+        flex: 1,
+        minHeight: 0,
+        padding: "var(--page-gutter) var(--page-gutter-side) var(--page-gutter-bottom)",
+      }}
+    >
       {/* REQ-2277 rule 15: the work surface's one header, its primary action the statement trace. */}
       <WorkSurfaceHeader
-        icon={GitBranch}
-        title={t("lineagePage.title")}
         status={status}
         action={
           <>
@@ -261,6 +265,7 @@ export function LineagePage(): React.ReactElement {
               </Button>
             </CapabilityGate>
             <Button
+              data-changes="false"
               onClick={() => run(() => fetchLineageGraph(sql))}
               loading={loading}
               data-testid="lineage-build"

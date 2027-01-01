@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import MutationResult
+    from provisa.codesource.builtin import Reached
     from provisa.core.database import Database
 
 
@@ -53,6 +54,7 @@ async def record_code(
     path: str | None = None,
     *,
     base_url: str | None,
+    reached: "Reached | None" = None,
 ) -> "MutationResult | None":
     """Prepare a code source being saved and record its content hash in ``mapping`` (in place).
     None when it is not a code source or it is ready; else the refusal. An OpenAPI or remote
@@ -62,12 +64,28 @@ async def record_code(
     from provisa.api.admin.types import MutationResult
     from provisa.api.app import state
     from provisa.codesource.bundle import BundleRefused
-    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.builtin import SAVE_CHECKED_TYPES, TABLE_WRITTEN_TYPES
+    from provisa.codesource.languages import BUILTIN_RECORDED, BUILTIN_TYPES
     from provisa.codesource.source import CODE_SOURCE_TYPES, context_for, forget, prepare
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
+    # REQ-2491: a Cosmos DB, Qdrant, Neo4j or SPARQL source's code is written from its registered
+    # tables where an engine attaches it (codesource.attach), never at its save: nothing is
+    # written or recorded here.
+    if source_type in TABLE_WRITTEN_TYPES:
+        if source_type in SAVE_CHECKED_TYPES:
+            return _table_written_refusal(source_id, source_type, mapping, reached)
+        return None
     if source_type in BUILTIN_TYPES:
-        return await _record_builtin(source_id, source_type, mapping, path, base_url)
+        from provisa.codesource.attach import reads_natively
+
+        if reads_natively(state, source_type):
+            # REQ-2486 (amended 2026-12-26): the engine's own in-place connector reads it, so no
+            # code is written for it and none recorded (REQ-2491: Druid and Pinot on Trino).
+            for recorded in BUILTIN_RECORDED:
+                mapping.pop(recorded, None)
+            return None
+        return await _record_builtin(source_id, source_type, mapping, path, base_url, reached)
     if source_type not in CODE_SOURCE_TYPES:
         return None
     if "connector_join" in mapping:  # REQ-2221: taken at create (join_connector), never kept
@@ -101,11 +119,48 @@ async def record_code(
     return None
 
 
+def _table_written_refusal(
+    source_id: str, source_type: str, mapping: dict, reached: "Reached | None"
+) -> "MutationResult | None":
+    """REQ-2491: a source of a SAVE_CHECKED_TYPES type, its built-in code written from its registered
+    tables where the bound engine attaches it, is refused at its save by name for what its type's
+    ``connection`` refuses -- rather than found unread at the schema build. On an engine reading it
+    with a native connector of its own nothing is checked: it is saved as it was. Nor is a Neo4j
+    or SPARQL source that does not ask to be read live, a copy with no code. No code is written
+    here."""
+    from provisa.api.admin.types import MutationResult
+    from provisa.api.app import state
+    from provisa.codesource.attach import engine_attaches
+    from provisa.codesource.builtin import module_of
+    from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.languages import served_by_code
+
+    if not engine_attaches(state, source_type):
+        return None
+    assert reached is not None  # builtin.reached_of gives one for every SAVE_CHECKED_TYPES type
+    if not served_by_code(source_type, reached.hints):
+        return None
+    try:
+        module_of(source_type).connection(
+            source_id, reached.host, reached.port, reached.username, reached.password, mapping
+        )
+    except BundleRefused as refused:
+        return MutationResult(
+            success=False, message=str(refused), code=refused.code, params=refused.params
+        )
+    return None
+
+
 #: The code sources being pinned now, and those whose code was refused, by (org, env, source):
 #: each refused one with the code it was refused for, so a later build tries it again only once
 #: its code has changed.
 async def _record_builtin(
-    source_id: str, source_type: str, mapping: dict, path: str | None, base_url: str | None
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str | None,
+    base_url: str | None,
+    reached: "Reached | None",
 ) -> "MutationResult | None":
     """REQ-2267: the built-in's code written for the source being saved, its kind, declared
     secrets and content hash recorded in ``mapping`` (in place), and the code read as the runtime
@@ -127,6 +182,7 @@ async def _record_builtin(
             ctx,
             state.config.graphql_remote,
             base_url=base_url,
+            reached=reached,
         )
         await prepare(source_id, source_type, mapping, ctx)
     except BundleRefused as refused:

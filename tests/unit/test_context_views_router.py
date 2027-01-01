@@ -88,12 +88,19 @@ def test_tag_usages_name_dependents_and_hide_unreadable():
         {"finance": 2},
         _SENSITIVE_KINDS,
         _readable,
+        [
+            {"base_tag_id": "finance", "domain_id": "sales"},
+            {"base_tag_id": "finance", "domain_id": "hr"},
+        ],
+        {"sales"}.__contains__,
     )
     by_id = {t["id"]: t for t in out}
     assert by_id["finance"]["usages"] == [
         {"tableId": 1, "tableRef": "s.public.t1", "column": "amount"}
     ]
-    assert by_id["finance"]["hiddenUsages"] == 1
+    # REQ-1375: the domain the caller reaches is named, the other counted with the hidden table.
+    assert by_id["finance"]["domains"] == ["sales"]
+    assert by_id["finance"]["hiddenUsages"] == 2
     assert by_id["finance"]["rowFilters"] == 2
     assert by_id["finance"]["classificationKinds"] == []
     assert by_id[CLASSIFICATION_TAG]["classificationKinds"] == _SENSITIVE_KINDS
@@ -101,6 +108,7 @@ def test_tag_usages_name_dependents_and_hide_unreadable():
     assert by_id["unused"] == {
         "id": "unused",
         "usages": [],
+        "domains": [],
         "hiddenUsages": 0,
         "rowFilters": 0,
         "classificationKinds": [],

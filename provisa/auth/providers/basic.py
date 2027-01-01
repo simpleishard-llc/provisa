@@ -33,7 +33,7 @@ import jwt
 from sqlalchemy import select
 
 from provisa.api.errors import ApiError
-from provisa.auth.models import AuthIdentity, AuthProvider
+from provisa.auth.models import NO_END, AuthIdentity, AuthProvider
 from provisa.auth.token_check import proven_until, session_claims
 from provisa.core.schema_admin import local_users
 
@@ -75,6 +75,10 @@ class BasicAuthProvider(AuthProvider):  # REQ-124
         self._session_secret = session_secret
 
     async def _lookup(self, username: str) -> dict:
+        return await self._active(local_users.c.username == username)
+
+    async def _active(self, whose) -> dict:
+        """The active account ``whose`` (a condition on local_users) names."""
         async with self._pool.acquire() as conn:
             result = await conn.execute_core(
                 select(
@@ -85,7 +89,7 @@ class BasicAuthProvider(AuthProvider):  # REQ-124
                     local_users.c.display_name,
                     local_users.c.attributes,
                 ).where(
-                    local_users.c.username == username,
+                    whose,
                     local_users.c.is_active == True,  # noqa: E712
                 )
             )
@@ -161,6 +165,13 @@ class BasicAuthProvider(AuthProvider):  # REQ-124
         now = await self.identity_for(identity.raw_claims["username"])
         if now.user_id != identity.user_id:
             raise ValueError("Invalid credentials")  # the login name is another account now
+        return now
+
+    async def owner_now(self, user_id: str) -> AuthIdentity:  # REQ-1263
+        """The account ``user_id``, read from local_users now. A write of its row moves the access
+        stamp, so what was read holds until then (REQ-2404)."""
+        now = self._identity(await self._active(local_users.c.id == user_id))
+        now.proven_until = NO_END
         return now
 
     async def validate_token(self, token: str) -> AuthIdentity:  # REQ-124

@@ -85,7 +85,7 @@ async def test_a_write_in_two_steps_read_in_a_query_of_its_own_is_never_answered
     assert plan is not None, "a write led by WITH on a two-step source is written in two steps"
     two_steps = plan.keyed_write[0]
     written = [(1, "east")]
-    names, rows = answer(two_steps, list(written), None)
+    names, rows = answer(two_steps, list(written), None, None)
     assert rows == answered, f"answered {names} {rows}: {two_steps.write.sql(dialect='postgres')}"
 
 

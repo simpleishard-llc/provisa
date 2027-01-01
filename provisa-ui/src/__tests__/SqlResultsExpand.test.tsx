@@ -43,6 +43,7 @@ function renderResults(rows: Record<string, unknown>[], answered = false) {
       sqlText="SELECT id FROM orders"
       setSqlText={vi.fn()}
       setRole={vi.fn()}
+      editorViewRef={{ current: null }}
     />,
   );
 }
@@ -70,5 +71,61 @@ describe("SQL explorer results expand", () => {
   it("offers no expand control when there is nothing to show", () => {
     renderResults([]);
     expect(screen.queryByTestId("results-expand")).toBeNull();
+  });
+});
+
+// REQ-2431: the profile's Download JSON floats over the profile table (the one hover bar), named in
+// its tooltip, and no toolbar row holds it.
+describe("SQL explorer profile commands", () => {
+  it("floats Download JSON over the profile table", () => {
+    const download = vi.fn();
+    const profiled = {
+      profile: [
+        {
+          col: "id",
+          nullCount: 0,
+          blankCount: 0,
+          distinctCount: 1,
+          constantValue: undefined,
+          min: 1,
+          max: 1,
+          mean: 1,
+          topValues: [],
+        },
+      ],
+      handleDownloadProfile: download,
+    } as unknown as ResultsGridState;
+    render(
+      <ResultsPanel
+        resultTab="profile"
+        setResultTab={vi.fn()}
+        running={false}
+        resultError=""
+        resultRows={[{ id: 1 }]}
+        statements={[]}
+        statementIndex={0}
+        onStatement={vi.fn()}
+        resultColumns={["id"]}
+        grid={profiled}
+        errors={[]}
+        history={[]}
+        queryStats={null}
+        analyzePlan={null}
+        analyzeError=""
+        sqlText="SELECT id FROM orders"
+        setSqlText={vi.fn()}
+        editorViewRef={{ current: null }}
+        setRole={vi.fn()}
+      />,
+    );
+    const button = screen.getByTestId("download-profile-btn");
+    expect(button).toHaveAccessibleName("Download profile as JSON");
+    expect(button.textContent).toBe("");
+    const bar = button.closest(".hover-bar--row") as HTMLElement;
+    expect(bar).not.toBeNull();
+    expect(bar.parentElement).toHaveClass("hover-bar-host");
+    expect(bar.parentElement!.querySelector("table")).not.toBeNull();
+    fireEvent.click(button);
+    expect(download).toHaveBeenCalled();
   });
 });

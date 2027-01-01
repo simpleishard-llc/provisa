@@ -82,7 +82,7 @@ def _keys_declared_on_orders(monkeypatch) -> list[str]:
     async def _declared(_pool, _kind, _source_id, _schema, table):
         read.append(table)
         if table == "orders":
-            return DeclaredKeys(foreign=(ForeignKey("buyer_id", "users", "id"),))
+            return DeclaredKeys(foreign=(ForeignKey(("buyer_id",), "users", ("id",)),))
         return DeclaredKeys()
 
     monkeypatch.setattr(fk_introspect, "declared_keys", _declared)

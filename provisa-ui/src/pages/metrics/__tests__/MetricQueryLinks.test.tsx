@@ -21,9 +21,15 @@ import type { ReactElement } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { render, screen } from "../../../test-utils/render";
 import { RoleSchema, type MetaReader } from "../../../api/metaGraph";
+import { bindViewer } from "../../../lib/browserStorage";
 import type { ServedCommand } from "../../../components/commands/commandQueries";
 import type { QueryLink } from "../../../components/relationships/relationshipQueries";
 import { MetricQueryLinks } from "../MetricQueryLinks";
+
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
 
 const QUERY_METRIC: ServedCommand = {
   command: "provisa.query_metric",
@@ -230,4 +236,76 @@ describe("a metric's Query it line", () => {
       expect(opened()).toEqual(EXAMPLES.grouped.links[surface]);
     },
   );
+});
+
+describe("a metric's Group by, remembered for each metric (REQ-1319, amended 2026-12-25)", () => {
+  const [SPECIES, INQUIRED_ON] = DIMENSIONS;
+  const OTHER = "fact_visits_id_count";
+
+  beforeEach(() => {
+    surfaces.commands = [];
+    surfaces.reader = null;
+  });
+
+  const page = (metric: string, dimensions: readonly string[] = DIMENSIONS) => (
+    <Routes>
+      <Route
+        path="/"
+        element={<MetricQueryLinks metric={metric} dimensions={dimensions} actingRole="analyst" />}
+      />
+      <Route path="*" element={<Opened />} />
+    </Routes>
+  );
+  const pick = async (dimension: string) => {
+    await userEvent.click(screen.getByRole("combobox", { name: "Group by (optional)" }));
+    await userEvent.click(await screen.findByRole("option", { name: dimension, hidden: true }));
+  };
+  const openedSql = async () => {
+    await userEvent.click(screen.getByTestId("metric-query-sql"));
+    return opened().state.sql;
+  };
+  const grouped = (metric: string, dimension: string) =>
+    `SELECT ${dimension}, value FROM metrics.${metric} GROUP BY ${dimension}`;
+
+  it("keeps each metric's own as the panel moves between two metrics", async () => {
+    const view = render(page(METRIC));
+    await pick(SPECIES);
+    view.rerender(page(OTHER));
+    await pick(INQUIRED_ON);
+    view.rerender(page(METRIC));
+    expect(await openedSql()).toBe(grouped(METRIC, SPECIES));
+    view.unmount();
+    render(page(OTHER));
+    expect(await openedSql()).toBe(grouped(OTHER, INQUIRED_ON));
+  });
+
+  it("remembers that it was cleared", async () => {
+    const first = render(page(METRIC));
+    await pick(SPECIES);
+    first.unmount();
+    const second = render(page(METRIC));
+    await pick(SPECIES); // it is back, so picking it takes it out
+    expect(await openedSql()).toBe(`SELECT value FROM metrics.${METRIC}`);
+    second.unmount();
+    render(page(METRIC));
+    expect(await openedSql()).toBe(`SELECT value FROM metrics.${METRIC}`);
+  });
+
+  it("leaves out a dimension the metric no longer offers", async () => {
+    const first = render(page(METRIC));
+    await pick(SPECIES);
+    await pick(INQUIRED_ON);
+    first.unmount();
+    render(page(METRIC, [INQUIRED_ON]));
+    expect(await openedSql()).toBe(grouped(METRIC, INQUIRED_ON));
+  });
+
+  it("is each person's own in one browser", async () => {
+    const first = render(page(METRIC));
+    await pick(SPECIES);
+    first.unmount();
+    bindViewer("someone-else");
+    render(page(METRIC));
+    expect(await openedSql()).toBe(`SELECT value FROM metrics.${METRIC}`);
+  });
 });

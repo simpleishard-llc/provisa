@@ -171,10 +171,6 @@ tables:
   schema: org_default
   table: _term_edges
   columns:
-  - name: alias
-    data_type: text
-    visible_to:
-    - viewer
   - name: from_term
     data_type: text
     visible_to:
@@ -10546,6 +10542,10 @@ tables:
     data_type: integer
     visible_to:
     - viewer
+  - name: parameterized
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: passes_through
     data_type: boolean
     visible_to:
@@ -11249,6 +11249,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: domain_id
+    data_type: text
+    visible_to:
+    - viewer
   - name: expires_on
     data_type: text
     visible_to:
@@ -11258,6 +11262,14 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: object_domain_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: object_id
+    data_type: text
+    visible_to:
+    - viewer
   - name: object_key
     data_type: text
     visible_to:
@@ -11267,6 +11279,22 @@ tables:
     visible_to:
     - viewer
   - name: product_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_all_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_any_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_roles
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_term_domains
     data_type: text
     visible_to:
     - viewer
@@ -11440,11 +11468,35 @@ tables:
     data_type: integer
     visible_to:
     - viewer
+  - name: object_domain_id
+    data_type: text
+    visible_to:
+    - viewer
+  - name: object_id
+    data_type: text
+    visible_to:
+    - viewer
   - name: object_key
     data_type: text
     visible_to:
     - viewer
   - name: object_type
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_all_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_any_domains
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_roles
+    data_type: text
+    visible_to:
+    - viewer
+  - name: read_term_domains
     data_type: text
     visible_to:
     - viewer
@@ -11703,6 +11755,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: deterministic
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: domain_id
     data_type: text
     visible_to:
@@ -11716,6 +11772,10 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: idempotent
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: kind
     data_type: text
     visible_to:
@@ -11724,12 +11784,20 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: reaches_outside
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: return_schema
     data_type: jsonb
     visible_to:
     - viewer
   - name: returns
     data_type: text
+    visible_to:
+    - viewer
+  - name: reversible
+    data_type: boolean
     visible_to:
     - viewer
   - name: schema_name
@@ -11765,6 +11833,10 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: deterministic
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: domain_id
     data_type: text
     visible_to:
@@ -11774,6 +11846,10 @@ tables:
     visible_to:
     - viewer
     is_primary_key: true
+  - name: idempotent
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: inline_return_type
     data_type: jsonb
     visible_to:
@@ -11790,8 +11866,16 @@ tables:
     data_type: text
     visible_to:
     - viewer
+  - name: reaches_outside
+    data_type: boolean
+    visible_to:
+    - viewer
   - name: returns
     data_type: text
+    visible_to:
+    - viewer
+  - name: reversible
+    data_type: boolean
     visible_to:
     - viewer
   - name: timeout_ms
@@ -12234,6 +12318,25 @@ relationships:
   retired: false
   source_table_id: domains
   target_table_id: domain_stewards
+- id: meta:domains:tag_assignments
+  source_column: id
+  target_column: domain_id
+  cardinality: one-to-many
+  materialize: false
+  refresh_interval: 300
+  alias: TAGGED
+  graphql_alias: tags
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: related
+  relation_kind_confirmed: false
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: domains
+  target_table_id: tag_assignments
 - id: meta:domains:tracked_functions
   source_column: id
   target_column: domain_id
@@ -13269,6 +13372,23 @@ relationships:
   retired: false
   source_table_id: tag_assignments
   target_table_id: data_products
+- id: meta:tag_assignments:domains
+  source_column: domain_id
+  target_column: id
+  cardinality: many-to-one
+  materialize: false
+  refresh_interval: 300
+  disable_cypher: false
+  hide_target_meta: false
+  same_entity: false
+  relation_kind: related
+  relation_kind_confirmed: false
+  parameters: {}
+  version: 1
+  needs_review: false
+  retired: false
+  source_table_id: tag_assignments
+  target_table_id: domains
 - id: meta:tag_assignments:registered_tables
   source_column: table_id
   target_column: id

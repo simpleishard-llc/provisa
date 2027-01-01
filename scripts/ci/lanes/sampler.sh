@@ -8,9 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 #
-# What the runner was doing while a lane ran (lane.yml `sampler`): load, memory, and the
-# processes taking the most CPU and the most memory, every 30 seconds, into one file the lane
-# uploads. The core UI lane stopped passing for 80 minutes of a run with nothing in its log to
+# What the runner was doing while a lane ran (lane.yml `sampler`): load, memory, swap, free disk,
+# each container's memory, and the processes taking the most CPU and the most memory, every 30
+# seconds, into one file the lane uploads -- while it runs (sampler-keep.cjs), and whole at its end. The core UI lane stopped passing for 80 minutes of a run with nothing in its log to
 # say which process held the machine (run 37918605161); this names it.
 #
 #   sampler.sh <file>     samples until killed (the job's end)
@@ -78,10 +78,21 @@ top_by_memory() {
       done | redact
 }
 
+containers() {
+  # Every running container and its memory: which case's stack is up, and what a stack leaves behind.
+  # Bounded: on a machine out of memory Docker may not answer, and the sample is still written.
+  timeout 10 docker stats --no-stream --format '  {{.MemUsage}} {{.Name}}' \
+    || echo "  (docker stats did not answer: exit $?)"
+}
+
 while true; do
   {
     echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ)  load: $(cut -d' ' -f1-3 /proc/loadavg)"
     free -m | awk 'NR == 2 { printf "  memory: %s MiB used of %s, %s available\n", $3, $2, $7 }'
+    free -m | awk 'NR == 3 { printf "  swap: %s MiB used of %s\n", $3, $2 }'
+    df -m / | awk 'NR == 2 { printf "  disk: %s MiB free of %s\n", $4, $2 }'
+    echo "  containers:"
+    containers 2>&1
     echo "  by cpu (last interval):"
     top_by_interval_cpu
     echo "  by memory:"

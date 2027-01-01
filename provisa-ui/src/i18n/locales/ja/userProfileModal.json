@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "トークンは 1 つの環境でのみ機能します。発行時に表示していた環境です。新しいトークンは {{env}} で機能します。",
     "patRoles": "ロール",
     "patRolesHelp": "トークンは、ここで選択したロールとしてのみ、かつそのロールを保持している間のみ動作します。",
-    "patRolesPlaceholder": "ロールを選択"
+    "patRolesPlaceholder": "ロールを選択",
+    "preferencesHeading": "設定",
+    "pollyHints": "Polly のヒント",
+    "pollyHintsHelp": "手作業で行っていることを Polly が代わりにできるとき、Polly のボタンがきらめきます。"
   }
 }

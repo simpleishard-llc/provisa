@@ -41,6 +41,7 @@ from provisa.core.schema_org import (
 )
 from provisa.entities import groundings, store
 from provisa.entities.model import ENTITIES_DOMAIN_ID, EntityRefused
+from tests.helpers import KEYRING
 
 # Each source table: its columns (name, type) and rows; the first column is its primary key.
 PETS = (
@@ -344,7 +345,7 @@ async def _built_values(conn, con, entity: str) -> set[tuple]:
     built = EngineStore(FakeRuntime(con), catalog=None, reason="test")
     for plan in plans:
         await refresh_plan(
-            plan, built, book=ScanBook(), now="2026-12-07 10:00:00", signals=Signals()
+            plan, built, book=ScanBook(), now="2026-12-07 10:00:00", signals=Signals(), keys=KEYRING
         )
     [plan] = plans
     served = values_table(entity)

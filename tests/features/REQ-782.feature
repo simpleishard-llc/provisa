@@ -8,4 +8,4 @@ Feature: REQ-782 — Graph Explorer
     Then a text input appears focused with the current label
     When the user types a new label and presses Enter
     Then the input closes and the favorite displays the new label
-    And the change persists in localStorage
+    And the change is kept on the server for that user

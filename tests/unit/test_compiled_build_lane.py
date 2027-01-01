@@ -308,3 +308,37 @@ def test_any_difference_between_the_builds_fails_the_comparison(
     written = capsys.readouterr().out
     assert named is None or named in written
     assert ("DIFFERS" in written or "ONLY" in written) is (named is not None)
+
+
+_RAISING = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import bench_compile
+from provisa.core.pg_error import raising
+from provisa.transpiler.transpile import transpile_to_duckdb
+said = sys.argv[2]
+sql = transpile_to_duckdb(f"SELECT {raising('22012', said)}", generated=True)
+print(sql)
+print(bench_compile._attempt(lambda: [sql])[1])
+"""
+
+
+def _raising_statement(message_sql: str) -> list[str]:
+    """The SQL one process writes for a statement raising PostgreSQL's error, and its digest."""
+    done = subprocess.run(
+        [sys.executable, "-c", _RAISING, str(_ROOT / "scripts"), message_sql],
+        cwd=_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return done.stdout.splitlines()
+
+
+def test_two_processes_of_one_build_write_a_raising_statement_alike() -> None:
+    """Each build runs in a process of its own, and the mark Provisa raises with holds a secret of
+    the process (REQ-2087): that alone is no difference between the builds."""
+    (one, one_digest), (two, two_digest) = (_raising_statement("'by zero'") for _ in range(2))
+    assert one != two
+    assert one_digest == two_digest
+    assert _raising_statement("'by nought'")[1] != one_digest

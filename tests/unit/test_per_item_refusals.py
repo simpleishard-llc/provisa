@@ -16,12 +16,16 @@ from __future__ import annotations
 import json
 import logging
 
+import pytest
 import sqlglot
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+from provisa.core.operator_floor import OperatorFloorError
+from provisa.mv.view_rebuild import ViewNotBuilt
 from tests.sql_text import entry_parts
 from tests.helpers import stand_in_plan
+from tests.unit.graph_session_double import empty_graph_sessions
 
 
 def _node(label: str) -> SimpleNamespace:
@@ -63,13 +67,24 @@ class _ModelDb:
 REFUSAL = "Relation 'pet_store.likes_1' is not a registered table"
 
 
-async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_others(monkeypatch):
+@pytest.mark.parametrize("refused_when", ["planned", "run"])
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        OperatorFloorError("Source 'floored' is load-protected: it is read only from its replicas"),
+        ViewNotBuilt("floored"),
+    ],
+    ids=["operator-floor", "view-not-built"],
+)
+async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_others(
+    monkeypatch, refusal, refused_when
+):
     """A label whose read the operator's floor refuses (a PermissionError that is not a
-    GovernanceRefused) is that label's entry, not a 403 for every label of the page."""
+    GovernanceRefused), or the deployment cannot answer now (a view never built, REQ-1922), is
+    that label's entry, not a 403 or a 503 for every label of the page."""
     from provisa.api.app import state
     from provisa.api.rest import cypher_router
     from provisa.compiler import sql_rewrite
-    from provisa.core.operator_floor import OperatorFloorError
     from provisa.cypher import parser
     from provisa.executor.result import QueryResult
     from provisa.pgwire import _pipeline
@@ -95,15 +110,15 @@ async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_othe
     monkeypatch.setattr(sql_rewrite, "make_semantic_sql", lambda sql, ctx: sql)
     monkeypatch.setattr(parser, "parse_cypher", lambda cypher: cypher)
 
-    floor = "Source 'floored' is load-protected: it is read only from its replicas"
-
     async def _govern(statement, role_id, **kw):
         sql, _ = entry_parts(statement)
-        if "floored" in sql:
-            raise OperatorFloorError(floor)
+        if "floored" in sql and refused_when == "planned":
+            raise refusal
         return stand_in_plan(sql=sql)
 
-    async def _run(plan, st):
+    async def _run(plan, st, *, sql_shown):
+        if "floored" in plan.sql:
+            raise refusal
         return QueryResult(rows=[(4,)], column_names=["cnt"])
 
     monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _govern)
@@ -114,7 +129,7 @@ async def test_graph_counts_says_a_label_any_refusal_refuses_and_counts_the_othe
     body = json.loads(bytes(response.body))
     assert body["label_counts"]["Breed"] == {"count": 4}
     assert body["label_counts"]["Floored"]["count"] is None
-    assert floor in body["label_counts"]["Floored"]["error"]
+    assert str(refusal) in body["label_counts"]["Floored"]["error"]
     assert body["node_count"] is None
 
 
@@ -164,11 +179,18 @@ async def test_rest_impute_says_a_refused_relationship_and_returns_the_others(mo
     monkeypatch.setattr(gt, "_build_label_map", lambda ctx, role, st: _label_map())
     monkeypatch.setattr(parser, "parse_cypher", lambda cypher: cypher)
 
+    owns = {
+        "identity": 11,
+        "type": "OWNS",
+        "startNode": {"label": "Pet", "id": 1},
+        "endNode": {"label": "Toy", "id": 2},
+    }
+
     async def _call(ast, label_map, params, st, ctx, role_id):
         assert "WHERE id(a) IN [1] AND id(b) IN [2]" in ast
         if ":LIKES]" in ast:
             raise GovernanceRefused([ValidationViolation("V006", REFUSAL)])
-        return [{"r": {"identity": 11, "type": "OWNS"}}], {}
+        return [{"r": owns}], {}
 
     async def _register(rows, db):
         return None
@@ -179,10 +201,13 @@ async def test_rest_impute_says_a_refused_relationship_and_returns_the_others(mo
     monkeypatch.setattr(assembler, "register_rel_ids", _register)
 
     body_in = gt.ImputeRequest(nodes=[{"label": "Pet", "id": 1}, {"label": "Toy", "id": 2}])
-    response = await gt.impute_relationships(SimpleNamespace(), body_in)  # type: ignore[arg-type]
+    empty_graph_sessions(monkeypatch)
+    identity = SimpleNamespace(user_id="ada", roles=["analyst"], derived_roles={})
+    request = SimpleNamespace(state=SimpleNamespace(identity=identity))
+    response = await gt.impute_relationships(request, body_in)  # type: ignore[arg-type]
     assert response.status_code == 200
     body = json.loads(bytes(response.body))
-    assert body["rows"] == [{"node": {"identity": 11, "type": "OWNS"}}]
+    assert body["rows"] == [{"node": owns}]
     assert len(body["unread"]) == 1
     assert body["unread"][0]["type"] == "LIKES"
     assert REFUSAL in body["unread"][0]["error"]

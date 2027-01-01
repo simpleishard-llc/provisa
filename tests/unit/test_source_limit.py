@@ -121,15 +121,16 @@ class TestCreatePathRefusal:
                 def acquire(self):
                     return _Conn()
 
-            async def _pool():
-                return _Pool()
-
             import provisa.core.commerce as commerce
+            from provisa.api.app import state
+            from provisa.api.org_runtime import OrgRuntime
 
+            acme = OrgRuntime(org_id="acme")
+            acme.model_db = _Pool()  # type: ignore[assignment]
+            monkeypatch.setattr(state, "_active_runtime", lambda: acme)
             monkeypatch.setattr(commerce, "source_limit_for_org", _limit)
             monkeypatch.setattr(source_repo, "count_billable", _count)
             monkeypatch.setattr(source_repo, "get", _get)
-            monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
             return schema_mutation._refuse_over_source_limit
 
         return _apply

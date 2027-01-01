@@ -18,7 +18,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // REQ-2277 rule 6: names link to their panels for a viewer who opens them (EntityLink).
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({
-    capabilities: ["access_config", "org_settings", "source_registration", "table_registration"],
+    capabilities: [
+      "chat",
+      "query_development",
+      "access_config",
+      "org_settings",
+      "source_registration",
+      "table_registration",
+    ],
   }),
 }));
 import type { ReactElement } from "react";
@@ -254,12 +261,12 @@ describe("a parameterized table's query links", () => {
     return opened();
   };
 
-  it("Cypher binds each parameter as an _nf_ condition, held for its parameters (REQ-1159)", async () => {
+  it("Cypher binds each parameter by its plain name, held for its parameters (REQ-1159, REQ-2518)", async () => {
     expect(await open("cypher")).toEqual({
       to: "/graph",
       state: {
         query:
-          "MATCH (n:Clients) WHERE n._nf_region = '<region>' AND n._nf_since = '<since>' " +
+          "MATCH (n:Clients) WHERE n.region = '<region>' AND n.since = '<since>' " +
           "RETURN n LIMIT 25",
         hold: "parameters",
       },

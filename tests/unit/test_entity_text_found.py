@@ -32,7 +32,6 @@ from provisa.core.schema_org import (
 from provisa.entities import groundings, store
 from provisa.entities.build import FOUND_SOURCE, found_observations
 from provisa.entities.model import Entity, EntityRefused
-from provisa.entities.plans import builtin_plans
 from provisa.entities.text import found
 from provisa.entities.text.ner import ADD, REVIEW, Proposal
 from provisa.entities.text.scope import ScanTarget
@@ -62,7 +61,7 @@ async def _with_entity(conn, name: str) -> None:
 
 @pytest.mark.asyncio
 async def test_an_added_name_is_approved_and_marked_found_by_the_model(control_plane):
-    # REQ-2282 (amended 2026-12-02): a built-in text entity needs no entity made first.
+    # REQ-2282 (amended 2026-12-27): the first name added makes its type's entity.
     org = "text_organization"
     async with control_plane.org().acquire() as conn:
         proposals = [
@@ -75,21 +74,19 @@ async def test_an_added_name_is_approved_and_marked_found_by_the_model(control_p
             (org, "GLOBEX"): "globex",
             (org, "Initech"): "initech",
         }
-        recorded = await found.record_proposals(conn, proposals, normalized)
-        assert recorded.added == frozenset({org}) and recorded.rejected == frozenset()
+        recorded = await found.record_proposals(conn, proposals, normalized, _TARGET)
+        assert recorded.added == frozenset({"organization"}) and recorded.rejected == frozenset()
+        assert recorded.own == {org: "organization"} and recorded.sourced
         rows = {r["norm_value"]: r for r in await found.found_values(conn, org)}
         assert (rows["globex"]["approved"], rows["globex"]["found_by"]) == (True, "model")
         assert (rows["globex"]["mentions"], rows["globex"]["confidence"]) == (2, 0.9)
         assert rows["globex"]["examples"] == ["Globex", "GLOBEX"]
         assert rows["initech"]["approved"] is False
-        assert await found.approved_values(conn, org) == [("globex", "Globex")]
-        # Only the text entity holding an approved name is built.
-        assert [(p.entity.name, p.found, p.grounded) for p in await builtin_plans(conn)] == [
-            (org, (("globex", "Globex"),), [])
-        ]
+        assert await found.names_given(conn, "organization") == ["Globex"]
+        assert [e["name"] for e in await store.list_entities(conn)] == ["organization"]
         # A steward approves the name offered for review.
         assert await found.decide_value(conn, org, "initech", approve=True, by="s")
-        assert [n for n, _ in await found.approved_values(conn, org)] == ["globex", "initech"]
+        assert await found.names_given(conn, "organization") == ["Globex", "Initech"]
 
 
 @pytest.mark.asyncio
@@ -97,17 +94,17 @@ async def test_a_rejected_name_is_reported_so_it_is_never_linked(control_plane):
     person = "text_person"
     async with control_plane.org().acquire() as conn:
         offered = Proposal(person, "Ada", 0.8, REVIEW, (0, 3))
-        await found.record_proposals(conn, [offered], {(person, "Ada"): "ada"})
+        await found.record_proposals(conn, [offered], {(person, "Ada"): "ada"}, _TARGET)
         assert await found.decide_value(conn, person, "ada", approve=False, by="s")
         recorded = await found.record_proposals(
-            conn, [Proposal(person, "ADA", 0.9, ADD, (0, 3))], {(person, "ADA"): "ada"}
+            conn, [Proposal(person, "ADA", 0.9, ADD, (0, 3))], {(person, "ADA"): "ada"}, _TARGET
         )
         assert recorded.rejected == frozenset({(person, "ada")})
-        assert await found.approved_values(conn, person) == []
+        assert recorded.added == frozenset() and await store.list_entities(conn) == []
 
 
 @pytest.mark.asyncio
-async def test_a_term_named_as_a_built_in_text_entity_cannot_be_made_an_entity(control_plane):
+async def test_a_term_named_as_a_types_key_cannot_be_made_an_entity(control_plane):
     async with control_plane.org().acquire() as conn:
         await _with_entity(conn, name="text_person")
         with pytest.raises(EntityRefused) as refused:

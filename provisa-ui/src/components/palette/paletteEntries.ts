@@ -17,7 +17,13 @@ import type { NamedKind, NamedObject } from "../../api/names";
 import { entityLink, pageLink, type EntityKind } from "../../lib/entityHref";
 import { meetsRequirement } from "../../lib/capabilities";
 import { detailHref } from "../list/useDetailParam";
-import { NAV_BAR, NAV_GROUPS, type DropdownItem, type NavBarLink } from "../navGroups";
+import {
+  NAV_BAR,
+  NAV_GROUPS,
+  type DropdownItem,
+  type NavBarLink,
+  type NavBarPage,
+} from "../navGroups";
 
 export interface PalettePage {
   to: string;
@@ -28,7 +34,7 @@ export interface PalettePage {
 }
 
 /** A page of the palette with what gates it: a section's entry, or a link of the bar. */
-type GatedPage = PalettePage & { gate: { item: DropdownItem } | { link: NavBarLink } };
+type GatedPage = PalettePage & { gate: { item: DropdownItem } | { link: NavBarLink | NavBarPage } };
 
 /** Every page the navigation can lead to: each section's pages, then the bar's own links. */
 export function allPalettePages(): GatedPage[] {
@@ -47,13 +53,15 @@ export function allPalettePages(): GatedPage[] {
   }
   for (const entry of NAV_BAR) {
     if (entry.kind !== "link") continue;
-    pages.push({
-      to: entry.to,
-      labelKey: entry.labelKey,
-      sectionKey: null,
-      icon: null,
-      gate: { link: entry },
-    });
+    for (const page of [entry, ...(entry.pages ?? [])]) {
+      pages.push({
+        to: page.to,
+        labelKey: page.labelKey,
+        sectionKey: page === entry ? null : entry.labelKey,
+        icon: null,
+        gate: { link: page },
+      });
+    }
   }
   return pages;
 }

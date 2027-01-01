@@ -128,6 +128,7 @@ TABLES.push({
   writeOps: [],
   implicitMeasures: [],
   implicitDimensions: [],
+  derivedTags: [],
   businessKey: [],
   mvPrimaryKey: [],
   withdrawn: false,

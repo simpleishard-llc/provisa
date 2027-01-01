@@ -108,6 +108,25 @@ async def test_a_bulk_load_through_the_driver_is_whole_or_not_at_all(hints):  # 
         await pool.close_all()
 
 
+@pytest.mark.parametrize("run", ["execute", "open_stream"])
+async def test_an_error_of_the_customers_driver_is_told_without_the_value(hints, run):
+    """REQ-2087: what the driver raises is a Java class; it is told as any database's error is."""
+    from jpype import dbapi2
+
+    pool = SourcePool()
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
+    try:
+        driver = pool.now("a test").get("shop")
+        insert = pool.bound("shop", "INSERT INTO orders SELECT id, region FROM orders", ())
+        with pytest.raises(dbapi2.Error) as raised:
+            await getattr(driver, run)(insert)
+        assert str(raised.value) == (
+            'duplicate key value violates a unique constraint of relation "orders"'
+        )
+    finally:
+        await pool.close_all()
+
+
 @pytest.mark.parametrize("read", ["execute", "open_stream"])
 async def test_a_request_that_ends_early_cancels_its_statement(hints, read):
     """REQ-2282, REQ-1905: the customer's driver is told to cancel, so the statement is over, and

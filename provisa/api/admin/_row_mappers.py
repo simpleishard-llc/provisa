@@ -126,6 +126,11 @@ def _source_from_row(row, *, connection: bool) -> SourceType:
     raw_mapping = row.get("mapping") or {}
     mapping_json = _json.dumps(raw_mapping) if isinstance(raw_mapping, dict) else str(raw_mapping)
     raw_hints = row.get("federation_hints") or {}
+    if row["type"] == "neo4j" and (row.get("base_url") or "").startswith("https://"):
+        # REQ-295: a configuration may say HTTPS by base_url, which the form does not show.
+        from provisa.neo4j.source import USE_HTTPS
+
+        raw_hints = {**raw_hints, USE_HTTPS: "true"}
     federation_hints_json = (
         _json.dumps(raw_hints) if isinstance(raw_hints, dict) else str(raw_hints)
     )
@@ -338,6 +343,7 @@ def _rel_from_row(row, via_columns: Sequence[str]) -> RelationshipType:
             RelationshipParameterType(parameter=k, source_column=v)
             for k, v in row["parameters"].items()
         ],
+        generated=row.get("generated", False),  # REQ-2281: a stored row is none
     )
 
 

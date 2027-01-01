@@ -259,6 +259,17 @@ def temporal_columns(columns: list[tuple[str, str]]) -> dict[str, str]:
     return out
 
 
+def parsed_iso(text: str, column: str, ir_type: str) -> datetime.datetime:
+    """The ISO-8601 ``text`` given for ``column`` of ``ir_type``. Text that is not is refused naming
+    the column and the type and not the text, which can be of a row the reader's rules hide
+    (REQ-2087)."""
+    try:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        pass  # refused below, where Python's own error is no longer the context of the refusal
+    raise ValueError(f"column {column!r} was given a value that is not of type {ir_type}")
+
+
 def coerce_temporal_row(row: dict, temporal_cols: dict[str, str]) -> dict:
     """Parse ISO-8601 string values for DATE/TIME/TIMESTAMP columns into native Python objects
     before bind (REQ-1730): a source's own adapter hands back its native string form (e.g.
@@ -276,7 +287,7 @@ def coerce_temporal_row(row: dict, temporal_cols: dict[str, str]) -> dict:
     for name, canonical in temporal_cols.items():
         val = out.get(name)
         if isinstance(val, str):
-            parsed = datetime.datetime.fromisoformat(val.replace("Z", "+00:00"))
+            parsed = parsed_iso(val, name, canonical)
             if canonical == "date":
                 out[name] = parsed.date()
             elif canonical == "time":

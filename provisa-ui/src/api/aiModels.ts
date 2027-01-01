@@ -52,6 +52,9 @@ export interface VectorModel {
   batch_texts: number | null;
   batch_tokens: number | null;
   concurrent_requests: number;
+  // REQ-2282 (ESTIMATE): USD a million input tokens (null: no price, and the registration form
+  // shows no cost).
+  price_per_million_tokens: number | null;
 }
 
 // REQ-1790: a custom LLM endpoint reached over the OpenAI or Anthropic wire protocol — lets a

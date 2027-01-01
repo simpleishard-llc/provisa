@@ -107,13 +107,10 @@ def test_reserved_prefixes_are_the_seed_s_own() -> None:
 async def test_the_admin_save_refuses_a_reserved_prefix_with_a_code(
     plane: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def _pool() -> Database:
-        return plane
-
     async def _no_rebuild() -> None:
         return None
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", plane)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _no_rebuild)
     result = await schema_mutation.save_relationship(
         RelationshipInput(

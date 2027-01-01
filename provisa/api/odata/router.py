@@ -29,8 +29,11 @@ row says a next page exists, and is not returned.
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -40,6 +43,7 @@ from graphql import GraphQLError
 from provisa.api._query_helpers import NO_VARIABLES, build_graphql_query
 from provisa.api.errors import timeout_error
 from provisa.api.generated_plan import compile_generated_graphql
+from provisa.api.http_documents import observe_odata
 from provisa.api.json_response import AppJSONResponse
 from provisa.api.odata.csdl import NAMESPACE, metadata_document, service_document
 from provisa.api.odata.expand import (
@@ -75,8 +79,10 @@ from provisa.core.statement_warnings import as_entries
 from provisa.executor.json_encoders import (
     any_rows,
     odata,
+    odata_document,
     odata_entity,
     odata_navigation,
+    odata_navigation_document,
     result_batches,
     warnings_json,
 )
@@ -130,10 +136,16 @@ def _served_set(surface: RoleSurface, name: str) -> EntitySet:
     return entity
 
 
-async def _run(state: Any, role_id: str, statement: Any, request: Request) -> Any:  # noqa: ANN401
+async def _run(
+    state: Any,  # noqa: ANN401 — AppState
+    role_id: str,
+    statement: Any,  # noqa: ANN401
+    request: Request,
+    observed: Any = None,  # noqa: ANN401 — ObservedOData | None
+) -> Any:  # noqa: ANN401
     """``statement`` (its tree with its bound values, REQ-913) through the one governed
     pipeline. Unbuffered: a page is bounded, and a landed result has no form in an OData
-    response."""
+    response. ``observed`` is told what it was answered by (REQ-2404)."""
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
     try:
@@ -149,7 +161,10 @@ async def _run(state: Any, role_id: str, statement: Any, request: Request) -> An
             serve_cached=True,  # REQ-1897: _execute_plan serves the pre-route HIT
             sdl_joins=True,
         )
-        return await _execute_plan(plan, state)
+        result = await _execute_plan(plan, state)
+        if observed is not None:
+            observed.answered(plan, result)
+        return result
     except (ComplexityLimitExceeded, ReadRefused, SourceStillStartingError):
         raise  # each has the app's own answer, as on REST
     except PermissionError as exc:
@@ -248,6 +263,8 @@ async def _read(
     options: QueryOptions,
     request: Request,
 ) -> Response:
+    # REQ-2404; a count is a second statement's.
+    observed = None if options.count else await observe_odata(request)
     fields = selected(entity, options)
     plans = plans_of(surface, entity, options.expand, _addressing(state, role_id))
     document: dict[str, Any] = {"@odata.context": _context(request, entity.name, options)}
@@ -271,14 +288,14 @@ async def _read(
     )
     compiled = with_filter(_compiled(state, role_id, surface, gql_query), entity, options.filter)
     compiled = with_expansions(compiled, plans)
-    result = await _run(state, role_id, compiled.pipeline_statement(), request)
+    result = await _run(state, role_id, compiled.pipeline_statement(), request, observed)
     _landed(result)
 
     # REQ-2194: the Rust encoder writes the document from the result's Arrow batches: each row an
     # entity (each expansion's JSON parsed, its own page and nextLink), the page's nextLink.
     root = _service_root(request)
-    body = odata(
-        result_batches(result),
+    without_rows = functools.partial(
+        odata_document,
         _column_names(compiled),
         odata_entity(entity, fields, plans),
         context=document["@odata.context"],
@@ -290,7 +307,25 @@ async def _read(
         root=root,
         warnings=_warnings(),
     )
-    return Response(content=body, media_type=_JSON, headers=build_cache_headers(result.cache_entry))
+    body = odata(result_batches(result), *without_rows.args, **without_rows.keywords)
+    return await _kept(observed, state, request, compiled, without_rows, body, result)
+
+
+async def _kept(
+    observed: Any,  # noqa: ANN401 — ObservedOData | None
+    state: Any,  # noqa: ANN401 — AppState
+    request: Request,
+    compiled: CompiledQuery,
+    document: Callable[[], Any],
+    body: bytes,
+    result: Any,  # noqa: ANN401 — an engine's result
+) -> Response:
+    """The answer ``body``, its read offered to the compiled adapter (REQ-2404)."""
+    headers = build_cache_headers(result.cache_entry)
+    response = Response(content=body, media_type=_JSON, headers=headers)
+    if observed is not None:
+        await observed.keep(request, state, compiled, document, response)
+    return response
 
 
 def _key_condition(entity: EntitySet, predicate: str) -> Node:
@@ -342,6 +377,7 @@ async def _navigate(
     if options.count:
         raise _Refused(501, "not_implemented", "$count on a navigation property is not served")
 
+    observed = await observe_odata(request)  # REQ-2404
     items = tuple(request.query_params.multi_items())
     expansion = Expansion(name, options, items)
     plans = plans_of(surface, entity, (expansion,), _addressing(state, role_id))
@@ -350,15 +386,15 @@ async def _navigate(
     )
     compiled = with_filter(_compiled(state, role_id, surface, gql_query), entity, condition)
     compiled = with_expansions(compiled, plans)
-    result = await _run(state, role_id, compiled.pipeline_statement(), request)
+    result = await _run(state, role_id, compiled.pipeline_statement(), request, observed)
     _landed(result)
     batches = result_batches(result)
     if not any_rows(batches):
         raise _Refused(404, "not_found", f"no row {address!r}")
 
     # REQ-2194: the Rust encoder writes the parent row's list (the page) and its nextLink.
-    body = odata_navigation(
-        batches,
+    document = functools.partial(
+        odata_navigation_document,
         _column_names(compiled),
         odata_entity(entity, entity.key, plans),
         context=_context(request, navigation.target_set, options),
@@ -366,7 +402,8 @@ async def _navigate(
         root=_service_root(request),
         warnings=_warnings(),
     )
-    return Response(content=body, media_type=_JSON, headers=build_cache_headers(result.cache_entry))
+    body = odata_navigation(batches, *document.args, **document.keywords)
+    return await _kept(observed, state, request, compiled, document, body, result)
 
 
 def create_odata_router(state: Any) -> APIRouter:  # noqa: ANN401 — AppState  # REQ-2193
@@ -390,8 +427,11 @@ def create_odata_router(state: Any) -> APIRouter:  # noqa: ANN401 — AppState  
 
     async def _metadata(request: Request) -> Response:
         check_format(request.query_params.get("$format"), "xml", _XML)
-        _, surface = _caller(state, request)
-        return Response(content=metadata_document(entity_sets(surface)), media_type=_XML)
+        role_id, surface = _caller(state, request)
+        # A key is declared non-null, and one the role reads masked may be NULL (REQ-2131).
+        key_of = _addressing(state, role_id)
+        entities = [replace(e, key=key_of(e)) for e in entity_sets(surface)]
+        return Response(content=metadata_document(entities), media_type=_XML)
 
     async def _collection(request: Request, name: str) -> Response:
         options = parse_query_options(request.query_params.multi_items())

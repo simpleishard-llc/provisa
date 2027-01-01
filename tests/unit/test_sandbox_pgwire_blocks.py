@@ -74,6 +74,19 @@ async def _probe(port: int) -> bool:
         return False
 
 
+#: How long a test waits for a ready child's answer: the supervisor's ready limit in these tests.
+_ANSWER_LIMIT_S = 20.0
+
+
+async def _live(port: int) -> int:
+    """The status a ready child answers ``/live`` with: one request, its error raised. Not
+    ``_probe``, whose one second is made for the supervisor's repeated readiness probe and runs
+    out while a loaded worker's event loop stalls (run 52768577105). A child that serves one
+    connection at a time never answers while a silent one is open, however long this waits."""
+    async with httpx.AsyncClient(timeout=_ANSWER_LIMIT_S) as client:
+        return (await client.get(f"http://127.0.0.1:{port}/live")).status_code
+
+
 def _supervisor(
     tmp_path: Path, ports: range, pgwire_ports: range | None
 ) -> tuple[Supervisor, Path]:
@@ -92,7 +105,7 @@ def _supervisor(
             telemetry_root=tmp_path / "telemetry",
             pg_connections=len(ports) * child_connections(CHILD_POOL_FLOOR),
             starts_at_once=len(ports),
-            ready_timeout_s=20.0,
+            ready_timeout_s=_ANSWER_LIMIT_S,
             env=env,
             pgwire_ports=pgwire_ports,
         ),
@@ -111,7 +124,7 @@ async def test_a_child_answers_while_another_connection_sends_nothing(tmp_path):
     try:
         child = await supervisor.ensure(SANDBOX_A)
         with socket.create_connection(("127.0.0.1", child.port)):
-            assert await _probe(child.port)
+            assert await _live(child.port) == 200
     finally:
         await supervisor.stop_all()
 

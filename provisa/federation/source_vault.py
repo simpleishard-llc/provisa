@@ -17,6 +17,10 @@ bound (``core.secrets_store``). A refresh is not always reached through a path t
 read-time land runs before the statement's terminal, the reconcile after a registration and at
 boot runs outside any statement, and a scheduled refresh has no request at all. So the refresh
 binds the vault itself, here, for the org whose registry the sources were read from.
+
+A call a statement makes of an API source (its rows are fetched, not built) resolves the source's
+credential as it is sent, and binds the vault of the org running the statement
+(:func:`calling_vault`).
 """
 
 from __future__ import annotations
@@ -25,21 +29,23 @@ from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any
 
+from pydantic import BaseModel
+
 #: The reference only an org's vault can answer (``${env:...}`` needs nothing bound).
 _ORG_SECRET_REF = "${secret:"
 
 #: The connection fields an attach resolves (``EngineBackend._merged_source``).
-_CONNECTION_FIELDS = ("host", "base_url", "database", "username", "password", "path")
-_CONNECTION_MAPS = ("federation_hints", "mapping")
+CONNECTION_FIELDS = ("host", "base_url", "database", "username", "password", "path")
+CONNECTION_MAPS = ("federation_hints", "mapping")
 
 
 def names_org_secret(source: Any) -> bool:
     """Whether any connection value of ``source`` is a reference into an org's vault."""
-    for name in _CONNECTION_FIELDS:
+    for name in CONNECTION_FIELDS:
         value = getattr(source, name, None)
         if isinstance(value, str) and _ORG_SECRET_REF in value:
             return True
-    for name in _CONNECTION_MAPS:
+    for name in CONNECTION_MAPS:
         if _refers(getattr(source, name, None)):
             return True
     return False
@@ -47,6 +53,8 @@ def names_org_secret(source: Any) -> bool:
 
 def _refers(value: Any) -> bool:
     """Whether ``value``, or a value within it (a log's own credential, REQ-2451), is one."""
+    if isinstance(value, BaseModel):  # an API source's typed auth
+        return _refers(value.model_dump())
     if isinstance(value, dict):
         return any(_refers(v) for v in value.values())
     if isinstance(value, list):
@@ -75,4 +83,18 @@ async def org_vault(state: Any, sources: Iterable[Any]) -> AsyncIterator[None]:
         yield
         return
     async with secrets_store.bound(state.admin_db, org_id):
+        yield
+
+
+@asynccontextmanager
+async def calling_vault(*values: Any) -> AsyncIterator[None]:
+    """Bind, for one call made with ``values`` (an address, a credential, headers), the vault of
+    the org running this request. Nothing is bound (and the control plane is not read) when none
+    of them names an org secret, or when the call runs where a vault is already bound (a build)."""
+    from provisa.core import secrets_store
+
+    if secrets_store.bound_org_id() is not None or not any(_refers(v) for v in values):
+        yield
+        return
+    async with secrets_store.bound_to_request_org():
         yield

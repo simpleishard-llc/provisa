@@ -120,6 +120,7 @@ export function ImportOntologyDialog({
           onCancel={onClose}
           action={
             <Button
+              data-changes="true"
               leftSection={<FileUp size={14} />}
               onClick={() => void run()}
               loading={busy}

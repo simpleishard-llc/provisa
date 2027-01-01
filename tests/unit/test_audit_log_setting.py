@@ -143,6 +143,16 @@ def test_off_a_served_statement_appends_no_row_but_is_still_metered():
     assert metered == ["default"]
 
 
+def _until_asleep(writer: AuditWriter) -> None:
+    """Return once the writer of ``_DB`` sleeps over its empty queue. Its thread starts here: a
+    record that started it could be queued before its first look, which would take it awake."""
+    queue = writer.store(_DB).queue
+    ends = time.monotonic() + 30.0
+    while not queue.is_waiting:
+        assert time.monotonic() < ends, writer.store(_DB).status()
+        time.sleep(0.005)
+
+
 @pytest.mark.parametrize("query_log", [False, True])
 def test_off_a_served_statement_does_not_wake_the_writer(query_log, monkeypatch):
     """Its thread takes the record when it next looks, or with one that appends a row."""
@@ -165,7 +175,7 @@ def test_off_a_served_statement_does_not_wake_the_writer(query_log, monkeypatch)
         insert=insert, meter=meter, env_stage=stage, deployed_commit=commit, interval_s=0.01
     ).start()
     try:
-        time.sleep(0.2)  # the writer is asleep over an empty queue
+        _until_asleep(writer)
         # Metered, so it is queued with the log off too (a record nothing comes of is not).
         writer.enqueue(_record(200, query_log=query_log, meter_pool=object()))
         assert writer.flush(1.0) is query_log

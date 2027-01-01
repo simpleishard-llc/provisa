@@ -17,7 +17,8 @@ distinct values). Its counts
 and other aggregates stay over every row, and the statement's own LIMIT is governance's as before
 (stage2). The rewrite is one, of the governed statement's tree, whatever compiled it:
 
-- A list beside a grouping or other aggregates numbers each group's rows in its source --
+- A list beside a grouping, other aggregates or other lists numbers each group's rows in its
+  source --
   ``ROW_NUMBER() OVER (PARTITION BY <the group's keys>)`` -- and aggregates those within the
   limit: ``json_agg(e) FILTER (WHERE __list_rn <= n)``.
 - A relationship field's grouped read is cut by the numbers of its rows, in its own order:
@@ -116,9 +117,16 @@ def cap_lists(tree: exp.Expr, limit: int, columns_of: ColumnsOf = _no_columns) -
     tables reads them from the one source its rows are numbered in. A derived table's columns are
     its select's names (a relationship's grouped read joined in another's: sql_selection.grouped_read)."""
 
+    # A stage the statement names in its WITH: its columns are its select's names.
+    stages = {cte.alias: cte.this for cte in tree.find_all(exp.CTE) if cte.alias}
+
     def known(table: exp.Expr) -> list[str] | None:
         derived = _derived_columns(table)
-        return derived if derived is not None else columns_of(table)
+        if derived is not None:
+            return derived
+        if isinstance(table, exp.Table) and not table.db and table.name in stages:
+            return _named_columns(stages[table.name])
+        return columns_of(table)
 
     by_select: dict[int, tuple[exp.Select, list[exp.Expr]]] = {}
     arrays = 0
@@ -135,7 +143,7 @@ def cap_lists(tree: exp.Expr, limit: int, columns_of: ColumnsOf = _no_columns) -
     for select, lists in by_select.values():
         if _cap_read(select, lists, limit):
             continue
-        if _aggregates_beside(select, lists):
+        if len(lists) > 1 or _aggregates_beside(select, lists):
             _number_the_source(select, lists, limit, known)
         else:
             _limit_the_rows(select, lists, limit)
@@ -186,12 +194,21 @@ def _cap_read(select: exp.Select, lists: list[exp.Expr], limit: int) -> bool:
 
 
 def _derived_columns(table: exp.Expr) -> list[str] | None:
-    """A derived table's columns, each a name its select gives; None for any other FROM item or
-    a select with an unnamed column."""
-    if not (isinstance(table, exp.Subquery) and isinstance(table.this, exp.Select)):
+    """A derived table's columns -- a subquery's, or a LATERAL one's -- each a name its select
+    gives; None for any other FROM item or a select with an unnamed column."""
+    if isinstance(table, exp.Lateral):
+        table = table.this
+    if not isinstance(table, exp.Subquery):
         return None
-    names = [p.alias_or_name for p in table.this.expressions]
-    if not all(names) or any(isinstance(p, exp.Star) for p in table.this.expressions):
+    return _named_columns(table.this)
+
+
+def _named_columns(select: exp.Expr) -> list[str] | None:
+    """The names ``select`` gives its columns; None where one is unnamed, or it is no select."""
+    if not isinstance(select, exp.Select):
+        return None
+    names = [p.alias_or_name for p in select.expressions]
+    if not all(names) or any(isinstance(p, exp.Star) for p in select.expressions):
         return None
     return names
 
@@ -384,6 +401,12 @@ def _limit_the_rows(select: exp.Select, lists: list[exp.Expr], limit: int) -> No
     where = select.args.get("where")
     if where is not None:
         inner = inner.where(where.this.copy())
+    if isinstance(lst.parent, exp.Filter):
+        # A list already filtered (collect() skips nulls): the rows it keeps are those read, so
+        # the limit counts its entries; its condition reads the source, which only the read has.
+        kept = lst.parent
+        inner = inner.where(kept.expression.this.copy())
+        kept.replace(lst)
     inner = inner.limit(limit)
     lst.set("this", exp.column("_t"))
     source.set("this", exp.alias_(exp.Subquery(this=inner), "_sub", table=True))

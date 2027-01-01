@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, bindparam, delete, insert, select, update
 
+from provisa.core.glossary import table_business_name
 from provisa.core.repositories.build_output import replacing_build_output
 from provisa.core.schema_org import (
     catalog_bindings,
@@ -127,15 +128,29 @@ async def freeze_aliases(conn: Any, frozen: Iterable[Any]) -> None:
     async with model_change.scope("the names table froze disambiguated names as aliases"):
         for f in frozen:
             if f.object_kind in ("table", "view"):
+                unaliased = and_(
+                    registered_tables.c.id == int(f.object_id),
+                    registered_tables.c.alias.is_(None),
+                )
+                held = (
+                    await conn.execute_core(
+                        select(
+                            registered_tables.c.table_name,
+                            registered_tables.c.view_sql,
+                            registered_tables.c.class_name,
+                        ).where(unaliased)
+                    )
+                ).fetchone()
+                if held is None:
+                    continue  # it has an alias, which only a steward changes
+                # REQ-2141 (A SQL ALIAS IS NO CLASS): the table's Class keeps the name it had.
+                named = held.class_name or table_business_name(
+                    None, held.table_name, view=held.view_sql is not None
+                )
                 await conn.execute_core(
                     update(registered_tables)
-                    .where(
-                        and_(
-                            registered_tables.c.id == int(f.object_id),
-                            registered_tables.c.alias.is_(None),
-                        )
-                    )
-                    .values(alias=f.alias)
+                    .where(unaliased)
+                    .values(alias=f.alias, class_name=named)
                 )
             elif f.object_kind == "column":
                 table_id, column = f.object_id.split(":", 1)

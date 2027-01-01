@@ -14,7 +14,7 @@ of the Elasticsearch index ``reviews``; the node registers that table as ``revie
 (``table: reviews${env:REVIEWS_ES_NS}``, its stores.env), so the template's preparation failed
 "sbxtplreviews has no buildable definition for reviews.default.reviews"."""
 
-# Requirements: REQ-2006
+# Requirements: REQ-2006, REQ-2487
 
 from __future__ import annotations
 
@@ -66,7 +66,9 @@ def test_the_node_names_the_seeded_index_with_its_suffix(node_bundle):
 
 def test_every_seeded_replica_names_a_table_the_node_replicates(node_bundle, monkeypatch):
     """The seed records the replicas the build's template landed (replicated_tables, by the build's
-    names); adopted on the node, each is the replica of a table the node's template replicates."""
+    names); adopted on the node, each is the replica of a table the node's template replicates. The
+    MongoDB ratings pipeline is one the node renames (its schema carries the store's suffix); the
+    Elasticsearch reviews are read live on DuckDB (REQ-2487), so no replica of them is seeded."""
     from provisa.api import demo_templates
     from provisa.api.demo_replicas import adopted_rows
 
@@ -79,9 +81,12 @@ def test_every_seeded_replica_names_a_table_the_node_replicates(node_bundle, mon
             _key(t) for t in demo_templates.replicated_tables(demo_templates.template_seed(org))
         )
     ]
-    assert ("reviews", "default", "reviews") in {tuple(r.values()) for r in built}, built
+    ratings = ("catalog", "catalog", "ratings_by_product")
+    assert ratings in {tuple(r.values()) for r in built}, built
     monkeypatch.setattr(demo_templates, "bundled_demos", lambda: ("reviews",))
-    adopted = adopted_rows(built, demo_templates.seed_identities(org))
+    renamed = demo_templates.seed_identities(org)
+    assert renamed[ratings] == ("catalog", f"catalog{_SUFFIX}", "ratings_by_product"), renamed
+    adopted = adopted_rows(built, renamed)
     assert {(r["source_id"], r["schema_name"], r["table_name"]) for r in adopted} == served
 
 

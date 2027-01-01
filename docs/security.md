@@ -22,7 +22,7 @@ Seven dimensions govern access to data and processing features.
 
 Who holds these rights is settled by how roles are held: assigned directly, derived from user attributes, or assembled at request time as a meta-role. See [Roles: granted, derived and meta](#roles-granted-derived-and-meta).
 
-Fakes are an environment's protection—a test environment serves sensitive columns faked to every role—not a dimension of access.
+Fakes protect an environment and are no dimension of access: a test environment serves sensitive columns faked to every role.
 
 ### Identity is the boundary
 
@@ -40,7 +40,7 @@ Capabilities and domains both form hierarchies, with their own rules.
 
 A role holds the union of its own capabilities, column restrictions, write restrictions and residency and every ancestor's. Row rules compound differently. A role's own rule stands, and when it has none its ancestors' rules are ORed together. Adding a parent never lifts a row rule. Rate limits and similar properties come from the role itself or the first ancestor that sets one, searched depth-first. Domain reach does not pass down roles; each role names its own reach. Nothing in the model subtracts. See [Role Inheritance](#role-inheritance).
 
-Granting a role a parent domain extends its reach to every domain under it, at any depth—including domains added later. Reach flows down and never up. A parent domain's row filter is ANDed into every child domain's tables. `own-domain` columns are an exception: only roles granted the child domain directly are served them, even when the column restriction names a role that reaches that domain through a parent. See [Domain hierarchy](access-model.md#domain-hierarchy).
+Granting a role a parent domain extends its reach to every domain under it, at any depth, including domains added later. Reach flows down and never up. A parent domain's row filter is ANDed into every child domain's tables. `own-domain` columns are an exception: only roles granted the child domain directly are served them, even when the column restriction names a role that reaches that domain through a parent. See [Domain hierarchy](access-model.md#domain-hierarchy).
 
 
 ## Layered Model
@@ -79,7 +79,7 @@ You can't filter on a masked column. `WHERE` and `HAVING` refuse it when the que
 
 ### Relationship governance (V002)
 
-A SQL join has to follow a relationship that has been registered and approved, and any other join is refused. Each relationship carries a reason and a description that tell people and agents why the path exists. Treat this as governance policy rather than a security boundary. Layers 2 to 5 hold whatever the joins look like, so getting around the guard exposes nothing the role couldn't read with two separate queries. Attempts to get around it are logged.
+A SQL join has to follow a relationship that has been registered and approved, and any other join is refused. Each relationship carries a reason and a description that tell people and AI why the path exists. Treat this as governance policy rather than a security boundary. Layers 2 to 5 hold whatever the joins look like, so getting around the guard exposes nothing the role couldn't read with two separate queries. Attempts to get around it are logged.
 
 There are two ways past V002. The first is a capability: a role holding `ignore_relationships` can join relations the catalog doesn't cover. Of the seeded roles only `modeler` has it, because its job is to work the model out, and `analyst` doesn't.
 
@@ -194,15 +194,15 @@ A role has one description, not one per domain. A general role that does not des
 
 ### How a request names roles
 
-A client sends one role, or a comma-separated set, in `X-Provisa-Role`. Each named role must be held. A role the identity is not assigned is refused by name.
+A client sends one role, or a comma-separated set, in `X-Provisa-Role`. Each named role must be held. A role the identity is not assigned is refused.
 
 Rights and data follow only the roles the request acts as. Holding a role is not acting as it. One role is that role; two or more act as their meta-role. An acting role that brought every held role's rights with it would mean nothing, so a request gets least privilege and the audit record names exactly what acted.
 
 Named derived roles enter as qualifiers. A qualifier has no rights, domain access, masks or row filters of its own, so it is no member of the meta-role's rights. As a member with no masks it would unmask every column, and as one reading no table it would end every OR of row filters. It enters only the role lists. A column restriction or mask entry naming `region__eu` reaches a request that names that qualifier alongside a granted role.
 
-An MCP agent never acts beyond the roles it was given. A remote agent names only roles its token's principal holds. A local stdio agent names only roles within the set pinned in `mcp.role` (`PROVISA_MCP_ROLE`), and acts as that set when it names none; any other role is refused by name. A local agent acts for the principal named in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), the user id a sign-in token carries for that person, so that person's entitlements narrow the pinned role exactly as they narrow the same person's queries on any other client. A local MCP server whose configuration names no principal refuses every call, naming the setting; one that names a principal who is not in the org refuses every call too.
+An MCP client never acts beyond the roles it was given. A remote client names only roles its token's principal holds. A local stdio client names only roles within the set pinned in `mcp.role` (`PROVISA_MCP_ROLE`), and acts as that set when it names none; any other role is refused. A local client acts for the principal named in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), the user id a sign-in token carries for that person, so that person's entitlements narrow the pinned role exactly as they narrow the same person's queries on any other client. A local MCP server whose configuration names no principal refuses every call, naming the setting; one that names a principal who is not in the org refuses every call too.
 
-An agent asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the agent may switch to, each with its description. It never carries a row rule, mask, column restriction or condition. Provisa never tells an agent why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
+An MCP client asks which role it acts as with the MCP tool `describe_role`. The answer is that role and what it is for (a meta-role with each of its members), and the roles the client may switch to, each with its description. It never carries a row rule, mask, column restriction or condition. Provisa never tells a client why a result was narrowed, and a result carries no "filtered" flag, because a role's data is its whole view, and a reason for what is missing would invite probing for it.
 
 ### What `+` means
 
@@ -359,7 +359,7 @@ The filter is ANDed into the query's `WHERE` clause, for reads and for `UPDATE` 
 
 ### A rule's rights
 
-Every rule holds one predicate and a set of `rights`, any of `R`, `U` and `D`, the three things that can be done to an existing row. A rule that states none is an `R` rule. A right is in at most one rule of a role on a table, a domain, a tag or an action, and a save that puts it in a second is refused by name, whatever route it came by. Two rules may share a predicate.
+Every rule holds one predicate and a set of `rights`, any of `R`, `U` and `D`, the three things that can be done to an existing row. A rule that states none is an `R` rule. A right is in at most one rule of a role on a table, a domain, a tag or an action, and a save that puts it in a second is refused, whatever route it came by. Two rules may share a predicate.
 
 ```yaml
 rls_rules:
@@ -372,7 +372,7 @@ rls_rules:
 
 A rule only narrows. The role's R or RW on the model is the ceiling, and RW includes create, which has no row to narrow. Each right resolves to one plain predicate, so a read is still a pushed-down filter. Reads compile `R` rules alone. A role's `U` rule is ANDed into its `UPDATE`, and its `D` rule into its `DELETE`, beside its write restriction. A `U` or `D` rule on a role with only R does nothing. A role with no rule for a right does that to every row its grant allows, so a `U` rule doesn't narrow a delete. A domain rule and a tag rule reach their tables as an `R` rule does, and a child role takes its parents' rules of the same right. An action's rows are only read, so an action's rule holds only `R`. A `TRUNCATE`, a `MERGE` and an `INSERT ... ON CONFLICT DO UPDATE` can't carry a `U` or `D` rule, so a role that has one is refused them by name.
 
-Semantic objects are models too. The model tables of the meta domain and the ontology domain's `_terms` take `U` and `D` rules, and the model store applies them to every write of one, whatever route it came by: GraphQL, REST or MCP. The write is refused by name when a row it touches is outside the rule, and it writes nothing. A contract belongs to its product, so saving one is held to the rule on `data_products`. A rule's columns are the model's, and a column only its `*_meta` or `*_ontology` view holds is read from the view. Only a person is narrowed: a config load, a rebuild, a deployment and the scheduler have no acting person, and no rule holds them.
+Semantic objects are models too. The model tables of the meta domain and the ontology domain's `_terms` take `U` and `D` rules, and the model store applies them to every write of one, whatever route it came by: GraphQL, REST or MCP. The write is refused when a row it touches is outside the rule, and it writes nothing. A contract belongs to its product, so saving one is held to the rule on `data_products`. A rule's columns are the model's, and a column only its `*_meta` or `*_ontology` view holds is read from the view. Only a person is narrowed: a config load, a rebuild, a deployment and the scheduler have no acting person, and no rule holds them.
 
 A data product is edited by an org admin, who holds `data_product_rw` with no `U` or `D` rule, or by its owner. Nobody writes a rule to own a product. Naming a role in a product's Owner field gives that role `data_product_rw` with `U` and `D` rules reading `owner_role IN (current_setting('provisa.acting_roles'))`, and a child of the role takes the same. These are worked out from the Owner fields, not stored, so Security doesn't show or edit them and the Owner field is how they change. A role that owns no product any more holds no grant. That's only the default. An org admin can give a role of its own `data_product_rw` with no rules, or with a rule on `domain_id`. A role holding `data_product_rw` that way keeps its grant and its own rules when it's named as an owner.
 
@@ -438,7 +438,7 @@ Role inheritance resolves the chain for all three. If a response returns a colum
 
 ## Sampling
 
-Every role gets a sample of the results, 100 rows by default, unless it holds the `full_results` capability. Set the size with the `PROVISA_SAMPLE_SIZE` environment variable.
+Every role gets a sample of the results, 100 rows by default, unless it holds the `full_results` capability. Set the size with `server.limits.default_row_limit` or the `PROVISA_DEFAULT_ROW_LIMIT` environment variable.
 
 ## Audit Logging
 
@@ -464,13 +464,15 @@ Both levels cover reads, writes, each statement of a request that holds several,
 
 Guaranteed adds the time of one commit to every statement. Statements that arrive together share a commit. When the store hangs instead of failing, the first statements wait up to 6 seconds before they are refused, and later ones are refused at once. Provisa asks a store that is down once a second whether it takes records again, and the warning clears when it does. Each organization's store is judged apart, so one that is stuck refuses its own organization's statements only. Outcomes, denials and gap entries are apart in the same way: each organization's log has its own queue and its own background writer. A call to a store that never answers is ended after 30 seconds, with its connection, and tried again. If it was ended as it committed, Provisa first asks the store whether the commit was made, so no record is saved twice. Until the store has ended that commit, nothing further is written to that log.
 
+A record also names its environment's stage, which the control plane holds. A log that a region keeps in a store of its own therefore needs the control plane too. While the control plane is away, its records wait, and are dropped and counted, as when the store itself is down.
+
 Saved means committed in the database that holds the org's audit log. A committed record is as durable as that database is set up to be: a PostgreSQL server with `synchronous_commit` off, or a replica promoted before it had the commit, can lose it.
 
 At Guaranteed the log holds a statement in two rows that share an id: its start in `query_audit_start`, and its outcome in `query_audit_log`. Neither row is ever changed, so the log stays append-only. The ops tables `query_audit_log` and `queries` join them for you. Their `outcome` column says `recorded`, or `unknown` for a statement whose outcome is not in the log: it is still running, or its process ended first. Gap entries are in the ops table `query_audit_gap`.
 
 A few statements can be in the log without having run. When a request gives up while its start is being saved, the outcome is the refusal, with status 503. When a request gives up before that, the log has no start. A request can also fail between its start and the source. Such a start has an outcome when Provisa could say how it ended, and reads `unknown` otherwise. So does one whose commit the store never confirmed.
 
-High security mode means Guaranteed. The level is Guaranteed there when none was set, and an explicit Best effort is refused by name. Guaranteed needs the query audit log on, so turning `audit.query_log` off is refused while the level is Guaranteed. The same check applies on every page and in an uploaded configuration. The mode changes at a restart and the level at once, so High security never runs at Best effort in between. That holds in a fleet too: a server that still runs in High stays at Guaranteed until it restarts, whatever has been saved since. To leave it when the level is set to Guaranteed, change the mode, restart, and then lower the level.
+High security mode means Guaranteed. The level is Guaranteed there when none was set, and an explicit Best effort is refused. Guaranteed needs the query audit log on, so turning `audit.query_log` off is refused while the level is Guaranteed. The same check applies on every page and in an uploaded configuration. The mode changes at a restart and the level at once, so High security never runs at Best effort in between. That holds in a fleet too: a server that still runs in High stays at Guaranteed until it restarts, whatever has been saved since. To leave it when the level is set to Guaranteed, change the mode, restart, and then lower the level.
 
 Denials, and the engine SQL an administrator runs, are never dropped at either level. While the queue is full their request waits. If it then fails, the record is counted in the gap entry, so the log says that something is missing. Those still in memory when a server stops with the store down are kept whole in the server's data folder and written to the log later, so no gap entry counts them. At Guaranteed an administrator's engine SQL is recorded before it runs, like any other statement, and its outcome waits for nothing. Provisa's usage counts are kept apart from the log. A failure to save them stops no statement.
 
@@ -478,9 +480,9 @@ Denials, and the engine SQL an administrator runs, are never dropped at either l
 
 A server that stops in order while an audit store is down keeps two things in the `audit-gaps` folder of its data folder: the count of missing records, and the denials it could not save. A denial is kept as the row the log would hold. Its text is redacted, and encrypted with the same key as the log's. A deployment with no encryption provider keeps the text unencrypted there, as its log does. The files can be read only by the account the server runs as.
 
-The files are written as soon as the server is told to stop, before any step that needs a database, and again as the records change. They are complete even if a database is down or hangs, or if an open request or subscription holds the stop up until the server is killed.
+The files are written as soon as the server is told to stop, before any step that needs a database, and every half second after that while the records change. That holds even if a database is down or hangs, or if an open request or subscription holds the stop up. If the server is killed while it waits, records made since the last write are lost.
 
-While it waits for open requests, a stopping server can still take statements. It holds no more of their records in memory than usual: statements beyond that are counted as missing, and denials wait for room as they do while the queue is full.
+While it waits for open requests, a stopping server can still take statements. It holds no more of their records in memory than usual: statements beyond that are counted as missing, and denials wait for room as they do while the queue is full. Open requests and subscriptions have 10 seconds to finish, or 5 seconds in a hosted sandbox. Those still open then are cut off, so the server can save its records and end before Kubernetes kills it.
 
 A denial is counted as missing until its text is encrypted. If the organization's key service does not answer, the denial stays in the count. Other organizations' records are kept all the same, and the stop still ends.
 
@@ -489,10 +491,15 @@ Any server that uses the same folder picks the files up, when it starts and ever
 `/health` and the admin overview show a warning when kept records need attention. The server's log gives the reason:
 
 - The folder cannot be read, or nothing can be written there because it is read-only or full. Provisa tries this when it starts and every few seconds after that.
+- A lock file (`.lock`) can't be opened, for example because another account made it. The other files are entered all the same.
 - A file is damaged, or its writing was cut off. It is renamed to end in `.damaged`. The warning stays until you move the file away.
 - A file belongs to an organization that this server does not serve. It is entered when the organization is next used.
 
-If a person's account was removed after a file was kept, their denials are entered under the same `deleted-user-` token as the rest of their records.
+If a person's account was removed after a denial was made, the denial is entered under the same `deleted-user-` token as the rest of their records. Both times are taken from the control database's clock, so a server whose clock is off changes nothing. If the time of a denial by that clock isn't known, it gets the token. When the file is entered, any other record of theirs that the stopped server saved after the removal gets the token too.
+
+A removal also reaches files that still wait: servers that use the folder replace the person's id in them, usually within a minute or two. It does not reach a file in a folder that no running server uses, one kept by a newer version than the servers run, or one renamed to end in `.damaged`; such a file holds the id until a server enters it or you delete it.
+
+A record that is still in a server's memory when the account is removed is saved under the token. One that was being saved at that moment gets the token a few seconds later.
 
 A server killed during its stop can leave a gap entry that counts a few records too many: those saved after the count was last kept. So can a server whose last commit the store never confirmed. A denial is entered once even then: before a commit is asked for the file names its transaction, and nothing in the file is entered until the store has ended it. A server killed while it writes the file for the first time leaves a file that is cut off, and what it would have counted is not known.
 
@@ -566,9 +573,9 @@ A federated source keeps its own logs, which Provisa does not write and cannot r
 
 ## Statistics over MCP
 
-The MCP statistics tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) run the SQL an agent defines through the governed pipeline as the agent's role, so row rules, masks and redaction apply to what they analyze. Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default.
+The MCP statistics tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) run the SQL an MCP client defines through the governed pipeline as the client's role, so row rules, masks and redaction apply to what they analyze. Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default.
 
-Access control is what limits what an agent can learn. To keep identities out of an agent's reach, name its role only in the restrictions of columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
+Access control is what limits what AI can learn. To keep identities out of its reach, name the role it acts as only in the restrictions of columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals.
 
 ## Sensitive-column coverage
 
@@ -653,7 +660,11 @@ Taking away a role grant, a membership, an account or a personal access token ho
 
 A role's own definition and its row filters are part of the model. A change to them applies when each worker loads the model, within the [settings reload interval](environments.md#changing-the-model-of-a-running-server).
 
-Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. A pgwire or Bolt connection already open goes on until the token it signed in with expires, or, signed in with a password, until it disconnects. A session token works until it expires. To stop either sooner, remove the user's membership or grants in Provisa.
+Accounts at an external identity provider are that provider's. Disabling one there stops the next sign-in. What happens to a pgwire or Bolt connection already open depends on whether Provisa can ask the provider again:
+
+- **LDAP and Firebase accounts, and groups from `auth.directory`,** are read again by the first statement once 5 seconds have passed since the last read. The connection then holds what a new sign-in would be given: its roles, entitlement lists and attributes. If the account was removed or disabled, the connection is closed. For LDAP, Provisa reads whether an account is disabled from its entry: `userAccountControl` in Active Directory (`msDS-UserAccountDisabled` in its Lightweight Directory Services), `nsAccountLock` in 389 Directory Server and FreeIPA, `pwdAccountLockedTime` set to `000001010000Z` in OpenLDAP, and `loginDisabled` in eDirectory. The service account must be able to read that attribute; in Active Directory, while it can't read `userAccountControl`, a connection's statements are refused, and so is every request of a browser session (HTTP 503). An account that has expired, or is locked for a time after wrong passwords, is refused at its next sign-in and keeps the connections it has.
+- **A Firebase token carrying a claim that the account does not have, or has with another value,** closes the connection, and the error says to sign in again. This holds for custom claims and for the profile: name, email address and whether it is verified, picture and phone number. Changing a claim on the account, or changing your name or address, therefore means signing in again. Put roles, lists and attributes in the [account's custom claims](sources.md#authentication).
+- **Other OIDC, OAuth and SAML sign-ins** can't be asked again. A connection or a session token works until its token expires. To stop either sooner, remove the user's membership or grants in Provisa.
 
 ### Surfaces and credentials
 
@@ -664,7 +675,7 @@ Every surface signs callers in through the same provider, so a credential that w
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | via terminating proxy |
 | pgwire | password field (cleartext or SCRAM) | password field, OIDC deployments | password field | yes |
 | Bolt | `basic` scheme | `bearer` scheme | `bearer` scheme | yes |
-| Arrow Flight | — | `token` in the handshake or ticket payload; `authorization: Bearer` call header on `list_flights`, `get_flight_info` and `get_schema` | same | yes |
+| Arrow Flight | — | `token` in the ticket payload; `authorization: Bearer` call header on `list_flights`, `get_flight_info`, `get_schema` and every Flight SQL call; the handshake takes no credential | same | yes |
 | gRPC | — | `authorization` metadata | `authorization` metadata | yes |
 | Airport (DuckDB `airport` extension, opt-in) | — | `authorization: Bearer` (the secret's `auth_token`) | same | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | via terminating proxy |
@@ -684,6 +695,10 @@ On the wire it is `provisa_pat_` followed by 43 URL-safe base64 characters. The 
 Only the SHA-256 of the secret is stored. You see the secret once, when it's created, and it can't be recovered afterwards; the list of your tokens shows a display prefix and dates, never a working credential. You mint, list and revoke your own tokens with `POST /auth/tokens`, `GET /auth/tokens` and `DELETE /auth/tokens/{token_hash}`, or in the tokens section of your profile in the admin UI.
 
 A valid token resolves to its owner's account, with user id, email and display name, so an audit row or usage report written under a token names the person rather than the credential. Which of their tokens acted is recorded separately, in `raw_claims["token_name"]`. A token can carry an expiry, after which it's refused, and removing a user's membership revokes their tokens with it.
+
+With an external identity provider, a token also follows its owner's sign-in. Under LDAP and Firebase, Provisa looks the account up again when the token is used. Under Firebase, if the account's entitlement lists have gained an entry since the last sign-in, the token is refused until its owner signs in again. OIDC, OAuth, Keycloak and SAML can't be asked, so the token uses the roles and entitlement lists of its owner's latest sign-in. Once that sign-in expires, the token is refused until the owner signs in again, which can stop an unattended script. To avoid that, have Provisa hold the roles (`assignments_source: provisa`), leave entitlement lists out of the sign-in, and check that the provider's token carries its issue time (`iat`). The token then works until it expires or is revoked, or its owner loses the role.
+
+**Upgrading from 0.1.0-alpha.521 or earlier.** Those releases didn't record sign-ins. After the upgrade, a token whose owner's account is at an external identity provider is refused until that owner signs in once. Ask token owners to sign in before their scripts next run.
 
 ### SCRAM-SHA-256 on pgwire
 
@@ -705,9 +720,9 @@ Per-protocol overrides follow the same naming as the TLS settings. Nothing is in
 
 ### TLS versions
 
-Every listener Provisa terminates (the HTTP API and UI, pgwire, Bolt, MCP, gRPC and Arrow Flight) accepts TLS 1.2 and TLS 1.3, and refuses TLS 1.0 and 1.1. Provisa sets no protocol version or cipher list of its own. The HTTP, pgwire and Bolt listeners use Python's `ssl` server defaults (minimum TLS 1.2). gRPC and Arrow Flight use gRPC's defaults (minimum TLS 1.2). The versions are not configurable.
+Every listener Provisa terminates (the HTTP API and UI, pgwire, Bolt, MCP, gRPC and Arrow Flight) accepts TLS 1.2 and TLS 1.3, and refuses TLS 1.0 and 1.1. Provisa sets no protocol version or cipher list of its own. The pgwire and Bolt listeners use Python's `ssl` server defaults (minimum TLS 1.2). gRPC and Arrow Flight use gRPC's defaults (minimum TLS 1.2). The versions are not configurable.
 
-**Planned change to the HTTP listener.** A compiled HTTP listener ships with Provisa but is turned off, so HTTPS behaves as described above. A later release turns it on. From then on, the HTTP API and UI refuse a TLS 1.2 client that offers only DHE or CBC cipher suites. A TLS 1.2 client will need an ECDHE suite with AES-GCM or ChaCha20-Poly1305. TLS 1.3 clients are unaffected, and so are the other listeners.
+**TLS 1.2 clients of the HTTP listener.** The HTTP API and UI are served by a compiled listener. It accepts a TLS 1.2 client that offers an ECDHE suite with AES-GCM or ChaCha20-Poly1305, and refuses one that offers only DHE or CBC cipher suites. TLS 1.3 clients are unaffected, and so are the other listeners. On Windows the HTTP listener uses Python's `ssl` defaults too.
 
 ### Login throttling
 
@@ -819,7 +834,7 @@ The desktop and native tiers run PostgreSQL embedded. On macOS and Linux it list
 - **Between nodes.** A coordinator and its workers authenticate each other with the deployment's generated shared secret (`internal-communication.shared-secret`). Encrypting their traffic is an operator option, off by default. While it's off, that traffic stays inside the deployment's private network or cluster. Turn it on where a compliance or zero-trust requirement asks for encryption inside the deployment. Trino documents it as slowing shuffle-heavy queries (distributed joins, aggregations, window functions) by 10% to over 100%. On a compose deployment it is the setting `engine.trino_internal_tls` (Deployment settings → Engine), with the engine network and the coordinator's pinned address beside it, and it applies at the next start. Under the Helm chart it is the value `trino.internalTls`; the chart generates the CA and certificate the nodes use, keeps them across upgrades, and addresses each node by its pod DNS name. The hosted platform's engines are single-node coordinators, with no traffic between nodes, and refuse it.
 - **Spooled data.** Fault-tolerant execution encrypts the exchange data it spools with a key generated for each query and discarded when it ends (`fault-tolerant-execution.exchange-encryption-enabled=true`, set explicitly). Legacy spill to disk is not used.
 - **Organizations on one engine.** Each organization's catalogs are its own, named for the organization, and each organization's statements run in its own resource group.
-- **Catalogs, and the credentials in them, live only in the engine's memory.** Provisa creates every Trino catalog at runtime, and each holds its source's connection properties, passwords included. Every engine Provisa runs keeps them in memory (`catalog.store=memory`): no catalog is written to the engine's disk, and none is mounted from a file. A coordinator that restarts comes back with no catalogs; each Provisa process notices on its next query, and the engine watcher within a minute, and recreates the catalogs it serves. A Kafka source with SASL credentials needs one file: Trino's Kafka connector reads its client settings only from a file, so Provisa writes them, password included, to `kafka-client/<catalog>.properties`. The file is readable by Trino alone. Where Provisa runs as root, as in the container stack, it is Trino's user's (mode 0600 in a 0700 directory). Where Provisa runs as another user beside Trino's container, as a native install does, it is given to Trino's group instead (mode 0640 in a 0750 directory): the group is `PROVISA_ENGINE_FILES_GID`, 1000 by default, Provisa's user must be a member of it, and a write by a user outside it is refused by name. A code host's client key is written the same way, and its certificates, which are public, are readable by anyone (mode 0644). In the container stack the directory is a memory-backed volume the API and the engine share. On the hosted platform's engines it is the engine's own Kubernetes Secret, held in the node's memory and readable by Trino's group alone (mode 0440). Either way the file never reaches a disk. On the hosted engines a Kafka source must name a schema registry: one whose topics' columns only the model declares is refused by name when it is saved or applied, since its table descriptions would need a directory the running engine cannot be given. Starting the stack removes the catalog and Kafka client files earlier releases left on disk.
+- **Catalogs, and the credentials in them, live only in the engine's memory.** Provisa creates every Trino catalog at runtime, and each holds its source's connection properties, passwords included. Every engine Provisa runs keeps them in memory (`catalog.store=memory`): no catalog is written to the engine's disk, and none is mounted from a file. A coordinator that restarts comes back with no catalogs; each Provisa process notices on its next query, and the engine watcher within a minute, and recreates the catalogs it serves. A Kafka source with SASL credentials needs one file: Trino's Kafka connector reads its client settings only from a file, so Provisa writes them, password included, to `kafka-client/<catalog>.properties`. The file is readable by Trino alone. Where Provisa runs as root, as in the container stack, it is Trino's user's (mode 0600 in a 0700 directory). Where Provisa runs as another user beside Trino's container, as a native install does, it is given to Trino's group instead (mode 0640 in a 0750 directory): the group is `PROVISA_ENGINE_FILES_GID`, 1000 by default, Provisa's user must be a member of it, and a write by a user outside it is refused. A code host's client key is written the same way, and its certificates, which are public, are readable by anyone (mode 0644). In the container stack the directory is a memory-backed volume the API and the engine share. On the hosted platform's engines it is the engine's own Kubernetes Secret, held in the node's memory and readable by Trino's group alone (mode 0440). Either way the file never reaches a disk. On the hosted engines a Kafka source must name a schema registry: one whose topics' columns only the model declares is refused when it is saved or applied, since its table descriptions would need a directory the running engine cannot be given. Starting the stack removes the catalog and Kafka client files earlier releases left on disk.
 
 ### Sources on a shared deployment
 
@@ -1039,7 +1054,9 @@ Two refusals, both 403:
 
 ### Remembered approvals
 
-You can have Provisa remember the service's answers for a short time, so that the same person's same query is not asked again within that time. It is off by default. Turn it on under **Admin > Security > Approval Hook**, or set `remember_s` in the hook's block. Turned on in the page, it starts at 5 seconds; it can be set from 1 to 60. The setting takes effect after a restart.
+You can have Provisa remember the service's answers for a short time, so that the same person's same query is not asked again within that time. It is off by default. Turn it on under **Admin > Security > Approval Hook**, where it starts at 5 seconds.
+
+The time is the setting `auth.approval_hook.remember_s`, in whole seconds. At 0 it is off; it can be set from 1 to 60. It is also on the settings page's Security card. For a deployment that has no saved value, set the environment variable `PROVISA_APPROVAL_HOOK_REMEMBER_S` or put `remember_s` in the hook's block. A saved value wins over the environment variable, which wins over the config file.
 
 ```yaml
 auth:
@@ -1048,6 +1065,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+A saved change needs no restart. The server process that saves it uses it from the next query, and the others pick it up within a few seconds.
 
 With it on, your approval service no longer sees every query, and a change you make at the service takes up to `remember_s` seconds to take effect. The page says so beside the setting.
 
@@ -1058,7 +1077,7 @@ What is remembered, and for what:
 - A denial is remembered for the same time as an approval.
 - An approval's `additional_filter` is remembered with it and applied each time the approval is used.
 - An answer the service did not give is never remembered: the `fallback` answer for a service that is down, too slow, or behind an open circuit breaker is used for that request only.
-- Answers are held in each Provisa process's memory. A change to the hook's configuration starts with none remembered.
+- Answers are held in each Provisa process's memory. A change to the hook's configuration starts with none remembered, and so does a change to `remember_s`.
 
 The query audit log says when a statement was let through, or refused, on a remembered answer: its `enforced` column has `"approval": "remembered"`.
 

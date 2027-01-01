@@ -7,7 +7,7 @@
     "semanticsNoKey": "語意：無法使用。沒有任何 AI 供應商設定了金鑰。請在管理 > AI 模型中設定。",
     "keyValues": "鍵值重疊",
     "threshold": "剔選起點",
-    "thresholdHint": "得分達到此值或以上的建議會預先剔選。模型會獲告知此值。",
+    "thresholdHint": "得分達到此值或以上的建議會以其數據檢查，通過的會預先剔選。模型會獲告知此值。",
     "samplesPerColumn": "每欄樣本值",
     "samplesPerColumnHint": "向模型展示的每個比較欄的不同值數目。",
     "cutoff": "測量起點",

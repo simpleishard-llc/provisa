@@ -77,7 +77,7 @@ LINK_SELECTOR = "a[rel='mw:WikiLink']:not(.new):not(.mw-selflink):not(.mw-magicl
 #: Tables of data, as editors mark them; layout tables are not.
 TABLE_SELECTOR = "table.wikitable"
 
-DATA_FILE_EXTENSIONS: tuple[str, ...] = ("csv", "tsv", "xlsx", "xls", "json", "parquet")
+DATA_FILE_EXTENSIONS: tuple[str, ...] = ("csv", "tsv", "xlsx", "xls", "json")
 
 #: The id of the "See also" heading by language edition. It is the one thing here that is a
 #: name: an edition has no mark for that section other than its heading. An edition absent

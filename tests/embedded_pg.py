@@ -28,8 +28,10 @@ cached under ``~/.cache/provisa-test-pg``; the venv's own pgserver package is ne
 
 A server does not outlive the process that started it. A session ended by a signal (a stopped job,
 a runner's timeout) runs no teardown, and its server kept running, holding the machine's shared
-memory until no further one could start. Each server's directory records its starter's pid
-(``owner.pid``), and every start first stops the servers whose starter is gone; a running
+memory until no further one could start. A watcher beside each server (``end_with_this_process``)
+stops it once its starter is gone, and releases what it held. Behind that, for a starter killed
+before its server was up or a watcher killed too, each server's directory records its starter's
+pid (``owner.pid``), and every start first stops the servers whose starter is gone; a running
 session's is left alone.
 
 Every server's directory is under one root of the machine's (``RUN_ROOT``), whatever the session's
@@ -47,8 +49,12 @@ import fcntl
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -256,6 +262,28 @@ class LocalPostgres:
             )
 
 
+def fresh_name(label: str) -> str:
+    """A database name no other call gives. A file's module fixture is set up again on the same
+    worker, and so on the same server, when the worker ran another file's tests in between (xdist's
+    worksteal), while sessions of the first set-up may still be open."""
+    return f"{label}_{uuid.uuid4().hex[:8]}"
+
+
+@contextmanager
+def own_database(pg: LocalPostgres, label: str, options: str = "") -> Iterator[str]:
+    """The name of a new database on ``pg``, made with ``options`` and dropped at the end."""
+    import psycopg
+
+    name = fresh_name(label)
+    with psycopg.connect(pg.dsn(), autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}" {options}'.encode())
+    try:
+        yield name
+    finally:
+        with psycopg.connect(pg.dsn(), autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)'.encode())
+
+
 def _running(pid: int, since: float) -> bool:
     """Whether the process that recorded itself at ``since`` (the record's mtime) still runs. A
     directory now outlives a restart of the machine, and a pid recorded before it may name another
@@ -308,46 +336,127 @@ _REAP_LOCK = "pv-pg.reap.lock"
 
 
 def _postmaster(data: Path) -> tuple[int, float] | None:
-    """The pid ``data``'s postmaster recorded, and when it recorded it."""
+    """The pid ``data``'s postmaster recorded, and when it recorded it; None when it recorded
+    none: no file, or one a machine that went down had not written out (empty), whose postmaster
+    went with it."""
     pid_file = data / "postmaster.pid"
     if not pid_file.exists():
         return None
-    return int(pid_file.read_text().splitlines()[0]), pid_file.stat().st_mtime
+    recorded = pid_file.read_text().splitlines()
+    return (int(recorded[0]), pid_file.stat().st_mtime) if recorded else None
 
 
-def _stop_orphans() -> None:
-    """Stop every embedded server whose starter is gone, and remove its directory: one whose
-    recorded starter is not running, and one with no recorded starter older than
-    ``OWNERLESS_AFTER_SECONDS``. One whose starter runs is left alone. One reaper at a time
-    (``_REAP_LOCK``), so a directory is reaped whole by one of them."""
+@contextmanager
+def reaping() -> Iterator[Callable[[], None]]:
+    """The machine's one reaper (``_REAP_LOCK``), for as long as it is held: gives what reaps. No
+    other process reaps meanwhile, so an orphan made while it is held stays as it was left until
+    the holder reaps it. Every start reaps, so none may be made by the holder: it would wait for
+    itself."""
     RUN_ROOT.mkdir(parents=True, exist_ok=True)
     with open(RUN_ROOT / _REAP_LOCK, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # This session's temporary directory too: where servers were started before RUN_ROOT.
-        for root in [
-            *RUN_ROOT.glob(f"{_PREFIX}*"),
-            *Path(tempfile.gettempdir()).glob(f"{_PREFIX}*"),
-        ]:
-            try:
-                if not _orphaned(root):
-                    continue
-            except FileNotFoundError:
-                # A live starter's own stop removed it between the glob and this look: not an
-                # orphan, and already gone.
+        yield _reap
+
+
+def _stop_orphans() -> None:
+    """Stop every embedded server whose starter is gone, and remove its directory (``_reap``), one
+    reaper at a time (``reaping``), so a directory is reaped whole by one of them."""
+    with reaping() as reap:
+        reap()
+
+
+def _reap() -> None:
+    """Stop and remove each orphan, for the holder of ``reaping``: one whose recorded starter is
+    not running, and one with no recorded starter older than ``OWNERLESS_AFTER_SECONDS``. One
+    whose starter runs is left alone."""
+    # This session's temporary directory too: where servers were started before RUN_ROOT.
+    for root in [
+        *RUN_ROOT.glob(f"{_PREFIX}*"),
+        *Path(tempfile.gettempdir()).glob(f"{_PREFIX}*"),
+    ]:
+        try:
+            if not _orphaned(root):
                 continue
-            postmaster = _postmaster(root / "data")
-            # A postmaster that is gone (killed with its PID file left behind) is already stopped;
-            # pg_ctl refuses to stop it, and there is nothing to stop.
-            if postmaster is not None and _running(*postmaster):
-                subprocess.run(
-                    [_bin("pg_ctl"), "-D", str(root / "data"), "-w", "stop", "-m", "immediate"],
-                    check=True,
-                    capture_output=True,
-                )
-            # A killed one left its System V segment, recorded only in the directory removed next:
-            # released first, or it is held until the machine restarts (pg_shared_memory).
-            release_segment(root / "data")
-            shutil.rmtree(root)
+        except FileNotFoundError:
+            # A live starter's own stop removed it between the glob and this look: not an
+            # orphan, and already gone.
+            continue
+        _stop_server(root / "data")
+        shutil.rmtree(root)
+
+
+def _stop_server(data: Path) -> None:
+    """Stop ``data``'s server at once, and release the shared memory and semaphores it held."""
+    postmaster = _postmaster(data)
+    # A postmaster that is gone (killed with its PID file left behind) is already stopped;
+    # pg_ctl refuses to stop it, and there is nothing to stop.
+    if postmaster is not None and _running(*postmaster):
+        subprocess.run(
+            [_bin("pg_ctl"), "-D", str(data), "-w", "stop", "-m", "immediate"],
+            check=True,
+            capture_output=True,
+        )
+    # A killed one left its System V segment, recorded only in its directory: released before
+    # that goes, or it is held until the machine restarts (pg_shared_memory).
+    release_segment(data)
+
+
+#: How long a server whose starter is gone has for its fast stop, before it is stopped at once.
+_FAST_STOP_SECONDS = 10
+
+# Kept so that a watcher still running is not reported as an abandoned process.
+_watchers: list[subprocess.Popen] = []
+
+#: The watcher while its launcher lives: an interpreter with nothing imported, one per server. It
+#: ends when the server's directory goes, as its launcher's own stop leaves it. A postmaster that
+#: is gone does not end it: a restart stops one and starts another. Adopted by another process, its
+#: launcher is gone: compared with the pid given, so one that ended before this ran is seen too.
+_WATCH = """
+import os, sys, time
+launcher, data = int(sys.argv[1]), sys.argv[2]
+while os.getppid() == launcher:
+    if not os.path.exists(data):
+        sys.exit()
+    time.sleep(0.5)
+os.execv(sys.executable, [sys.executable, "-m", "tests.embedded_pg", *sys.argv[2:]])
+"""
+
+
+def end_with_this_process(data: Path, *remove: Path) -> None:
+    """Have the server running on ``data`` stopped, and what it held of the machine's released,
+    once this process is gone, however it ends; ``remove`` names directories to remove with it.
+    What the watcher prints, should it fail, is in ``<data>.watcher.log``."""
+    _watchers[:] = [one for one in _watchers if one.poll() is None]
+    with open(f"{data}.watcher.log", "w") as log:
+        _watchers.append(
+            subprocess.Popen(
+                [sys.executable, "-I", "-S", "-c", _WATCH, str(os.getpid()), str(data)]
+                + [str(one) for one in remove],
+                cwd=_REPO,
+                # Of its own: a signal to the launcher's group, or a reader of its output waiting
+                # for every writer to end, does not concern it.
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+            )
+        )
+
+
+def _end_abandoned(data: Path, *remove: Path) -> None:
+    """What the watcher does once its launcher is gone. The machine's one reaper meanwhile: a start
+    elsewhere may be reaping the same directory."""
+    with reaping():
+        if not data.exists():
+            return  # that start reaped it first
+        postmaster = _postmaster(data)
+        if postmaster is not None and _running(*postmaster):
+            stop = [_bin("pg_ctl"), "-D", str(data), "-w", "stop", "-m", "fast"]
+            # Its result decides nothing: a server still up after it is stopped at once, next.
+            subprocess.run([*stop, "-t", str(_FAST_STOP_SECONDS)], check=False)
+        _stop_server(data)
+        for one in remove:
+            shutil.rmtree(one)
 
 
 def start_local_postgres(
@@ -389,6 +498,7 @@ def start_local_postgres(
         capture_output=True,
     )
     pg._start(preload)
+    end_with_this_process(pg.data, root)
     psql = [_bin("psql", pg.pginstall), "-h", "127.0.0.1", "-p", str(pg.port), "-U", "postgres"]
     for sql in (
         f"CREATE ROLE {ROLE} LOGIN SUPERUSER PASSWORD '{PASSWORD}'",
@@ -396,3 +506,7 @@ def start_local_postgres(
     ):
         subprocess.run([*psql, "-v", "ON_ERROR_STOP=1", "-c", sql], check=True, capture_output=True)
     return pg
+
+
+if __name__ == "__main__":
+    _end_abandoned(*map(Path, sys.argv[1:]))

@@ -52,12 +52,12 @@ from provisa.api._ontology_views import (
 )
 from provisa.core.control_plane import bring_up_platform
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
-from provisa.core.database import Connection, create_engine_from_url
+from provisa.core.database import Connection, create_engine_from_url, set_role_session_defaults
 from provisa.api._catalog_descriptions import (
     COLUMN_DESCRIPTIONS as _COL_DESC,
     TABLE_DESCRIPTIONS as _TBL_DESC,
 )
-from provisa.core.db import init_schema
+from provisa.core.org_provisioning import lay_out_schema
 from provisa.security.default_grant import VIEWER_ROLE
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL
 from provisa.transpiler.metadata_settings import CLIENT_ROLE
@@ -933,12 +933,13 @@ async def _init_control_planes(
     if initialise:
         # The org's schema in the control plane's tenant database, which holds its model. With
         # platform regions its state and record stores are laid out once the model names them
-        # (provisa/core/region_stores.py).
-        await init_schema(state.model_db, schema_sql_path.read_text(), org_id=org_id)
-
-        from provisa.audit.query_log import init_audit_schema
-
-        await init_audit_schema(state.model_db, org_id=org_id)
+        # (provisa/core/region_stores.py). Laid out only when its layout stamp is not this
+        # release's: PUT /admin/config runs this boot again beside the live runtime's readers,
+        # where schema.sql's ALTER TABLEs take AccessExclusive locks and deadlocked them (J710).
+        # REQ-2006, REQ-748: the role's server-side session defaults, on every boot as before: role
+        # state, which the layout stamp does not cover, and no lock on the org's tables.
+        set_role_session_defaults(tenant_engine)
+        await lay_out_schema(state.model_db, schema_sql_path.read_text(), org_id)
 
     host, port, database, username, _pw = cp.tenant_parts()
     # Every backend identifies a database (a PG database name, a SQLite file path, …).

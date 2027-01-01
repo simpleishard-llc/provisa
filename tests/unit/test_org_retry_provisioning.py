@@ -59,9 +59,9 @@ class _Db:
         return _Ctx()
 
 
-def _request(user_id="creator") -> Request:
+def _request(user_id="creator", credential_env=None) -> Request:
     req = Request({"type": "http", "headers": []})
-    req.state.identity = types.SimpleNamespace(user_id=user_id)
+    req.state.identity = types.SimpleNamespace(user_id=user_id, credential_env=credential_env)
     return req
 
 
@@ -116,6 +116,15 @@ async def test_a_failed_org_is_deprovisioned_and_rebuilt_from_the_start(plane):
     assert plane.updates[0]["provisioning_error"] is None
 
 
+async def test_the_creators_token_retries_from_prod_alone(plane):  # REQ-1503
+    with pytest.raises(ApiError) as err:
+        await orgs_router.retry_provisioning("acme", _request(credential_env="dev"))
+    assert (err.value.status_code, err.value.code) == (403, "orgs.token_addresses_another")
+    assert plane.updates == plane.deprovisioned == plane.spawned == []
+    out = await orgs_router.retry_provisioning("acme", _request(credential_env="prod"))
+    assert out["provisioning_state"] == "provisioning"
+
+
 @pytest.mark.parametrize("state", ["ready", "provisioning"])
 async def test_only_a_failed_org_may_be_retried(plane, state):
     plane.row = ("creator", state, True, False)
@@ -127,7 +136,8 @@ async def test_only_a_failed_org_may_be_retried(plane, state):
     assert plane.spawned == []
 
 
-async def test_an_unknown_org_is_not_found(plane):
+async def test_an_unknown_org_is_not_found_by_the_platform_administrator(plane, monkeypatch):
+    monkeypatch.setattr(orgs_router, "_acts_cross_org", lambda _request: True)
     plane.row = None
     with pytest.raises(ApiError) as err:
         await orgs_router.retry_provisioning("ghost", _request())

@@ -113,6 +113,7 @@ _READERS: dict[str, tuple[str, str]] = {
     "oracle": ("provisa.executor.drivers.oracle_arrow", "oracle_rows"),
     "clickhouse": ("provisa.executor.drivers.clickhouse", "typed_rows"),
     "postgres": ("provisa.federation.pg_runtime", "postgres_rows"),
+    "code": ("provisa.codesource.direct", "code_rows"),
 }
 _READER_OF = {function: name for name, function in _READERS.items()}
 # The readers whose batches are not what an Arrow encoder writes the miss's rows as: the PostgreSQL
@@ -197,7 +198,21 @@ def streamed_form(
         return schema, batches
     export: _Export = _named(_STREAMED_AS[reader])
     exported, convert = export(schema)
-    return exported, batches if convert is None else map(convert, batches)
+    return exported, batches if convert is None else _converted(convert, batches)
+
+
+def _converted(
+    convert: Callable[[pa.RecordBatch], pa.RecordBatch], batches: Iterator[Any]
+) -> Iterator[Any]:
+    """``batches``, each through ``convert``. Closed before its last batch it closes them: a client
+    that stops early has the source's cursor closed as the stream ends, on the loop it runs on."""
+    try:
+        for batch in batches:
+            yield convert(batch)
+    finally:
+        close = getattr(batches, "close", None)
+        if close is not None:
+            close()
 
 
 def arrow_client_stream(stream: ArrowResult | ArrowStreamResult) -> tuple[pa.Schema, Iterator[Any]]:

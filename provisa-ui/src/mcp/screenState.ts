@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { currentDataAddress } from "../lib/dataAddress";
 import { CODE_FIELD_SELECTOR, readCodeField, type CodeFieldState } from "./codeFields";
 import { pickerOf, selectedLabels } from "./pickers";
@@ -19,9 +19,10 @@ import { accessibleName, hidden, isPicker, PICKER_OPTIONS_NAMED } from "./uiActi
  * their own session. Each query editor publishes its text from its own state (never scraped from
  * the DOM), keyed by the route that shows it: the Python tab stays mounted while hidden, so only
  * the editor of the route on screen is reported. Each mounted result grid publishes its columns
- * and row count, never its rows. A page with no query editor publishes its main inputs instead:
- * the method and body of a gRPC call, the URL and field selection of a JSON:API read, the
- * operation, parameters and body of an OpenAPI call.
+ * and row count, never its rows: each column's type, whether the rows are partial or a sample, and
+ * the sort and grouping in force (REQ-2430). A page with no query editor publishes its main
+ * inputs instead: the method and body of a gRPC call, the URL and field selection of a JSON:API
+ * read, the operation, parameters and body of an OpenAPI call.
  */
 export type EditorLanguage = "sql" | "graphql" | "cypher" | "sparql" | "python";
 
@@ -32,11 +33,25 @@ export interface ScreenEditor {
   tab: string | null;
 }
 
+/** REQ-2430: the rows held are the run's sample (the SQL page's Sample control): its mode and the
+ * row count it took. */
+export interface ScreenSample {
+  mode: "first" | "last" | "random";
+  rows: number;
+}
+
 export interface ScreenGrid {
   columns: string[];
+  /** REQ-2430: each column's type, in the order of `columns`, as its filter reads it. */
+  types: string[];
   rows: number;
   /** The rows held are part of a longer answer (cut at a row limit). */
   partial: boolean;
+  /** REQ-2430: the rows held are a sample of the result; null when they are not. */
+  sample: ScreenSample | null;
+  /** REQ-2430: the sort in force, first key first, and the columns grouped by, outermost first. */
+  sort: { column: string; dir: "asc" | "desc" }[];
+  groupBy: string[];
 }
 
 /** How a tag got onto an object: put there (assigned), from the glossary term a column means
@@ -81,6 +96,24 @@ const inputReaders = new Map<symbol, { route: string; read: () => ScreenInputs }
 function readersOf(route: string) {
   return [...inputReaders.values()].filter((reader) => reader.route === route);
 }
+/** REQ-2435: told whenever an editor or a result grid is published or withdrawn, so what is read
+ * from them at a glance (useScreenGlance) follows the screen. */
+const watchers = new Set<() => void>();
+/** Bumped on each publish or withdrawal: the snapshot useSyncExternalStore compares. */
+let published = 0;
+
+function changed(): void {
+  published += 1;
+  for (const tell of watchers) tell();
+}
+
+function watch(tell: () => void): () => void {
+  watchers.add(tell);
+  return () => {
+    watchers.delete(tell);
+  };
+}
+
 /** Waiting for a page's editor or inputs to publish, by route. */
 const awaited = new Map<string, Set<() => void>>();
 
@@ -106,6 +139,7 @@ export const INPUT_ROUTES: ReadonlySet<string> = new Set([
   "/relationships",
   "/data-products",
   "/context/ontology",
+  "/context/entities",
   "/explore",
 ]);
 
@@ -120,8 +154,10 @@ export function useScreenEditor(route: string, editor: ScreenEditor): void {
   useEffect(() => {
     editors.set(route, { language, text, tab });
     wakeWaiters(route);
+    changed();
     return () => {
       editors.delete(route);
+      changed();
     };
   }, [route, language, text, tab]);
 }
@@ -148,14 +184,17 @@ export function useScreenInputs(route: string, inputs: ScreenInputs): void {
 
 /** Publish a result grid on screen, while the calling component is mounted. */
 export function useScreenGrid(grid: ScreenGrid): void {
-  const { columns, rows, partial } = grid;
+  // By value: the grid builds this object on every render, and only a change is a new publish.
+  const text = JSON.stringify(grid);
   useEffect(() => {
     const id = Symbol("grid");
-    grids.set(id, { columns, rows, partial });
+    grids.set(id, JSON.parse(text) as ScreenGrid);
+    changed();
     return () => {
       grids.delete(id);
+      changed();
     };
-  }, [columns, rows, partial]);
+  }, [text]);
 }
 
 /** Publish an object's tags while the calling tag control is mounted; null publishes nothing (an
@@ -178,7 +217,10 @@ const FIELD_SELECTOR = `input, textarea, select, ${CODE_FIELD_SELECTOR}`;
 // Polly's own chat and the query editors are not form fields: the query editors are reported from
 // their own state above.
 const CHAT = "[data-testid='chat-panel']";
-const NOT_FIELDS = `${CHAT}, .cm-editor, .graphiql-container, .monaco-editor`;
+// REQ-2430: a list labelled with a result's own values (a column filter's checklist) is never read:
+// read_screen reports a grid's columns, never its rows.
+export const ROW_VALUES_ATTR = "data-row-values";
+const NOT_FIELDS = `${CHAT}, .cm-editor, .graphiql-container, .monaco-editor, [${ROW_VALUES_ATTR}]`;
 
 const BUTTON_PICKER_SELECTOR = "button[aria-haspopup='listbox'], button[role='combobox']";
 
@@ -257,6 +299,19 @@ function screenControls(): { fields: ScreenField[]; pickers: ScreenPicker[] } {
   return { fields, pickers };
 }
 
+/** The editor and result grids of the screen at `route`, read without waiting: what read_screen
+ * reports of them, the one read both use. */
+export function screenGlance(route: string): Pick<Screen, "editor" | "results"> {
+  return { editor: editors.get(route) ?? null, results: [...grids.values()] };
+}
+
+/** REQ-2435: screenGlance(route), read again whenever an editor or a grid publishes or withdraws. */
+export function useScreenGlance(route: string): Pick<Screen, "editor" | "results"> {
+  // Subscribed only to render again on a change; the read itself is cheap.
+  useSyncExternalStore(watch, () => published);
+  return screenGlance(route);
+}
+
 export interface Screen {
   route: string;
   /** The data node a coordinator-served UI sends its data calls to (REQ-1916), as the NavBar's
@@ -310,13 +365,14 @@ export async function readScreen(waitMs: number): Promise<Screen | string> {
   } catch (err) {
     return `the data node could not be read: ${err instanceof Error ? err.message : String(err)}`;
   }
+  const { editor, results } = screenGlance(pathname);
   return {
     route: `${window.location.pathname}${window.location.search}`,
     dataNode,
-    editor: editors.get(pathname) ?? null,
+    editor,
     inputs: readers.length > 0 ? Object.assign({}, ...readers.map(({ read }) => read())) : null,
     ...screenControls(),
-    results: [...grids.values()],
+    results,
     tags: screenTags(),
   };
 }

@@ -17,6 +17,7 @@
     "statementsImported_one": "已匯入 {{count}} 個陳述式。",
     "statementsImported_other": "已匯入 {{count}} 個陳述式。",
     "errorsSuffix_one": "（{{count}} 個錯誤：{{first}}）",
-    "errorsSuffix_other": "（{{count}} 個錯誤：{{first}}）"
+    "errorsSuffix_other": "（{{count}} 個錯誤：{{first}}）",
+    "keptAsText": "已儲存為文字，因為 Neo4j 沒有對應的類型：{{names}}"
   }
 }

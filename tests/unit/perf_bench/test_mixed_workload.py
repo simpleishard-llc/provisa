@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -257,7 +260,6 @@ def test_the_mixed_report_is_marked_internal_with_one_ratio_per_candidate() -> N
 
 
 def test_play_sends_every_request_of_every_connection_and_reads_the_cpu_around_it() -> None:
-    import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     answer = b'{"data": {"x": 1}}'
@@ -301,7 +303,6 @@ def test_play_sends_every_request_of_every_connection_and_reads_the_cpu_around_i
 
 
 def test_play_counts_an_answer_of_the_wrong_size_as_an_error() -> None:
-    import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
@@ -339,8 +340,12 @@ def test_what_a_product_does_after_its_last_answer_is_counted_less_its_idle_use(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     slept: list[float] = []
-    monkeypatch.setattr(mw.time, "sleep", slept.append)
+    # mixed_workload's own name for the module, not time.sleep itself: that one is every thread's.
+    monkeypatch.setattr(mw, "time", SimpleNamespace(sleep=slept.append))
     reads = iter([1.0, 1.5])
+    other = threading.Thread(target=time.sleep, args=(0,))
+    other.start()
+    other.join()
     assert mw.idle_share(lambda: next(reads), 5.0) == pytest.approx(0.1)
     assert slept == [5.0]
     with pytest.raises(ValueError, match="time"):

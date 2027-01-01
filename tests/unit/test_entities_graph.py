@@ -29,7 +29,7 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.transpiler.bind_style import BoundStatement
-from provisa.entities.build import AliasList, Exclusion, Grounding, hub_key_expr
+from provisa.entities.build import AliasList, Exclusion, Grounding
 from provisa.entities.graph import (
     KEY_END,
     ROW_SEPARATOR,
@@ -56,8 +56,9 @@ from provisa.entities.served import (
     edge_table,
     hub_table,
 )
+from provisa.federation.backend import EngineBackend
 from provisa.security.masking import MaskingRule, MaskType
-from tests.helpers import place_in_duckdb, store_ref
+from tests.helpers import KEYRING, hub_key_of, place_in_duckdb, store_ref
 from tests.unit._entity_view_rows import view_row
 
 #: The registered ids of the entity views a schema build's tables hold (REQ-2281, amended
@@ -173,6 +174,8 @@ class FakeRuntime:
 
         return ReplicaAddress("store", f"{source_id}__{schema_name}__{table_name}")
 
+    takes_arrow = False
+
     async def landed_table_exists(self, *, schema, table):
         return bool(
             self.con.execute(
@@ -183,6 +186,10 @@ class FakeRuntime:
 
     async def place_rows(self, placed, *, reason) -> None:
         place_in_duckdb(self.con, placed)
+
+    async def write_store(self, statements, placed, *, reason) -> None:
+        backend = object.__new__(EngineBackend)
+        await backend.write_store(None, self, statements, placed, reason=reason)
 
     async def lays_out_placed_rows(self, *, schema, table) -> bool:
         return True
@@ -286,6 +293,7 @@ def _build(store, entity=LEI, sources=LEI_SOURCES, exclusions=()):
             book=ScanBook(),
             now="2026-11-30 11:00:00",
             signals=Signals(),
+            keys=KEYRING,
         )
     )
 
@@ -323,8 +331,8 @@ def _table_edges(con, store, domain="gleif"):
 
 
 def _key(con, lei: str) -> str:
-    key = hub_key_expr("lei", exp.Literal.string("i|lei|" + lei))
-    return con.execute(_duck(exp.select(key))).fetchone()[0]
+    del con
+    return hub_key_of("lei", "i|lei|" + lei)
 
 
 @pytest.fixture
@@ -579,7 +587,7 @@ def _rule_sql(resolved: list[dict], role: str) -> str | None:
 
 def test_a_role_not_served_an_input_column_reads_none_of_its_edges():
     out = with_link_rules([], _tables(["r"], hidden="kind"), [_INPUT], _roles("r"))
-    assert _rule_sql(out, "r") == "source_ref <> 'level2#4'"
+    assert _rule_sql(out, "r") == "(source_ref IN ('level2#4')) AND (source_ref <> 'level2#4')"
 
 
 def test_a_row_rule_on_the_input_table_is_a_semi_join_on_the_source_row():
@@ -608,6 +616,8 @@ def _decl_row(domain: str, t: EdgeType = PARENT) -> dict:
     return {
         "id": "1",
         "domain_id": domain,
+        "table_id": _DECL["table_id"],
+        "stated_columns": _DECL["stated_columns"],
         "edge_type": t.name,
         "from_entity": t.from_entity,
         "to_entity": t.to_entity,
@@ -634,7 +644,7 @@ def test_each_domain_and_type_it_states_generates_a_relationship_through_its_edg
 
 
 def test_one_name_typing_two_pairs_of_entities_generates_one_relationship_each():
-    # REQ-2281 rule 3: RELATED_TO (or one alias) may type edges between several pairs of
+    # REQ-2281 rule 3: one relationship name may type edges between several pairs of
     # entities; each pair is its own relationship, from its from hub to its to hub. Inverse names
     # are retired (06a9b8609d): Cypher walks the one name either way.
     entities = [
@@ -658,9 +668,9 @@ def test_one_name_typing_two_pairs_of_entities_generates_one_relationship_each()
 
 
 def _lei_label_map(rels: list[dict]):
-    """The Cypher label map of a role served the lei hub and the gleif edge table, with the
-    relationships ``rels`` (edge_relationships rows) between them, as the schema build compiles
-    it."""
+    """The Cypher label map of a role served the lei hub, the gleif edge table and the table that
+    states its edges, with the relationships ``rels`` (edge_relationships rows) between them, as
+    the schema build compiles it."""
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_types import SchemaInput
@@ -671,6 +681,16 @@ def _lei_label_map(rels: list[dict]):
         {**view_row(view, IDS[(view.kind, view.key)], ["r"]), **built}
         for view in (hub_table("lei"), edge_table("gleif"))
     ]
+    [stating] = _tables(["r"])
+    tables.append(
+        {
+            **stating,
+            **built,
+            "source_id": "pg",
+            "schema_name": "src",
+            "columns": [{**c, "data_type": "varchar"} for c in stating["columns"]],
+        }
+    )
     role = {
         "id": "r",
         "capabilities": ["usage"],
@@ -826,6 +846,7 @@ def _built_with_nicknames(con, nicknames: list[tuple], domains: tuple[str, ...])
             book=ScanBook(),
             now="2026-11-30 11:00:00",
             signals=Signals(),
+            keys=KEYRING,
         )
     )
     _refresh(_stated_by_name(entity, domains=domains), store)

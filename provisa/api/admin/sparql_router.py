@@ -11,8 +11,9 @@
 """Admin routes for SPARQL source registration (Phase AO).
 
 Endpoints:
-  POST /admin/sources/sparql            — register a SPARQL source
-  POST /admin/sources/sparql/{id}/tables — register a table (probe validates endpoint)
+  POST /admin/sources/sparql — register a SPARQL source
+
+A table is registered with the ``registerTable`` mutation, its query as ``queryTemplate``.
 """
 
 from __future__ import annotations

@@ -8,12 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""An OpenAPI source as a built-in Python code source (REQ-2267 part 2, v0).
+"""An OpenAPI source as a built-in code source (REQ-2267): its operations read and called by
+Provisa's Rust worker (rust/connectors), which is given them as data.
 
-The code is Provisa's own: :func:`write_code` writes a directory holding the source's spec, its
-address, auth and headers -- its brand's among them, and the version each operation's calls carry
-(REQ-1874) -- its credential as the declared secret it is read from at each call,
-never its value (provisa/codesource/credentials.py) -- and an entry module whose ``@discover`` function wraps the
+:func:`write_code` writes a directory holding the source's spec, its address, auth and headers --
+its brand's among them, and the version each operation's calls carry (REQ-1874) -- its credential
+as the declared secret it is read from at each call, never its value
+(provisa/codesource/credentials.py). What the source serves is read from the two files with the
 existing mapping (:func:`provisa.openapi.mapper.parse_spec`) and its row-type grouping (REQ-1986):
 
 - every GET that answers rows and requires no parameter (a plain list) is a generated table, its
@@ -36,14 +37,11 @@ operation id under the naming authority (``apply_sql_name``: ``findPetsByStatus`
 ``find_pets_by_status``), so the code's pgwire sidecar serves it under the name an engine's attach
 reads it by; a command keeps its operation id, as source operations do (REQ-1924).
 
-Each read is today's: the table's endpoint is built as ``register_openapi_endpoint`` builds it for
-a table registered with the paging the spec suggests (``openapi_operation``, ``endpoint_columns``,
-``default_params_from_spec``), its inputs are sent as the parameters a statement binds are, and its
-rows are those ``call_api`` and ``answer_rows`` give; an answer cut at its ``max_pages`` carries
-the warning ``handle_api_query`` gives it (provisa_services.warn).
-
-The code runs under Provisa's own Python (:func:`host_command`, :func:`read_code`): it imports
-Provisa, which no organisation's code environment holds.
+Each read's endpoint is built as ``register_openapi_endpoint`` builds it for a table registered with
+the paging the spec suggests (``openapi_operation``, ``endpoint_columns``,
+``default_params_from_spec``): :meth:`OpenAPICode.operations` writes it, with every query's and
+command's, as the document the worker serves the source from (rust/connectors/src/document.rs reads
+it). :meth:`OpenAPICode.manifest` declares them, as a code source's reader would.
 """
 
 # Requirements: REQ-2267, REQ-1986, REQ-2100, REQ-1874
@@ -51,70 +49,38 @@ from __future__ import annotations
 
 import hashlib
 import json
-import keyword
+import mimetypes
 import re
-import sys
 import typing
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 from provisa.openapi.by_keys import KeyFetch
 
 if typing.TYPE_CHECKING:
-    from provisa.api_source.models import ApiEndpoint, ApiSource
+    from provisa.api_source.models import ApiEndpoint
     from provisa.codesource.manifest import Manifest
     from provisa.codesource.worker import HostCommand
     from provisa.openapi.mapper import OpenAPIMutation, OpenAPIQuery
 
-#: The entry module :func:`write_code` writes, and the files it reads.
-ENTRY = "provisa_openapi_source"
+#: The files :func:`write_code` writes.
 SPEC_FILE = "spec.json"
 SOURCE_FILE = "source.json"
 
-_ENTRY_TEXT = '''\
-"""An OpenAPI source as a code source, written by Provisa (provisa/openapi/code_source.py)."""
-
-from pathlib import Path
-
-from provisa_services import Discovered
-
-from provisa.openapi.code_source import OpenAPICode
-
-_code = OpenAPICode.load(Path(__file__).parent)
-
-
-def discover() -> Discovered:
-    """@discover"""
-    return _code.discover(serve_table, serve_query, serve_command)
-
-
-async def serve_table(name, inputs, context):
-    return await _code.serve_table(name, inputs, context)
-
-
-async def serve_query(name, arguments):
-    return await _code.serve_query(name, arguments)
-
-
-async def serve_command(name, arguments):
-    return await _code.serve_command(name, arguments)
-'''
-
-# An OpenAPI column's type (openapi.register) as the Python type of a field.
-_PYTHON_TYPE: dict[str, Any] = {
-    "string": str,
-    "integer": int,
-    "number": float,
-    "boolean": bool,
-    "jsonb": Any,
+#: An OpenAPI column's type (openapi.register) as a declaration's (codesource.manifest).
+_DECLARED_TYPE: dict[str, dict] = {
+    "string": {"kind": "string"},
+    "integer": {"kind": "number", "integer": True},
+    "number": {"kind": "number"},
+    "boolean": {"kind": "boolean"},
+    "jsonb": {"kind": "any"},
 }
+_ANY = _DECLARED_TYPE["jsonb"]
 
-#: A generated field: its name (the column's or parameter's), Python type, whether it is
+#: A generated field: its name (the column's or parameter's), its declared type, whether it is
 #: required, and its description.
-FieldSpec = tuple[str, Any, bool, "str | None"]
+FieldSpec = tuple[str, dict, bool, "str | None"]
 
 #: The body parameter a batch POST whose body is the list of keys itself is given under.
 _KEYS_BODY = "keys"
@@ -144,6 +110,8 @@ class Plan:
     tables: dict[str, GeneratedTable] = field(default_factory=dict)
     queries: dict[str, GeneratedQuery] = field(default_factory=dict)
     commands: dict[str, OpenAPIMutation] = field(default_factory=dict)
+    #: The spec's first GET of each operation id, as openapi_operation matches one.
+    reads: dict[str, OpenAPIQuery] = field(default_factory=dict)
 
 
 def _parameters(q: OpenAPIQuery) -> list[dict]:
@@ -177,11 +145,14 @@ def plan_spec(spec: dict) -> Plan:
     """What ``spec`` generates (the module's rules). Each table and query is named as its table is
     registered: its operation id under the naming authority (:func:`apply_sql_name`), the one name
     the catalog, the attach and the code's pgwire sidecar all use."""
+    from provisa.api_source.openapi_endpoint import normalize_op_id
     from provisa.compiler.naming import apply_sql_name
     from provisa.openapi.mapper import parse_spec
 
     queries, mutations = parse_spec(spec)
     plan = Plan()
+    for q in queries:
+        plan.reads.setdefault(normalize_op_id(q.operation_id), q)
     # REQ-1924: a GET whose response declares no row schema has no row type; it is generated as
     # the command that reads (parse_spec offers it as both).
     reads = [q for q in queries if not q.columns_declared]
@@ -217,63 +188,48 @@ def plan_spec(spec: dict) -> Plan:
     return plan
 
 
-# -- the generated types ----------------------------------------------------------------------------
+# -- the declarations -------------------------------------------------------------------------------
 
 
-def _attribute(name: str, taken: set[str]) -> str:
-    """A Python attribute name for the field ``name`` (its alias), unique among ``taken``."""
-    base = re.sub(r"\W", "_", name) or "field"
-    if base[0].isdigit() or keyword.iskeyword(base) or base.startswith("_"):
-        base = f"f_{base}"
-    attribute, n = base, 1
-    while attribute in taken:
-        n += 1
-        attribute = f"{base}_{n}"
-    taken.add(attribute)
-    return attribute
-
-
-def _model(name: str, fields: typing.Sequence[FieldSpec]) -> type:
-    """A Pydantic model named ``name`` whose fields, by alias, are ``(alias, type, required,
-    description)``: the reader names each column or parameter by its alias (python/reader.py)."""
-    from pydantic import ConfigDict, Field, create_model
-
-    taken: set[str] = set()
-    defined: dict[str, Any] = {}
-    for alias, kind, required, description in fields:
-        hint = kind if required or kind is Any else kind | None
-        default = ... if required else None
-        defined[_attribute(alias, taken)] = (
-            hint,
-            Field(default, alias=alias, description=description),
-        )
-    return create_model(  # pyright: ignore[reportCallIssue]
-        name, __config__=ConfigDict(populate_by_name=True), **defined
-    )
+def _fields(fields: typing.Sequence[FieldSpec]) -> list[dict]:
+    """``fields`` as an object declares them: one that may be left out may also be null."""
+    return [
+        {
+            "name": name,
+            "optional": False,
+            "default": not required,
+            "type": kind
+            if required or kind is _ANY
+            else {"kind": "union", "members": [kind, {"kind": "null"}]},
+            "description": description or "",
+        }
+        for name, kind, required, description in fields
+    ]
 
 
 def _type_name(text: str, suffix: str) -> str:
     return re.sub(r"\W", "_", text) + suffix
 
 
-def _row_type(table: str, q: OpenAPIQuery) -> type:
-    return _model(
-        _type_name(table, "Row"),
-        [(c["name"], _PYTHON_TYPE[c["type"]], False, c.get("description")) for c in _columns(q)],
-    )
-
-
-def _parameter_type(
-    name: str, q: OpenAPIQuery, suffix: str, extra: typing.Sequence[FieldSpec] = ()
-) -> type | None:
+def _parameter_fields(q: OpenAPIQuery) -> list[FieldSpec]:
     from provisa.openapi.register import _openapi_to_provisa_type
 
-    fields: list[FieldSpec] = [
-        (p["name"], _PYTHON_TYPE[_openapi_to_provisa_type(p.get("type"))], p["required"], None)
+    return [
+        (p["name"], _DECLARED_TYPE[_openapi_to_provisa_type(p.get("type"))], p["required"], None)
         for p in _parameters(q)
     ]
-    fields.extend(extra)
-    return _model(_type_name(name, suffix), fields) if fields else None
+
+
+def _arguments(fields: typing.Sequence[FieldSpec]) -> list[dict]:
+    """``fields`` as a query's or command's parameters."""
+    return [
+        {"name": f["name"], "optional": f["default"], "rest": False, "type": f["type"]}
+        for f in _fields(fields)
+    ]
+
+
+def _path_parameters(path: str) -> list[str]:
+    return re.findall(r"\{([^}]+)\}", path)
 
 
 # -- the code ---------------------------------------------------------------------------------------
@@ -283,8 +239,9 @@ def _parameter_type(
 class OpenAPICode:
     """One OpenAPI source's code: its spec, and the address, auth and headers it is called with.
     The auth's credential names the source's declared secret (provisa/codesource/credentials.py),
-    read from Provisa's secrets service at each call. ``operation_headers``: what one operation's
-    calls carry beside ``headers``, by ``operation_key`` (ApiSource.operation_headers, REQ-1874)."""
+    which the worker reads from Provisa's secrets service at each call. ``operation_headers``: what
+    one operation's calls carry beside ``headers``, by ``operation_key``
+    (ApiSource.operation_headers, REQ-1874)."""
 
     source_id: str
     spec: dict
@@ -310,165 +267,224 @@ class OpenAPICode:
     def plan(self) -> Plan:
         return plan_spec(self.spec)
 
-    def source(self) -> ApiSource:
-        """The source a call is made through, its credential read now (REQ-2267): a rotated
-        secret is the next call's."""
-        from provisa.api_source.models import ApiSource, ApiSourceType
-        from provisa.api_source.openapi_endpoint import api_auth
-        from provisa.codesource.credentials import resolved
+    # -- what it declares ---------------------------------------------------------------------------
 
-        return ApiSource(
-            id=self.source_id,
-            type=ApiSourceType.openapi,
-            base_url=self.base_url,
-            auth=api_auth(resolved(self.auth)),  # pyright: ignore[reportArgumentType]
-            headers=self.headers,
-            operation_headers=self.operation_headers,
-        )
+    def manifest(self) -> Manifest:
+        """Its tables, queries and commands; refused with every problem by name."""
+        from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 
-    # -- discovery ----------------------------------------------------------------------------------
+        # What the spec says is held to the rules every declaration of generated items is.
+        return read_manifest(self.declarations(), PYTHON_RULES)
 
-    def discover(self, table_handler, query_handler, command_handler) -> Any:  # a Discovered
-        from provisa_services import (  # pyright: ignore[reportMissingImports]
-            Discovered,
-            DiscoveredCommand,
-            DiscoveredQuery,
-            DiscoveredTable,
-        )
+    def declarations(self) -> dict:
+        """The plan as a code source's reader writes what its code declares: the generated items,
+        each with the kind of call serving it, and their types."""
+        types: dict[str, dict] = {}
 
-        from provisa.executor.source_operation import BODY_ARGUMENT
+        def named(name: str, fields: typing.Sequence[FieldSpec]) -> dict:
+            types.setdefault(name, {"name": name, "fields": _fields(fields)})
+            return {"kind": "ref", "name": name}
 
-        plan = self.plan
-        tables = []
-        for name, table in plan.tables.items():
-            q = table.operation
-            lookup = table.lookup
-            key: tuple[FieldSpec, ...] = ()
-            if lookup is not None:
-                kind = next(c["type"] for c in _columns(q) if c["name"] == lookup.key)
-                key = ((lookup.key, _PYTHON_TYPE[kind], False, None),)
-            tables.append(
-                DiscoveredTable(
+        exports: list[dict] = [_export("discover", ["discover"], "", [], {"kind": "any"})]
+        rows: dict[str, dict] = {}
+        for name, table in self.plan.tables.items():
+            exports.append(self._declared_table(name, table, named, rows))
+        for name, query in self.plan.queries.items():
+            exports.append(
+                _export(
                     name,
-                    row=_row_type(name, q),
-                    inputs=_parameter_type(name, q, "Inputs", key),
-                    description=q.summary or "",
-                    loader=lookup is not None,
-                    loader_batch=None if lookup is None else lookup.batch,
+                    ["query"],
+                    query.operation.summary,
+                    _arguments(_parameter_fields(query.operation)),
+                    {"kind": "array", "element": rows[query.table]},
+                    handler="serve_query",
                 )
             )
-        queries = [
-            DiscoveredQuery(
-                name,
-                table=query.table,
-                parameters=_parameter_type(name, query.operation, "Parameters"),
-                description=query.operation.summary or "",
-            )
-            for name, query in plan.queries.items()
+        for name, m in self.plan.commands.items():
+            exports.append(_declared_command(name, m))
+        return {"exports": exports, "types": types, "relationships": [], "diagnostics": []}
+
+    def _declared_table(
+        self, name: str, table: GeneratedTable, named: typing.Callable, rows: dict[str, dict]
+    ) -> dict:
+        q, lookup = table.operation, table.lookup
+        columns = _columns(q)
+        rows[name] = named(
+            _type_name(name, "Row"),
+            [(c["name"], _DECLARED_TYPE[c["type"]], False, c.get("description")) for c in columns],
+        )
+        inputs = _parameter_fields(q)
+        tags, arguments = ["table"], []
+        if lookup is not None:
+            kind = next(c["type"] for c in columns if c["name"] == lookup.key)
+            inputs.append((lookup.key, _DECLARED_TYPE[kind], False, None))
+            if lookup.batch is None:
+                tags.append("loader")
+            else:
+                arguments.append({"tag": "loader", "text": str(lookup.batch)})
+        parameters = [
+            {
+                "name": "inputs",
+                "optional": False,
+                "rest": False,
+                "type": {"kind": "object", "fields": _fields(inputs)},
+            },
+            {
+                "name": "context",
+                "optional": False,
+                "rest": False,
+                "type": {"kind": "ref", "name": "ReadContext"},
+            },
         ]
-        commands = []
-        for name, m in plan.commands.items():
-            fields: list[FieldSpec] = [(p, str, True, None) for p in _path_parameters(m.path)]
-            if m.input_schema is not None:
-                fields.append((BODY_ARGUMENT, Any, True, None))
-            commands.append(
-                DiscoveredCommand(
-                    name,
-                    parameters=_model(_type_name(name, "Parameters"), fields) if fields else None,
-                    returns=Any,
-                    description=m.summary or "",
-                )
-            )
-        return Discovered(
-            tables=tables,
-            queries=queries,
-            commands=commands,
-            table_handler=table_handler if tables else None,
-            query_handler=query_handler if queries else None,
-            command_handler=command_handler if commands else None,
+        return _export(
+            name,
+            tags,
+            q.summary,
+            parameters,
+            {"kind": "array", "element": rows[name]},
+            tag_arguments=arguments,
+            handler="serve_table",
         )
 
-    # -- reads --------------------------------------------------------------------------------------
+    # -- what it is served from ---------------------------------------------------------------------
+
+    def operations(self) -> dict:
+        """What each table, query and command is called through: all the worker is given of the
+        source. Its credential is in it as the declared secret it is read from, never its value."""
+        from provisa.api_source.openapi_endpoint import api_auth
+        from provisa.core.demo_bundles import running_provisa
+
+        endpoints = _Endpoints(self)
+        return {
+            "type": "openapi",
+            "source_id": self.source_id,
+            "base_url": self.base_url,
+            # An API may refuse a library's default; the convention of provisa.sparql.source.
+            "user_agent": f"Provisa/{running_provisa()} (https://provisa.dev)",
+            "headers": self.headers,
+            "auth": api_auth(self.auth),
+            "tables": {
+                name: {
+                    "endpoint": endpoints.written(name, table.operation),
+                    "loader": endpoints.loader(name, table),
+                }
+                for name, table in self.plan.tables.items()
+            },
+            "queries": {
+                name: endpoints.written(query.table, query.operation)
+                for name, query in self.plan.queries.items()
+            },
+            "commands": {name: self._called(m) for name, m in self.plan.commands.items()},
+        }
+
+    def host_command(self, directory: Path, manifest: Manifest) -> HostCommand:
+        """How Provisa's Rust worker serves the code ``directory`` holds."""
+        from provisa.codesource.connectors import connector_command
+
+        return connector_command(directory, self.operations(), manifest)
+
+    def _called(self, m: OpenAPIMutation) -> dict:
+        """How the worker calls the command ``m`` (source_operation.call_operation's call)."""
+        from provisa.api_source.models import operation_key
+
+        return {
+            "method": m.method,
+            "path": m.path,
+            "server": m.server,
+            "headers": {
+                **self.headers,
+                **self.operation_headers.get(operation_key(m.method, m.path), {}),
+            },
+            "encoding": "multipart" if m.multipart else "form" if m.form else "json",
+            # A file's part is sent as the type its property's name says.
+            "files": {
+                name: mimetypes.guess_type(name)[0] or "application/octet-stream"
+                for name in sorted(m.files)
+            },
+            "binary": m.binary,
+        }
+
+
+def _export(
+    name: str,
+    tags: list[str],
+    description: str | None,
+    parameters: list[dict],
+    returns: dict,
+    *,
+    tag_arguments: typing.Sequence[dict] = (),
+    handler: str | None = None,
+) -> dict:
+    return {
+        "name": name,
+        "tags": tags,
+        "tag_arguments": list(tag_arguments),
+        "description": description or "",
+        "signatures": [{"parameters": parameters, "returns": returns}],
+        **({} if handler is None else {"handler": handler}),
+    }
+
+
+def _declared_command(name: str, m: OpenAPIMutation) -> dict:
+    from provisa.executor.source_operation import BODY_ARGUMENT
+
+    fields: list[FieldSpec] = [
+        (p, _DECLARED_TYPE["string"], True, None) for p in _path_parameters(m.path)
+    ]
+    if m.input_schema is not None:
+        fields.append((BODY_ARGUMENT, _ANY, True, None))
+    return _export(name, ["command"], m.summary, _arguments(fields), _ANY, handler="serve_command")
+
+
+class _Endpoints:
+    """The endpoints a source's operations are read through."""
+
+    def __init__(self, code: OpenAPICode) -> None:
+        self._code = code
 
     def endpoint(self, table: str, q: OpenAPIQuery) -> ApiEndpoint:
         """The endpoint ``q`` is read through, as ``register_openapi_endpoint`` writes it for the
         table ``table`` registered with the paging the spec suggests."""
-        from provisa.api_source.models import ApiEndpoint, operation_key
+        from provisa.api_source.models import ApiEndpoint
         from provisa.api_source.openapi_endpoint import (
             default_params_from_spec,
             endpoint_columns,
+            normalize_op_id,
             openapi_operation,
         )
 
-        match = openapi_operation(self.spec, self.source_id, q.operation_id, q.pagination)
+        code = self._code
+        match = code.plan.reads[normalize_op_id(q.operation_id)]
+        if match.rows_field != (None if q.pagination is None else q.pagination.rows_field):
+            match = openapi_operation(code.spec, code.source_id, q.operation_id, q.pagination)
         path = match.path if match.server is None else match.server.rstrip("/") + match.path
         return ApiEndpoint(
-            source_id=self.source_id,
+            source_id=code.source_id,
             path=path,
             method="GET",
             table_name=table,
             columns=endpoint_columns(match),  # pyright: ignore[reportArgumentType]
-            default_params=default_params_from_spec(self.spec, match.path),
+            default_params=default_params_from_spec(code.spec, match.path),
             pagination=q.pagination,
             response_root=match.rows_field,
-            # REQ-1874: the version its operation declares, as api_source.loader sets it.
-            headers=self.operation_headers.get(operation_key("GET", path), {}),
+            headers=self._headers("GET", path),
         )
 
-    async def _rows(self, endpoint: ApiEndpoint, given: dict) -> list[dict]:
-        import provisa_services  # pyright: ignore[reportMissingImports] -- on the host's path
+    def _headers(self, method: str, path: str) -> dict[str, str]:
+        """REQ-1874: the version its operation declares, as api_source.loader sets it."""
+        from provisa.api_source.models import operation_key
 
-        from provisa.api_source.caller import answer_cut_warning, answer_rows, call_api
-
-        # As handle_api_query: the endpoint's defaults under what the read binds.
-        params = {**endpoint.default_params, **given}
-        source = self.source()
-        answer = await call_api(
-            endpoint,
-            params,
-            base_url=source.base_url,
-            auth=source.auth,
-            source_headers=source.headers,
-        )
-        # A jsonb column is a json field of the row type (_PYTHON_TYPE: Any), sent on the wire
-        # as the JSON of its value: the value itself, never its text, which the wire would send
-        # as a JSON string (REQ-2265: the catalog's column list, read as JSON).
-        rows, cut = answer_rows(endpoint, answer, json_values=True)
-        if cut is not None:
-            # A cut answer (max_pages reached) is the rows read, with the warning
-            # handle_api_query gives it (REQ-1350), carried by the call's answer (REQ-2267).
-            warning = answer_cut_warning(endpoint.table_name, cut)
-            provisa_services.warn(warning.code, warning.message, **warning.params)
-        return rows
-
-    async def serve_table(self, name: str, inputs: dict, context: Any) -> Any:
-        """REQ-2100: a table's rows for ``inputs``; a loader's batch (``context.keys``) answered
-        key by key; its key given as an input read through its loader."""
-        table = self.plan.tables[name]
-        if context.keys is not None:
-            return await self._load(name, table, context.keys)
-        lookup = table.lookup
-        if lookup is not None and lookup.key in inputs:
-            # The key given as an input reads the one row through the lookup, its only input.
-            others = sorted(set(inputs) - {lookup.key})
-            if others:
-                raise ValueError(
-                    f"table {name}: its key {lookup.key} is read by {lookup.operation.operation_id}"
-                    f", which takes none of {', '.join(others)}"
-                )
-            found = await self._looked_up(name, lookup, [inputs[lookup.key]])
-            return found.get(inputs[lookup.key], [])
-        return await self._rows(self.endpoint(name, table.operation), inputs)
+        return self._code.operation_headers.get(operation_key(method, path), {})
 
     def batch_endpoint(self, table: str, lookup: KeyFetch) -> ApiEndpoint:
         """The endpoint a batch POST (``lookup``) is called through: the table's response columns,
         and the body its keys are sent in -- an object of the one property, or the list itself
         (``json_value``)."""
-        from provisa.api_source.models import ApiColumn, ApiEndpoint, ParamType, operation_key
+        from provisa.api_source.models import ApiColumn, ApiEndpoint, ParamType
 
         m = lookup.operation
         path = m.path if m.server is None else m.server.rstrip("/") + m.path
-        rows = self.endpoint(table, self.plan.tables[table].operation).columns
+        rows = self.endpoint(table, self._code.plan.tables[table].operation).columns
         body = ApiColumn(
             name=lookup.parameter or _KEYS_BODY,
             type="jsonb",  # pyright: ignore[reportArgumentType]
@@ -477,74 +493,71 @@ class OpenAPICode:
             param_only=True,
         )
         return ApiEndpoint(
-            source_id=self.source_id,
+            source_id=self._code.source_id,
             path=path,
             method="POST",
             table_name=table,
             columns=[*(c for c in rows if not c.param_only), body],
             response_root=m.rows_field,
             body_encoding="json_value" if lookup.parameter is None else None,
-            headers=self.operation_headers.get(operation_key("POST", path), {}),
+            headers=self._headers("POST", path),
         )
 
-    async def _looked_up(self, name: str, lookup: KeyFetch, ids: list) -> dict[Any, list[dict]]:
-        """The rows ``lookup`` answers for ``ids`` in one call, by the key each carries: matched
-        by the row's key, never by its place in the answer."""
-        from provisa.openapi.by_keys import BODY, by_key, key_request
+    def written(self, table: str, q: OpenAPIQuery) -> dict:
+        return _written(self.endpoint(table, q))
 
-        query, body = key_request(lookup, ids)
-        if lookup.style == BODY:
-            endpoint = self.batch_endpoint(name, lookup)
-            # The body's one property is the endpoint's body parameter; a list body is given
-            # under the one parameter whose value is the whole body (json_value).
-            given = body if lookup.parameter is not None else {_KEYS_BODY: body}
-        else:
-            endpoint = self.endpoint(name, lookup.operation)  # pyright: ignore[reportArgumentType]
-            given = query
-        return by_key(await self._rows(endpoint, given), lookup.key)
+    def loader(self, name: str, table: GeneratedTable) -> dict | None:
+        """How the worker fetches the table's rows by a list of its key's values (REQ-2100)."""
+        from provisa.openapi.by_keys import BODY, separator
 
-    async def _load(self, name: str, table: GeneratedTable, keys: dict[str, dict]) -> dict:
-        """REQ-2100: a loader call. Every key's id sent to the table's lookup in one call (the
-        host gives at most its batch), each key answered with the rows carrying its id."""
         lookup = table.lookup
         if lookup is None:
-            raise ValueError(f"table {name} has no loader")
-        for key in keys.values():
-            others = sorted(set(key) - {lookup.key})
-            if others or lookup.key not in key:
-                raise ValueError(
-                    f"table {name}: a join's key gives {', '.join(sorted(key)) or 'nothing'}, and "
-                    f"its loader {lookup.operation.operation_id} looks up {lookup.key} alone"
-                )
-        ids = list(dict.fromkeys(key[lookup.key] for key in keys.values()))
-        found = await self._looked_up(name, lookup, ids)
-        return {hashed: found.get(key[lookup.key], []) for hashed, key in keys.items()}
-
-    async def serve_query(self, name: str, arguments: dict) -> list[dict]:
-        query = self.plan.queries[name]
-        return await self._rows(self.endpoint(query.table, query.operation), arguments)
-
-    async def serve_command(self, name: str, arguments: dict) -> Any:
-        from provisa.executor.source_operation import call_operation
-
-        # The command's call as source_operation makes it, from what a process holding the source
-        # holds for it: its spec and its source.
-        from provisa.executor.pool import RemoteEntries
-
-        # REQ-1914: the sidecar holds the spec it was generated from, under no model: the version
-        # of a source that never moved.
-        specs = RemoteEntries()
-        specs.hold(self.source_id, {"spec": self.spec}, version=0)
-        state = SimpleNamespace(
-            source_types={self.source_id: "openapi"},
-            openapi_specs=specs,
-            api_sources={self.source_id: self.source()},
-        )
-        return await call_operation(state, self.source_id, name, arguments)
+            return None
+        body = lookup.style == BODY
+        return {
+            "key": lookup.key,
+            "operation": lookup.operation.operation_id,
+            "parameter": lookup.parameter,
+            "body": body,
+            "separator": separator(lookup.style),
+            "endpoint": _written(self.batch_endpoint(name, lookup))
+            if body
+            else self.written(name, lookup.operation),  # pyright: ignore[reportArgumentType]
+        }
 
 
-def _path_parameters(path: str) -> list[str]:
-    return re.findall(r"\{([^}]+)\}", path)
+def _written(endpoint: ApiEndpoint) -> dict:
+    """``endpoint`` as the worker reads it."""
+    paging = endpoint.pagination
+    return {
+        "table": endpoint.table_name,
+        "method": endpoint.method,
+        "path": endpoint.path,
+        "columns": [
+            {
+                "name": c.name,
+                "type": c.type.value,
+                "param_type": None if c.param_type is None else c.param_type.value,
+                "param_name": c.param_name,
+            }
+            for c in endpoint.columns
+        ],
+        "defaults": endpoint.default_params,
+        "pagination": None
+        if paging is None
+        else {
+            "type": None if paging.type is None else paging.type.value,
+            "cursor_field": paging.cursor_field,
+            "cursor_param": paging.cursor_param,
+            "page_param": paging.page_param,
+            "page_size_param": paging.page_size_param,
+            "page_size": paging.page_size,
+            "max_pages": paging.max_pages,
+        },
+        "root": endpoint.response_root,
+        "headers": endpoint.headers,
+        "list_body": endpoint.body_encoding == "json_value",
+    }
 
 
 # -- the code's directory, and how Provisa runs it --------------------------------------------------
@@ -594,7 +607,6 @@ def write_code(
         "operation_headers": dict(operation_headers or {}),
     }
     files = {
-        f"{ENTRY}.py": _ENTRY_TEXT,
         SPEC_FILE: json.dumps(spec),  # its own order: the order of its columns
         SOURCE_FILE: json.dumps(source, sort_keys=True),
     }
@@ -603,32 +615,3 @@ def write_code(
         (directory / name).write_text(text)
         digest.update(name.encode() + b"\0" + text.encode() + b"\0")
     return digest.hexdigest()
-
-
-#: The environment the reader and the host get beside PATH (as provisa/python/source.py's).
-_PYTHON_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
-
-
-def read_code(directory: Path) -> Manifest:
-    """The code's tables, queries and commands, read by Provisa's Python reader under Provisa's
-    own Python; refused with every problem by name."""
-    from provisa.codesource.manifest import PYTHON_RULES, read_manifest
-    from provisa.codesource.worker import private_environment
-    from provisa.python.source import READER, run_reader
-
-    argv = [sys.executable, "-I", str(READER), str(directory), ENTRY]
-    return read_manifest(run_reader(argv, private_environment(**_PYTHON_ENV)), PYTHON_RULES)
-
-
-def host_command(directory: Path, manifest: Manifest) -> HostCommand:
-    """How Provisa's own Python runs the host on the code."""
-    from provisa.codesource.manifest import discovered_handlers
-    from provisa.codesource.worker import HostCommand, private_environment
-    from provisa.python.source import HOST
-
-    return HostCommand(
-        argv=lambda address: [sys.executable, "-I", str(HOST), address, str(directory), ENTRY],
-        env=private_environment(**_PYTHON_ENV),
-        cwd=directory,
-        discovered=discovered_handlers(manifest),
-    )

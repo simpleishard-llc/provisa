@@ -52,6 +52,8 @@ class _Deployment:
     # Each organisation declares no derived role: an unsecured call's role resolves to itself
     # (derived_roles.unsecured_principal, REQ-1952).
     settings_overrides: dict = {"derived_roles": []}
+    # Its commands: no agent, so each role's service is described whole (REQ-2478).
+    tracked_functions: dict = {}
 
     def __init__(self, protos: dict[str, str], roles: dict[str, dict[str, str]] | None = None):
         self.protos = protos  # organisation -> the proto its wire is encoded with

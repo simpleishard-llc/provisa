@@ -8,13 +8,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import os
 import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -319,45 +322,176 @@ def _extras_step(steps, name):
     return next(s for s in steps if s.get("name") == name)
 
 
-def test_extras_keep_vcpkg_source_downloads_across_runs():
-    """vcpkg's thrift download from archive.apache.org timed out three times (dry run 47841488112,
-    parquet_fdw linux-arm64-pg17). The downloads are cached on their own, restored before the build
-    and saved after it even when it fails, so a tarball fetched once is never fetched again."""
-    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["extras"]["steps"]
-    names = [s.get("name") for s in steps]
-    ensure = _extras_step(steps, "Ensure vcpkg")
-    assert 'echo "VCPKG_DOWNLOADS=$HOME/vcpkg-downloads" >> "$GITHUB_ENV"' in ensure["run"]
+FETCH = REPO / "scripts/ci/vcpkg_fetch.sh"
+_ARROW = "https://archive.apache.org/dist/arrow/arrow-27.0.0/apache-arrow-27.0.0.tar.gz"
+_BYTES = b"arrow's source"
+_SHA = hashlib.sha512(_BYTES).hexdigest()
 
-    restore = _extras_step(steps, "Restore vcpkg source downloads")
-    save = _extras_step(steps, "Save vcpkg source downloads")
-    build = names.index("Build ${{ matrix.ext }}")
-    assert (
-        names.index("Ensure vcpkg")
-        < names.index(restore["name"])
-        < build
-        < names.index(save["name"])
+# curl: each call takes the next line of $STUB/curl: an exit code, or the body to write.
+_CURL = r"""#!/usr/bin/env bash
+echo "curl ${@: -1}" >> "$STUB/calls"
+n=$(grep -c '^curl' "$STUB/calls"); line="$(sed -n "${n}p" "$STUB/curl")"
+case "$line" in exit*) exit "${line#exit }" ;; esac
+while [ "$1" != -o ]; do shift; done
+printf '%s' "$line" > "$2"
+"""
+# gh: the held assets are the files of $STUB/held. "refuse-<command>" makes that command fail, and
+# "race" has another target hold the file while this one uploads it.
+_GH = r"""#!/usr/bin/env bash
+echo "gh $2" >> "$STUB/calls"
+[ "$1 $3" = "release vcpkg-sources" ] || exit 9
+[[ " $* " == *" --repo o/r "* ]] || exit 9
+[ ! -e "$STUB/refuse-$2" ] || exit 1
+case "$2" in
+  view) ls "$STUB/held" ;;
+  download)
+    while [ $# -gt 0 ]; do
+      case "$1" in --pattern) sha="$2" ;; --output) out="$2" ;; esac; shift
+    done
+    cp "$STUB/held/$sha" "$out" ;;
+  upload)
+    name="$(basename "$4")"
+    if [ -e "$STUB/race" ]; then cp "$4" "$STUB/held/$name"; fi
+    if [ -e "$STUB/held/$name" ]; then echo "already_exists" >&2; exit 1; fi
+    cp "$4" "$STUB/held/$name" ;;
+esac
+"""
+
+
+class _Fetch:
+    """vcpkg_fetch.sh run as vcpkg runs it, against a stand-in curl and gh."""
+
+    def __init__(self, tmp: Path):
+        self.stub = tmp
+        self.dst = tmp / "apache-arrow.tar.gz.123.part"
+        self.held = tmp / "held"
+        self.held.mkdir()
+        (tmp / "bin").mkdir()
+        for name, text in (("curl", _CURL), ("gh", _GH)):
+            (tmp / "bin" / name).write_text(text)
+            (tmp / "bin" / name).chmod(0o755)
+
+    def __call__(self, url: str = _ARROW, curl: tuple[str, ...] = ()) -> int:
+        (self.stub / "curl").write_text("".join(f"{line}\n" for line in curl))
+        (self.stub / "calls").write_text("")
+        env = {
+            **os.environ,
+            "PATH": f"{self.stub / 'bin'}:{os.environ['PATH']}",
+            "STUB": str(self.stub),
+            "GITHUB_REPOSITORY": "o/r",
+            "VCPKG_FETCH_LOG": str(self.stub / "log"),
+            "VCPKG_FETCH_PAUSE": "0",
+        }
+        run = subprocess.run(["bash", str(FETCH), url, _SHA, str(self.dst)], env=env, check=False)
+        return run.returncode
+
+    @property
+    def calls(self) -> list[str]:
+        return (self.stub / "calls").read_text().splitlines()
+
+    @property
+    def log(self) -> str:
+        return (self.stub / "log").read_text()
+
+
+@pytest.fixture
+def fetch(tmp_path):
+    return _Fetch(tmp_path)
+
+
+def test_a_held_source_never_asks_apache(fetch):
+    """archive.apache.org answered curl's error 35, which vcpkg does not try again: run 52559601953
+    lost parquet_fdw on linux-arm64-pg17 (arrow) and darwin-arm64-pg17 (thrift)."""
+    (fetch.held / _SHA).write_bytes(_BYTES)
+    assert fetch() == 0
+    assert fetch.dst.read_bytes() == _BYTES
+    assert fetch.calls == ["gh view", "gh download"]
+    assert f"held: {_ARROW}" in fetch.log
+
+
+def test_a_source_not_held_is_tried_again_and_then_held(fetch):
+    assert fetch(curl=("exit 35", "exit 35", _BYTES.decode())) == 0
+    assert fetch.dst.read_bytes() == _BYTES
+    assert (fetch.held / _SHA).read_bytes() == _BYTES
+    assert fetch.calls.count(f"curl {_ARROW}") == 3
+    assert f"now held: {_ARROW}" in fetch.log
+
+
+def test_a_site_that_never_answers_fails_and_holds_nothing(fetch):
+    assert fetch(curl=("exit 35",) * 9) == 1
+    assert list(fetch.held.iterdir()) == []
+    assert fetch.calls.count(f"curl {_ARROW}") == 5
+    assert f"FAIL: {_ARROW}" in fetch.log
+
+
+def test_a_file_with_another_sha512_is_never_held(fetch):
+    assert fetch(curl=("an error page",) * 9) == 1
+    assert list(fetch.held.iterdir()) == []
+
+
+def test_an_unreadable_set_is_a_failure_not_an_empty_set(fetch):
+    (fetch.stub / "refuse-view").touch()
+    assert fetch(curl=(_BYTES.decode(),)) == 1
+    assert f"curl {_ARROW}" not in fetch.calls
+    assert "FAIL: cannot read the held sources" in fetch.log
+
+
+def test_two_targets_holding_one_source_at_once(fetch):
+    (fetch.stub / "race").touch()
+    assert fetch(curl=(_BYTES.decode(),)) == 0
+    assert (fetch.held / _SHA).read_bytes() == _BYTES
+    assert "::warning" not in fetch.log
+
+
+def test_a_source_that_could_not_be_held_is_said(fetch):
+    (fetch.stub / "refuse-upload").touch()
+    assert fetch(curl=(_BYTES.decode(),)) == 0
+    assert "::warning title=vcpkg source not held::" in fetch.log
+
+
+def test_a_github_source_comes_from_github(fetch):
+    url = "https://github.com/facebook/zstd/archive/v1.5.7.tar.gz"
+    assert fetch(url, curl=("exit 35", _BYTES.decode())) == 0
+    assert fetch.calls == [f"curl {url}", f"curl {url}"]
+    assert list(fetch.held.iterdir()) == []
+
+
+def test_every_vcpkg_build_reads_the_held_sources():
+    """One held set for every target. The downloads were kept in the Actions cache per target, and
+    never saved: this workflow runs on release branches and tags, which save no cache."""
+    text = BUILD.read_text()
+    source = (
+        'export X_VCPKG_ASSET_SOURCES="x-script,'
+        'bash $ROOT/scripts/ci/vcpkg_fetch.sh {url} {sha512} {dst}"'
     )
+    assert text.index(source) < text.index('bash "$ROOT/scripts/build_pg_duckdb.sh"')
+    assert text.index(source) < text.index("\nvcpkg_install() {")
+    assert "vcpkg-downloads" not in WORKFLOW.read_text()
 
-    prefix = "vcpkg-downloads-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.ext }}-"
-    assert restore["uses"] == "actions/cache/restore@v4"
-    assert restore["with"]["restore-keys"].strip() == prefix
-    assert restore["with"]["path"] == save["with"]["path"]
-    assert "~/vcpkg-downloads" in restore["with"]["path"].split()
-    assert "!~/vcpkg-downloads/temp" in restore["with"]["path"].split()
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    (ensure,) = [s for s in jobs["sources"]["steps"] if "ensure-release" in s["uses"]]
+    assert f"STORE={ensure['with']['tag']}\n" in FETCH.read_text()
+    assert ensure["with"]["draft"] == "true"
+    for job in ("extras", "unix"):
+        assert "sources" in jobs[job]["needs"]
+        (build,) = [
+            s for s in jobs[job]["steps"] if "ci/build_pg_extensions.sh" in s.get("run", "")
+        ]
+        assert build["env"]["GH_TOKEN"] == "${{ github.token }}"
 
-    # Saved on a failed build too, under a key named by the files present, and only when that set
-    # differs from the one restored: a run that downloads nothing new writes no cache entry.
-    key = _extras_step(steps, "Name the vcpkg source downloads")
-    assert key["id"] == "vcpkg-downloads-key"
-    assert key["if"] == "always()"
-    assert key["env"]["PREFIX"] == prefix
-    assert "LC_ALL=C sort" in key["run"]
-    assert save["uses"] == "actions/cache/save@v4"
-    assert save["with"]["key"] == "${{ steps.vcpkg-downloads-key.outputs.key }}"
-    assert save["if"] == (
-        "always() && github.ref_type != 'tag' && steps.vcpkg-downloads-key.outputs.key"
-        " != steps.vcpkg-downloads.outputs.cache-matched-key"
-    )
+
+def test_a_proof_run_reads_and_saves_no_cache_and_builds_no_bundle():
+    """A restored vcpkg tree already holds arrow built: the proof would download nothing."""
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    steps = jobs["extras"]["steps"]
+    cached = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/")]
+    assert len(cached) == 4
+    assert all("!inputs.apache_blocked" in s["if"] for s in cached)
+    block = _extras_step(steps, "Block Apache's download sites (proof run)")
+    assert block["if"] == "inputs.apache_blocked"
+    assert steps.index(block) < steps.index(_extras_step(steps, "Build ${{ matrix.ext }}"))
+    for job in ("unix", "windows"):
+        assert "!inputs.apache_blocked" in jobs[job]["if"]
 
 
 def _gnu_find_exec_plus_error(exec_args: list[str]) -> str | None:
@@ -647,3 +781,120 @@ def test_the_clean_install_reads_both_parquet_fdws_in_one_backend():
     into one backend, so it reads through each there."""
     text = (BUILD.parent / "pg_ext_clean_staging.py").read_text()
     assert 'for fdw in ("parquet_fdw", "parquet_s3_fdw"):' in text
+
+
+# ---- CVE-2026-111497: every Parquet reader the bundle ships decodes Brotli with the fixed decoder
+
+
+BROTLI_PATCH = REPO / "packaging/pg-ext/patches/duckdb-1.1.1-brotli-cve-2026-111497.patch"
+
+
+def test_pg_duckdb_is_built_from_a_release_whose_duckdb_has_the_fixed_brotli():
+    tag = r"v(\d+)\.(\d+)\.(\d+)"
+    build = BUILD.read_text()
+    duck = (REPO / "scripts/build_pg_duckdb.sh").read_text()
+    workflow = WORKFLOW.read_text()
+    tags = re.findall(r"PG_DUCKDB_TAG:-" + tag, build + duck)
+    tags += re.findall(r"PG_DUCKDB_TAG: '" + tag, workflow)
+    tags += re.findall(r"-pgduckdb-" + tag, workflow)
+    assert len(tags) == 5
+    assert {tuple(map(int, t)) for t in tags} == {(1, 2, 3)}, "v1.2.1 is the first with 2.0.1"
+
+
+def test_a_pg_duckdb_with_the_unfixed_brotli_fails_the_smoke():
+    faults = _smoke().pg_duckdb_faults
+    linked = "core_functions,avro,httpfs,iceberg,icu,json,parquet"
+    assert faults("v2.0.1", linked) == []
+    assert faults("v1.4.3", linked) == ["pg_duckdb: DuckDB v1.4.3 has the unfixed Brotli decoder"]
+    assert faults("v2.0.1", "core_functions,parquet,json,icu") == [
+        "pg_duckdb: not linked in: ['avro', 'httpfs', 'iceberg']"
+    ]
+
+
+def test_pg_duckdb_links_in_every_extension_it_loads():
+    """DuckDB 2.0 only builds what duckdb_extension_load names: left out of the link line, httpfs
+    and iceberg would be downloaded at run time."""
+    text = (REPO / "scripts/build_pg_duckdb.sh").read_text()
+    loaded = set(re.findall(r"^duckdb_extension_load\((\w+)", text, re.M))
+    (linked,) = re.findall(r"^duckdb_extension_statically_link\(([^)]*)\)", text, re.M)
+    assert loaded == set(linked.split()) == _smoke().LINKED_IN
+    assert linked.split().index("avro") < linked.split().index("iceberg")
+    assert linked.split().index("parquet") < linked.split().index("iceberg")
+
+
+def test_pg_analytics_builds_the_patched_duckdb():
+    text = BUILD.read_text()
+    case = text[text.index("  pg_analytics)\n    echo") : text.index("== collect + relocate")]
+    assert BROTLI_PATCH.relative_to(REPO).as_posix() in case
+    assert "--fuzz=0" in case
+    assert case.index("BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH") < case.index("cargo pgrx install")
+    patch = BROTLI_PATCH.read_text()
+    assert "https://github.com/google/brotli/releases/tag/v1.2.1" in patch
+    assert "+  BROTLI_ERROR_CODE(_ERROR_FORMAT_, BLOCK_SWITCH, -17) SEPARATOR" in patch
+
+
+def _require_fixed_brotli(version: str) -> subprocess.CompletedProcess[str]:
+    text = BUILD.read_text()
+    body = text[text.index("require_fixed_brotli() {") : text.index("cmake_link() {")]
+    return subprocess.run(  # noqa: S603
+        ["bash", "-c", f"set -euo pipefail\n{body}\nrequire_fixed_brotli Arrow '{version}'"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("version", ["1.2.1", "1.2.10", "1.3.0"])
+def test_a_fixed_brotli_is_built_in(version):
+    assert _require_fixed_brotli(version).returncode == 0
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.2.0", "1.0.9", ""])
+def test_an_unfixed_or_unread_brotli_fails_the_build(version):
+    done = _require_fixed_brotli(version)
+    assert done.returncode == 1
+    assert "FAIL" in done.stdout
+
+
+def test_the_arrow_fdws_take_a_pinned_vcpkg_and_check_its_brotli():
+    text = BUILD.read_text()
+    for ext in ("  parquet_fdw)\n    echo", "  parquet_s3_fdw)\n    echo"):
+        case = text[text.index(ext) :]
+        case = case[: case.index(";;")]
+        installed = case.index("vcpkg_install")
+        assert installed < case.index("require_fixed_brotli") < case.index("arrow_fdw ")
+    assert re.fullmatch(r"[0-9a-f]{40}\n", (BUILD.parent / "vcpkg.commit").read_text())
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    for job in ("extras", "unix"):
+        steps = {s.get("name", ""): s for s in jobs[job]["steps"]}
+        assert "$(cat scripts/ci/vcpkg.commit)" in steps["Ensure vcpkg"]["run"]
+        trees = [s for s in jobs[job]["steps"] if (s.get("with") or {}).get("path") == "~/vcpkg"]
+        assert len(trees) == 2
+        for tree in trees:
+            assert "hashFiles('scripts/ci/vcpkg.commit')" in tree["with"]["key"]
+
+
+def test_a_vendored_brotli_is_checked():
+    """The darwin bundle ships Homebrew's Brotli, which its libcurl loads (pg_clickhouse)."""
+    text = BUILD.read_text()
+    vendor = text[text.index("  vendor() {") : text.index("  rpath_source() {")]
+    assert "libbrotli*" in vendor and "require_fixed_brotli" in vendor
+
+
+def test_the_smoke_reads_ordinary_zstd_and_brotli_files_through_every_reader():
+    smoke = _smoke()
+    asked: list[str] = []
+
+    class Db:
+        def psql(self, sql: str) -> str:
+            asked.append(sql)
+            codec = "BROTLI" if "brotli" in sql else "ZSTD"
+            return f"codec={codec}" if "parquet_metadata" in sql else "got=7x"
+
+    created = ["parquet_fdw", "parquet_s3_fdw", "pg_analytics", "pg_duckdb"]
+    assert smoke._parquet_reads(Db(), created, "/b") == []
+    for codec in ("zstd", "brotli"):
+        path = f"/b/smoke_{codec}.parquet"
+        assert sum(path in sql for sql in asked) == 2 + len(
+            created
+        )  # written, checked, read by each

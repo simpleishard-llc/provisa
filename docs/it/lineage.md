@@ -67,7 +67,7 @@ elenco di operazioni nominate: funzioni SQL (`sql_function`), operatori aritmeti
 Un arco che nasce da una chiamata a comando viene disegnato nella UI come una linea viola
 tratteggiata.
 
-### Sotto la tabella registrata
+### Sotto la tabella registrata {: #beneath-the-registered-table }
 
 Un utente con la registrazione delle sorgenti vede un passaggio in più sotto ogni colonna sorgente: il campo come la sorgente lo legge, in un riquadro per il luogo da cui è letto. Il riquadro porta il logo e l'etichetta di tipo della sorgente, come li mostra la pagina Sources, e l'indirizzo secondo il tipo di sorgente:
 
@@ -84,7 +84,7 @@ Un utente con la registrazione delle sorgenti vede un passaggio in più sotto og
 
 Il campo grezzo è il percorso di campo della colonna quando ne ha uno, altrimenti il suo nome. L'arco da esso alla colonna registrata nomina la ridenominazione: `path`, `alias` o `naming` (la convenzione di denominazione). Il riquadro della tabella registrata dice come viene servita: `virtual`, letta a ogni istruzione, o `replica`, con il suo TTL e quando è stata caricata l'ultima volta. Credenziali, riferimenti a secret e l'utente, la password e la query di un URL non vengono mai mostrati. Un utente senza registrazione delle sorgenti vede il lineage dalla tabella registrata in su.
 
-### Collegamenti
+### Collegamenti {: #links }
 
 Ogni elemento si apre dove è definito, quando i diritti dell'utente aprono quella pagina. Un clic su un campo apre la sua tabella, vista o sorgente; un doppio clic su un riquadro apre la sua relazione; un clic sull'arco di un comando apre il comando. Una funzione SQL integrata non ha pagina né collegamento.
 

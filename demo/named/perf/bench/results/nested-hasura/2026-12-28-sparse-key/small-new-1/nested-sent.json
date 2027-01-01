@@ -1,0 +1,469 @@
+{
+ "part": "sent",
+ "cores": {
+  "provisa": {
+   "product": "provisa",
+   "cpuset": "3,4,11,12",
+   "cpus": 4,
+   "mode": "configured",
+   "setting": "PROVISA_WORKERS=4: one uvicorn worker process a CPU; pool 10 each, 40 in all",
+   "unit": "process",
+   "busy": 4,
+   "idle": [],
+   "outside": {},
+   "units": [
+    {
+     "id": 57049,
+     "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57049,iou-sqp-57386,iou-sqp-57603,iou-sqp-57817,iou-sqp-58091,iou-sqp-58093,iou-sqp-58361,iou-sqp-58364,iou-sqp-58366,iou-sqp-58369,iou-sqp-58371,iou-sqp-58373,iou-sqp-58375,iou-sqp-58377,iou-sqp-58379,iou-sqp-58426,iou-sqp-58428,iou-sqp-58439,iou-sqp-58441,iou-sqp-60145,iou-sqp-60154,iou-sqp-60155,iou-sqp-60158,iou-sqp-60159,iou-sqp-60163,iou-sqp-60164,iou-sqp-60179,iou-sqp-60187,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+     "cpu_s": 4.59,
+     "cpus": [
+      3,
+      4,
+      11,
+      12
+     ],
+     "busy": true
+    },
+    {
+     "id": 57052,
+     "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57052,iou-sqp-57389,iou-sqp-58669,iou-sqp-58680,iou-sqp-59149,iou-sqp-59151,iou-sqp-59229,iou-sqp-59234,iou-sqp-59236,iou-sqp-59239,iou-sqp-59241,iou-sqp-59243,iou-sqp-59245,iou-sqp-59247,iou-sqp-59249,iou-sqp-59314,iou-sqp-59338,iou-sqp-59456,iou-sqp-59458,iou-sqp-60141,iou-sqp-60173,iou-sqp-60180,iou-sqp-60183,iou-sqp-60194,iou-sqp-60217,iou-sqp-60230,iou-sqp-60233,iou-sqp-60246,iou-sqp-60250,iou-sqp-60251,iou-sqp-60258,iou-sqp-60277,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+     "cpu_s": 4.38,
+     "cpus": [
+      3,
+      4,
+      11,
+      12
+     ],
+     "busy": true
+    },
+    {
+     "id": 57051,
+     "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57051,iou-sqp-57385,iou-sqp-58436,iou-sqp-58471,iou-sqp-59105,iou-sqp-59107,iou-sqp-59159,iou-sqp-59164,iou-sqp-59166,iou-sqp-59169,iou-sqp-59172,iou-sqp-59174,iou-sqp-59176,iou-sqp-59178,iou-sqp-59180,iou-sqp-59226,iou-sqp-59231,iou-sqp-59410,iou-sqp-59412,iou-sqp-60166,iou-sqp-60167,iou-sqp-60193,iou-sqp-60211,iou-sqp-60212,iou-sqp-60219,iou-sqp-60244,iou-sqp-60249,iou-sqp-60260,iou-sqp-60279,iou-sqp-60282,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+     "cpu_s": 4.18,
+     "cpus": [
+      3,
+      4,
+      11,
+      12
+     ],
+     "busy": true
+    },
+    {
+     "id": 57050,
+     "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57050,iou-sqp-57390,iou-sqp-58782,iou-sqp-58867,iou-sqp-59154,iou-sqp-59156,iou-sqp-59336,iou-sqp-59341,iou-sqp-59343,iou-sqp-59346,iou-sqp-59348,iou-sqp-59350,iou-sqp-59352,iou-sqp-59354,iou-sqp-59356,iou-sqp-59403,iou-sqp-59405,iou-sqp-59485,iou-sqp-59487,iou-sqp-60142,iou-sqp-60178,iou-sqp-60190,iou-sqp-60204,iou-sqp-60209,iou-sqp-60224,iou-sqp-60234,iou-sqp-60242,iou-sqp-60254,iou-sqp-60256,iou-sqp-60261,iou-sqp-60263,iou-sqp-60269,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+     "cpu_s": 4.07,
+     "cpus": [
+      3,
+      4,
+      11,
+      12
+     ],
+     "busy": true
+    },
+    {
+     "id": 57042,
+     "name": "python",
+     "cpu_s": 0.0,
+     "cpus": [],
+     "busy": false
+    },
+    {
+     "id": 57048,
+     "name": "python",
+     "cpu_s": 0.0,
+     "cpus": [],
+     "busy": false
+    }
+   ],
+   "window_s": 5.165219402000048,
+   "warm_up": {
+    "requests": 32563,
+    "errors": 0,
+    "error_samples": [],
+    "connections": 64,
+    "seconds": 5.0
+   }
+  },
+  "hasura": {
+   "product": "hasura",
+   "cpuset": "3,4,11,12",
+   "cpus": 4,
+   "mode": "automatic",
+   "setting": "GHC RTS -N, built in (-N -I0 -T -kc8K --disable-delayed-os-memory-return); 4 capabilities, read back (+RTS -s); pool_settings.max_connections 40",
+   "unit": "cpu",
+   "busy": 4,
+   "idle": [],
+   "outside": {},
+   "units": [
+    {
+     "id": 3,
+     "name": "ghc_worker,graphql-engine,sh",
+     "cpu_s": 2.15,
+     "cpus": [
+      3
+     ],
+     "busy": true
+    },
+    {
+     "id": 12,
+     "name": "ghc_ticker,ghc_worker",
+     "cpu_s": 2.15,
+     "cpus": [
+      12
+     ],
+     "busy": true
+    },
+    {
+     "id": 4,
+     "name": "ghc_worker",
+     "cpu_s": 2.1,
+     "cpus": [
+      4
+     ],
+     "busy": true
+    },
+    {
+     "id": 11,
+     "name": "ghc_worker",
+     "cpu_s": 2.02,
+     "cpus": [
+      11
+     ],
+     "busy": true
+    }
+   ],
+   "window_s": 5.045729318999975,
+   "warm_up": {
+    "requests": 8001,
+    "errors": 0,
+    "error_samples": [],
+    "connections": 64,
+    "seconds": 5.0
+   }
+  }
+ },
+ "facts": {
+  "cpu_model": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+  "kernel": "7.0.0-1022-gcp",
+  "logical_cpus": 16,
+  "plan": {
+   "system": [
+    0,
+    8
+   ],
+   "postgresql": [
+    1,
+    2,
+    9,
+    10
+   ],
+   "product": [
+    3,
+    4,
+    11,
+    12
+   ],
+   "harness": [
+    5,
+    6,
+    7,
+    13,
+    14,
+    15
+   ],
+   "services": [
+    0,
+    8
+   ]
+  },
+  "commit": "44a00c536b6f73391dc93da6b857bdf083bdb1d6",
+  "pools": {
+   "provisa": "4 workers, pool 10 each, 40 in all",
+   "hasura": "pool_settings.max_connections 40",
+   "postgraphile": "PM2 cluster mode: 4 instances, pool 10 each, 40 in all",
+   "apollo": "PM2 cluster mode: 4 instances, pool 10 each, 40 in all",
+   "constellation": "pool_max_conns 40 in its database URL"
+  },
+  "services": {
+   "redis": {
+    "image": "redis:7.4-alpine",
+    "cpuset": "0,8",
+    "mem_limit": "2g"
+   },
+   "otlp": {
+    "image": "python:3.12.12-alpine",
+    "cpuset": "0,8",
+    "script": "noop_otlp_receiver.py"
+   }
+  },
+  "cores": {
+   "provisa": {
+    "product": "provisa",
+    "cpuset": "3,4,11,12",
+    "cpus": 4,
+    "mode": "configured",
+    "setting": "PROVISA_WORKERS=4: one uvicorn worker process a CPU; pool 10 each, 40 in all",
+    "unit": "process",
+    "busy": 4,
+    "idle": [],
+    "outside": {},
+    "units": [
+     {
+      "id": 57049,
+      "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57049,iou-sqp-57386,iou-sqp-57603,iou-sqp-57817,iou-sqp-58091,iou-sqp-58093,iou-sqp-58361,iou-sqp-58364,iou-sqp-58366,iou-sqp-58369,iou-sqp-58371,iou-sqp-58373,iou-sqp-58375,iou-sqp-58377,iou-sqp-58379,iou-sqp-58426,iou-sqp-58428,iou-sqp-58439,iou-sqp-58441,iou-sqp-60145,iou-sqp-60154,iou-sqp-60155,iou-sqp-60158,iou-sqp-60159,iou-sqp-60163,iou-sqp-60164,iou-sqp-60179,iou-sqp-60187,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+      "cpu_s": 4.59,
+      "cpus": [
+       3,
+       4,
+       11,
+       12
+      ],
+      "busy": true
+     },
+     {
+      "id": 57052,
+      "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57052,iou-sqp-57389,iou-sqp-58669,iou-sqp-58680,iou-sqp-59149,iou-sqp-59151,iou-sqp-59229,iou-sqp-59234,iou-sqp-59236,iou-sqp-59239,iou-sqp-59241,iou-sqp-59243,iou-sqp-59245,iou-sqp-59247,iou-sqp-59249,iou-sqp-59314,iou-sqp-59338,iou-sqp-59456,iou-sqp-59458,iou-sqp-60141,iou-sqp-60173,iou-sqp-60180,iou-sqp-60183,iou-sqp-60194,iou-sqp-60217,iou-sqp-60230,iou-sqp-60233,iou-sqp-60246,iou-sqp-60250,iou-sqp-60251,iou-sqp-60258,iou-sqp-60277,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+      "cpu_s": 4.38,
+      "cpus": [
+       3,
+       4,
+       11,
+       12
+      ],
+      "busy": true
+     },
+     {
+      "id": 57051,
+      "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57051,iou-sqp-57385,iou-sqp-58436,iou-sqp-58471,iou-sqp-59105,iou-sqp-59107,iou-sqp-59159,iou-sqp-59164,iou-sqp-59166,iou-sqp-59169,iou-sqp-59172,iou-sqp-59174,iou-sqp-59176,iou-sqp-59178,iou-sqp-59180,iou-sqp-59226,iou-sqp-59231,iou-sqp-59410,iou-sqp-59412,iou-sqp-60166,iou-sqp-60167,iou-sqp-60193,iou-sqp-60211,iou-sqp-60212,iou-sqp-60219,iou-sqp-60244,iou-sqp-60249,iou-sqp-60260,iou-sqp-60279,iou-sqp-60282,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+      "cpu_s": 4.18,
+      "cpus": [
+       3,
+       4,
+       11,
+       12
+      ],
+      "busy": true
+     },
+     {
+      "id": 57050,
+      "name": "default-executo,event_engine,grpc_global_tim,grpcpp_sync_ser,iou-sqp-57050,iou-sqp-57390,iou-sqp-58782,iou-sqp-58867,iou-sqp-59154,iou-sqp-59156,iou-sqp-59336,iou-sqp-59341,iou-sqp-59343,iou-sqp-59346,iou-sqp-59348,iou-sqp-59350,iou-sqp-59352,iou-sqp-59354,iou-sqp-59356,iou-sqp-59403,iou-sqp-59405,iou-sqp-59485,iou-sqp-59487,iou-sqp-60142,iou-sqp-60178,iou-sqp-60190,iou-sqp-60204,iou-sqp-60209,iou-sqp-60224,iou-sqp-60234,iou-sqp-60242,iou-sqp-60254,iou-sqp-60256,iou-sqp-60261,iou-sqp-60263,iou-sqp-60269,jemalloc_bg_thd,lifeguard,provisa-http,python,resolver-execut",
+      "cpu_s": 4.07,
+      "cpus": [
+       3,
+       4,
+       11,
+       12
+      ],
+      "busy": true
+     },
+     {
+      "id": 57042,
+      "name": "python",
+      "cpu_s": 0.0,
+      "cpus": [],
+      "busy": false
+     },
+     {
+      "id": 57048,
+      "name": "python",
+      "cpu_s": 0.0,
+      "cpus": [],
+      "busy": false
+     }
+    ],
+    "window_s": 5.165219402000048,
+    "warm_up": {
+     "requests": 32563,
+     "errors": 0,
+     "error_samples": [],
+     "connections": 64,
+     "seconds": 5.0
+    }
+   },
+   "hasura": {
+    "product": "hasura",
+    "cpuset": "3,4,11,12",
+    "cpus": 4,
+    "mode": "automatic",
+    "setting": "GHC RTS -N, built in (-N -I0 -T -kc8K --disable-delayed-os-memory-return); 4 capabilities, read back (+RTS -s); pool_settings.max_connections 40",
+    "unit": "cpu",
+    "busy": 4,
+    "idle": [],
+    "outside": {},
+    "units": [
+     {
+      "id": 3,
+      "name": "ghc_worker,graphql-engine,sh",
+      "cpu_s": 2.15,
+      "cpus": [
+       3
+      ],
+      "busy": true
+     },
+     {
+      "id": 12,
+      "name": "ghc_ticker,ghc_worker",
+      "cpu_s": 2.15,
+      "cpus": [
+       12
+      ],
+      "busy": true
+     },
+     {
+      "id": 4,
+      "name": "ghc_worker",
+      "cpu_s": 2.1,
+      "cpus": [
+       4
+      ],
+      "busy": true
+     },
+     {
+      "id": 11,
+      "name": "ghc_worker",
+      "cpu_s": 2.02,
+      "cpus": [
+       11
+      ],
+      "busy": true
+     }
+    ],
+    "window_s": 5.045729318999975,
+    "warm_up": {
+     "requests": 8001,
+     "errors": 0,
+     "error_samples": [],
+     "connections": 64,
+     "seconds": 5.0
+    }
+   }
+  },
+  "placement": {
+   "postgresql": "1,2,9,10",
+   "redis": "0,8",
+   "otlp": "0,8",
+   "hasura": "3,4,11,12",
+   "provisa_processes": {
+    "57042": "3,4,11,12",
+    "57048": "3,4,11,12",
+    "57049": "3,4,11,12",
+    "57050": "3,4,11,12",
+    "57051": "3,4,11,12",
+    "57052": "3,4,11,12"
+   },
+   "harness": "5,6,7,13,14,15"
+  },
+  "trip_rows": 2964624,
+  "load": {
+   "zones": 265,
+   "trips": 2964624,
+   "files": [
+    "yellow_tripdata_2024-01.parquet"
+   ]
+  },
+  "products": [
+   "provisa",
+   "hasura"
+  ],
+  "child_index": true,
+  "indexes": [
+   "CREATE INDEX bench_dropoff ON public.taxi_trips USING btree (dropoff_zone_id)",
+   "CREATE INDEX bench_zone_time ON public.taxi_trips USING btree (pickup_zone_id, pickup_datetime, trip_id)",
+   "CREATE INDEX taxi_trips_pickup_zone_id_idx ON public.taxi_trips USING btree (pickup_zone_id)",
+   "CREATE UNIQUE INDEX taxi_trips_pkey ON public.taxi_trips USING btree (trip_id)",
+   "CREATE UNIQUE INDEX taxi_zones_pkey ON public.taxi_zones USING btree (location_id)"
+  ],
+  "indexes_dropped": [],
+  "restarted_to_quiet": []
+ },
+ "rows": [
+  {
+   "form": "two_lists_2",
+   "values": {
+    "zone": 161,
+    "n": 1
+   },
+   "zone_trips": [
+    {
+     "pickups": 143471,
+     "dropoffs": 111942
+    }
+   ],
+   "runs": 2000,
+   "begun": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\", COALESCE(\"t2_read\".\"_value\", CAST('[]' AS TEXT)) AS \"dropoffTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"pickup_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"pickup_zone_id\" LIMIT 1 OFFSET 1 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 1) UNION ALL (SELECT \"t1\".* FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t1\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 1)) AS \"t1\") AS \"t1\") AS _r) AS \"t1_read\" ON TRUE LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t2\".\"trip_id\" AS \"_v0\", \"t2\".\"vendor_id\" AS \"_v1\", \"t2\".\"passenger_count\" AS \"_v2\", \"t2\".\"trip_distance\" AS \"_v3\", \"t2\".\"pickup_zone_id\" AS \"_v4\", \"t2\".\"dropoff_zone_id\" AS \"_v5\", \"t2\".\"fare_amount\" AS \"_v6\", \"t2\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t2\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"dropoff_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"dropoff_zone_id\" LIMIT 1 OFFSET 1 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 1) UNION ALL (SELECT \"t2\".* FROM (SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t2\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 1)) AS \"t2\") AS \"t2\") AS _r) AS \"t2_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ],
+   "ended": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\", COALESCE(\"t2_read\".\"_value\", CAST('[]' AS TEXT)) AS \"dropoffTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"pickup_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"pickup_zone_id\" LIMIT 1 OFFSET 1 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 1) UNION ALL (SELECT \"t1\".* FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t1\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 1)) AS \"t1\") AS \"t1\") AS _r) AS \"t1_read\" ON TRUE LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t2\".\"trip_id\" AS \"_v0\", \"t2\".\"vendor_id\" AS \"_v1\", \"t2\".\"passenger_count\" AS \"_v2\", \"t2\".\"trip_distance\" AS \"_v3\", \"t2\".\"pickup_zone_id\" AS \"_v4\", \"t2\".\"dropoff_zone_id\" AS \"_v5\", \"t2\".\"fare_amount\" AS \"_v6\", \"t2\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t2\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"dropoff_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"dropoff_zone_id\" LIMIT 1 OFFSET 1 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 1) UNION ALL (SELECT \"t2\".* FROM (SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t2\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 1)) AS \"t2\") AS \"t2\") AS _r) AS \"t2_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ],
+   "named": [
+    true
+   ],
+   "parameters": [
+    [
+     "161"
+    ]
+   ],
+   "idle_cpu_ms_per_s": 19.308200000000397,
+   "through_cpu_ms": 0.8030069999999974,
+   "through_wall_ms": 21.628821041500032,
+   "replayed_cpu_ms": 0.8489740000000019,
+   "replayed_wall_ms": 1.0006954170000881,
+   "prepared_cpu_ms": 0.11493250000000188,
+   "prepared_wall_ms": 0.15884087450001516,
+   "custom_plans": [
+    "Nested Loop Left Join  (cost=62235.14..62241.50 rows=1 width=84) (actual time=0.217..0.230 rows=1 loops=1)\n  Buffers: shared hit=23\n  ->  Nested Loop Left Join  (cost=32931.30..32937.63 rows=1 width=52) (actual time=0.139..0.150 rows=1 loops=1)\n        Buffers: shared hit=14\n        ->  Seq Scan on taxi_zones _provisa_source  (cost=0.00..6.31 rows=1 width=20) (actual time=0.017..0.026 rows=1 loops=1)\n              Filter: (location_id = 161)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=32931.30..32931.31 rows=1 width=32) (actual time=0.120..0.121 rows=1 loops=1)\n              Buffers: shared hit=11\n              ->  Nested Loop  (cost=3.08..32931.28 rows=2 width=38) (actual time=0.081..0.103 rows=1 loops=1)\n                    Buffers: shared hit=11\n                    ->  Result  (cost=2.65..2.66 rows=1 width=1) (actual time=0.054..0.055 rows=1 loops=1)\n                          Buffers: shared hit=4\n                          InitPlan 1 (returns $1)\n                            ->  Subquery Scan on _provisa_counted  (cost=2.61..2.65 rows=1 width=0) (actual time=0.053..0.054 rows=1 loops=1)\n                                  Filter: (_provisa_counted.pickup_zone_id = _provisa_source.location_id)\n                                  Buffers: shared hit=4\n                                  ->  Limit  (cost=2.61..2.64 rows=1 width=4) (actual time=0.052..0.052 rows=1 loops=1)\n                                        Buffers: shared hit=4\n                                        ->  Index Only Scan using taxi_trips_pickup_zone_id_idx on taxi_trips _provisa_counted_1  (cost=0.43..21363.00 rows=988108 width=4) (actual time=0.043..0.049 rows=102 loops=1)\n                                              Index Cond: (pickup_zone_id >= _provisa_source.location_id)\n                                              Heap Fetches: 0\n                                              Buffers: shared hit=4\n                    ->  Append  (cost=0.43..32928.60 rows=2 width=38) (actual time=0.025..0.047 rows=1 loops=1)\n                          Buffers: shared hit=7\n                          ->  Limit  (cost=0.43..9.14 rows=1 width=38) (actual time=0.025..0.025 rows=1 loops=1)\n                                Buffers: shared hit=4\n                                ->  Result  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.024..0.024 rows=1 loops=1)\n                                      One-Time Filter: ($1)\n                                      Buffers: shared hit=4\n                                      ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_1  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.024..0.024 rows=1 loops=1)\n                                            Filter: (pickup_zone_id = _provisa_source.location_id)\n                                            Rows Removed by Filter: 8\n                                            Buffers: shared hit=4\n                          ->  Limit  (cost=32919.45..32919.45 rows=1 width=38) (actual time=0.020..0.020 rows=0 loops=1)\n                                Buffers: shared hit=3\n                                ->  Sort  (cost=32919.45..32957.85 rows=15359 width=38) (actual time=0.020..0.020 rows=0 loops=1)\n                                      Sort Key: _provisa_source_2.trip_id\n                                      Sort Method: quicksort  Memory: 25kB\n                                      Buffers: shared hit=3\n                                      ->  Result  (cost=175.46..32842.65 rows=15359 width=38) (actual time=0.000..0.000 rows=0 loops=1)\n                                            One-Time Filter: (NOT ($1))\n                                            ->  Bitmap Heap Scan on taxi_trips _provisa_source_2  (cost=175.46..32842.65 rows=15359 width=38) (never executed)\n                                                  Recheck Cond: (pickup_zone_id = _provisa_source.location_id)\n                                                  ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..171.62 rows=15359 width=0) (never executed)\n                                                        Index Cond: (pickup_zone_id = _provisa_source.location_id)\n  ->  Aggregate  (cost=29303.84..29303.86 rows=1 width=32) (actual time=0.076..0.078 rows=1 loops=1)\n        Buffers: shared hit=9\n        ->  Nested Loop  (cost=3.08..29303.83 rows=2 width=38) (actual time=0.060..0.074 rows=1 loops=1)\n              Buffers: shared hit=9\n              ->  Result  (cost=2.65..2.66 rows=1 width=1) (actual time=0.040..0.041 rows=1 loops=1)\n                    Buffers: shared hit=4\n                    InitPlan 2 (returns $5)\n                      ->  Subquery Scan on _provisa_counted_2  (cost=2.61..2.65 rows=1 width=0) (actual time=0.040..0.040 rows=1 loops=1)\n                            Filter: (_provisa_counted_2.dropoff_zone_id = _provisa_source.location_id)\n                            Buffers: shared hit=4\n                            ->  Limit  (cost=2.61..2.64 rows=1 width=4) (actual time=0.039..0.039 rows=1 loops=1)\n                                  Buffers: shared hit=4\n                                  ->  Index Only Scan using bench_dropoff on taxi_trips _provisa_counted_3  (cost=0.43..21367.96 rows=988108 width=4) (actual time=0.030..0.036 rows=102 loops=1)\n                                        Index Cond: (dropoff_zone_id >= _provisa_source.location_id)\n                                        Heap Fetches: 0\n                                        Buffers: shared hit=4\n              ->  Append  (cost=0.43..29301.15 rows=2 width=38) (actual time=0.019..0.032 rows=1 loops=1)\n                    Buffers: shared hit=5\n                    ->  Limit  (cost=0.43..10.94 rows=1 width=38) (actual time=0.019..0.019 rows=1 loops=1)\n                          Buffers: shared hit=5\n                          ->  Result  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.019..0.019 rows=1 loops=1)\n                                One-Time Filter: ($5)\n                                Buffers: shared hit=5\n                                ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_3  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.018..0.018 rows=1 loops=1)\n                                      Filter: (dropoff_zone_id = _provisa_source.location_id)\n                                      Rows Removed by Filter: 78\n                                      Buffers: shared hit=5\n                    ->  Limit  (cost=29290.19..29290.19 rows=1 width=38) (actual time=0.012..0.012 rows=0 loops=1)\n                          ->  Sort  (cost=29290.19..29322.00 rows=12722 width=38) (actual time=0.012..0.012 rows=0 loops=1)\n                                Sort Key: _provisa_source_4.trip_id\n                                Sort Method: quicksort  Memory: 25kB\n                                ->  Result  (cost=143.03..29226.58 rows=12722 width=38) (actual time=0.000..0.000 rows=0 loops=1)\n                                      One-Time Filter: (NOT ($5))\n                                      ->  Bitmap Heap Scan on taxi_trips _provisa_source_4  (cost=143.03..29226.58 rows=12722 width=38) (never executed)\n                                            Recheck Cond: (dropoff_zone_id = _provisa_source.location_id)\n                                            ->  Bitmap Index Scan on bench_dropoff  (cost=0.00..139.84 rows=12722 width=0) (never executed)\n                                                  Index Cond: (dropoff_zone_id = _provisa_source.location_id)\nPlanning:\n  Buffers: shared hit=181\nPlanning Time: 1.301 ms\nExecution Time: 0.474 ms"
+   ],
+   "prepared_plans": [
+    "Nested Loop Left Join  (cost=62235.14..62241.50 rows=1 width=84) (actual time=0.133..0.143 rows=1 loops=1)\n  Buffers: shared hit=20\n  ->  Nested Loop Left Join  (cost=32931.30..32937.63 rows=1 width=52) (actual time=0.075..0.084 rows=1 loops=1)\n        Buffers: shared hit=11\n        ->  Seq Scan on taxi_zones _provisa_source  (cost=0.00..6.31 rows=1 width=20) (actual time=0.015..0.021 rows=1 loops=1)\n              Filter: (location_id = $1)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=32931.30..32931.31 rows=1 width=32) (actual time=0.059..0.060 rows=1 loops=1)\n              Buffers: shared hit=8\n              ->  Nested Loop  (cost=3.08..32931.28 rows=2 width=38) (actual time=0.042..0.049 rows=1 loops=1)\n                    Buffers: shared hit=8\n                    ->  Result  (cost=2.65..2.66 rows=1 width=1) (actual time=0.026..0.027 rows=1 loops=1)\n                          Buffers: shared hit=4\n                          InitPlan 1 (returns $1)\n                            ->  Subquery Scan on _provisa_counted  (cost=2.61..2.65 rows=1 width=0) (actual time=0.025..0.026 rows=1 loops=1)\n                                  Filter: (_provisa_counted.pickup_zone_id = _provisa_source.location_id)\n                                  Buffers: shared hit=4\n                                  ->  Limit  (cost=2.61..2.64 rows=1 width=4) (actual time=0.024..0.024 rows=1 loops=1)\n                                        Buffers: shared hit=4\n                                        ->  Index Only Scan using taxi_trips_pickup_zone_id_idx on taxi_trips _provisa_counted_1  (cost=0.43..21363.00 rows=988108 width=4) (actual time=0.015..0.020 rows=102 loops=1)\n                                              Index Cond: (pickup_zone_id >= _provisa_source.location_id)\n                                              Heap Fetches: 0\n                                              Buffers: shared hit=4\n                    ->  Append  (cost=0.43..32928.60 rows=2 width=38) (actual time=0.014..0.020 rows=1 loops=1)\n                          Buffers: shared hit=4\n                          ->  Limit  (cost=0.43..9.14 rows=1 width=38) (actual time=0.014..0.014 rows=1 loops=1)\n                                Buffers: shared hit=4\n                                ->  Result  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.013..0.014 rows=1 loops=1)\n                                      One-Time Filter: ($1)\n                                      Buffers: shared hit=4\n                                      ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_1  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.013..0.013 rows=1 loops=1)\n                                            Filter: (pickup_zone_id = _provisa_source.location_id)\n                                            Rows Removed by Filter: 8\n                                            Buffers: shared hit=4\n                          ->  Limit  (cost=32919.45..32919.45 rows=1 width=38) (actual time=0.005..0.005 rows=0 loops=1)\n                                ->  Sort  (cost=32919.45..32957.85 rows=15359 width=38) (actual time=0.004..0.005 rows=0 loops=1)\n                                      Sort Key: _provisa_source_2.trip_id\n                                      Sort Method: quicksort  Memory: 25kB\n                                      ->  Result  (cost=175.46..32842.65 rows=15359 width=38) (actual time=0.000..0.000 rows=0 loops=1)\n                                            One-Time Filter: (NOT ($1))\n                                            ->  Bitmap Heap Scan on taxi_trips _provisa_source_2  (cost=175.46..32842.65 rows=15359 width=38) (never executed)\n                                                  Recheck Cond: (pickup_zone_id = _provisa_source.location_id)\n                                                  ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..171.62 rows=15359 width=0) (never executed)\n                                                        Index Cond: (pickup_zone_id = _provisa_source.location_id)\n  ->  Aggregate  (cost=29303.84..29303.86 rows=1 width=32) (actual time=0.057..0.058 rows=1 loops=1)\n        Buffers: shared hit=9\n        ->  Nested Loop  (cost=3.08..29303.83 rows=2 width=38) (actual time=0.047..0.051 rows=1 loops=1)\n              Buffers: shared hit=9\n              ->  Result  (cost=2.65..2.66 rows=1 width=1) (actual time=0.031..0.031 rows=1 loops=1)\n                    Buffers: shared hit=4\n                    InitPlan 2 (returns $5)\n                      ->  Subquery Scan on _provisa_counted_2  (cost=2.61..2.65 rows=1 width=0) (actual time=0.030..0.030 rows=1 loops=1)\n                            Filter: (_provisa_counted_2.dropoff_zone_id = _provisa_source.location_id)\n                            Buffers: shared hit=4\n                            ->  Limit  (cost=2.61..2.64 rows=1 width=4) (actual time=0.030..0.030 rows=1 loops=1)\n                                  Buffers: shared hit=4\n                                  ->  Index Only Scan using bench_dropoff on taxi_trips _provisa_counted_3  (cost=0.43..21367.96 rows=988108 width=4) (actual time=0.021..0.027 rows=102 loops=1)\n                                        Index Cond: (dropoff_zone_id >= _provisa_source.location_id)\n                                        Heap Fetches: 0\n                                        Buffers: shared hit=4\n              ->  Append  (cost=0.43..29301.15 rows=2 width=38) (actual time=0.016..0.019 rows=1 loops=1)\n                    Buffers: shared hit=5\n                    ->  Limit  (cost=0.43..10.94 rows=1 width=38) (actual time=0.016..0.016 rows=1 loops=1)\n                          Buffers: shared hit=5\n                          ->  Result  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.016..0.016 rows=1 loops=1)\n                                One-Time Filter: ($5)\n                                Buffers: shared hit=5\n                                ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_3  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.015..0.015 rows=1 loops=1)\n                                      Filter: (dropoff_zone_id = _provisa_source.location_id)\n                                      Rows Removed by Filter: 78\n                                      Buffers: shared hit=5\n                    ->  Limit  (cost=29290.19..29290.19 rows=1 width=38) (actual time=0.002..0.002 rows=0 loops=1)\n                          ->  Sort  (cost=29290.19..29322.00 rows=12722 width=38) (actual time=0.002..0.002 rows=0 loops=1)\n                                Sort Key: _provisa_source_4.trip_id\n                                Sort Method: quicksort  Memory: 25kB\n                                ->  Result  (cost=143.03..29226.58 rows=12722 width=38) (actual time=0.000..0.000 rows=0 loops=1)\n                                      One-Time Filter: (NOT ($5))\n                                      ->  Bitmap Heap Scan on taxi_trips _provisa_source_4  (cost=143.03..29226.58 rows=12722 width=38) (never executed)\n                                            Recheck Cond: (dropoff_zone_id = _provisa_source.location_id)\n                                            ->  Bitmap Index Scan on bench_dropoff  (cost=0.00..139.84 rows=12722 width=0) (never executed)\n                                                  Index Cond: (dropoff_zone_id = _provisa_source.location_id)\nPlanning Time: 0.029 ms\nExecution Time: 0.265 ms"
+   ],
+   "same_shape": [
+    true
+   ]
+  },
+  {
+   "form": "two_lists_100",
+   "values": {
+    "zone": 236,
+    "n": 50
+   },
+   "zone_trips": [
+    {
+     "pickups": 136465,
+     "dropoffs": 142044
+    }
+   ],
+   "runs": 2000,
+   "begun": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\", COALESCE(\"t2_read\".\"_value\", CAST('[]' AS TEXT)) AS \"dropoffTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"pickup_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"pickup_zone_id\" LIMIT 1 OFFSET 50 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 50) UNION ALL (SELECT \"t1\".* FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t1\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 50)) AS \"t1\") AS \"t1\") AS _r) AS \"t1_read\" ON TRUE LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t2\".\"trip_id\" AS \"_v0\", \"t2\".\"vendor_id\" AS \"_v1\", \"t2\".\"passenger_count\" AS \"_v2\", \"t2\".\"trip_distance\" AS \"_v3\", \"t2\".\"pickup_zone_id\" AS \"_v4\", \"t2\".\"dropoff_zone_id\" AS \"_v5\", \"t2\".\"fare_amount\" AS \"_v6\", \"t2\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t2\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"dropoff_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"dropoff_zone_id\" LIMIT 1 OFFSET 50 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 50) UNION ALL (SELECT \"t2\".* FROM (SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t2\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 50)) AS \"t2\") AS \"t2\") AS _r) AS \"t2_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ],
+   "ended": [
+    "SELECT \"t0\".\"location_id\", \"t0\".\"zone\", COALESCE(\"t1_read\".\"_value\", CAST('[]' AS TEXT)) AS \"taxiTrips\", COALESCE(\"t2_read\".\"_value\", CAST('[]' AS TEXT)) AS \"dropoffTrips\" FROM (SELECT \"_provisa_source\".\"location_id\" AS \"location_id\", \"_provisa_source\".\"zone\" AS \"zone\" FROM \"public\".\"taxi_zones\" AS \"_provisa_source\") AS \"t0\" LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t1\".\"trip_id\" AS \"_v0\", \"t1\".\"vendor_id\" AS \"_v1\", \"t1\".\"passenger_count\" AS \"_v2\", \"t1\".\"trip_distance\" AS \"_v3\", \"t1\".\"pickup_zone_id\" AS \"_v4\", \"t1\".\"dropoff_zone_id\" AS \"_v5\", \"t1\".\"fare_amount\" AS \"_v6\", \"t1\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t1\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"pickup_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"pickup_zone_id\" LIMIT 1 OFFSET 50 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"pickup_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 50) UNION ALL (SELECT \"t1\".* FROM (SELECT \"t1\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t1\" WHERE \"t1\".\"pickup_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t1\" ORDER BY \"t1\".\"trip_id\" ASC LIMIT 50)) AS \"t1\") AS \"t1\") AS _r) AS \"t1_read\" ON TRUE LEFT JOIN LATERAL (SELECT '[' || STRING_AGG(CAST(_r AS TEXT), '') || ']' AS \"_value\" FROM (SELECT \"t2\".\"trip_id\" AS \"_v0\", \"t2\".\"vendor_id\" AS \"_v1\", \"t2\".\"passenger_count\" AS \"_v2\", \"t2\".\"trip_distance\" AS \"_v3\", \"t2\".\"pickup_zone_id\" AS \"_v4\", \"t2\".\"dropoff_zone_id\" AS \"_v5\", \"t2\".\"fare_amount\" AS \"_v6\", \"t2\".\"total_amount\" AS \"_v7\" FROM (SELECT \"t2\".* FROM (SELECT EXISTS(SELECT 1 FROM (SELECT \"_provisa_counted\".\"dropoff_zone_id\" FROM \"public\".\"taxi_trips\" AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" >= \"t0\".\"location_id\" ORDER BY \"_provisa_counted\".\"dropoff_zone_id\" LIMIT 1 OFFSET 50 + 100) AS \"_provisa_counted\" WHERE \"_provisa_counted\".\"dropoff_zone_id\" = \"t0\".\"location_id\") AS \"_many\" OFFSET 0) AS \"_provisa_has_many\", LATERAL ((SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND \"_provisa_has_many\".\"_many\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 50) UNION ALL (SELECT \"t2\".* FROM (SELECT \"t2\".* FROM (SELECT \"_provisa_source\".\"trip_id\" AS \"trip_id\", \"_provisa_source\".\"vendor_id\" AS \"vendor_id\", \"_provisa_source\".\"passenger_count\" AS \"passenger_count\", \"_provisa_source\".\"trip_distance\" AS \"trip_distance\", \"_provisa_source\".\"pickup_zone_id\" AS \"pickup_zone_id\", \"_provisa_source\".\"dropoff_zone_id\" AS \"dropoff_zone_id\", \"_provisa_source\".\"fare_amount\" AS \"fare_amount\", \"_provisa_source\".\"total_amount\" AS \"total_amount\" FROM \"public\".\"taxi_trips\" AS \"_provisa_source\") AS \"t2\" WHERE \"t2\".\"dropoff_zone_id\" = \"t0\".\"location_id\" AND NOT \"_provisa_has_many\".\"_many\" OFFSET 0) AS \"t2\" ORDER BY \"t2\".\"trip_id\" ASC LIMIT 50)) AS \"t2\") AS \"t2\") AS _r) AS \"t2_read\" ON TRUE WHERE \"t0\".\"location_id\" = $1"
+   ],
+   "named": [
+    true
+   ],
+   "parameters": [
+    [
+     "236"
+    ]
+   ],
+   "idle_cpu_ms_per_s": 20.374799999999027,
+   "through_cpu_ms": 1.264242000000003,
+   "through_wall_ms": 22.562564083999973,
+   "replayed_cpu_ms": 1.2534430000000043,
+   "replayed_wall_ms": 1.3961924225000075,
+   "prepared_cpu_ms": 0.5831815000000019,
+   "prepared_wall_ms": 0.6639064705000237,
+   "custom_plans": [
+    "Nested Loop Left Join  (cost=63976.31..63982.68 rows=1 width=84) (actual time=0.777..0.783 rows=1 loops=1)\n  Buffers: shared hit=80\n  ->  Nested Loop Left Join  (cost=33794.86..33801.20 rows=1 width=52) (actual time=0.450..0.454 rows=1 loops=1)\n        Buffers: shared hit=40\n        ->  Seq Scan on taxi_zones _provisa_source  (cost=0.00..6.31 rows=1 width=20) (actual time=0.022..0.024 rows=1 loops=1)\n              Filter: (location_id = 236)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=33794.86..33794.87 rows=1 width=32) (actual time=0.425..0.427 rows=1 loops=1)\n              Buffers: shared hit=37\n              ->  Nested Loop  (cost=4.14..33794.11 rows=100 width=38) (actual time=0.089..0.369 rows=50 loops=1)\n                    Buffers: shared hit=37\n                    ->  Result  (cost=3.71..3.72 rows=1 width=1) (actual time=0.064..0.065 rows=1 loops=1)\n                          Buffers: shared hit=4\n                          InitPlan 1 (returns $1)\n                            ->  Subquery Scan on _provisa_counted  (cost=3.67..3.71 rows=1 width=0) (actual time=0.063..0.064 rows=1 loops=1)\n                                  Filter: (_provisa_counted.pickup_zone_id = _provisa_source.location_id)\n                                  Buffers: shared hit=4\n                                  ->  Limit  (cost=3.67..3.69 rows=1 width=4) (actual time=0.062..0.062 rows=1 loops=1)\n                                        Buffers: shared hit=4\n                                        ->  Index Only Scan using taxi_trips_pickup_zone_id_idx on taxi_trips _provisa_counted_1  (cost=0.43..21363.00 rows=988108 width=4) (actual time=0.050..0.058 rows=151 loops=1)\n                                              Index Cond: (pickup_zone_id >= _provisa_source.location_id)\n                                              Heap Fetches: 0\n                                              Buffers: shared hit=4\n                    ->  Append  (cost=0.43..33789.39 rows=100 width=38) (actual time=0.023..0.297 rows=50 loops=1)\n                          Buffers: shared hit=33\n                          ->  Limit  (cost=0.43..435.90 rows=50 width=38) (actual time=0.023..0.266 rows=50 loops=1)\n                                Buffers: shared hit=30\n                                ->  Result  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.023..0.262 rows=50 loops=1)\n                                      One-Time Filter: ($1)\n                                      Buffers: shared hit=30\n                                      ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_1  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.022..0.255 rows=50 loops=1)\n                                            Filter: (pickup_zone_id = _provisa_source.location_id)\n                                            Rows Removed by Filter: 1341\n                                            Buffers: shared hit=30\n                          ->  Limit  (cost=33352.87..33352.99 rows=50 width=38) (actual time=0.026..0.027 rows=0 loops=1)\n                                Buffers: shared hit=3\n                                ->  Sort  (cost=33352.87..33391.27 rows=15359 width=38) (actual time=0.026..0.026 rows=0 loops=1)\n                                      Sort Key: _provisa_source_2.trip_id\n                                      Sort Method: quicksort  Memory: 25kB\n                                      Buffers: shared hit=3\n                                      ->  Result  (cost=175.46..32842.65 rows=15359 width=38) (actual time=0.000..0.001 rows=0 loops=1)\n                                            One-Time Filter: (NOT ($1))\n                                            ->  Bitmap Heap Scan on taxi_trips _provisa_source_2  (cost=175.46..32842.65 rows=15359 width=38) (never executed)\n                                                  Recheck Cond: (pickup_zone_id = _provisa_source.location_id)\n                                                  ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..171.62 rows=15359 width=0) (never executed)\n                                                        Index Cond: (pickup_zone_id = _provisa_source.location_id)\n  ->  Aggregate  (cost=30181.45..30181.47 rows=1 width=32) (actual time=0.325..0.327 rows=1 loops=1)\n        Buffers: shared hit=40\n        ->  Nested Loop  (cost=4.14..30180.70 rows=100 width=38) (actual time=0.060..0.281 rows=50 loops=1)\n              Buffers: shared hit=40\n              ->  Result  (cost=3.71..3.72 rows=1 width=1) (actual time=0.047..0.048 rows=1 loops=1)\n                    Buffers: shared hit=5\n                    InitPlan 2 (returns $5)\n                      ->  Subquery Scan on _provisa_counted_2  (cost=3.67..3.71 rows=1 width=0) (actual time=0.046..0.047 rows=1 loops=1)\n                            Filter: (_provisa_counted_2.dropoff_zone_id = _provisa_source.location_id)\n                            Buffers: shared hit=5\n                            ->  Limit  (cost=3.67..3.70 rows=1 width=4) (actual time=0.045..0.045 rows=1 loops=1)\n                                  Buffers: shared hit=5\n                                  ->  Index Only Scan using bench_dropoff on taxi_trips _provisa_counted_3  (cost=0.43..21367.96 rows=988108 width=4) (actual time=0.022..0.040 rows=151 loops=1)\n                                        Index Cond: (dropoff_zone_id >= _provisa_source.location_id)\n                                        Heap Fetches: 0\n                                        Buffers: shared hit=5\n              ->  Append  (cost=0.43..30175.98 rows=100 width=38) (actual time=0.011..0.227 rows=50 loops=1)\n                    Buffers: shared hit=35\n                    ->  Limit  (cost=0.43..526.16 rows=50 width=38) (actual time=0.010..0.214 rows=50 loops=1)\n                          Buffers: shared hit=35\n                          ->  Result  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.010..0.210 rows=50 loops=1)\n                                One-Time Filter: ($5)\n                                Buffers: shared hit=35\n                                ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_3  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.009..0.203 rows=50 loops=1)\n                                      Filter: (dropoff_zone_id = _provisa_source.location_id)\n                                      Rows Removed by Filter: 1603\n                                      Buffers: shared hit=35\n                    ->  Limit  (cost=29649.20..29649.32 rows=50 width=38) (actual time=0.009..0.009 rows=0 loops=1)\n                          ->  Sort  (cost=29649.20..29681.00 rows=12722 width=38) (actual time=0.009..0.009 rows=0 loops=1)\n                                Sort Key: _provisa_source_4.trip_id\n                                Sort Method: quicksort  Memory: 25kB\n                                ->  Result  (cost=143.03..29226.58 rows=12722 width=38) (actual time=0.000..0.000 rows=0 loops=1)\n                                      One-Time Filter: (NOT ($5))\n                                      ->  Bitmap Heap Scan on taxi_trips _provisa_source_4  (cost=143.03..29226.58 rows=12722 width=38) (never executed)\n                                            Recheck Cond: (dropoff_zone_id = _provisa_source.location_id)\n                                            ->  Bitmap Index Scan on bench_dropoff  (cost=0.00..139.84 rows=12722 width=0) (never executed)\n                                                  Index Cond: (dropoff_zone_id = _provisa_source.location_id)\nPlanning:\n  Buffers: shared hit=181\nPlanning Time: 1.264 ms\nExecution Time: 1.029 ms"
+   ],
+   "prepared_plans": [
+    "Nested Loop Left Join  (cost=63976.31..63982.68 rows=1 width=84) (actual time=0.656..0.661 rows=1 loops=1)\n  Buffers: shared hit=77\n  ->  Nested Loop Left Join  (cost=33794.86..33801.20 rows=1 width=52) (actual time=0.357..0.361 rows=1 loops=1)\n        Buffers: shared hit=37\n        ->  Seq Scan on taxi_zones _provisa_source  (cost=0.00..6.31 rows=1 width=20) (actual time=0.020..0.022 rows=1 loops=1)\n              Filter: (location_id = $1)\n              Rows Removed by Filter: 264\n              Buffers: shared hit=3\n        ->  Aggregate  (cost=33794.86..33794.87 rows=1 width=32) (actual time=0.336..0.338 rows=1 loops=1)\n              Buffers: shared hit=34\n              ->  Nested Loop  (cost=4.14..33794.11 rows=100 width=38) (actual time=0.043..0.273 rows=50 loops=1)\n                    Buffers: shared hit=34\n                    ->  Result  (cost=3.71..3.72 rows=1 width=1) (actual time=0.030..0.031 rows=1 loops=1)\n                          Buffers: shared hit=4\n                          InitPlan 1 (returns $1)\n                            ->  Subquery Scan on _provisa_counted  (cost=3.67..3.71 rows=1 width=0) (actual time=0.030..0.030 rows=1 loops=1)\n                                  Filter: (_provisa_counted.pickup_zone_id = _provisa_source.location_id)\n                                  Buffers: shared hit=4\n                                  ->  Limit  (cost=3.67..3.69 rows=1 width=4) (actual time=0.029..0.029 rows=1 loops=1)\n                                        Buffers: shared hit=4\n                                        ->  Index Only Scan using taxi_trips_pickup_zone_id_idx on taxi_trips _provisa_counted_1  (cost=0.43..21363.00 rows=988108 width=4) (actual time=0.016..0.024 rows=151 loops=1)\n                                              Index Cond: (pickup_zone_id >= _provisa_source.location_id)\n                                              Heap Fetches: 0\n                                              Buffers: shared hit=4\n                    ->  Append  (cost=0.43..33789.39 rows=100 width=38) (actual time=0.011..0.236 rows=50 loops=1)\n                          Buffers: shared hit=30\n                          ->  Limit  (cost=0.43..435.90 rows=50 width=38) (actual time=0.011..0.227 rows=50 loops=1)\n                                Buffers: shared hit=30\n                                ->  Result  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.011..0.223 rows=50 loops=1)\n                                      One-Time Filter: ($1)\n                                      Buffers: shared hit=30\n                                      ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_1  (cost=0.43..133767.08 rows=15359 width=38) (actual time=0.010..0.216 rows=50 loops=1)\n                                            Filter: (pickup_zone_id = _provisa_source.location_id)\n                                            Rows Removed by Filter: 1341\n                                            Buffers: shared hit=30\n                          ->  Limit  (cost=33352.87..33352.99 rows=50 width=38) (actual time=0.005..0.005 rows=0 loops=1)\n                                ->  Sort  (cost=33352.87..33391.27 rows=15359 width=38) (actual time=0.005..0.005 rows=0 loops=1)\n                                      Sort Key: _provisa_source_2.trip_id\n                                      Sort Method: quicksort  Memory: 25kB\n                                      ->  Result  (cost=175.46..32842.65 rows=15359 width=38) (actual time=0.000..0.001 rows=0 loops=1)\n                                            One-Time Filter: (NOT ($1))\n                                            ->  Bitmap Heap Scan on taxi_trips _provisa_source_2  (cost=175.46..32842.65 rows=15359 width=38) (never executed)\n                                                  Recheck Cond: (pickup_zone_id = _provisa_source.location_id)\n                                                  ->  Bitmap Index Scan on taxi_trips_pickup_zone_id_idx  (cost=0.00..171.62 rows=15359 width=0) (never executed)\n                                                        Index Cond: (pickup_zone_id = _provisa_source.location_id)\n  ->  Aggregate  (cost=30181.45..30181.47 rows=1 width=32) (actual time=0.297..0.298 rows=1 loops=1)\n        Buffers: shared hit=40\n        ->  Nested Loop  (cost=4.14..30180.70 rows=100 width=38) (actual time=0.031..0.252 rows=50 loops=1)\n              Buffers: shared hit=40\n              ->  Result  (cost=3.71..3.72 rows=1 width=1) (actual time=0.024..0.025 rows=1 loops=1)\n                    Buffers: shared hit=5\n                    InitPlan 2 (returns $5)\n                      ->  Subquery Scan on _provisa_counted_2  (cost=3.67..3.71 rows=1 width=0) (actual time=0.024..0.024 rows=1 loops=1)\n                            Filter: (_provisa_counted_2.dropoff_zone_id = _provisa_source.location_id)\n                            Buffers: shared hit=5\n                            ->  Limit  (cost=3.67..3.70 rows=1 width=4) (actual time=0.024..0.024 rows=1 loops=1)\n                                  Buffers: shared hit=5\n                                  ->  Index Only Scan using bench_dropoff on taxi_trips _provisa_counted_3  (cost=0.43..21367.96 rows=988108 width=4) (actual time=0.006..0.019 rows=151 loops=1)\n                                        Index Cond: (dropoff_zone_id >= _provisa_source.location_id)\n                                        Heap Fetches: 0\n                                        Buffers: shared hit=5\n              ->  Append  (cost=0.43..30175.98 rows=100 width=38) (actual time=0.006..0.222 rows=50 loops=1)\n                    Buffers: shared hit=35\n                    ->  Limit  (cost=0.43..526.16 rows=50 width=38) (actual time=0.006..0.216 rows=50 loops=1)\n                          Buffers: shared hit=35\n                          ->  Result  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.006..0.213 rows=50 loops=1)\n                                One-Time Filter: ($5)\n                                Buffers: shared hit=35\n                                ->  Index Scan using taxi_trips_pkey on taxi_trips _provisa_source_3  (cost=0.43..133767.08 rows=12722 width=38) (actual time=0.005..0.206 rows=50 loops=1)\n                                      Filter: (dropoff_zone_id = _provisa_source.location_id)\n                                      Rows Removed by Filter: 1603\n                                      Buffers: shared hit=35\n                    ->  Limit  (cost=29649.20..29649.32 rows=50 width=38) (actual time=0.002..0.002 rows=0 loops=1)\n                          ->  Sort  (cost=29649.20..29681.00 rows=12722 width=38) (actual time=0.002..0.002 rows=0 loops=1)\n                                Sort Key: _provisa_source_4.trip_id\n                                Sort Method: quicksort  Memory: 25kB\n                                ->  Result  (cost=143.03..29226.58 rows=12722 width=38) (actual time=0.000..0.000 rows=0 loops=1)\n                                      One-Time Filter: (NOT ($5))\n                                      ->  Bitmap Heap Scan on taxi_trips _provisa_source_4  (cost=143.03..29226.58 rows=12722 width=38) (never executed)\n                                            Recheck Cond: (dropoff_zone_id = _provisa_source.location_id)\n                                            ->  Bitmap Index Scan on bench_dropoff  (cost=0.00..139.84 rows=12722 width=0) (never executed)\n                                                  Index Cond: (dropoff_zone_id = _provisa_source.location_id)\nPlanning Time: 0.023 ms\nExecution Time: 0.766 ms"
+   ],
+   "same_shape": [
+    true
+   ]
+  }
+ ]
+}

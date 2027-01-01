@@ -21,9 +21,10 @@ it, and the host-side grant that recovers a deployment whose only holder is unre
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 
 from provisa.auth.role_grants import in_force as grant_in_force
 from provisa.core.schema_org import user_role_assignments
@@ -52,21 +53,31 @@ async def platform_admin_user_ids(
     """Every holder of platform_admin: an assignment in force in ``platform_db`` (the deployment
     org's model store) or the bootstrap claimant recorded in ``admin_db``. ``lasting``: only the
     holders whose hold has no end, an assignment without an expiry or the bootstrap claim."""
-    from provisa.core.schema_admin import superadmin_bootstrap
-
-    held = user_role_assignments.c.expires_at.is_(None) if lasting else grant_in_force()
     async with platform_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(user_role_assignments.c.user_id).where(
-                user_role_assignments.c.role_id == PLATFORM_ADMIN_ROLE, held
-            )
-        )
+        result = await conn.execute_core(granted(user_role_assignments, lasting=lasting))
         holders = {r[0] for r in result.fetchall()}
     async with admin_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(superadmin_bootstrap.c.user_id).where(superadmin_bootstrap.c.id == 1)
-        )
-        claimant = result.scalar()
+        claimant = (await conn.execute_core(bootstrap_claimant())).scalar()
+    return all_holders(holders, claimant)
+
+
+def granted(grants: Any, *, lasting: bool = False) -> Select[Any]:
+    """The read of who is assigned platform_admin, from ``grants``: the deployment org's
+    assignments table as the statement addresses it."""
+    held = grants.c.expires_at.is_(None) if lasting else grant_in_force(grants)
+    return select(grants.c.user_id).where(grants.c.role_id == PLATFORM_ADMIN_ROLE, held)
+
+
+def bootstrap_claimant() -> Select[Any]:
+    """The read of who claimed the deployment at its bootstrap, on the platform plane."""
+    from provisa.core.schema_admin import superadmin_bootstrap
+
+    return select(superadmin_bootstrap.c.user_id).where(superadmin_bootstrap.c.id == 1)
+
+
+def all_holders(assigned: Iterable[str], claimant: str | None) -> set[str]:
+    """Every holder, of what :func:`granted` and :func:`bootstrap_claimant` read."""
+    holders = set(assigned)
     if claimant is not None:
         holders.add(claimant)
     return holders
@@ -117,13 +128,11 @@ async def assert_not_last_platform_admin(
         raise LastPlatformAdminError(user_id)
 
 
-async def single_platform_admin_warning(
-    admin_db: "Database", platform_db: "Database"
-) -> dict[str, str] | None:
+def single_platform_admin_warning(holders: set[str]) -> dict[str, str] | None:
     """The standing warning while exactly one platform_admin exists, else None. A warning, not a
     block (REQ-1299): a solo operator is not made to invent a second account. It names the risk
     and the fix, never the holder: /health answers without a credential."""
-    if len(await platform_admin_user_ids(admin_db, platform_db)) != 1:
+    if len(holders) != 1:
         return None
     return {"code": SINGLE_PLATFORM_ADMIN, "message": SINGLE_PLATFORM_ADMIN_MESSAGE}
 

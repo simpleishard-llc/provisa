@@ -114,10 +114,7 @@ async def test_a_data_product_with_no_members_goes_with_its_tags(plane):
 
 
 async def test_the_mutation_refuses_with_the_members(plane, monkeypatch):
-    async def _pool():
-        return plane
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     request = types.SimpleNamespace(state=types.SimpleNamespace(identity=None, active_org_id="a"))
     info: Any = types.SimpleNamespace(context={"request": request})
     result = await schema_mutation.Mutation().delete_data_product(info, "orders_product")

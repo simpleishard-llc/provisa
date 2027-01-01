@@ -14,7 +14,7 @@ Its own docker-compose.yml brings the insurer's Postgres up on a port of this te
 compose project of its own (db/init.sql generates the book). A real Provisa server (DuckDB engine,
 its own control plane) loads the demo's config.yaml as is: the book read live, and the three
 govdata county tables landed from AskAmerica as TTL -1 replicas on their first read. The answer's
-view is read live and built, and the demo's example queries, its tour's statements and its REST
+view is read and built again, and the demo's example queries, its tour's statements and its REST
 call answer rows.
 
 Credentials
@@ -34,10 +34,9 @@ from typing import Any
 
 import httpx
 import pytest
-
-from provisa.core.demo_bundles import store_namespaces
 import yaml
 
+from provisa.core.demo_bundles import store_namespaces
 from tests.integration.serving_wait import await_tables_serving
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_warehouse]
@@ -135,6 +134,7 @@ def server(stack, tmp_path_factory):
     # The govdata server mounts its schemas from object storage before it accepts a connection,
     # which takes minutes on a cold cache.
     srv.start(timeout=900)
+    srv.await_first_builds()
     try:
         # Each govdata table answers before the first read: the server may still be mounting
         # schemas past what one statement waits, and each replica lands on its first read,
@@ -200,9 +200,9 @@ def test_every_column_of_the_answer_has_values(server):
     assert empty == [], f"columns of the answer with no value in any county: {empty}"
 
 
-def test_the_answer_is_the_same_live_and_built(server):
+def test_the_answer_is_the_same_when_built_again(server):
     sql = f"SELECT county_fips, policies, tiv, risk_rating FROM {_VIEW} ORDER BY county_fips"
-    live = query(server, sql)
+    first = query(server, sql)
     resp = _post(
         server,
         "/admin/graphql",
@@ -211,8 +211,8 @@ def test_the_answer_is_the_same_live_and_built(server):
         },
     )
     assert resp.json()["data"]["refreshMv"]["success"], resp.text
-    assert query(server, sql) == live
-    assert sum(r["policies"] for r in live) == _POLICIES
+    assert query(server, sql) == first
+    assert sum(r["policies"] for r in first) == _POLICIES
 
 
 @pytest.mark.parametrize(

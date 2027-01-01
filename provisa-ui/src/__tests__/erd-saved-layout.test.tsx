@@ -31,6 +31,7 @@ const listed = (id: number, tableName: string, domainId: string) =>
   ({ id, tableName, domainId, columns: [] }) as unknown as ListedTable;
 
 const OPTIONS = {
+  view: "tables",
   columnDetail: "all",
   edgeRouting: "taxi",
   gridSnap: 10,
@@ -41,6 +42,7 @@ const SAVED: SavedLayout = {
   name: "Sales overview",
   updatedBy: "ada",
   updatedAt: "2026-11-03T10:00:00Z",
+  entities: [],
   options: OPTIONS,
   domains: [
     { domainId: "sales", selected: true, collapsed: false, x: 0, y: 0, w: 400, h: 300 },
@@ -57,13 +59,18 @@ const SAVED: SavedLayout = {
 describe("a saved layout against the live model", () => {
   it("names its selection by the tables' names now: a renamed table stays selected", () => {
     const tables = [listed(1, "clients", "sales"), listed(2, "orders", "sales")];
-    expect(layoutFocus(SAVED, tables)).toEqual({ domains: ["sales"], objects: ["sales.clients"] });
+    expect(layoutFocus(SAVED, tables)).toEqual({
+      domains: ["sales"],
+      objects: ["sales.clients"],
+      entities: [],
+    });
   });
 
   it("does not name a table gone from the model", () => {
     expect(layoutFocus(SAVED, [listed(2, "orders", "sales")])).toEqual({
       domains: ["sales"],
       objects: [],
+      entities: [],
     });
   });
 
@@ -73,17 +80,25 @@ describe("a saved layout against the live model", () => {
       listed(9, "returns", "sales"),
       listed(8, "budgets", "planning"),
     ];
-    expect(newSinceSaved(SAVED, tables, new Set(["sales"])).map((t) => t.id)).toEqual([9]);
-    expect(newSinceSaved(SAVED, tables, null).map((t) => t.id)).toEqual([9, 8]);
+    expect(newSinceSaved(SAVED, tables, new Set(["sales"]), new Set()).map((t) => t.id)).toEqual([
+      9,
+    ]);
+    expect(newSinceSaved(SAVED, tables, null, new Set()).map((t) => t.id)).toEqual([9, 8]);
   });
 
   it("compares focuses as sets", () => {
     expect(
-      sameFocus({ domains: ["a", "b"], objects: [] }, { domains: ["b", "a"], objects: [] }),
+      sameFocus(
+        { domains: ["a", "b"], objects: [], entities: [] },
+        { domains: ["b", "a"], objects: [], entities: [] },
+      ),
     ).toBe(true);
-    expect(sameFocus({ domains: ["a"], objects: [] }, { domains: ["a", "b"], objects: [] })).toBe(
-      false,
-    );
+    expect(
+      sameFocus(
+        { domains: ["a"], objects: [], entities: [] },
+        { domains: ["a", "b"], objects: [], entities: [] },
+      ),
+    ).toBe(false);
   });
 
   it("saves what is drawn, and keeps the place of a table its collapsed domain hides", () => {
@@ -94,6 +109,7 @@ describe("a saved layout against the live model", () => {
         [1, { x: 15, y: 25 }],
         [2, { x: 210, y: 25 }],
       ]),
+      entities: new Map(),
       domains: new Map([
         ["sales", { x: 100, y: 10, w: 420, h: 310 }],
         ["finance", { x: 650, y: 5, w: 130, h: 90 }],
@@ -106,7 +122,7 @@ describe("a saved layout against the live model", () => {
     ];
     const saved = arrangementOf(
       places,
-      { domains: ["sales"], objects: ["sales.orders"] },
+      { domains: ["sales"], objects: ["sales.orders"], entities: [] },
       members,
       SAVED,
     );
@@ -127,11 +143,12 @@ describe("a saved layout against the live model", () => {
       options: OPTIONS,
       collapsed: new Set(["finance"]),
       tables: new Map(),
+      entities: new Map(),
       domains: new Map(),
     };
     const saved = arrangementOf(
       places,
-      { domains: [], objects: [] },
+      { domains: [], objects: [], entities: [] },
       [listed(3, "ledger", "finance")],
       null,
     );

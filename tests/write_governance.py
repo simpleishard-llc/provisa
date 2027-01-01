@@ -102,7 +102,13 @@ def run_after_write(table_id: int, table_name: str, source_id: str) -> dict[str,
     from provisa.pgwire._pipeline import _Plan, finalize_audit
     from provisa.transpiler.router import Route
 
-    calls: dict[str, list] = {"invalidated": [], "stale": [], "events": [], "changed": []}
+    calls: dict[str, list] = {
+        "invalidated": [],
+        "stale": [],
+        "events": [],
+        "changed": [],
+        "hot": [],
+    }
 
     class _Store:
         async def invalidate_by_table(self, tid, tenant_id=None):
@@ -149,7 +155,11 @@ def run_after_write(table_id: int, table_name: str, source_id: str) -> dict[str,
         # own tests); the step only records that they were.
         calls["changed"].append((table_id, source_id, reason))
 
+    async def _hot(_state, table_id):
+        calls["hot"].append(table_id)
+
     with (
+        patch("provisa.cache.hot_tables.table_written", _hot),
         patch.object(_change_mod, "emit_change_event", lambda *a: calls["events"].append(a)),
         patch("provisa.federation.replica_builds.request_if_replicated", _no_replica),
         patch("provisa.scheduler.table_triggers.source_changed", _changed),

@@ -12,7 +12,9 @@
 (/data/query) asks before it reads the text as SQL, Cypher or GraphQL.
 
 A SPARQL query opens, after its ``#`` comments, with a prologue (BASE, PREFIX) or with its form:
-ASK, CONSTRUCT or DESCRIBE, which open no SQL, Cypher or GraphQL statement, or a SELECT. A SELECT
+ASK or CONSTRUCT, which open no SQL, Cypher or GraphQL statement, or a DESCRIBE or a SELECT. A
+DESCRIBE is SPARQL when it names what it describes as SPARQL does -- a variable, an IRI, a prefixed
+name or ``*`` -- and not when it names a table or a query, as a SQL one does. A SELECT
 is SPARQL when its projection names a variable (``?name`` or ``$name``) or is ``*`` followed by
 the query's WHERE group (``WHERE`` or ``{``): a SQL projection holds neither, and a SQL parameter
 is ``$1`` or a bare ``?``.
@@ -25,7 +27,11 @@ from __future__ import annotations
 import re
 
 _COMMENTS = re.compile(r"(?:\s+|#[^\n]*(?:\n|$))*")
-_OPENING = re.compile(r"(?:BASE|PREFIX|ASK|CONSTRUCT|DESCRIBE)\b", re.IGNORECASE)
+_OPENING = re.compile(
+    r"(?:(?:BASE|PREFIX|ASK|CONSTRUCT)\b"
+    r"|DESCRIBE\b(?:\s|#[^\n]*(?:\n|$))*(?:[?$<*]|[\w.-]*:))",
+    re.IGNORECASE,
+)
 _SELECT = re.compile(
     r"SELECT\b(?P<projection>[^{]*?)(?:\bWHERE\b|\{|\bFROM\b|$)", re.IGNORECASE | re.DOTALL
 )

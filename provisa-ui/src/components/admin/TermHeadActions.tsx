@@ -165,6 +165,7 @@ export function TermHeadActions({
           {canCurate && (detail.status === "deprecated" || detail.status === "retired") && (
             <Tip text={t("glossaryTab.unretireHint")}>
               <ActionIcon
+                data-changes="true"
                 color="teal"
                 aria-label={t("glossaryTab.unretire")}
                 onClick={() =>

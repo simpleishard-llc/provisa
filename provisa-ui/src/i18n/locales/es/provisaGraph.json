@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "Leyenda",
+    "expandBox": "Expandir {{name}} a sus tablas",
+    "collapseBox": "Contraer {{name}}",
     "hint": "Arrastre para mover · desplácese para recorrer · Ctrl/⌘ + desplazamiento para ampliar",
     "layingOut": "Organizando el diseño…",
     "type": {
       "product": "Producto de datos",
+      "entity": "Entidad",
       "source": "Origen",
       "domain": "Dominio",
       "group": "Grupo",
@@ -34,8 +37,10 @@
     "overCapDomains": "Seleccionar dominios",
     "overCapFilter": "Filtrar",
     "includeParameterized": "Incluir tablas parametrizadas",
-    "parameterizedHidden": "Tablas parametrizadas ocultas: {{n}}",
     "includeViews": "Incluir vistas",
-    "viewsHidden": "Vistas ocultas: {{n}}"
+    "standing": {
+      "source": "Origen de la entidad",
+      "reference": "Hace referencia a la entidad"
+    }
   }
 }

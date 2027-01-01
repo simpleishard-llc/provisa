@@ -24,6 +24,7 @@ import type { GraphHover, GraphScene } from "./graphScene";
 import { GroundIcon } from "../GroundIcon";
 import { kindKey, labelClass, lookColour, nodeLook, type Look } from "./nodeLook";
 import { hoverBody } from "./hoverBody";
+import type { SourcesByEntity } from "./entitySources";
 import { GLYPH_OUTLINE, glyphClip, glyphPoints } from "./glyph";
 
 export interface StageState {
@@ -43,6 +44,8 @@ export interface StageState {
   setRotate: (on: boolean) => void;
   /** Whether the floor grid is drawn. */
   grid: boolean;
+  /** The entities' confirmed sources (REQ-2459): what a line's card calls it. Null: not read. */
+  sources: SourcesByEntity | null;
 }
 
 /** The legend's order; it lists only the node types drawn. */
@@ -147,7 +150,7 @@ export function GraphStage({
     else if (command.target != null) scene.focus(command.target);
   }, [scene, command]);
 
-  const body = tip ? hoverBody(s.graph, tip.h, t) : null;
+  const body = tip ? hoverBody(s.graph, tip.h, t, s.sources) : null;
 
   return (
     <Stage3D

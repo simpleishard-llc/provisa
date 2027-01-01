@@ -57,6 +57,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
   capabilities: [
     "environment_management",
     "environment_data",
+    "materialize_view", // REQ-2516: org_admin's alone among the standard roles
     "org_glossary_rw",
     "data_product_rw",
     // REQ-2219: the owner capabilities, with no list; data_product_owner comes from its parent
@@ -83,6 +84,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "table_registration",
     "create_relationship",
     "create_view",
+    "materialize_view",
     "approve_view",
     "approve_relationship",
     "access_config",
@@ -92,6 +94,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "column_grant",
     "view_governance",
     "query_development",
+    "chat",
     "full_results",
     "write",
     "usage",
@@ -108,6 +111,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "org_glossary_rw", // REQ-1592
     "data_product_read", // REQ-1634
     "data_product_rw", // REQ-1634
+    "agent_rw", // REQ-2465: inherited from data_steward
     "dq_read", // REQ-2155
     "dq_rw", // REQ-2155
     "lineage_report", // REQ-2229
@@ -458,9 +462,18 @@ export function AuthProvider({
     () => (selectedRole === "all" ? availableRoles : [selectedRole as Role]),
     [selectedRole, availableRoles],
   );
+  // REQ-1528: what owning the environment confers is added only while acting as every role held,
+  // counted as the server counts them (AuthIdentity.acts_as_all): the data-plane roles.
+  const actsAsAll = useMemo(
+    () =>
+      availableRoles.every(
+        (held) => isControlPlaneOnly(held) || activeRoles.some((r) => r.id === held.id),
+      ),
+    [availableRoles, activeRoles],
+  );
   const capabilities = useMemo(
-    () => [...new Set([...unionCapabilities(activeRoles), ...envCapabilities])],
-    [activeRoles, envCapabilities],
+    () => [...new Set([...unionCapabilities(activeRoles), ...(actsAsAll ? envCapabilities : [])])],
+    [activeRoles, actsAsAll, envCapabilities],
   );
   // A selection survives only while the derived role is still held (an identity re-read can drop it).
   const selectedDerivedRoles = useMemo(

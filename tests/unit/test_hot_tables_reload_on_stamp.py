@@ -29,6 +29,7 @@ from provisa.cache.hot_tables import HOT_PREFIX, HotTableCandidate
 from provisa.core import config_stamp
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BoundStatement
+from tests.hot_rows import ProcessMarks
 
 CONFIGURED = 11  # pg's public.currencies, declared hot: true
 CANDIDATE = 12  # pg's public.regions, a candidate only
@@ -118,6 +119,7 @@ async def booted(monkeypatch, state, stored, model_builds, engine):
     }
     monkeypatch.setattr(settings_registry, "value", lambda key: values[key])
     monkeypatch.setattr("provisa.core.redis_location.redis_url", lambda: None)
+    monkeypatch.setattr(hot_tables, "shared_marks", ProcessMarks)
 
     runtime = state.org_registry.get("default")
     runtime.model_db = object()

@@ -33,6 +33,7 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   dataGraphql: async (q: string) => wire.read!(q),
 }));
 
+import { EVERY_TABLE } from "../included";
 import { useOntology } from "../useOntology";
 
 const WORLD: World = world({
@@ -84,7 +85,7 @@ describe("Open as query while the view reads a new search", () => {
     const { result } = renderHook(() => useOntology(WHOLE, true));
     act(() => result.current.query(EMPTY).onScope(viewScope("")));
     await waitFor(() => expect(result.current.query(EMPTY).text).not.toBeNull());
-    const unsearched = result.current.query(EMPTY).text as string;
+    const unsearched = result.current.query(EMPTY).text!(EVERY_TABLE);
     expect(unsearched).not.toContain("ilike");
 
     held = new Promise<void>((resolve) => {
@@ -96,7 +97,7 @@ describe("Open as query while the view reads a new search", () => {
 
     act(() => release());
     await waitFor(() => expect(result.current.query(EMPTY).text).not.toBeNull());
-    const searched = result.current.query(EMPTY).text as string;
+    const searched = result.current.query(EMPTY).text!(EVERY_TABLE);
     expect(searched).toContain('ilike: "%species%"');
     // One root field, the search's hops nested under it both ways.
     expect(searched.split("\n").filter((l) => /^ {2}\w/.test(l))).toHaveLength(1);

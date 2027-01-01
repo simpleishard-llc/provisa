@@ -16,8 +16,8 @@ refusal and pg_ranges raises it (THE REFUSAL LIVES IN THE GRID). A VARIADIC arra
 it holds: an array's text of one dimension cast to an array of ranges is its ranges, each answered
 as the constructor of them is. Any other cast to an array of ranges (of a value the rows hold, or of
 more dimensions) would reach the engine as an array of a type it does not have: refused by name.
-An array the engine holds (array_agg of a range column, held as text) is read as it was. DuckDB names the range types (the
-catalog's CREATE TYPE), and reads such an array as its text."""
+An array the engine holds (array_agg of a range column, held as text) is read as it was. DuckDB has
+no range type either, and holds such an array as a list of its ranges' texts (pg_ranges)."""
 
 # Requirements: REQ-2236, REQ-2171
 

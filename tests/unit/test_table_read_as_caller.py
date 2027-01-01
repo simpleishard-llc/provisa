@@ -47,6 +47,7 @@ def _refunds(**over) -> dict:
         "source_id": "pg",
         "schema_name": "public",
         "table_name": "refunds",
+        "computed_columns": [],
         "alias": None,
         "withdrawn": True,
         "source_withdrawn": False,

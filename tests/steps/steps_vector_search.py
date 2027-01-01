@@ -383,6 +383,9 @@ class _ReplicaBroker:
     def canary(self) -> int:
         return 1
 
+    def holds(self, schema: str, table: str, canary: int) -> bool:
+        return canary == 1
+
     def fetch_arrow(self, schema, table):
         del schema, table
         return self._table, 1

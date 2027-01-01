@@ -94,6 +94,8 @@ function view(
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
@@ -115,6 +117,7 @@ function view(
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,
@@ -137,6 +140,7 @@ function view(
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     ...overrides,
   };
 }

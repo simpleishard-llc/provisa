@@ -17,6 +17,7 @@ import sqlglot
 from provisa.cache.hot_tables import HotTableEntry, HotTableManager
 from provisa.cache.values_cte import build_values_cte_sql
 from provisa.compiler.sql_gen import CompiledQuery, rewrite_hot_joins
+from tests.hot_rows import ProcessMarks, hold
 
 
 # The registered ids of the tables these queries read.
@@ -24,9 +25,9 @@ _IDS = {"orders": 1, "countries": 2, "customers": 3}
 
 
 def _mgr(entries: dict[str, HotTableEntry]) -> HotTableManager:
-    mgr = HotTableManager(redis_url=None, auto_threshold=1000, max_rows=1000)
+    mgr = HotTableManager(redis_url=None, auto_threshold=1000, max_rows=1000, marks=ProcessMarks())
     for entry in entries.values():
-        mgr.hold(entry)
+        hold(mgr, entry)
     return mgr
 
 

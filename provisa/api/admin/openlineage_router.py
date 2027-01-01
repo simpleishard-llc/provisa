@@ -75,7 +75,11 @@ async def store_run_event(conn, event: RunEvent) -> None:
         if newer.fetchone() is not None:
             return
         await conn.execute_core(delete(table).where(job, other_run))
-        for row in rows:
+        # In the order of their key: two events of one run at once lock its rows in one order, so
+        # neither is refused as a deadlock.
+        for row in sorted(
+            rows, key=lambda r: (r["direction"], r["dataset_namespace"], r["dataset_name"])
+        ):
             await conn.upsert(
                 table,
                 {

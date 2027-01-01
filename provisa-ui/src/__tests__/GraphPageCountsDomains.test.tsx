@@ -73,7 +73,7 @@ describe("the graph-counts sweep carries the domain filter", () => {
           : u.startsWith("/data/graph-counts")
             ? { node_count: 0, rel_count: 0, label_counts: {}, rel_counts: {} }
             : u.startsWith("/data/cypher/session")
-              ? { labels: [], types: [], empty: true }
+              ? { labels: [], types: [], statements: 0, empty: true }
               : {};
         return new Response(JSON.stringify(body), {
           status: 200,

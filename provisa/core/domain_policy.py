@@ -280,8 +280,13 @@ OWN_RELATIONS = frozenset(
         "history",
         "v",
         "parent_keys",  # a nested read's parents' values, matched once (transpiler.nested_reads)
+        "counted",  # the table a nested read counts a parent's rows in (transpiler.nested_reads)
+        "has_many",  # that count's answer, read beside the parent's rows (transpiler.nested_reads)
         "target",  # a write's target while a row rule is bound to it (write_admission)
         "rule",  # a row rule's own relation in a write, numbered (write_admission)
+        "listed",  # a table a row rule names the columns of, numbered (rule_column_lists)
+        "position",  # which of a frame's keys a row is, beside the key columns (store_connection)
+        "value",  # a value a join asked for, compared with the table's column (store_connection)
     )
 )
 
@@ -318,8 +323,11 @@ def is_trusted_mark(key: str) -> bool:  # REQ-039
 def without_key_marks(text: str) -> str:  # REQ-039
     """``text`` with :data:`KEY_MARK` taken out of every name in it: ``"<mark>id"`` reads
     ``"id"``. No text that leaves the server carries it: an error, a log, a span and an audit
-    row (``security.redaction``), an EXPLAIN, a statement shown, a request's statistics."""
-    return _KEY_MARKS.sub("", text)
+    row (``security.redaction``), an EXPLAIN, a statement shown, a request's statistics. So with the
+    secret of the mark Provisa raises an error with (``pg_error``, REQ-2087)."""
+    from provisa.core.pg_error import without_secret
+
+    return without_secret(_KEY_MARKS.sub("", text))
 
 
 def value_without_key_marks(value: Any) -> Any:  # REQ-039
@@ -417,12 +425,13 @@ def refuse_reserved_names_in(sql: str, what: str = "SQL") -> None:  # REQ-266
     expression's -- that gives or reads one of Provisa's own names (:class:`ReservedPrefixName`),
     as a statement that does is refused: it becomes part of every statement it applies to.
     ``what`` says whose SQL it is. SQL that cannot be read is refused as such (a ValueError)."""
-    from sqlglot.dialects.postgres import Postgres
     from sqlglot.errors import TokenError
     from sqlglot.tokens import TokenType
 
+    from provisa.pgcatalog_core.pg_text import pg_tokens
+
     try:
-        tokens = Postgres().tokenize(sql)
+        tokens = pg_tokens(sql)
     except TokenError as exc:
         raise ValueError(f"{what} does not parse: {exc}") from exc
     for token in tokens:

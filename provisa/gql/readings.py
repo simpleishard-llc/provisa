@@ -50,10 +50,11 @@ from provisa.gql.ir import (
     UnwindClause,
     WithClause,
 )
-from provisa.gql.translator_helpers import _join_alias
+from provisa.gql.translator_helpers import _join_alias, one_row_condition
 from provisa.gql.translator_types import CypherTranslateError
 
 # Requirements: REQ-345, REQ-347, REQ-348
+from provisa.gql.written_walk import reads_itself, with_walks
 
 if TYPE_CHECKING:
     from provisa.gql.translator import _Translator
@@ -74,6 +75,7 @@ _KNOWN_NAMES = (
     "_json_list_vars",
     "_json_list_lists",
     "_json_value_vars",
+    "_session_json_vars",
     "_map_key_maps",
 )
 
@@ -281,8 +283,9 @@ class ReadingsMixin:  # REQ-345, REQ-347
         for n, (reading, query) in enumerate(queries[1:]):
             own = reading._recursive_ctes[walks_before:]
             if own != walks:
-                for name, walk in own:
-                    query = query.with_(name, as_=walk, recursive=True)
+                query = with_walks(query, own)
+                if any(reads_itself(name, walk) for name, walk in own):
+                    query.args["with_"].set("recursive", True)
                 query = exp.select(exp.Star()).from_(
                     exp.alias_(exp.Subquery(this=query), alias=f"_reading{n}", table=True)
                 )
@@ -301,11 +304,12 @@ class ReadingsMixin:  # REQ-345, REQ-347
         matches: list[MatchStep],
         unwinds: list[UnwindClause | ProcedureCall],
         clause: WithClause | None,
+        reads: Any = None,
     ) -> WithClause:
         """The WITH that carries, of each row a stage's MATCHes read, what its ``clause`` (its
-        WITH, or None for the statement's RETURN) reads."""
+        WITH, or None for the statement's RETURN) reads, or what ``reads`` does."""
         ast = self._ast
-        reads = clause or [ast.return_clause, ast.order_by, ast.call_subqueries]
+        reads = reads or clause or [ast.return_clause, ast.order_by, ast.call_subqueries]
         bound = _bound_by(matches, unwinds) | self._cte_sources | self._lateral_bound
         names = [name for name in dict.fromkeys(_names_in(reads)) if name in bound]
         items = [ReturnItem(Variable(name), name, name=name) for name in names]
@@ -316,9 +320,9 @@ class ReadingsMixin:  # REQ-345, REQ-347
 
 def _matches(join: dict) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Whether ``join`` finds a row: its condition alone for one that reads no table
-    (_held_optional_end)."""
+    (_held_far_end)."""
     if join.get("one_row"):
-        return exp.Coalesce(this=exp.paren(join["on"].copy()), expressions=[exp.false()])
+        return exp.Coalesce(this=exp.paren(one_row_condition(join)), expressions=[exp.false()])
     found = exp.select(exp.Literal.number(1)).from_(join["table"].copy())
     return exp.Exists(this=found.where(join["on"].copy()))
 

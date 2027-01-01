@@ -152,21 +152,27 @@ async def reap_expired_rows(
     batch_size: int,
 ) -> int:
     """Delete rows expired past ``reap_grace_period`` (operator-set, section 6c — this mechanism
-    never auto-derives a value), taking each candidate row's ``row_lock`` before deleting it, in
-    batches of at most ``batch_size``. Never touches a row inside its ``cache_ttl`` freshness
-    window, only ones already-expired for at least the grace period. Returns the count deleted."""
-    from sqlalchemy import select
+    never auto-derives a value), through the store's one write face
+    (``query_residency.reap_row_cache``). A row goes once it is older than the longest TTL any
+    reader accepts now, and past the one it was landed under, each by at least the grace period;
+    the record of the fetch that brought it goes with it. Nothing of a table that never expires is
+    deleted (REQ-2031). Returns the count deleted."""
+    from datetime import timedelta
 
-    from provisa.events.row_lock import row_lock
-    from provisa.federation import store_writer
-    from provisa.federation.materialize_exec import build_row_cache_table
+    from provisa.core.cache_ttl import NEVER_EXPIRES
+    from provisa.federation.query_residency import (
+        _row_cache_ttls,
+        reap_row_cache,
+        row_cache_address,
+        row_cache_version,
+    )
+    from provisa.federation.registry_view import registered_sources, registered_tables
+    from provisa.federation.residency import resolve_landing_args
 
     engine = getattr(state, "federation_engine", None)
     backend = getattr(getattr(engine, "engine", None), "backend", None)
     if engine is None or backend is None:
         return 0
-
-    from provisa.federation.registry_view import registered_sources, registered_tables
 
     tables_by_name = {t.table_name: t for t in await registered_tables(state)}
     table = tables_by_name.get(table_name)
@@ -177,11 +183,10 @@ async def reap_expired_rows(
     if source is None:
         return 0
 
-    from provisa.federation.residency import resolve_landing_args
-
-    args = resolve_landing_args(source, table, platform=backend.dialect)
-    from provisa.federation.query_residency import row_cache_address, row_cache_version
-
+    _reader_ttl, horizon = _row_cache_ttls(table, source, None)
+    if horizon == NEVER_EXPIRES:
+        return 0
+    expired_before = datetime.now(timezone.utc) - timedelta(seconds=reap_grace_period)
     address = row_cache_address(
         state,
         backend,
@@ -190,49 +195,19 @@ async def reap_expired_rows(
         table_name=table_name,
         version=row_cache_version(state, source.id),
     )
-    schema, name = address.schema, address.table
-    cache_table = build_row_cache_table(
-        schema, name, args.columns, pk_columns, dialect_name=backend.dialect
+    return await reap_row_cache(
+        engine,
+        backend,
+        state,
+        address.schema,
+        address.table,
+        resolve_landing_args(source, table, platform=backend.dialect).columns,
+        pk_columns,
+        node=node,
+        landed_before=expired_before - timedelta(seconds=horizon),
+        expired_before=expired_before,
+        batch_size=batch_size,
     )
-    pk_cols = [cache_table.c[c] for c in pk_columns]
-
-    cutoff = datetime.now(timezone.utc)
-    # _row_expires_at < now - reap_grace_period
-    from datetime import timedelta
-
-    threshold = cutoff - timedelta(seconds=reap_grace_period)
-
-    dsn = engine.engine.materialize_store()
-    deleted = 0
-    while True:
-        async with store_writer.store_connection(dsn) as conn:
-            result = await conn.execute_core(
-                select(*pk_cols)
-                .where(cache_table.c["_row_expires_at"] < threshold)
-                .limit(batch_size)
-            )
-            candidates = [tuple(row) for row in result.fetchall()]
-        if not candidates:
-            break
-
-        from contextlib import AsyncExitStack
-
-        async with AsyncExitStack() as held:
-            for key in candidates:
-                await held.enter_async_context(row_lock(node, key))
-            from sqlalchemy import tuple_
-
-            async with store_writer.store_connection(dsn) as conn:
-                cond = (
-                    pk_cols[0].in_([k[0] for k in candidates])
-                    if len(pk_cols) == 1
-                    else tuple_(*pk_cols).in_(candidates)
-                )
-                await conn.execute_core(cache_table.delete().where(cond))
-        deleted += len(candidates)
-        if len(candidates) < batch_size:
-            break
-    return deleted
 
 
 async def wire_row_materialize_background(

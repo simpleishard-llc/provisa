@@ -29,13 +29,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from provisa.core import model_change
+from provisa.api.engine_error_names import client_value
 from provisa.api.env_routing import SWITCH_CAPABILITY
 from provisa.api.errors import ApiError
 from provisa.core import env_approvals, env_ci, env_remote
@@ -44,6 +45,7 @@ from provisa.core.env_authority import owns_environment
 from provisa.core.env_data import environment_statuses
 from provisa.core.env_merge import MergeSelectionError, merge_model, plan_merge
 from provisa.core.env_deploy import (
+    AgentChangeRight,
     DeployError,
     deploy_tree,
     plan_deploy,
@@ -73,7 +75,20 @@ from provisa.core.env_store import (
 )
 from provisa.core.environments import PROD, EnvironmentNameError, EnvironmentNameTaken
 from provisa.core.schema_admin import user_org_memberships, user_profiles
-from provisa.api.admin._platform_guard import require_deployment_settings
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    request_identity,
+    require_deployment_settings,
+)
+from provisa.api.admin import materialize_right
+from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
+from provisa.api.admin.contract_right import contract_load_right
+from provisa.api.admin.env_rights import (
+    EnvRights,
+    rights_in,
+    served_by_prod,
+    token_elsewhere,
+)
 
 log = logging.getLogger(__name__)
 
@@ -118,18 +133,25 @@ def _pool() -> Database:
 
 
 def _caller_user_id(request: Request) -> str | None:
-    identity = getattr(request.state, "identity", None)
-    user_id = getattr(identity, "user_id", None) if identity is not None else None
-    return None if user_id in (None, "anonymous") else user_id
+    """The signed-in caller's user id; None on a deployment with no sign-in, where every gate is
+    open."""
+    if is_anonymous(request):
+        return None
+    return request_identity(request).user_id
 
 
-async def _guard(request: Request, org_id: str) -> str | None:
+async def _guard(
+    request: Request, org_id: str, env: str, *, token_of: str | None = None
+) -> str | None:
     """An act on the ORGANIZATION's environments — protecting one, deleting one, deciding a merge
-    into a protected one, the repository integration (REQ-1488, REQ-1504, REQ-1528). REQ-1327:
+    into a protected one, the repository integration (REQ-1488, REQ-1504, REQ-1528). ``env`` is the
+    environment the act changes, whose roles and assignments are asked (REQ-1539); an act on the
+    organization itself, such as its repository integration, names prod. REQ-1327:
     these are environment management, so they need ``environment_management`` held as a member of
     the org being acted in — not user_management, and never cross_org: a platform admin does not
-    act on an org's model branches. Returns the acting user for the audit entry."""
-    user_id = await _member_rights(request, org_id, MANAGE_CAPABILITY)
+    act on an org's model branches. ``token_of`` as in :func:`_guard_within`. Returns the acting
+    user for the audit entry."""
+    user_id = await _member_rights(request, org_id, MANAGE_CAPABILITY, env=env, token_of=token_of)
     await _org_ready_on_this_node(org_id)
     return user_id
 
@@ -147,16 +169,14 @@ DATA_CAPABILITY = "environment_data"
 
 async def _reads_parent(request: Request, org_id: str, parent: str) -> None:
     """REQ-1942: making an environment show its parent's real rows needs the right to read them
-    there -- the usage right, and, for a parent other than prod, being served by it."""
-    from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state as _app_state
-
+    there -- the usage right, as the parent's own roles and assignments give it, and, for a parent
+    other than prod, being served by it, which prod's give (REQ-1573)."""
     if _caller_user_id(request) is None:
         return  # dev mode — no auth configured, matching _require_org_admin
     # REQ-1327: no cross_org pass — a platform admin never reads an org's model branches.
-    capabilities = _resolved_capabilities(request.state.identity, _app_state)
-    needed = {"usage"} | ({"environment_switch"} if parent != PROD else set())
-    missing = sorted(needed - capabilities)
+    missing = [] if "usage" in await _capabilities_in(request, org_id, parent) else ["usage"]
+    if parent != PROD and SWITCH_CAPABILITY not in await _capabilities_in(request, org_id, PROD):
+        missing.insert(0, SWITCH_CAPABILITY)
     if missing:
         raise ApiError(
             403,
@@ -169,16 +189,29 @@ async def _reads_parent(request: Request, org_id: str, parent: str) -> None:
         )
 
 
-async def _member(request: Request, org_id: str, *rights: str) -> str | None:
+async def _member(
+    request: Request, org_id: str, *rights: str, env: str | None = None
+) -> str | None:
     """A member of the org holding at least one of ``rights`` (``_member_rights``), with the org
     then ready on this node."""
-    user_id = await _member_rights(request, org_id, *rights)
+    user_id = await _member_rights(request, org_id, *rights, env=env)
     await _org_ready_on_this_node(org_id)
     return user_id
 
 
-async def _member_rights(request: Request, org_id: str, *rights: str) -> str | None:
+async def _member_rights(
+    request: Request,
+    org_id: str,
+    *rights: str,
+    env: str | None = None,
+    token_of: str | None = None,
+) -> str | None:
     """A member of the org holding at least one of ``rights`` (REQ-1528, REQ-1573).
+
+    ``env`` is the environment the act changes: its own roles and assignments answer (REQ-1539),
+    whichever environment serves the request. None is for a read of the org's environments, which
+    the environment serving the request answers. A token must have been issued for ``env``
+    (REQ-1503), or for ``token_of`` where one is given (:func:`_guard_within`).
 
     CREATING an environment is REQ-1528's whole privilege-expansion path: a member holding no
     model-editing rights acquires them by creating an environment and owning it, and there is no
@@ -195,22 +228,58 @@ async def _member_rights(request: Request, org_id: str, *rights: str) -> str | N
     those of the org it is bound to, so a request bound to another org than the path's is
     refused: a right held elsewhere says nothing about this org.
     """
-    from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state as _app_state
-
     user_id = _caller_user_id(request)
     if user_id is None:
         return None  # dev mode — no auth configured, matching _require_org_admin
-    identity = request.state.identity
     # REQ-1327: no cross_org pass — a platform admin never reads or acts on an org's model branches.
-    capabilities = _resolved_capabilities(identity, _app_state)
-    if not set(rights) & capabilities:
+    if env is None or served_by_prod(env):
+        # The rights are the request's own, so they are judged before the membership lookup.
+        _require_one_of(rights, _caller_capabilities(request), org_id)
+        await _standing(request, org_id, user_id, rights)
+        if env is not None:
+            _issued_for(request, org_id, env, token_of)
+        return user_id
+    # Another environment's roles are read from the org's store, which a caller who is no member of
+    # the org, or is bound to another, never has the node open.
+    await _standing(request, org_id, user_id, rights)
+    _require_one_of(rights, await _capabilities_in(request, org_id, env), org_id, env)
+    _issued_for(request, org_id, env, token_of)
+    return user_id
+
+
+def _issued_for(request: Request, org_id: str, env: str, token_of: str | None = None) -> None:
+    """Refuse a token issued for another environment than ``env`` or ``token_of`` (REQ-1503)."""
+    addressed = token_elsewhere(request, env, *(() if token_of is None else (token_of,)))
+    if addressed is not None:
         raise ApiError(
             403,
-            "environments.capability_required",
-            "This requires one of the " + ", ".join(repr(r) for r in rights) + " capabilities.",
+            "environments.token_addresses_another",
+            f"This token was issued for environment {addressed!r} and cannot act on {env!r}.",
             org=org_id,
+            env=env,
+            token_env=addressed,
         )
+
+
+def _require_one_of(
+    rights: tuple[str, ...], held: set[str], org_id: str, env: str | None = None
+) -> None:
+    """Refuse a caller holding none of ``rights``, naming them and the environment asked."""
+    if set(rights) & held:
+        return
+    where = "" if env is None else f" in environment {env!r}"
+    asked: dict[str, Any] = {"org": org_id} if env is None else {"org": org_id, "env": env}
+    raise ApiError(
+        403,
+        "environments.capability_required",
+        "This requires one of the " + ", ".join(repr(r) for r in rights) + f" capabilities{where}.",
+        **asked,
+    )
+
+
+async def _standing(request: Request, org_id: str, user_id: str, rights: tuple[str, ...]) -> None:
+    """Refuse a caller who is no member of the org, or whose request is bound to another
+    (REQ-1327)."""
     if not await _is_member(user_id, org_id):
         raise ApiError(
             403,
@@ -225,7 +294,34 @@ async def _member_rights(request: Request, org_id: str, *rights: str) -> str | N
             " or ".join(rights) + f" in {org_id} required",
             org=org_id,
         )
-    return user_id
+
+
+async def _rights_in(request: Request, org_id: str, env: str) -> EnvRights:
+    """What the caller holds in ``env`` (:func:`provisa.api.admin.env_rights.rights_in`). A name
+    the org has no environment by has no roles to ask: prod's, the organization's own, answer, and
+    the act then refuses the name (:func:`_known`)."""
+    if (
+        env != PROD
+        and _caller_user_id(request) is not None
+        and await get_env(_admin_pool(), org_id, env) is None
+    ):
+        env = PROD
+    return await rights_in(request, org_id, env)
+
+
+async def _capabilities_in(request: Request, org_id: str, env: str) -> set[str]:
+    from provisa.api.admin.capabilities import _resolved_capabilities
+
+    held = await _rights_in(request, org_id, env)
+    return _resolved_capabilities(held.identity, held)
+
+
+async def _assigned_in(request: Request, org_id: str, env: str) -> set[str]:
+    """The rights the caller's assigned roles carry in ``env``, without what owning it confers."""
+    from provisa.security.rights import acting_claims, capabilities_for_claims
+
+    held = await _rights_in(request, org_id, env)
+    return capabilities_for_claims(acting_claims(held.identity), held.roles)
 
 
 def _bound_to(request: Request, org_id: str) -> bool:
@@ -280,10 +376,13 @@ async def _confined(request: Request, org_id: str, *names: str) -> None:
             )
 
 
-async def _guard_within(request: Request, org_id: str, name: str) -> str | None:
-    """An act INSIDE one environment. Held either by a holder of environment_management in the org
-    (:func:`_guard`), or by whoever created the environment — who holds org_admin's model-editing
-    rights within it and nowhere else (REQ-1528).
+async def _guard_within(
+    request: Request, org_id: str, name: str, *, token_of: str | None = None
+) -> str | None:
+    """An act INSIDE one environment. Held either by a holder of environment_management in that
+    environment (:func:`_guard`), or by whoever created the environment — who holds org_admin's
+    model-editing rights within it and nowhere else (REQ-1528), while they act as every role they
+    hold there: acting as fewer, they have exactly those roles' rights.
 
     The owner's authority is derived from ``environments.created_by`` at this moment rather than
     read from a grant table, so it cannot describe an environment that no longer exists.
@@ -291,14 +390,21 @@ async def _guard_within(request: Request, org_id: str, name: str) -> str | None:
     The pin is asked FIRST (REQ-1624), because ownership is exactly what carried a confined member
     out of their environment: a sandbox visitor owns the ephemeral environment minted for them, and
     a merge is guarded on its SOURCE, so owning it authorized merging it into anybody else's.
+
+    A token must have been issued for ``name`` (REQ-1503). Where the act only READS ``name`` to
+    change another environment, ``token_of`` names that one, and its token serves too: the rights
+    asked are still the caller's in ``name``.
     """
     await _confined(request, org_id, name)
     user_id = _caller_user_id(request)
     if user_id is not None and await owns_environment(_admin_pool(), org_id, name, user_id):
         await _owner_standing(request, org_id, name, user_id)
+        if not (await _rights_in(request, org_id, name)).identity.acts_as_all:
+            return await _guard(request, org_id, name, token_of=token_of)
+        _issued_for(request, org_id, name, token_of)
         await _org_ready_on_this_node(org_id)
         return user_id
-    return await _guard(request, org_id)
+    return await _guard(request, org_id, name, token_of=token_of)
 
 
 async def _is_member(user_id: str, org_id: str) -> bool:
@@ -351,19 +457,21 @@ def _caller_capabilities(request: Request) -> set[str]:
 
 
 async def _guard_owned(request: Request, org_id: str, name: str) -> str | None:  # REQ-2155
-    """Managing ONE environment -- deleting it. Held by a holder of environment_management in the
-    org (:func:`_guard`), or by its owner when the
-    owner holds environment_owned_management: a developer manages the branches it made, never
-    another's. The pin is asked first, as in :func:`_guard_within`."""
+    """Managing ONE environment -- deleting it. Held by a holder of environment_management in it
+    (:func:`_guard`), or by its owner when a role assigned to the owner there carries
+    environment_owned_management: a developer manages the branches it made, never another's. The
+    right is not one that owning confers, or owning alone would be enough. The pin is asked first,
+    as in :func:`_guard_within`."""
     await _confined(request, org_id, name)
     user_id = _caller_user_id(request)
     if user_id is not None and await owns_environment(_admin_pool(), org_id, name, user_id):
         # REQ-1327: a current member, on a request bound to the path's org, where the right is read.
         await _owner_standing(request, org_id, name, user_id)
-        if OWNED_CAPABILITY in _caller_capabilities(request):
+        if OWNED_CAPABILITY in await _assigned_in(request, org_id, name):
+            _issued_for(request, org_id, name)
             await _org_ready_on_this_node(org_id)
             return user_id
-    return await _guard(request, org_id)
+    return await _guard(request, org_id, name)
 
 
 async def _member_count(org_id: str) -> int:
@@ -617,10 +725,11 @@ async def create_environment(request: Request, org_id: str, body: CreateEnvBody)
     # REQ-1528/REQ-1573: creating an environment is a member's act under environment_management;
     # REQ-1942: choosing data for it that reads real data is environment_data's, and reading the
     # parent's real rows needs the right to read them there.
-    actor = await _member(request, org_id, *CREATE_RIGHTS)
+    # Creating one changes the organization, so prod's roles and assignments answer.
+    actor = await _member(request, org_id, *CREATE_RIGHTS, env=PROD)
     await _known(org_id, body.from_env)  # the source has to exist before anything is reserved
     if body.data_mode != UNBOUND_MODE or body.mutation_handling != REFUSED:
-        await _member(request, org_id, DATA_CAPABILITY)
+        await _member(request, org_id, DATA_CAPABILITY, env=PROD)
     if body.data_mode == INHERIT:
         await _reads_parent(request, org_id, body.from_env)
     if body.data_mode == TEST_SYNTHETIC:
@@ -823,7 +932,7 @@ async def patch_environment(request: Request, org_id: str, name: str, body: Patc
         actor = await _guard_owned(request, org_id, name)
     else:
         await _confined(request, org_id, name)
-        actor = await _guard(request, org_id)
+        actor = await _guard(request, org_id, name)
     await _known(org_id, name)
     detail: dict = {}
     if body.stage is not None:
@@ -866,11 +975,18 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
     person becomes a request somebody else reads, because the requester has no way to make it
     anything else and no reason to be told to go elsewhere. A dry run stays a dry run either way:
     it writes nothing, so there is nothing for an approver to hold.
+
+    Proposing asks the SOURCE alone (REQ-1504). A merge that lands at once is a change of the
+    target, so the target is asked too, as a deploy into it is. A token proposes from the
+    environment it was issued for or into it, lands a merge only into it, and retires no other
+    (REQ-1503).
     """
     from provisa.api.admin.orgs_router import _org_model_db
 
     await _confined(request, org_id, name, body.from_env)
-    actor = await _guard_within(request, org_id, body.from_env)
+    actor = await _guard_within(request, org_id, body.from_env, token_of=name)
+    if body.retire_source and not body.dry_run:
+        _issued_for(request, org_id, body.from_env)
     await _known(org_id, name)
     await _known(org_id, body.from_env)
     if body.from_env == name:
@@ -908,6 +1024,10 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
     protected = await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)
     )
+    if not protected and not body.dry_run:
+        await _guard_within(request, org_id, name)
+    held = await _rights_in(request, org_id, name)
+    note_agent, agent_notes = _agent_notes(held, protected)
     try:
         if protected and not body.dry_run:
             merge_request = await env_approvals.request_merge(
@@ -943,10 +1063,28 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
         # REQ-1548: the landing half of a merge is the ONE apply. ``merge_model`` decides what the
         # target's model becomes and hands that tree to the same validation and the same write a
         # deploy goes through; a row new to the target arrives unbound (REQ-1942).
-        run = plan_merge if body.dry_run else merge_model
-        report = await run(
-            db, org_id, body.from_env, name, removals=body.removals, selection=body.selection
-        )
+        if body.dry_run:
+            report = await plan_merge(
+                db,
+                org_id,
+                body.from_env,
+                name,
+                removals=body.removals,
+                selection=body.selection,
+                agent_right=note_agent,
+            )
+        else:
+            report = await merge_model(
+                db,
+                org_id,
+                body.from_env,
+                name,
+                removals=body.removals,
+                selection=body.selection,
+                agent_right=agent_change_right(held),
+                view_right=materialize_right.load_right(held),
+                contract_right=contract_load_right(held),
+            )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, body.from_env, exc) from exc
     retired = None
@@ -964,10 +1102,47 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
         "report": report.as_dict(),
         "applied": not body.dry_run,
         "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
         "retired": retired,
         "refreshed": refreshed,
         "squashed": squashed,
     }
+
+
+def _agent_notes(
+    held: EnvRights, protected: bool
+) -> tuple[AgentChangeRight, list[dict]]:  # REQ-2465
+    """What a preview says of the agents it would change, refusing nothing: the right to hand the
+    plan, and the notes it fills. ``held`` is what the caller holds in the environment changed.
+    The caller applies the change to an open environment, so an agent they may not change is noted
+    in the words the apply refuses them with. Another person approves one to a protected environment
+    and is the one asked, so every changed agent is noted.
+    A note is told through client_value, as the refusal's own body is (REQ-2087)."""
+    notes: list[dict] = []
+    apply_right = agent_change_right(held)
+
+    def _note(name: str, domains: frozenset[str]) -> None:
+        if protected:
+            within = ", ".join(sorted(domains))
+            message = (
+                f"This would change the agent {name!r}: "
+                f"the person who approves it needs {AGENT_RW!r} in {within}"
+            )
+            params = {"name": name, "right": AGENT_RW, "domains": within}
+            notes.append(
+                client_value({"needed_by": "approver", "message": message, "params": params})
+            )
+            return
+        try:
+            apply_right(name, domains)
+        except ApiError as refusal:
+            notes.append(
+                client_value(
+                    {"needed_by": "caller", "message": refusal.detail, "params": refusal.params}
+                )
+            )
+
+    return _note, notes
 
 
 def _unmergeable(org_id: str, name: str, source: str, exc: Exception) -> ApiError:
@@ -1199,6 +1374,9 @@ async def deploy_into_environment(
     The ref is resolved to a SHA before anything is planned, and the sha is what is loaded: a
     branch that moves between the plan and the apply would otherwise make the report describe a
     commit that was never applied.
+
+    A ref naming another environment's branch reads that environment's model, so its browse right
+    is asked too (:func:`_browse`).
     """
     from provisa.api.admin.orgs_router import _org_model_db
     from provisa.core.env_files import load as load_files
@@ -1216,6 +1394,8 @@ async def deploy_into_environment(
             org=org_id,
             env=name,
         )
+    if body.ref != name and await get_env(_admin_pool(), org_id, body.ref) is not None:
+        await _guard_within(request, org_id, body.ref, token_of=name)
     sha = _readable(org_id, body.ref, lambda: resolve_sha(org_id, body.ref))
     tree = load_files(_readable(org_id, body.ref, lambda: files_at(org_id, sha)))
     db = await _org_model_db(org_id)
@@ -1223,6 +1403,8 @@ async def deploy_into_environment(
     protected = body.dry_run and await env_approvals.is_protected(
         _admin_pool(), org_id, name, await _member_count(org_id)
     )
+    held = await _rights_in(request, org_id, name)
+    note_agent, agent_notes = _agent_notes(held, protected)
     try:
         if not body.dry_run:
             proposed = await _proposed_load(
@@ -1230,8 +1412,19 @@ async def deploy_into_environment(
             )
             if proposed is not None:
                 return proposed
-        run = plan_deploy if body.dry_run else deploy_tree
-        report = await run(db, org_id, name, tree, ref=sha)
+        if body.dry_run:
+            report = await plan_deploy(db, org_id, name, tree, ref=sha, agent_right=note_agent)
+        else:
+            report = await deploy_tree(
+                db,
+                org_id,
+                name,
+                tree,
+                ref=sha,
+                agent_right=agent_change_right(held),
+                view_right=materialize_right.load_right(held),
+                contract_right=contract_load_right(held),
+            )
     except DeployError as exc:
         # REQ-1496: a tree that does not hold is refused WHOLE. Nothing partial has landed -- the
         # decomposition raises before a statement is issued -- so the environment is untouched.
@@ -1259,6 +1452,7 @@ async def deploy_into_environment(
         "report": report.as_dict(),
         "applied": not body.dry_run,
         "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
         "refreshed": refreshed,
     }
 
@@ -1345,19 +1539,23 @@ async def _move(
 
     tree = load_files(_readable(org_id, target, lambda: files_at(org_id, target)))
     db = await _org_model_db(org_id)
+    held = await _rights_in(request, org_id, name)
     try:
         if dry_run:
             # REQ-1496: the removals a revert would perform are named BEFORE it applies. A dry
             # run plans the step, writes nothing and moves no cursor.
-            planned = await plan_deploy(db, org_id, name, tree, ref=target)
+            protected = await env_approvals.is_protected(
+                _admin_pool(), org_id, name, await _member_count(org_id)
+            )
+            note_agent, agent_notes = _agent_notes(held, protected)
+            planned = await plan_deploy(db, org_id, name, tree, ref=target, agent_right=note_agent)
             return {
                 "report": planned.as_dict(),
                 "applied": False,
                 "deployed_sha": here,
                 "would_deploy": target,
-                "requires_approval": await env_approvals.is_protected(
-                    _admin_pool(), org_id, name, await _member_count(org_id)
-                ),
+                "requires_approval": protected,
+                "agent_rights_needed": agent_notes,
             }
         # REQ-1496/REQ-1504: a step along the history is a load, so a protected environment is
         # proposed to exactly as a deploy proposes to it.
@@ -1373,7 +1571,16 @@ async def _move(
         )
         if proposed is not None:
             return proposed
-        report = await deploy_tree(db, org_id, name, tree, ref=target)
+        report = await deploy_tree(
+            db,
+            org_id,
+            name,
+            tree,
+            ref=target,
+            agent_right=agent_change_right(held),
+            view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
+        )
     except DeployError as exc:
         raise ApiError(
             422,
@@ -1469,20 +1676,32 @@ async def decide_merge_request(
 ) -> dict:
     """Approve or reject, and on approval apply exactly the merge that was reviewed (REQ-1504).
 
-    Deciding is an org_admin act and the requester is refused their own request — the two together
-    are what makes the approval a second person's, which is the whole of what protection means.
+    Deciding is an org_admin act in the environment the request changes, and the requester is
+    refused their own request — the two together are what makes the approval a second person's,
+    which is the whole of what protection means.
     With an ``Idempotency-Key``, a repeat is answered with the first result (REQ-2216).
     """
     from provisa.api.admin.orgs_router import _org_model_db
     from provisa.api.idempotency import once
 
     # The guard comes before the org's store is opened: a refused caller has the node build nothing.
-    actor = await _guard(request, org_id)
+    actor = await _guard_decision(request, org_id, request_id)
     return await once(
         await _org_model_db(org_id),
         request,
         lambda: _decide_merge_request(request, org_id, request_id, body, actor),
     )
+
+
+async def _guard_decision(request: Request, org_id: str, request_id: int) -> str | None:
+    """Deciding a request is the act on the environment it changes, so that one is asked. A caller
+    with no standing in the org is refused before the request is looked up, and one that names no
+    request is judged by prod before being told so."""
+    user_id = _caller_user_id(request)
+    if user_id is not None:
+        await _standing(request, org_id, user_id, (MANAGE_CAPABILITY,))
+    row = await env_approvals.get_request(_admin_pool(), org_id, request_id)
+    return await _guard(request, org_id, PROD if row is None else row["target_env"])
 
 
 async def _decide_merge_request(
@@ -1496,6 +1715,7 @@ async def _decide_merge_request(
         # REQ-1542: the retirement is part of what is approved, so it is checked before any of it
         # is applied -- something may have come to refer to the source since the request.
         await _retirable(org_id, decided_on["source_env"])
+    held = await _rights_in(request, org_id, decided_on["target_env"])
     try:
         decided = await env_approvals.decide(
             _admin_pool(),
@@ -1505,6 +1725,9 @@ async def _decide_merge_request(
             approve=body.approve,
             decided_by=actor or "anonymous",
             note=body.note,
+            agent_right=agent_change_right(held),
+            view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
         )
     except env_approvals.MergeRequestError as exc:
         raise ApiError(
@@ -1605,7 +1828,7 @@ async def preview_merge(
     from provisa.api.admin.orgs_router import _org_model_db
 
     await _confined(request, org_id, name, from_env)
-    await _guard_within(request, org_id, from_env)
+    await _guard_within(request, org_id, from_env, token_of=name)
     await _known(org_id, name)
     await _known(org_id, from_env)
     if from_env == name:
@@ -1617,17 +1840,28 @@ async def preview_merge(
             env=name,
         )
     db = await _org_model_db(org_id)
+    protected = await env_approvals.is_protected(
+        _admin_pool(), org_id, name, await _member_count(org_id)
+    )
+    note_agent, agent_notes = _agent_notes(await _rights_in(request, org_id, name), protected)
     try:
         # REQ-1506: ``select`` repeats, one path per object the merge is scoped to.
-        report = await plan_merge(db, org_id, from_env, name, removals=removals, selection=select)
+        report = await plan_merge(
+            db,
+            org_id,
+            from_env,
+            name,
+            removals=removals,
+            selection=select,
+            agent_right=note_agent,
+        )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, from_env, exc) from exc
     return {
         "report": report.as_dict(),
         "applied": False,
-        "requires_approval": await env_approvals.is_protected(
-            _admin_pool(), org_id, name, await _member_count(org_id)
-        ),
+        "requires_approval": protected,
+        "agent_rights_needed": agent_notes,
     }
 
 
@@ -1660,7 +1894,7 @@ async def rebuild_environment(request: Request, org_id: str, name: str) -> dict:
 @router.get("/-/repo-integration")
 async def get_repo_integration(request: Request, org_id: str) -> dict:
     """Where the org's projection is mirrored and where its status is reported (REQ-1527)."""
-    await _guard(request, org_id)
+    await _guard(request, org_id, PROD)
     integration = await env_ci.read_integration(_admin_pool(), org_id)
     return {
         "remote": integration.remote,
@@ -1680,7 +1914,7 @@ async def set_repo_integration(request: Request, org_id: str, body: RepoIntegrat
     control plane (REQ-125, REQ-1525). It is resolved at push time and nowhere else, which is also
     why the value read back is the reference rather than the URL a push actually used.
     """
-    actor = await _guard(request, org_id)
+    actor = await _guard(request, org_id, PROD)
     integration = await env_ci.write_integration(
         _admin_pool(), org_id, remote=body.remote, status_webhook=body.status_webhook
     )
@@ -1709,7 +1943,7 @@ async def probe_repo_remote(request: Request, org_id: str, body: RemoteProbeBody
     resolves it (REQ-125), and nothing derived from the resolved URL comes back through this door —
     the probe redacts userinfo before it builds the line a browser will show.
     """
-    await _guard(request, org_id)
+    await _guard(request, org_id, PROD)
     remote = body.remote
     if remote is None:
         integration = await env_ci.read_integration(_admin_pool(), org_id)
@@ -1743,7 +1977,7 @@ async def create_repo_remote(request: Request, org_id: str, body: RemoteCreateBo
     else's namespace, with a credential the org supplied, and the record of who asked belongs with
     the record of who wired the remote up.
     """
-    actor = await _guard(request, org_id)
+    actor = await _guard(request, org_id, PROD)
     try:
         probe = await _remotely(
             org_id,
@@ -2135,7 +2369,18 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
         )
         if proposed is not None:
             return {**proposed, "sync": state}
-        report = await deploy_tree(db, org_id, name, tree, ref=sha, base_sha=base_sha)
+        held = await _rights_in(request, org_id, name)
+        report = await deploy_tree(
+            db,
+            org_id,
+            name,
+            tree,
+            ref=sha,
+            base_sha=base_sha,
+            agent_right=agent_change_right(held),
+            view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
+        )
     except DeployError as exc:
         raise ApiError(
             422,
@@ -2175,7 +2420,7 @@ async def fetch_repo_remote(request: Request, org_id: str) -> dict:
     to "what does origin/main point at" depend on when the last tick happened rather than on when
     somebody last asked.
     """
-    actor = await _guard(request, org_id)
+    actor = await _guard(request, org_id, PROD)
     remote = await _remote_of(org_id)
     try:
         fetched = await _remotely(
@@ -2196,7 +2441,7 @@ async def list_remote_branches(request: Request, org_id: str) -> dict:
     """
     from provisa.core.env_repo import remote_branches
 
-    await _guard(request, org_id)
+    await _guard(request, org_id, PROD)
     return {"branches": remote_branches(org_id)}
 
 
@@ -2210,7 +2455,7 @@ async def _browse(request: Request, org_id: str, ref: str) -> None:
     readable by the person who made it and by nobody else who was not already an administrator.
     """
     if await get_env(_admin_pool(), org_id, ref) is None:
-        await _guard(request, org_id)
+        await _guard(request, org_id, PROD)
     else:
         await _guard_within(request, org_id, ref)
 
@@ -2266,11 +2511,28 @@ async def list_repo_branches(request: Request, org_id: str) -> dict:
 
 @router.get("/-/repo/history")
 async def repo_history(request: Request, org_id: str, ref: str, limit: int = 100) -> dict:
-    """``ref``'s commits, newest first — the list DEPLOY picks a sha out of (REQ-1524)."""
+    """``ref``'s commits, newest first — the list DEPLOY picks a sha out of (REQ-1524). Each names
+    the improvement requests it was made for (REQ-2467)."""
     from provisa.core.env_repo import history
 
     await _browse(request, org_id, ref)
-    return {"ref": ref, "commits": _readable(org_id, ref, lambda: history(org_id, ref, limit))}
+    commits = _readable(org_id, ref, lambda: history(org_id, ref, limit))
+    asked = await _requests_of(org_id, ref, [c["sha"] for c in commits])
+    return {"ref": ref, "commits": [{**c, "requests": asked.get(c["sha"], [])} for c in commits]}
+
+
+async def _requests_of(org_id: str, ref: str, shas: list[str]) -> dict[str, list[int]]:
+    """The improvement requests each commit was made for (REQ-2467). They are the environment's own
+    record (env_classes.NEVER_RUNTIME), so a ref that is a bare commit has none to name."""
+    from provisa.api.admin.improvement_requests import requests_of
+    from provisa.api.admin.orgs_router import _org_model_db
+    from provisa.core.environments import org_schema
+
+    if await get_env(_admin_pool(), org_id, ref) is None:
+        return {}
+    async with (await _org_model_db(org_id)).acquire() as conn:
+        async with conn.transaction(), conn.in_schema(org_schema(org_id, ref)):
+            return await requests_of(conn, shas)
 
 
 @router.get("/-/repo/files")

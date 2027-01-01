@@ -103,6 +103,9 @@ def test_a_bolt_session_re_pinned_before_its_first_run_is_not_served_with_the_ol
         roles={},
         contexts={"analyst": object(), "viewer": object()},
         meta_qualifiers={},
+        held_entitlements={},
+        user_attributes={},
+        settings_overrides={"derived_roles": []},
     )
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     read_in: list[str] = []

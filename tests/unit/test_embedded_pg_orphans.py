@@ -17,6 +17,7 @@ running session's is left alone."""
 
 from __future__ import annotations
 
+import fcntl
 import os
 import signal
 import subprocess
@@ -24,8 +25,10 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 from tests import embedded_pg
-from tests.embedded_pg import start_local_postgres
+from tests.embedded_pg import reaping, start_local_postgres
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -67,9 +70,10 @@ def test_a_postgres_whose_session_was_killed_is_stopped_by_the_next_start():
     starter, orphan_root = _start_elsewhere()
     postmaster = _postmaster(orphan_root)
     assert postmaster is not None and _alive(postmaster)
-    starter.send_signal(signal.SIGTERM)  # no teardown runs: the session simply ends
-    starter.wait(timeout=30)
-    assert _alive(postmaster)  # what leaked before
+    with reaping():  # held: any other worker's start would reap it before this looks
+        starter.send_signal(signal.SIGTERM)  # no teardown runs: the session simply ends
+        starter.wait(timeout=30)
+        assert _alive(postmaster)  # what leaked before
 
     pg = start_local_postgres()
     try:
@@ -121,6 +125,18 @@ def test_a_directory_with_no_recorded_starter_is_removed_once_it_is_a_day_old(
     assert new.exists() and owned.exists()
 
 
+def test_a_directory_a_machine_went_down_with_is_removed(tmp_path, monkeypatch):
+    """Its records were made and never written out: each is an empty file."""
+    monkeypatch.setattr(embedded_pg.tempfile, "gettempdir", lambda: str(tmp_path))
+    lost = _ownerless(tmp_path, "lost", 0)
+    (lost / "owner.pid").touch()
+    (lost / "data" / "postmaster.pid").touch()
+    stamp = time.time() - embedded_pg.OWNERLESS_AFTER_SECONDS - 60
+    os.utime(lost, (stamp, stamp))
+    embedded_pg._stop_orphans()
+    assert not lost.exists()
+
+
 _REAPER = """
 import sys, time
 from pathlib import Path
@@ -168,15 +184,33 @@ def test_workers_starting_together_reap_one_orphan_once(tmp_path):
 
 def test_an_orphan_whose_postmaster_is_gone_is_removed():
     """A postmaster killed outright leaves its PID file; there is nothing to stop, and pg_ctl
-    refuses to stop it, so the directory is removed without a stop."""
-    postmaster, root = _orphan()
-    os.kill(postmaster, signal.SIGKILL)
-    deadline = time.monotonic() + 30
-    while _alive(postmaster) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert (root / "data" / "postmaster.pid").exists()
-    embedded_pg._stop_orphans()
-    assert not root.exists()
+    refuses to stop it, so the directory is removed without a stop.
+
+    The reaper is this test from before the orphan is one until it is removed: another worker's
+    start took it between the kill and the look at its PID file."""
+    starter, root = _start_elsewhere()
+    postmaster = _postmaster(root)
+    assert postmaster is not None
+    with reaping() as reap:
+        starter.send_signal(signal.SIGTERM)
+        starter.wait(timeout=30)
+        os.kill(postmaster, signal.SIGKILL)
+        deadline = time.monotonic() + 30
+        while _alive(postmaster) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert (root / "data" / "postmaster.pid").exists()
+        reap()
+        assert not root.exists()
+
+
+def test_no_other_reaper_runs_while_one_is_held():
+    """What the tests here that look at an orphan before it is reaped rest on."""
+    with (
+        reaping(),
+        open(embedded_pg.RUN_ROOT / embedded_pg._REAP_LOCK, "a") as another,
+        pytest.raises(BlockingIOError),
+    ):
+        fcntl.flock(another, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 # -- the System V segment a killed postmaster leaves -----------------------------------------------
@@ -201,16 +235,16 @@ def test_a_killed_postmasters_segment_is_released_when_its_directory_is_reaped()
     semaphores = postmaster_semaphore_sets(postmaster)
     # macOS: System V sets, which outlive a kill. Linux: none (POSIX, in the shared memory).
     assert bool(semaphores) is SYSV_SEMAPHORES
-    starter.send_signal(signal.SIGTERM)
-    starter.wait(timeout=30)
-    os.kill(postmaster, signal.SIGKILL)
-    deadline = time.monotonic() + 30
-    while _alive(postmaster) and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert _listed(*segment)  # what leaked before
-    assert (
-        postmaster_semaphore_sets(postmaster) == semaphores
-    )  # and these, until the machine restarts
+    with reaping():  # held: any other worker's start would reap it before this looks
+        starter.send_signal(signal.SIGTERM)
+        starter.wait(timeout=30)
+        os.kill(postmaster, signal.SIGKILL)
+        deadline = time.monotonic() + 30
+        while _alive(postmaster) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert _listed(*segment)  # what leaked before
+        # and these, until the machine restarts
+        assert postmaster_semaphore_sets(postmaster) == semaphores
 
     start_local_postgres().stop()  # every start reaps
 
@@ -270,12 +304,13 @@ def test_a_killed_session_with_a_temp_directory_of_its_own_leaves_nothing_once_r
     assert postmaster is not None
     semaphores = postmaster_semaphore_sets(postmaster)
     assert bool(semaphores) is SYSV_SEMAPHORES
-    starter.send_signal(signal.SIGTERM)
-    starter.wait(timeout=30)
-    os.kill(postmaster, signal.SIGKILL)
-    deadline = time.monotonic() + 30
-    while _alive(postmaster) and time.monotonic() < deadline:
-        time.sleep(0.05)
+    with reaping():  # held: any other worker's start would stop the postmaster before the kill
+        starter.send_signal(signal.SIGTERM)
+        starter.wait(timeout=30)
+        os.kill(postmaster, signal.SIGKILL)
+        deadline = time.monotonic() + 30
+        while _alive(postmaster) and time.monotonic() < deadline:
+            time.sleep(0.05)
     shutil.rmtree(own_temp)  # its session's temporary directory goes with it
 
     embedded_pg._stop_orphans()  # any later session's start, whatever its own TMPDIR

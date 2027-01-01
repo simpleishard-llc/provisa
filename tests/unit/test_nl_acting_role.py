@@ -62,7 +62,11 @@ def nl(monkeypatch):
     monkeypatch.setattr(nl_router, "_get_llm", _llm)
     monkeypatch.setattr(nl_router, "_job_store", jobs)
     state = SimpleNamespace(
-        rate_limiter=None, config=None, security_high=False, roles={"analyst": _guarded_role()}
+        rate_limiter=None,
+        config=None,
+        security_high=False,
+        auth_middleware_active=False,
+        roles={"analyst": _guarded_role()},
     )
     monkeypatch.setattr(app_mod, "state", state, raising=False)
 

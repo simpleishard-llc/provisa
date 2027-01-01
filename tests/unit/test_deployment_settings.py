@@ -85,6 +85,78 @@ def test_another_workers_write_is_seen_when_the_watcher_finds_the_stamp_changed(
     assert _watcher_checks(control_plane) == []  # loaded at the stored stamp: nothing to do
 
 
+def _stamps_read_before(monkeypatch, meanwhile) -> None:
+    """The watcher's stamp read returns what was stored BEFORE ``meanwhile`` ran: the read is
+    answered, then ``meanwhile`` (a write) lands before the watcher compares."""
+    real_read = config_stamp.read
+
+    async def _read_then_write(db):
+        stamps = await real_read(db)
+        meanwhile()
+        return stamps
+
+    monkeypatch.setattr(config_stamp, "read", _read_then_write)
+
+
+def test_this_workers_own_write_read_after_the_stamp_reloads_nothing(control_plane, monkeypatch):
+    deployment_settings.bind(control_plane)
+    deployment_settings.get("limits.default_row_limit")
+
+    def _own_write():
+        deployment_settings.write(
+            control_plane, {"limits.default_row_limit": 9}, updated_by="this worker"
+        )
+        assert deployment_settings.get("limits.default_row_limit") == 9  # loaded at the new stamp
+
+    _stamps_read_before(monkeypatch, _own_write)
+    reloads: list[int] = []
+    real_reload = deployment_settings.reload
+    monkeypatch.setattr(deployment_settings, "reload", lambda: (reloads.append(1), real_reload()))
+
+    # The stamp read is older than the one this process loaded at: nothing changed from outside.
+    assert _watcher_checks(control_plane) == []
+    assert reloads == [], "the watcher reloaded settings this process itself wrote"
+    assert deployment_settings.get("limits.default_row_limit") == 9
+
+
+def test_another_workers_write_after_an_old_stamp_read_is_reloaded_next(control_plane, monkeypatch):
+    deployment_settings.bind(control_plane)
+    deployment_settings.get("limits.default_row_limit")
+
+    def _own_then_another():
+        deployment_settings.write(control_plane, {"limits.default_row_limit": 9}, updated_by="me")
+        deployment_settings.get("limits.default_row_limit")
+        with control_plane.engine.begin() as conn:  # another worker, after this process loaded
+            conn.execute(
+                settings_table.insert().values(key="sampling.default_sample_size", value="50")
+            )
+
+    with monkeypatch.context() as patched:
+        _stamps_read_before(patched, _own_then_another)
+        assert _watcher_checks(control_plane) == []  # its stamp read predates both writes
+    assert deployment_settings.get("sampling.default_sample_size") is None
+    assert _watcher_checks(control_plane) == ["operator settings"]
+    assert deployment_settings.get("sampling.default_sample_size") == 50
+
+
+def test_a_target_held_at_no_stamp_of_its_own_is_always_reloaded(control_plane):
+    deployment_settings.bind(control_plane)
+    calls: list[int] = []
+
+    async def _reload():
+        calls.append(1)
+
+    target = config_watch.Target(
+        name="tried when due",
+        db=control_plane,
+        kind=config_stamp.SETTINGS,
+        loaded=lambda: -1,
+        reload=_reload,
+    )
+    assert asyncio.run(config_watch.check([target])) == ["tried when due"]
+    assert calls == [1]
+
+
 def test_a_reader_queries_the_control_plane_once_however_often_it_reads(control_plane, monkeypatch):
     deployment_settings.bind(control_plane)
     loads: list[int] = []

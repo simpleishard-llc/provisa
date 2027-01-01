@@ -29,6 +29,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from provisa.api.admin._platform_guard import is_unsecured_user
+
 if TYPE_CHECKING:
     from provisa.core.database import Connection
 
@@ -66,7 +68,7 @@ async def domains_involved(conn: "Connection", payload: dict) -> frozenset[str]:
 
     domains: set[str] = set()
     for name in tables_named(payload):
-        row = await table_repo.find_by_table_name(conn, name)
+        row = await table_repo.find_named_or_numbered(conn, name)
         if row is not None:
             domains.add(row["domain_id"])
     return frozenset(domains)
@@ -91,7 +93,7 @@ def _eligibility_refusal(
     tables: tuple[str, ...] = (),
     approving: bool = False,
 ) -> Refusal | None:
-    if not user_id or user_id == "anonymous":
+    if not user_id or is_unsecured_user(user_id):
         # Two DIFFERENT users is the rule; a decision nobody signed cannot be counted toward it.
         return Refusal(
             "requests.approver_unidentified",
@@ -225,7 +227,7 @@ def repeat_refusal(
     """The two refusals every request type shares: the requester does not approve their own
     request, and one user's approval counts once. The unsigned dev principal has no user to
     compare, as at every capability gate."""
-    if not user_id or user_id == "anonymous":
+    if not user_id or is_unsecured_user(user_id):
         return None
     if user_id == requested_by:
         return Refusal("requests.own_request", "You cannot decide a request you made")

@@ -94,7 +94,7 @@
     "consumerKind_person": "Een persoon",
     "consumerKind_team": "Een team",
     "consumerKind_data_product": "Een ander dataproduct",
-    "consumerKind_agent": "Een agent",
+    "consumerKind_agent": "Een AI-client",
     "bidPurpose": "Doel",
     "bidPurposeHint": "Begint met het vermelde gebruik van de aanbieding; zeg waarvoor deze aanvraag is.",
     "agreeToTerms": "Ik ga akkoord met de gebruiksvoorwaarden van deze aanbieding",

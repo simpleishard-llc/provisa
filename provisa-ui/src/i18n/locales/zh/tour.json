@@ -129,7 +129,7 @@
       },
       "step12": {
         "title": "MCP（九种界面之七）",
-        "description": "🤖 第七种界面让智能体能够<strong>基于你的数据进行推理</strong>。它驱动的是同一套受治理的工具（搜索目录、描述表、运行 SQL、追踪关系），并把它们<em>串联</em>起来，回答任何单条查询都无法解答的问题，每次调用都受<strong>你</strong>所在角色的治理约束。<p>🔌 同一个 <strong>MCP 服务器</strong>可接入 Claude Desktop、Claude Code 或任意 MCP 客户端，让智能体以受治理的方式探索和推理你的模型。</p><p>🔑 使用你自己的 LLM 密钥；此处展示的是一个预设示例。</p><p>还有两种界面从 Python 读取同样受治理的数据。→</p>"
+        "description": "🤖 第七种界面让 AI 能够<strong>基于你的数据进行推理</strong>。它驱动的是同一套受治理的工具（搜索目录、描述表、运行 SQL、追踪关系），并把它们<em>串联</em>起来，回答任何单条查询都无法解答的问题，每次调用都受<strong>你</strong>所在角色的治理约束。<p>🔌 同一个 <strong>MCP 服务器</strong>可接入 Claude Desktop、Claude Code 或任意 MCP 客户端，让 AI 客户端以受治理的方式探索和推理你的模型。</p><p>🔑 使用你自己的 LLM 密钥；此处展示的是一个预设示例。</p><p>还有两种界面从 Python 读取同样受治理的数据。→</p>"
       },
       "stepPython": {
         "title": "Python（九种界面之八）",
@@ -141,7 +141,7 @@
       },
       "step13": {
         "title": "为您编写查询的接口",
-        "description": "💬 <em>“每个物种有多少只宠物”</em><p><strong>用自然语言提问</strong>，Provisa 会将问题同时编译为全部七种形式。下方每个面板都是这句话对应的 SQL、GraphQL、Cypher、gRPC、JSON:API 和 REST。</p><p>它无法直接打开 Python 或 Notebook，但您随时可以让 Polly 将查询移到其中任何一个。</p><p>🔑 实时自然语言查询使用您自己的 LLM 密钥；这里展示的是预置示例。</p><p>✅ 一个模型支撑全部<strong>九个接口</strong>，自然语言为您编写查询。</p><div class='tour-tags'><span>自然语言</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>“每个物种有多少只宠物”</em><p><strong>用自然语言提问</strong>，Provisa 会将问题同时编译为全部七种形式。首先显示答案（图表或表格），其下每个标签页都是这句话对应的 SQL、GraphQL、Cypher、gRPC、JSON:API 和 REST。</p><p>它无法直接打开 Python 或 Notebook，但您随时可以让 Polly 将查询移到其中任何一个。</p><p>🔑 实时自然语言查询使用您自己的 LLM 密钥；这里展示的是预置示例。</p><p>✅ 一个模型支撑全部<strong>九个接口</strong>，自然语言为您编写查询。</p><div class='tour-tags'><span>自然语言</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "这就是五分钟核心内容",
@@ -241,7 +241,7 @@
       },
       "step20": {
         "title": "构建你的交付管道",
-        "description": "🔧 直接在这里组装整个交付管道，无需单独的 ETL 工具：<ul><li>👁️ <strong>视图</strong>：基于任意表，临时或物化，也可以是视图之上的视图。</li><li>⚡ <strong>命令</strong>：受治理的类型化操作（HTTP 服务、Python 模型、存储过程），既是管道中的一个步骤，<em>也是</em>下游应用和代理调用以操作数据的 API，可从每个接口调用，受治理且可追踪。</li><li>⭐ <strong>实体与事实</strong>：只需声明一次维度或事实，Provisa 即可生成数据仓库，且与方法论无关：3NF（Inmon）、星型架构（Kimball）或 Data Vault。</li><li>📏 <strong>指标</strong>：受治理的聚合定义（&ldquo;净收入&rdquo;），粒度在查询时绑定。定义一次，每个接口（SQL、GraphQL、AI 代理）都会算出相同的数字，基于指标构建的视图会在其定义变化时重新生成。</li></ul>"
+        "description": "🔧 直接在这里组装整个交付管道，无需单独的 ETL 工具：<ul><li>👁️ <strong>视图</strong>：基于任意表，临时或物化，也可以是视图之上的视图。</li><li>⚡ <strong>命令</strong>：受治理的类型化操作（HTTP 服务、Python 模型、存储过程），既是管道中的一个步骤，<em>也是</em>下游应用和 AI 客户端调用以操作数据的 API，可从每个接口调用，受治理且可追踪。</li><li>⭐ <strong>实体与事实</strong>：只需声明一次维度或事实，Provisa 即可生成数据仓库，且与方法论无关：3NF（Inmon）、星型架构（Kimball）或 Data Vault。</li><li>📏 <strong>指标</strong>：受治理的聚合定义（&ldquo;净收入&rdquo;），粒度在查询时绑定。定义一次，每个接口（SQL、GraphQL、AI 客户端）都会算出相同的数字，基于指标构建的视图会在其定义变化时重新生成。</li></ul>"
       },
       "step21": {
         "title": "物化为一个实时数据仓库",
@@ -304,8 +304,8 @@
         "description": "📤 <strong>发布到你的组织本来就在查看的地方。</strong>目录条目(表、列、域、数据管理员、已批准的关系)、数据产品和列级血缘会发送出去,每个目标接收其所支持的内容:<strong>DataHub、OpenMetadata、Collibra、{{atlan}} 和 Apache Atlas</strong> 作为目录,<strong>Snowflake Horizon</strong> 和 <strong>BigQuery Dataplex</strong> 作为数据产品列表,血缘则通过 <strong>OpenLineage</strong> 发送。<p>同步页面上的每个条目都注明其方向:<strong>导出</strong>发送到该工具,<strong>导入</strong>把该工具中的更改带入 Provisa,也可以两者兼有。</p>"
       },
       "stepRelsAgents": {
-        "title": "关系与 AI 智能体",
-        "description": "🤖 模型及其关系可供 AI 代理（Polly 以及通过 MCP 连接的代理）使用，并决定这些代理编写的查询。<p>代理在某个角色下运行，因此适用于它的规则与适用于人的相同。在已注册关系之外进行连接的查询会<strong>失败</strong>。</p><p>要让代理发现关系，请为其角色授予 <code>ignore_relationships</code> 权限；要让它保持在防护范围内，就不要授予。这与授予受信任身份的权限一样，都是有意为之（高安全模式下始终不生效）。</p>"
+        "title": "关系与 AI",
+        "description": "🤖 模型及其关系可供 AI（Polly 以及通过 MCP 连接的 AI 客户端）使用，并决定其编写的查询。<p>AI 在某个角色下运行，因此适用于它的规则与适用于人的相同。在已注册关系之外进行连接的查询会<strong>失败</strong>。</p><p>要让 AI 客户端发现关系，请为其角色授予 <code>ignore_relationships</code> 权限；要让它保持在防护范围内，就不要授予。这与授予受信任身份的权限一样，都是有意为之（高安全模式下始终不生效）。</p>"
       },
       "weblogsSources": {
         "title": "这个演示是什么",
@@ -1190,8 +1190,8 @@
         "description": "一家户外装备商的网店和客服台运行在这个 PostgreSQL 数据库之上的 Hasura v2 上：客户、产品目录、订单及其明细，并为客户、客服人员和分析师设置了角色。团队将应用迁移到 Provisa，并在相同规则下，将销售团队的 Salesforce 账户与订单并列使用。"
       },
       "hasuramigrationImport": {
-        "title": "一次导入，即可运行",
-        "description": "Admin › Import 读取了应用的 Hasura 元数据导出，并在应用任何内容之前显示了它变成了什么。<strong>原样沿用</strong>：表、它们的自定义名称、每一个关系，以及 select、insert、update 和 delete 权限，分别成为行规则、列限制和写入限制。<strong>映射到更好的 Provisa 功能</strong>，每项都说明原因：继承的角色、作为命令的 action、作为表变更触发器的事件触发器、会话变量及提供它的 claim。<strong>需手动重做</strong>，每项都说明该做什么：计算字段和触发器重试。"
+        "title": "一次迁移，即可运行",
+        "description": "Admin › 迁移 读取了应用的 Hasura 元数据导出，并在应用任何内容之前显示了它变成了什么。<strong>原样沿用</strong>：表、它们的自定义名称、每一个关系，以及 select、insert、update 和 delete 权限，分别成为行规则、列限制和写入限制。<strong>映射到更好的 Provisa 功能</strong>，每项都说明原因：继承的角色、作为命令的 action、作为表变更触发器的事件触发器、会话变量及提供它的 claim。<strong>需手动重做</strong>，每项都说明该做什么：计算字段和触发器重试。"
       },
       "hasuramigrationTables": {
         "title": "应用所认识的表",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "未经改动的订单历史",
-        "description": "Ana 是一位客户。她的令牌带有 <strong>x-hasura-user-id: 1</strong>，Provisa 把这个声明读作会话值 <strong>hasura_user_id</strong>，导入的行规则就拿它来比较。角色选择器现在是 <strong>ana</strong>。商店的订单历史查询完全按照应用发给 Hasura 的样子运行：根字段 <strong>orders</strong>、Hasura 的列名、它的 order_by，以及关系 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身份运行，它返回她的四张订单，不包含任何其他人的订单。"
+        "description": "Ana 是一位客户。她的令牌带有 <strong>x-hasura-user-id: 1</strong>，Provisa 把这个声明读作会话值 <strong>hasura_user_id</strong>，迁移过来的行规则就拿它来比较。角色选择器现在是 <strong>ana</strong>。商店的订单历史查询完全按照应用发给 Hasura 的样子运行：根字段 <strong>orders</strong>、Hasura 的列名、它的 order_by，以及关系 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身份运行，它返回她的四张订单，不包含任何其他人的订单。"
       },
       "hasuramigrationProfile": {
         "title": "按键读取",
-        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原样运行，带着自定义名称 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了计算字段 <strong>full_name</strong>：它是界面拼接起来的两个名字，导入时将其列为需要手动重建的项目。行规则仍将 Ana 限制在她自己的那一行。"
+        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原样运行，带着自定义名称 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了计算字段 <strong>full_name</strong>：它是界面拼接起来的两个名字，迁移时将其列为需要手动重建的项目。行规则仍将 Ana 限制在她自己的那一行。"
       },
       "hasuramigrationSalesforce": {
         "title": "连接 Salesforce",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "再加一个关系",
-        "description": "<strong>BUYS_FOR</strong> 将客户连接到其 Salesforce 账户，与导入带来的关系一样获得批准。从这里起，在每个界面、每个角色的规则之下，账户与每个客户都只隔一个字段。"
+        "description": "<strong>BUYS_FOR</strong> 将客户连接到其 Salesforce 账户，与迁移带来的关系一样获得批准。从这里起，在每个界面、每个角色的规则之下，账户与每个客户都只隔一个字段。"
       },
       "hasuramigrationSupportScreen": {
         "title": "订单及其账户",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "按行业统计的收入",
-        "description": "分析师可以读取订单总额和账户链接，但看不到姓名或电子邮件，也永远看不到已取消的订单。这就是导入带过来的行规则和列列表。SQL 浏览器现在以 <strong>analyst</strong> 的身份运行。一条横跨商店和 Salesforce 的 SQL 语句：按每个订单背后账户的行业统计收入。分析师的规则与在 GraphQL 中一样适用：已取消的订单被排除，也不会读取姓名或电子邮件。"
+        "description": "分析师可以读取订单总额和账户链接，但看不到姓名或电子邮件，也永远看不到已取消的订单。这就是迁移带过来的行规则和列列表。SQL 浏览器现在以 <strong>analyst</strong> 的身份运行。一条横跨商店和 Salesforce 的 SQL 语句：按每个订单背后账户的行业统计收入。分析师的规则与在 GraphQL 中一样适用：已取消的订单被排除，也不会读取姓名或电子邮件。"
       },
       "hasuramigrationRecap": {
         "title": "你所看到的",
-        "description": "Hasura 应用一步即完成导入并立即可用，包括其表、名称、关系、角色、行规则、写入权限、动作和触发器。它的查询未经改动即可运行，规则也一样。再加一个关系，应用即可将 Salesforce 账户与订单并列读取，无需保持任何同步。"
+        "description": "Hasura 应用一步即完成迁移并立即可用，包括其表、名称、关系、角色、行规则、写入权限、动作和触发器。它的查询未经改动即可运行，规则也一样。再加一个关系，应用即可将 Salesforce 账户与订单并列读取，无需保持任何同步。"
       },
       "reproduceScenario": {
         "title": "这个演示讲什么",
@@ -1647,7 +1647,7 @@
       },
       "bankingScenario": {
         "title": "日终报表，总账留在原处",
-        "description": "一家银行在每个工作日 18:00 结账时报告其总额，当之后收到更正时会重述过去某一天的数据。通常的做法是先将总账复制到数据仓库，而本演示并不这样做。在此过程中，请关注计算报表的成本、数据仓库需要保存和治理的数据量、仪表板、BI 和代理是否给出相同的答案，以及日后改变决策的代价。"
+        "description": "一家银行在每个工作日 18:00 结账时报告其总额，当之后收到更正时会重述过去某一天的数据。通常的做法是先将总账复制到数据仓库，而本演示并不这样做。在此过程中，请关注计算报表的成本、数据仓库需要保存和治理的数据量、仪表板、BI 和 AI 客户端是否给出相同的答案，以及日后改变决策的代价。"
       },
       "bankingJoin": {
         "title": "从汇总到它的记账",
@@ -1655,7 +1655,7 @@
       },
       "bankingRecap": {
         "title": "你看到了什么",
-        "description": "日终总额在总账端计算，数据仓库只为其保留的内容付费。数据仓库只保存总额，从不保存过账明细，因此不存在需要治理的第二份总账副本。仪表板、BI 和代理读取同一个声明的关系，给出了相同的数字。如果事后发现将总账留在原处是错误的，只需两行放置变更即可迁移，而读取它的任何内容都不会改变。"
+        "description": "日终总额在总账端计算，数据仓库只为其保留的内容付费。数据仓库只保存总额，从不保存过账明细，因此不存在需要治理的第二份总账副本。仪表板、BI 和 Polly 读取同一个声明的关系，给出了相同的数字。如果事后发现将总账留在原处是错误的，只需两行放置变更即可迁移，而读取它的任何内容都不会改变。"
       },
       "bankingLedger": {
         "title": "总账留在本地",
@@ -1698,12 +1698,12 @@
         "description": "伦敦 10 月 1 日的公司业务 GBP 记账，从总账实时读取。被撤回的付款以其最新版本出现，已冲销。它的交易对手和其他记账一样被隐藏，员工账户的记账也不会出现。无论从哪里读取，下钻都适用总账的规则。"
       },
       "bankingAgent": {
-        "title": "智能体的回答",
-        "description": "通过 MCP 连接的智能体读取的是同一个模型。Polly 用仪表板和 BI 读取的同一份日终汇总回答这个问题，因此给出的是同一家分行。"
+        "title": "Polly 的回答",
+        "description": "通过 MCP 连接的 AI 客户端读取的是同一个模型。Polly 用仪表板和 BI 读取的同一份日终汇总回答这个问题，因此给出的是同一家分行。"
       },
       "bankingChange": {
         "title": "改主意只需两行",
-        "description": "假设交易量超出了总账的计算能力。将此表的区域设置为 warehouse，并将其复制设置设为“始终”，总账就会复制到数据仓库。这是两行放置变更，每个查询、仪表板、BI 视图和代理的回答都与之前相同。若手工实现，同样的迁移意味着新建管道、回填数据、重写聚合和版本管理、重新指向报表，以及第二套访问规则。之后还有对账测试、审计和血缘检查、架构和安全评审以及变更委员会。在这里，变更只是一份经过审阅的两行差异，而测试、审计和架构评审审阅的正是这份差异。"
+        "description": "假设交易量超出了总账的计算能力。将此表的区域设置为 warehouse，并将其复制设置设为“始终”，总账就会复制到数据仓库。这是两行放置变更，每个查询、仪表板、BI 视图和 AI 客户端的回答都与之前相同。若手工实现，同样的迁移意味着新建管道、回填数据、重写聚合和版本管理、重新指向报表，以及第二套访问规则。之后还有对账测试、审计和血缘检查、架构和安全评审以及变更委员会。在这里，变更只是一份经过审阅的两行差异，而测试、审计和架构评审审阅的正是这份差异。"
       },
       "bankingAsAdmin": {
         "title": "回到管理员身份",
@@ -1754,8 +1754,8 @@
         "description": "一家虚构银行的贷款账簿与 Wikidata 的公共关联数据，按 LEI 在一个受治理的模型中关联。Wikidata 的所有权链把许多小额贷款变成少数几个大额集团敞口，答案通过 SQL、GraphQL 和 REST 提供。"
       },
       "agentdataScenario": {
-        "title": "把数据交给智能体",
-        "description": "一家零售商想让 AI 智能体使用其订单数据,但只能看到它所代表的人有权看到的内容。智能体通过 Provisa 的 MCP 服务器访问数据。接下来的 MCP 浏览器准确展示这样一个外部智能体所看到的内容。而 Polly 是在 Provisa 内部工作的助手。这是零售商的订单数据库,实时读取。"
+        "title": "把数据交给 AI 客户端",
+        "description": "一家零售商想让 AI 客户端使用其订单数据,但只能看到它所代表的人有权看到的内容。客户端通过 Provisa 的 MCP 服务器访问数据。接下来的 MCP 浏览器准确展示这样一个外部客户端所看到的内容。而 Polly 是在 Provisa 内部工作的助手。这是零售商的订单数据库,实时读取。"
       },
       "agentdataCustomers": {
         "title": "谁能看到哪些客户",
@@ -1763,27 +1763,27 @@
       },
       "agentdataSupportAsks": {
         "title": "客服的问题",
-        "description": "智能体以页眉中的角色身份操作，现在是 West 区客服，因此它的每次工具调用都以该角色运行。智能体查找表、编写 SQL 并通过 MCP 工具运行,工具在运行时显示。只返回 West 的客户,其电子邮件地址以脱敏形式到达:该角色只能得到这些。"
+        "description": "助手以页眉中的角色身份操作，现在是 West 区客服，因此它的每次工具调用都以该角色运行。助手查找表、编写 SQL 并通过 MCP 工具运行,工具在运行时显示。只返回 West 的客户,其电子邮件地址以脱敏形式到达:该角色只能得到这些。"
       },
       "agentdataExplain": {
         "title": "实际运行的内容",
-        "description": "打开代理的 run_sql 调用，可以看到它发送的语句，以及为其角色实际运行的语句。Provisa 添加了西区行筛选和邮箱脱敏。代理没有编写其中任何一项，也从未被告知。"
+        "description": "打开助手的 run_sql 调用，可以看到它发送的语句，以及为其角色实际运行的语句。Provisa 添加了西区行筛选和邮箱脱敏。助手没有编写其中任何一项，也从未被告知。"
       },
       "agentdataOutOfReach": {
         "title": "超出范围的问题",
-        "description": "被问及每位客户的订单金额时，代理在其角色可读的表中找不到价格，并如实说明。它无法绕过角色，因为每次工具调用都适用相同的规则。"
+        "description": "被问及每位客户的订单金额时，助手在其角色可读的表中找不到价格，并如实说明。它无法绕过角色，因为每次工具调用都适用相同的规则。"
       },
       "agentdataAnalystRole": {
         "title": "现在以 BI 分析师身份",
-        "description": "下一步将页眉切换为 BI 分析师。智能体相同,角色不同。"
+        "description": "下一步将页眉切换为 BI 分析师。助手相同,角色不同。"
       },
       "agentdataAnalystAsks": {
         "title": "同一问题,不同角色",
-        "description": "以分析师身份提问时，每个地区的数据都会返回，完全没有邮箱列，收入视图也在其可用表中。同一个代理、同一台服务器，返回的是不同的表、行和列。"
+        "description": "以分析师身份提问时，每个地区的数据都会返回，完全没有邮箱列，收入视图也在其可用表中。同一个助手、同一台服务器，返回的是不同的表、行和列。"
       },
       "agentdataConnect": {
-        "title": "你自己的智能体,同一台服务器",
-        "description": "这就是浏览器中的智能体使用的服务器。把这段配置粘贴到 Claude Desktop,或将任意 MCP 客户端指向该 URL,你自己的智能体就能获得同样受治理的工具,遵守同样的规则。"
+        "title": "你自己的 AI 客户端，同一台服务器",
+        "description": "这就是浏览器中的助手使用的服务器。把这段配置粘贴到 Claude Desktop,或将任意 MCP 客户端指向该 URL,你自己的 AI 客户端就能获得同样受治理的工具,遵守同样的规则。"
       },
       "auditScenario": {
         "title": "本演示讲什么",
@@ -2052,11 +2052,11 @@
       },
       "affirmationExplore": {
         "title": "在 Explore 中问同一个问题",
-        "description": "浏览器的代理通过 Provisa 的 MCP 服务器以页眉中的角色实时作答，你可以看到它运行的每条查询。"
+        "description": "浏览器的助手通过 Provisa 的 MCP 服务器以页眉中的角色实时作答，你可以看到它运行的每条查询。"
       },
       "affirmationExplain": {
         "title": "它运行的查询",
-        "description": "代理发送的语句，与 Provisa 为该角色实际运行的语句并排显示。代理读取的是你刚才读过的同一批受治理的视图和表。"
+        "description": "助手发送的语句，与 Provisa 为该角色实际运行的语句并排显示。助手读取的是你刚才读过的同一批受治理的视图和表。"
       },
       "affirmationRecap": {
         "title": "你看到了什么",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "迁移 Hasura 应用",
-        "summary": "一个 Hasura v2 商店一步导入，查询未经改动即可运行，然后在同样的规则下与销售团队的 Salesforce 账户连接起来。"
+        "summary": "一个 Hasura v2 商店一步迁移，查询未经改动即可运行，然后在同样的规则下与销售团队的 Salesforce 账户连接起来。"
       },
       "reproduce": {
         "title": "复现一份报告",
@@ -2325,15 +2325,15 @@
       },
       "banking": {
         "title": "不复制总账的日终报表",
-        "summary": "一家银行的日终汇总，在每次日终时直接从从不复制到数据仓库的总账生成，可按当时报送的样子和之后更正的样子读取，通过 GraphQL、SQL 和智能体得到同样的答案。"
+        "summary": "一家银行的日终汇总，在每次日终时直接从从不复制到数据仓库的总账生成，可按当时报送的样子和之后更正的样子读取，通过 GraphQL、SQL 和 AI 客户端得到同样的答案。"
       },
       "groupexposure": {
         "title": "通过 Wikidata 计算集团敞口",
         "summary": "银行对哪些企业集团超出了大额风险暴露限额？银行的贷款账簿按每个借款人所有者的 LEI 通过 SPARQL 关联到 Wikidata 的母公司链，把每个借款人归入其集团。银行及其借款人是虚构的，集团是真实的。"
       },
       "agentdata": {
-        "title": "把数据交给智能体",
-        "summary": "能否把零售商的订单数据交给 AI 智能体,并将其限制在用户有权查看的范围内?MCP 浏览器分别以客服和分析师身份展示智能体:不同的行和列、脱敏的电子邮件,以及每个答案背后受治理的 SQL。"
+        "title": "把数据交给 AI 客户端",
+        "summary": "能否把零售商的订单数据交给 AI 客户端,并将其限制在用户有权查看的范围内?MCP 浏览器分别以客服和分析师身份展示其助手:不同的行和列、脱敏的电子邮件,以及每个答案背后受治理的 SQL。"
       },
       "audit": {
         "title": "Single Audit 准备情况",

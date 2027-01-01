@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "A token works in one environment: the one you were reading when you issued it. A new token will work in {{env}}.",
     "patRoles": "Roles",
     "patRolesHelp": "The token can act only as the roles you pick here, and only while you hold them.",
-    "patRolesPlaceholder": "Pick roles"
+    "patRolesPlaceholder": "Pick roles",
+    "preferencesHeading": "Preferences",
+    "pollyHints": "Polly hints",
+    "pollyHintsHelp": "Polly's button sparkles when she could do what you are doing by hand."
   }
 }

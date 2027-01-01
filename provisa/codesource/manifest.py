@@ -225,6 +225,10 @@ class Export:
     #: metadata names (``@table tags=a,b,c``), applied at its first registration with origin
     #: source; empty, none named.
     tags: tuple[str, ...] = ()
+    #: REQ-2486: the relation a table export is bound to (``@relation ["schema", "table"]``): its
+    #: host lists it in that schema alone, under that table name, and a table registered as that
+    #: schema and table reads it. None: a table of the function's own name in every schema.
+    relation: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -251,6 +255,9 @@ KEY = "key"
 #: REQ-1375 (amended 2026-12-08): the one name a ``@table`` tag line's metadata gives a value to:
 #: ``@table tags=a,b,c``, the tags its source supplies for the table.
 TABLE_TAGS = "tags"
+#: REQ-2486: the tag binding a table to one schema's relation (``@relation ["schema", "table"]``,
+#: a JSON list): a source whose tables are named once per schema (a Trino catalog) names each so.
+RELATION = "relation"
 #: What a @table or @stream function's two parameters are (Export.takes).
 INPUTS, CONTEXT = "inputs", "context"
 #: The read context's type, as Provisa's services give it (provisa_services, @provisa/services).
@@ -407,6 +414,7 @@ def manifest_json(manifest: Manifest) -> dict:
                 "handler": e.handler,
                 "key": list(e.key),
                 "tags": list(e.tags),
+                "relation": None if e.relation is None else list(e.relation),
             }
             for e in manifest.exports
         ],
@@ -480,6 +488,7 @@ def manifest_from_json(raw: dict) -> Manifest:
                 e["handler"],
                 tuple(e["key"]),
                 tuple(e["tags"]),
+                None if e["relation"] is None else (e["relation"][0], e["relation"][1]),
             )
         )
     types = {
@@ -752,6 +761,28 @@ def _table_tags(mapper: _Mapper, name: str, entry: dict) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _relation(mapper: _Mapper, name: str, related: list[str]) -> tuple[str, str] | None:
+    """REQ-2486: the relation the table's ``@relation`` binds it to, a JSON list of its schema
+    and table name; a relation declared twice or of another form is a problem by name."""
+    if not related:
+        return None
+    if len(related) > 1:
+        mapper.problems.append(f"{name}: @relation is declared once, not {len(related)} times")
+        return None
+    try:
+        given = json.loads(related[0])
+    except ValueError:
+        given = None
+    if not (
+        isinstance(given, list) and len(given) == 2 and all(isinstance(p, str) and p for p in given)
+    ):
+        mapper.problems.append(
+            f'{name}: @relation {related[0]}: a relation is ["schema", "table"], each named'
+        )
+        return None
+    return (given[0], given[1])
+
+
 def _key(mapper: _Mapper, name: str, keyed: list[str], row: Shape) -> tuple[str, ...]:
     """REQ-2192: the table's ``@key`` columns, each a column of its row, once; a key declared
     twice, empty or naming another column is a problem by name."""
@@ -1020,11 +1051,22 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
                 LOADER,
                 REQUIRES,
                 KEY,
+                RELATION,
                 *WRITE_TAGS,
             }:
                 problems.append(f"{name}: unknown tag @{tag}")
         for argued in entry.get("tag_arguments", []):
-            known = PROVISA_TAGS | rules.standard_tags | {LOADER, REQUIRES, KEY, *WRITE_TAGS}
+            known = (
+                PROVISA_TAGS
+                | rules.standard_tags
+                | {
+                    LOADER,
+                    REQUIRES,
+                    KEY,
+                    RELATION,
+                    *WRITE_TAGS,
+                }
+            )
             if argued["text"] and argued["tag"] not in known:
                 problems.append(f"{name}: unknown tag @{argued['tag']}")
         # REQ-2249: a @change carries its arguments on its tag lines, which Python's, Go's and
@@ -1057,6 +1099,9 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
         keyed = [t["text"] for t in entry.get("tag_arguments", []) if t["tag"] == KEY]
         if kind != TABLE and keyed:
             problems.append(f"{name}: @key names a table's primary key, and this is a @{kind}")
+        related = [t["text"] for t in entry.get("tag_arguments", []) if t["tag"] == RELATION]
+        if kind != TABLE and related:
+            problems.append(f"{name}: @relation binds a table to a relation, and this is a @{kind}")
         if kind != TABLE and loading:
             # REQ-2100: a loader batches a table's keys; any other kind declaring one would have
             # it ignored, so it is refused by name.
@@ -1133,6 +1178,7 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
                     handler=handler,
                     key=_key(mapper, name, keyed, row),
                     tags=table_tags,
+                    relation=_relation(mapper, name, related),
                 )
             )
         elif kind == COLUMNS:
@@ -1184,6 +1230,15 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
                     handler=handler,
                 )
             )
+    bound: dict[tuple[str, str], str] = {}
+    for export in exports:
+        if export.relation is not None:
+            first = bound.setdefault(export.relation, export.name)
+            if first != export.name:
+                problems.append(
+                    f"{export.name}: @relation {list(export.relation)} is {first}'s already; a "
+                    "relation is one table's"
+                )
     relationships = _relationships(raw, exports, mapper.types, problems)
     if problems:
         raise ManifestRefused(problems)

@@ -28,6 +28,7 @@ import sqlglot
 
 from provisa.codehost import residual
 from provisa.transpiler.transpile import lowered
+from tests.embedded_pg import own_database
 
 
 @pytest.fixture(autouse=True)
@@ -54,19 +55,13 @@ _ROWS = [
 
 @pytest.fixture(scope="module")
 def pg(embedded_postgres):
-    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE IF EXISTS code_dialect")
-        conn.execute(
-            "CREATE DATABASE code_dialect TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C' "
-            "ENCODING 'UTF8'"
-        )
-    with psycopg.connect(embedded_postgres.dsn("code_dialect"), autocommit=True) as conn:
-        conn.execute("CREATE TABLE t (s text, v int)")
-        for row in _ROWS:
-            conn.execute("INSERT INTO t VALUES (%s, %s)", row)
-    yield embedded_postgres
-    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as conn:
-        conn.execute("DROP DATABASE code_dialect WITH (FORCE)")
+    collated = "TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C' ENCODING 'UTF8'"
+    with own_database(embedded_postgres, "code_dialect", collated) as name:
+        with psycopg.connect(embedded_postgres.dsn(name), autocommit=True) as conn:
+            conn.execute("CREATE TABLE t (s text, v int)")
+            for row in _ROWS:
+                conn.execute("INSERT INTO t VALUES (%s, %s)", row)
+        yield embedded_postgres.dsn(name)
 
 
 _ROW_TABLE = pa.table(
@@ -97,8 +92,20 @@ _STATEMENTS = [
 ]
 
 
+#: What postgres_fdw alone writes (REQ-2489): an IN list as ``= ANY`` of PostgreSQL array text,
+#: a NULL and a quoted element among it, a NOT IN as ``<> ALL`` of it, and its LIMIT as a bigint
+#: constant.
+_ENGINE_PUSHED = [
+    "SELECT v FROM t WHERE ((v = ANY ('{3,5,NULL}'::integer[]))) ORDER BY v",
+    'SELECT s FROM t WHERE ((s = ANY (\'{"a%b",Zeta,"back\\\\slash"}\'::text[]))) ORDER BY s',
+    "SELECT v FROM t WHERE ((v = ANY (ARRAY[1, 9]))) ORDER BY v",
+    "SELECT v FROM t WHERE ((v <> ALL ('{3,5}'::integer[]))) ORDER BY v",
+    "SELECT v FROM t ORDER BY v LIMIT 2::bigint",
+]
+
+
 def _postgres(pg, sql: str) -> list[tuple]:
-    with psycopg.connect(pg.dsn("code_dialect")) as conn:
+    with psycopg.connect(pg) as conn:
         return [tuple(r) for r in conn.execute(cast(LiteralString, sql)).fetchall()]
 
 
@@ -116,7 +123,7 @@ def test_a_direct_read_answers_as_postgresql(pg, sql):
     )
 
 
-@pytest.mark.parametrize("sql", _STATEMENTS)
+@pytest.mark.parametrize("sql", [*_STATEMENTS, *_ENGINE_PUSHED])
 def test_an_engines_pushed_read_answers_as_postgresql(pg, sql):
     # An engine attaching the image sends its part over pgwire, PostgreSQL text.
     # The sidecar parses it once as it enters (pgfront.py) and hands the residual its tree.

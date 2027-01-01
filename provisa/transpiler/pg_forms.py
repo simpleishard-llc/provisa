@@ -891,9 +891,14 @@ ERFC = held(
     f"THEN CASE WHEN {_X} > 0 THEN {_TINY} * {_TINY} ELSE 2.0 END "
     f"WHEN {_X} > 0 THEN {_ERF_TAIL} ELSE 2.0 - {_ERF_TAIL} END",
 )
+#: An int2vector's numbers: a catalog column holds a list, and a cast its text ('1 2').
+# REQ-913: template a form's piece authored of constants, parsed once by the row or template holding it
+_INT2VECTOR = "CAST(regexp_extract_all(CAST(v AS TEXT), '-?[0-9]+') AS SMALLINT[])"
+# REQ-913: template a form's piece authored of constants, parsed once by the row or template holding it
 INT2VECTOR_SEND = (
-    "unhex(printf('%08x%08x%08x%08x%08x', 1, 0, 21, len(v), 0) || "
-    "array_to_string(list_transform(v, LAMBDA _o : printf('00000002%04x', _o & 65535)), ''))"
+    f"unhex(printf('%08x%08x%08x%08x%08x', 1, 0, 21, len({_INT2VECTOR}), 0) || "
+    f"array_to_string(list_transform({_INT2VECTOR}, "
+    "LAMBDA _o : printf('00000002%04x', _o & 65535)), ''))"
 )
 #: int2int4_sum: a transition array is its count and its sum.
 # REQ-913: template a form's piece authored of constants, parsed once by the row or template holding it

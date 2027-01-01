@@ -54,6 +54,8 @@ _TABLES = (
     "glossary_term_domains",
     "glossary_term_edges",
     "glossary_term_experts",
+    # REQ-2178: the glossary graph reads the links of terms to commands.
+    "glossary_term_commands",
     "profiler_classifications",
     "rls_rules",
     "roles",
@@ -61,6 +63,9 @@ _TABLES = (
     # REQ-1387 (amended 2026-12-19, A METRIC GROUNDS ITS TERM): grounding reads the metrics
     # naming a term.
     "metrics",
+    # REQ-2281 (amended 2026-12-27, ONE KIND OF ENTITY): grounding reads the entities holding names
+    # found in text.
+    "entities",
 )
 
 _LISTINGS, _NEIGHBOURHOODS, _USERS, _ORDERS = 1, 2, 3, 4

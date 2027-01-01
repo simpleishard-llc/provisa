@@ -26,6 +26,8 @@ struct State<C> {
     wanted: Option<usize>,
     /// Callers held by a full queue.
     held: usize,
+    /// Records requests keep room for (`Bounded::hold`), not handed over yet.
+    holds: u64,
 }
 
 /// What was dropped, by the plan's constant part (its address: the `Arc` is held), the caller and
@@ -62,6 +64,7 @@ impl<C> Bounded<C> {
                 progress: Progress::default(),
                 wanted: None,
                 held: 0,
+                holds: 0,
             }),
             arrived: Condvar::new(),
             room: Condvar::new(),
@@ -91,6 +94,12 @@ impl<C> Bounded<C> {
         self.lock().phase == Phase::Open
     }
 
+    /// Whether the writer sleeps until records come. Read under the lock it gives up only by
+    /// sleeping, so a record accepted after a true answer finds it asleep.
+    pub fn is_waiting(&self) -> bool {
+        self.lock().wanted.is_some()
+    }
+
     /// Accepts the record, waiting for room no later than `until`; else gives it back.
     pub fn offer(&self, record: Record<C>, haste: Haste, until: Instant) -> Result<(), Box<(Record<C>, Refused)>> {
         let mut waited_from = None;
@@ -116,8 +125,14 @@ impl<C> Bounded<C> {
             state = wait(&self.room, state, until);
             state.held -= 1;
         }
-        state.records.push_back(record);
         state.progress.accepted += 1;
+        self.queued(state, record, haste);
+        Ok(())
+    }
+
+    /// Queues `record`, already counted as accepted, and wakes the writer when it sleeps for it.
+    fn queued(&self, mut state: MutexGuard<'_, State<C>>, record: Record<C>, haste: Haste) {
+        state.records.push_back(record);
         let enough = |wanted: usize| match haste {
             Haste::Wake => wanted,
             Haste::None => self.limits.batch.min(self.limits.capacity),
@@ -130,7 +145,46 @@ impl<C> Bounded<C> {
         if wake {
             self.arrived.notify_one();
         }
-        Ok(())
+    }
+
+    /// Room for one record a request will hand over once some of its answer has been sent:
+    /// `Held::record` takes it as `accept_or_drop` would, but after a close too. Until then the
+    /// record is counted in `pending`, so a writer that is let go does not end before it comes, and
+    /// one that stops keeps it as missing. None when the queue is not open: nothing would drain it.
+    pub fn hold(self: &Arc<Self>) -> Option<Held<C>> {
+        let mut state = self.lock();
+        if state.phase != Phase::Open {
+            return None;
+        }
+        state.holds += 1;
+        Some(Held { queue: Some(Arc::clone(self)) })
+    }
+
+    /// The records accepted and not yet settled, with those requests keep room for.
+    pub fn pending(&self) -> u64 {
+        let state = self.lock();
+        state.progress.pending() + state.holds
+    }
+
+    /// Counts `event`, dropped at a full queue, with the others of its plan and caller.
+    fn drop_counted(&self, constant: Arc<C>, event: Event) {
+        let key = (
+            Arc::as_ptr(&constant) as usize,
+            event.user_id.clone(),
+            event.status < 400,
+        );
+        let mut tally = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = tally.entry(key).or_insert_with(|| Dropped {
+            constant,
+            user_id: event.user_id,
+            served: event.status < 400,
+            count: 0,
+            first: event.logged_at,
+            last: event.logged_at,
+        });
+        entry.count += 1;
+        entry.first = entry.first.min(event.logged_at);
+        entry.last = entry.last.max(event.logged_at);
     }
 
     /// Waits until `target` records are settled; false at `until`.
@@ -161,6 +215,37 @@ impl<C> Bounded<C> {
     }
 }
 
+/// A record's room in the queue (`Bounded::hold`). Let go unused, it is settled: nothing is owed.
+pub struct Held<C> {
+    queue: Option<Arc<Bounded<C>>>,
+}
+
+impl<C> Held<C> {
+    /// Hands over the record it kept room for: accepted, or dropped and counted when the queue is
+    /// open and full (REQ-2410, Best effort); accepted once the queue has closed, for the writer
+    /// still drains it.
+    pub fn record(mut self, constant: Arc<C>, event: Event, haste: Haste) {
+        let queue = self.queue.take().expect("a hold is used once");
+        let mut state = queue.lock();
+        state.holds -= 1;
+        if state.phase == Phase::Open && state.records.len() >= queue.limits.capacity {
+            drop(state);
+            queue.drop_counted(constant, event);
+            return;
+        }
+        state.progress.accepted += 1;
+        queue.queued(state, Record::Parts(constant, event), haste);
+    }
+}
+
+impl<C> Drop for Held<C> {
+    fn drop(&mut self) {
+        if let Some(queue) = self.queue.take() {
+            queue.lock().holds -= 1;
+        }
+    }
+}
+
 impl<C: Send + Sync> Queue<C> for Bounded<C> {
     fn enqueue(&self, record: Record<C>, haste: Haste, deadline: Option<Instant>) -> Result<(), Refused> {
         let until = deadline.unwrap_or_else(|| Instant::now() + self.limits.no_deadline_wait);
@@ -178,29 +263,18 @@ impl<C: Send + Sync> Queue<C> for Bounded<C> {
         let (Record::Parts(constant, event), Refused::Full { .. }) = *refused else {
             return Err(Refused::NotRunning);
         };
-        let key = (
-            Arc::as_ptr(&constant) as usize,
-            event.user_id.clone(),
-            event.status < 400,
-        );
-        let mut tally = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = tally.entry(key).or_insert_with(|| Dropped {
-            constant,
-            user_id: event.user_id,
-            served: event.status < 400,
-            count: 0,
-            first: event.logged_at,
-            last: event.logged_at,
-        });
-        entry.count += 1;
-        entry.first = entry.first.min(event.logged_at);
-        entry.last = entry.last.max(event.logged_at);
+        self.drop_counted(constant, event);
         Ok(())
     }
 
     fn take_dropped(&self) -> Vec<Dropped<C>> {
         let taken = std::mem::take(&mut *self.dropped.lock().unwrap_or_else(PoisonError::into_inner));
         taken.into_values().collect()
+    }
+
+    fn dropped(&self) -> u64 {
+        let tally = self.dropped.lock().unwrap_or_else(PoisonError::into_inner);
+        tally.values().map(|entry| entry.count).sum()
     }
 
     fn drain(&self, most: usize, idle: Duration) -> Vec<Record<C>> {
@@ -282,6 +356,7 @@ mod tests {
             cache_age: None,
             cache_reads: None,
             replicas: Vec::new(),
+            query_text: None,
         }
     }
 
@@ -330,6 +405,8 @@ mod tests {
         queue.accept_or_drop(&other, at(6, 200), Haste::Wake).unwrap();
         assert!(from.elapsed() < LONG);
         assert_eq!(queue.progress().accepted, 1);
+        assert_eq!(queue.dropped(), 5);
+        assert_eq!(queue.dropped(), 5); // read, not taken
         let mut dropped = queue.take_dropped();
         dropped.sort_by_key(|entry| entry.last);
         let seconds = |at: SystemTime| at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
@@ -339,6 +416,7 @@ mod tests {
             .collect();
         assert_eq!(said, [(1, true, 3, 3, 5), (2, true, 1, 6, 6), (1, false, 1, 9, 9)]);
         assert!(queue.take_dropped().is_empty());
+        assert_eq!(queue.dropped(), 0);
         queue.close();
         assert_eq!(
             queue.accept_or_drop(&one, at(1, 200), Haste::Wake),
@@ -362,6 +440,63 @@ mod tests {
         assert!(!queue.open());
         assert_eq!(numbers(&queue.drain(1, LONG)), [2]);
         assert_eq!(queue.progress().accepted, 1);
+    }
+
+    #[test]
+    fn a_held_record_is_taken_after_the_queue_closes_and_counted_pending_until_then() {
+        let queue = queue(2, 10, Duration::ZERO);
+        let constant = Arc::new(7);
+        let held = queue.hold().expect("an open queue keeps room");
+        // Pending, so a writer that is let go waits for it, but not accepted: a flush does not.
+        assert_eq!(queue.pending(), 1);
+        assert_eq!(queue.progress().accepted, 0);
+        assert!(queue.flush(Instant::now()));
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        queue.close();
+        assert!(queue.hold().is_none(), "a closed queue keeps no more room");
+        let refused = queue.try_enqueue(Record::Whole(2), Haste::Wake).unwrap_err();
+        assert!(matches!(refused.1, Refused::NotRunning));
+        held.record(Arc::clone(&constant), event(3), Haste::Wake);
+        assert_eq!(numbers(&queue.drain(10, SOON)), [1, 3]);
+        assert_eq!(queue.progress().accepted, 2);
+        assert_eq!(queue.pending(), 2);
+        queue.settle(2);
+        assert_eq!(queue.pending(), 0);
+        assert_eq!(queue.dropped(), 0);
+    }
+
+    #[test]
+    fn a_held_record_finding_the_open_queue_full_is_dropped_and_counted() {
+        let queue = queue(1, 10, Duration::ZERO);
+        let constant = Arc::new(7);
+        let held = queue.hold().expect("an open queue keeps room");
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        held.record(Arc::clone(&constant), event(3), Haste::Wake);
+        assert_eq!(queue.dropped(), 1);
+        assert_eq!(queue.pending(), 1);
+        assert_eq!(numbers(&queue.drain(10, SOON)), [1]);
+    }
+
+    #[test]
+    fn a_hold_let_go_unused_leaves_nothing_owed() {
+        let queue = queue(10, 10, Duration::ZERO);
+        queue.try_enqueue(Record::Whole(1), Haste::Wake).unwrap();
+        drop(queue.hold().expect("an open queue keeps room"));
+        assert_eq!(queue.pending(), 1);
+        // The record accepted before it is still waited for.
+        assert!(!queue.flush(Instant::now()));
+        assert_eq!(numbers(&queue.drain(10, Duration::ZERO)), [1]);
+    }
+
+    #[test]
+    fn a_queue_not_yet_open_keeps_no_room() {
+        let queue = Arc::new(Bounded::<usize>::new(Limits {
+            capacity: 1,
+            batch: 1,
+            batch_wait: SOON,
+            no_deadline_wait: SOON,
+        }));
+        assert!(queue.hold().is_none());
     }
 
     #[test]
@@ -422,7 +557,7 @@ mod tests {
             let queue = Arc::clone(&queue);
             thread::spawn(move || queue.drain(100, LONG))
         };
-        while queue.lock().wanted.is_none() {
+        while !queue.is_waiting() {
             thread::yield_now();
         }
         queue.close();
@@ -437,7 +572,7 @@ mod tests {
                 let queue = Arc::clone(&queue);
                 thread::spawn(move || queue.drain(100, LONG))
             };
-            while queue.lock().wanted.is_none() {
+            while !queue.is_waiting() {
                 thread::yield_now();
             }
             drained

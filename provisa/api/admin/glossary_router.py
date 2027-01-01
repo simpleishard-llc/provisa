@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Annotated, Any, cast
 from fastapi import APIRouter, Query, Request
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin._platform_guard import _require_right, is_unsecured_user
 from provisa.api.admin.column_rules_router import rebuild_if, term_ref_ruled
 from provisa.api.admin.entities_router import _is_steward as _is_entity_steward
 from provisa.api.admin.entities_router import _servable as _entity_model_servable
@@ -37,9 +37,12 @@ from provisa.api.admin.entities_router import _unservable as _entity_model_unser
 from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.core import relationship_consistency
+from provisa.core.glossary import NARROWING_EDGE_TYPES, TERM_EDGE_MEANINGS
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import metric as metric_repo
 from provisa.entities.groundings import entity_of_term
+from provisa.entities.store import get_entity
+from provisa.entities.text.builtin import definition_generated
 from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
 
@@ -164,7 +167,7 @@ def _caller_id(request: Request) -> str | None:
     """The acting user id, or ``None`` when no authenticated identity resolved (dev / no-auth)."""
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None)
-    return None if user_id is None or user_id == "anonymous" else str(user_id)
+    return None if user_id is None or is_unsecured_user(user_id) else str(user_id)
 
 
 def _view_scope(request: Request, selected: "list[str] | None") -> frozenset[str] | None:
@@ -424,6 +427,9 @@ async def get_term(request: Request, term_id: int) -> dict:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
         await _require_term_readable(_conn, term_id, request)
         grounds = await glossary_repo.term_tables(_conn, term_id)
+        # REQ-2281 (THE TABLES SAY HOW THEY CONNECT): what its tables' relationships say.
+        table_relationships = await glossary_repo.table_relationships(_conn, term_id)
+        scopes = await glossary_repo.term_domains(_conn)
         # REQ-1327: whether every curation route would accept this caller on this term, so the UI
         # offers edit and delete only where they would succeed.
         term["curatable"] = (
@@ -432,6 +438,11 @@ async def get_term(request: Request, term_id: int) -> dict:
         # REQ-2281 (amended 2026-12-01): the entity the term is (Open entity), and whether the
         # caller may make it one (Make an entity: table registration in the Entities domain).
         term["entity"] = await entity_of_term(_conn, term_id)
+        # REQ-2282 (amended 2026-12-27): its definition is the one generated for the names found in
+        # text it was made for, until a steward edits it.
+        term["definition_generated"] = term["entity"] is not None and definition_generated(
+            await get_entity(_conn, term["entity"])
+        )
         term["can_make_entity"] = _is_entity_steward(request)
         metrics = await metric_repo.list_all(_conn)
         # REQ-1387 (amended 2026-12-19): the metrics grounding the term, read for their rights.
@@ -452,11 +463,33 @@ async def get_term(request: Request, term_id: int) -> dict:
     term["ref_count"] = len(term["refs"])
     # REQ-1159: and the command output columns of the commands it reads.
     term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
+    # REQ-2178: and of the commands that carry it out, those its caller's role may call.
+    term["commands"] = [name for name in term["commands"] if reader.command(name)]
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
     # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
     term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
     term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
+    term["table_relationships"] = _table_relationships_read(table_relationships, scopes, reader)
     return _with_class_refusal(term)
+
+
+def _table_relationships_read(
+    rows: list[dict], scopes: dict[int, set[str]], reader: "DependentsReader"
+) -> list[dict]:
+    """REQ-2281 (THE TABLES SAY HOW THEY CONNECT): the ``rows`` (``glossary_repo.
+    table_relationships``) whose every table the caller reads, both ends and the junction; an end
+    grounding a term the caller does not read is named by its table alone."""
+
+    def end(e: dict) -> dict:
+        term = e["term"]
+        shown = term is not None and reader.term(scopes.get(term["id"], set()))
+        return e | {"term": term if shown else None}
+
+    return [
+        r | {"source": end(r["source"]), "target": end(r["target"])}
+        for r in rows
+        if all(reader.column(r[t]["table_id"], None) for t in ("source", "target", "from"))
+    ]
 
 
 def _uncovered_rows(
@@ -660,9 +693,11 @@ async def term_for_ref(
     from provisa.api.admin.read_rights import reader_for_request
 
     # REQ-2152: a column the caller is not served is answered as one no term is bound to.
-    if term is None or not reader_for_request(request).column(table_id, physical):
+    reader = reader_for_request(request)
+    if term is None or not reader.column(table_id, physical):
         raise ApiError(404, "glossary.ref_not_found", "no term for that column")
-    return term
+    # REQ-2178: only the commands its caller's role may call.
+    return term | {"commands": [name for name in term["commands"] if reader.command(name)]}
 
 
 @router.get("/related-to-tables")
@@ -880,6 +915,11 @@ def relationship_prompt(terms: list[dict], already: list[dict] | None = None) ->
             )
             + "\n\n"
         )
+    other_types = ", ".join(
+        f"{name} ({meaning})"
+        for name, meaning in TERM_EDGE_MEANINGS.items()
+        if name not in (*NARROWING_EDGE_TYPES, "RELATED_TO")
+    )
     term_lines = "\n".join(
         f"- {t['name']} [{_term_role(t)}]" + (f": {t['definition']}" if t["definition"] else "")
         for t in terms
@@ -891,17 +931,13 @@ def relationship_prompt(terms: list[dict], already: list[dict] | None = None) ->
         "relationships.\n\n"
         "Grounding types. These connect a term to data, so prefer them wherever one fits. "
         "Apply each test with the from term as X and the to term as Y:\n"
-        "- KIND_OF: every X is a Y.\n"
-        "- PART_OF: a Y has an X. A property that describes a concept is PART_OF that concept "
+        f"- KIND_OF: {TERM_EDGE_MEANINGS['KIND_OF']}.\n"
+        f"- PART_OF: {TERM_EDGE_MEANINGS['PART_OF']}. A property that describes a concept is PART_OF that concept "
         "(shift start PART_OF shift coverage), never RELATED_TO it.\n"
-        "- VALID_VALUE_OF: X is one of Y's allowed values.\n\n"
-        "Other types, each only when its own meaning holds: SYNONYM_OF (interchangeable terms), "
-        "DERIVED_FROM (X is computed or sourced from Y), REPLACES (X supersedes the deprecated Y), "
-        "PREFERRED_TERM_FOR (X is the preferred term over the discouraged Y), TRANSLATION_OF "
-        "(X is a language or locale translation of Y), ANTONYM_OF (X is the semantic opposite "
-        "of Y).\n\n"
-        "RELATED_TO is the last resort: two distinct topics that go together, neither a kind, "
-        "a part nor a value of the other (cake and candles). It does not ground. Propose it only "
+        f"- VALID_VALUE_OF: {TERM_EDGE_MEANINGS['VALID_VALUE_OF']}.\n\n"
+        f"Other types, each only when its own meaning holds: {other_types}.\n\n"
+        f"RELATED_TO is the last resort: {TERM_EDGE_MEANINGS['RELATED_TO']} "
+        "(cake and candles). It does not ground. Propose it only "
         "when two terms clearly go together and no type above fits. For every RELATED_TO, add a "
         '"resolve" object: the pair may want resolving by one new term, and you name candidates '
         "for it in each shape that fits, tightest first:\n"
@@ -1379,14 +1415,61 @@ async def _readable_command(request: Request, conn: "Connection", name: str) -> 
 
 @router.get("/commands/{name}/terms")
 async def command_column_terms(request: Request, name: str) -> dict:
-    """The term each of the command's output columns means, by column."""
+    """The term each of the command's output columns means, by column, and the terms it carries out
+    that its caller reads (REQ-2178)."""
+    from provisa.api.admin.read_rights import reader_for_request
+
     _require_glossary_read(request)
     require_active_org_id(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         await _readable_command(request, _conn, name)
-        return {"terms": await glossary_repo.command_column_terms(_conn, name)}
+        reader = reader_for_request(request)
+        return {
+            "terms": await glossary_repo.command_column_terms(_conn, name),
+            "carries_out": [
+                {"id": t["id"], "name": t["name"]}
+                for t in await glossary_repo.terms_of_command(_conn, name)
+                if reader.term(t["domains"])
+            ],
+        }
+
+
+@router.put("/terms/{term_id}/commands/{name}")
+async def link_term_command(request: Request, term_id: int, name: str) -> dict:
+    """Link the term to a command that carries it out (REQ-2178); the link grounds nothing."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _readable_command(request, _conn, name)
+        await _require_term_curatable(_conn, term_id, request)
+        try:
+            await glossary_repo.link_command(_conn, term_id, name)
+        except glossary_repo.TermNotFound as exc:
+            raise ApiError(404, "glossary.term_not_found", str(exc)) from exc
+    await _notify(org_id, "ontology term linked to a command")
+    return {"ok": True}
+
+
+@router.delete("/terms/{term_id}/commands/{name}")
+async def unlink_term_command(request: Request, term_id: int, name: str) -> dict:
+    """Take the link to a command off the term (REQ-2178)."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _readable_command(request, _conn, name)
+        await _require_term_curatable(_conn, term_id, request)
+        if not await glossary_repo.unlink_command(_conn, term_id, name):
+            raise ApiError(
+                404, "glossary.ref_not_found", f"the term is not linked to the command {name!r}"
+            )
+    await _notify(org_id, "ontology term unlinked from a command")
+    return {"ok": True}
 
 
 @router.put("/commands/{name}/columns/{column}/term")
@@ -1451,39 +1534,10 @@ async def add_edge(request: Request, term_id: int) -> dict:
                 term_id,
                 int(body["to_term_id"]),
                 str(body["rel_type"]),
-                body.get("alias"),  # REQ-2281 rule 3: its optional entity edge name
             )
         except ValueError as exc:
             raise ApiError(400, "glossary.invalid", str(exc)) from exc
     await _notify(org_id, "ontology edge added")
-    return {"ok": True}
-
-
-@router.put("/terms/{term_id}/edges/alias")
-async def set_edge_alias(request: Request, term_id: int) -> dict:
-    """REQ-2281 rule 3 (amended 2026-12-03): name a PART_OF or RELATED_TO edge's entity edges
-    (``alias``, upper snake case), or with null serve them under the type's name again."""
-    _require_glossary_rw(request)
-    org_id = require_active_org_id(request)
-    body = await request.json()
-    alias = body.get("alias")
-    pool = await _pool()
-    async with pool.acquire() as conn:
-        _conn = cast("Connection", conn)
-        await _require_term_curatable(_conn, term_id, request)
-        try:
-            changed = await glossary_repo.set_edge_alias(
-                _conn,
-                term_id,
-                int(body["to_term_id"]),
-                str(body["rel_type"]),
-                None if alias is None else str(alias),
-            )
-        except ValueError as exc:
-            raise ApiError(400, "glossary.invalid", str(exc)) from exc
-    if not changed:
-        raise ApiError(404, "glossary.edge_not_found", "edge not found")
-    await _notify(org_id, "ontology edge alias set")
     return {"ok": True}
 
 

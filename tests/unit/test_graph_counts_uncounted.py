@@ -119,7 +119,7 @@ async def test_a_parameterized_table_is_uncounted_and_the_other_labels_are_count
             apply_dropped_tables(sql, {"assignments_by_breed": ["breed_name"]})
         return stand_in_plan(sql=sql)
 
-    async def _run(plan, st):
+    async def _run(plan, st, *, sql_shown):
         return QueryResult(rows=[(4,)], column_names=["cnt"])
 
     monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _govern)
@@ -181,7 +181,7 @@ async def test_a_label_governance_refuses_is_uncounted_and_the_other_labels_are_
             raise GovernanceRefused([ValidationViolation("V006", refusal)])
         return stand_in_plan(sql=sql)
 
-    async def _run(plan, st):
+    async def _run(plan, st, *, sql_shown):
         return QueryResult(rows=[(4,)], column_names=["cnt"])
 
     monkeypatch.setattr(_pipeline, "_govern_and_route_compiled", _govern)

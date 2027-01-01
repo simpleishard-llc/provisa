@@ -759,7 +759,10 @@ export function CatalogCard({
         <FormFooter
           onCancel={() => setPending(null)}
           action={
-            <Button onClick={() => pending && send(pending.values, pending.guarded)}>
+            <Button
+              data-changes="true"
+              onClick={() => pending && send(pending.values, pending.guarded)}
+            >
               {t("adminPage.setting.confirm")}
             </Button>
           }

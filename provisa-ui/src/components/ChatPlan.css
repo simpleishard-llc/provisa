@@ -20,6 +20,12 @@
   min-width: 0;
 }
 
+.chat-plan-time {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .chat-plan-mark {
   flex-shrink: 0;
   margin-top: 2px;

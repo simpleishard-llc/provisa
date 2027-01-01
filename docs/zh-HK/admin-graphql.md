@@ -1,8 +1,6 @@
 # 管理 GraphQL API 參考 {: #admin-graphql-api-reference }
 
-管理 GraphQL API 是 Provisa 的設定平面。它是管理 Web 應用為每一項管理操作所呼叫的 API，包括建立數據來源、註冊資料表、定義關係、設定 RLS 規則，以及塑造該模型的其他一切。
-
-**掛載點：** `POST /admin/graphql`
+管理 GraphQL API 是 Provisa 的設定平面。管理網頁應用程式的每個管理操作都呼叫它，從建立數據來源到設定行規則。把請求傳送到 `POST /admin/graphql`。
 
 這與 `/data/graphql` 處的數據平面 API 不同。數據平面為註冊網域上的最終使用者查詢提供服務，並由 `/data/sdl` 處的 SDL 描述。管理 API 則設定該結構描述的樣子以及誰可以看到什麼。
 
@@ -14,19 +12,19 @@
 
 每個請求都攜帶一個 Bearer 權杖（每次呼叫時從身分驗證提供者重新取得）、在多租戶情況下攜帶一個 `X-Org-Id` 標頭，以及在為分支環境提供服務時攜帶一個 `X-Env` 標頭。
 
-該結構描述由兩個 `@strawberry.type` 類別組裝而成——來自 `schema_query.py` 的 `Query` 和來自 `schema_mutation.py` 的 `Mutation`——並包裹在一個 `ModelCommitExtension` 中，該擴充會針對目前環境分支記錄每一次變更。
+每個變更操作都作為一次提交記錄在目前環境的分支上。
 
 ---
 
 ## 授權 {: #authorization }
 
-**開發模式：** 當未設定身分驗證且每個請求都以匿名主體身份到達時，所有能力檢查都會被跳過。這使本機安裝無需身分驗證設定即可正常工作。
+**開發模式。** 未設定身分驗證時，每個請求都以匿名主體的身分到達，能力檢查會被略過，因此本機安裝毋須設定身分驗證即可運作。
 
-**能力關卡：** 生產部署會強制執行命名能力。每個欄位所需的具體權限都在行內註明。在沒有所需能力的情況下呼叫變更會引發 `PermissionError`。平台管理員角色可繞過所有能力檢查。
+**能力。** 帶有身分驗證的部署會強制執行命名能力。下面的每個欄位都指明它所需的權限。在沒有所需能力的情況下呼叫變更操作會引發 `PermissionError`。平台管理員角色可繞過所有能力檢查。
 
-**網域關卡：** 若干變更還會檢查物件所屬的網域。一個作用網域限定為 `sales` 的呼叫者不能將資料表註冊到 `finance` 中、為其排隊一條 RLS 規則，或建立一個源資料表位於其不持有的網域中的關係。檢視受到更進一步的約束：檢視 SQL 讀取的每一張資料表都必須在呼叫者的網域範圍內，因為自由手寫的 SQL 否則會讓成員存取其作用網域之外的數據。
+**網域。** 若干變更操作還會檢查物件所屬的網域。範圍限定為 `sales` 網域的呼叫者，不能把資料表註冊到 `finance` 中、為其排入一條 RLS 規則，或建立來源資料表位於其不持有的網域中的關係。檢視的 SQL 讀取的每張資料表也必須在呼叫者的網域之內。否則，自由編寫的 SQL 會讓成員得到其範圍之外的數據。
 
-**角色繼承：** 父角色的能力會被子角色繼承。`createRole` 和 `deleteRole` 會拒絕形成迴圈，並阻止刪除有繼承者的角色。
+**角色繼承。** 父角色的能力會被子角色繼承。`createRole` 和 `deleteRole` 會拒絕形成循環，並阻止刪除有繼承者的角色。
 
 ---
 
@@ -73,7 +71,7 @@ query {
 }
 ```
 
-`passwordRef` 是指向組織保管庫的 `${secret:NAME}` 引用，絕不是字面憑證。
+`passwordRef` 是指向組織保管庫的 `${secret:NAME}` 引用。憑證本身從不傳回。
 
 #### `source(id: String!) → SourceType`
 
@@ -131,6 +129,10 @@ OpenAPI 數據來源的非 GET 操作（POST、PUT、PATCH、DELETE）。對於�
 #### `columnDependents(tableId: String!, renamed: [String!], removed: [String!]) → [ColumnDependentsType!]!`
 
 待處理的別名重命名或欄位刪除將破壞的構件。僅供參考：管理 UI 會在儲存前顯示此資訊，由管理員決定。必須在*儲存之前*呼叫，因為依賴項是針對該欄位目前所持有的暴露名稱編寫的。
+
+#### `embeddingEstimate(sourceId: String!, schemaName: String!, tableName: String!, columns: [String!]!) → EmbeddingEstimateType!`
+
+為這些欄位的文字建立嵌入需要多少開銷。每個欄位都給出其文字數量和大致的權杖數。答案還給出模型的處理速度、設定了價格時的價格，以及文字所送往的服務。`status` 說明這些行是已計數、已估算還是未讀取。需要 `table_registration`。
 
 #### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
 
@@ -211,7 +213,7 @@ OpenAPI 數據來源的非 GET 操作（POST、PUT、PATCH、DELETE）。對於�
 
 #### `cacheStats → CacheStatsType`
 
-快取統計資訊。設定了 Redis 時傳回帶有完整執行指標的 `storeType: "redis"`；使用內嵌 fakeredis 儲存時傳回 `storeType: "memory"`；未設定快取時傳回 `storeType: "noop"`。
+快取統計資訊。設定了 Redis 時傳回帶有完整執行指標的 `storeType: "redis"`，其中包括 `skippedWrites`，即因 Redis [沒有空間](configuration.md#size-redis-for-large-graphql-answers)而略過的快取寫入；使用內嵌 fakeredis 儲存時傳回 `storeType: "memory"`；未設定快取時傳回 `storeType: "noop"`。
 
 #### `cacheTableStats → [CacheTableStatType!]!`
 
@@ -251,6 +253,10 @@ query {
 #### `scheduledTasks → [ScheduledTaskType!]!`
 
 來自設定的排程觸發器及其執行時狀態。每個條目攜帶其 cron 運算式、`kind`（`webhook` 或 `sql`）、目前是否啟用、上次執行時間戳記（始終為 `null`；由排程器追蹤），以及來自 APScheduler 的下次計劃執行時間。
+
+#### `textEmbeddings(tableId: Int) → [TextEmbeddingType!]!`
+
+提供給呼叫者的每個 `natural_language` 欄位的嵌入，或一張資料表中這些欄位的嵌入：狀態、已處理的文字數與總數、服務拒絕的文字、速度、剩餘時間、最近一次完成的執行及其加入、更改和移除的內容、模型、服務，以及失敗執行的錯誤。`canManage` 說明呼叫者是否可以執行或暫停它們。
 
 ---
 
@@ -324,7 +330,7 @@ query {
 
 ### AI 助手 {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!], domainId: String, domains: [String!]) → String!`
 
 使用設定的 LLM 為資料表產生一到兩句話的描述。以兩種方式之一指名資料表：
 
@@ -333,7 +339,9 @@ query {
 
 任何其他參數組合都會被拒絕，訊息會指出所給出或缺少的參數。呼叫者需要 `table_registration`，並且必須能讀取數據來源：向指定網域開放的數據來源，可由能到達其中一個網域的呼叫者讀取。與任何已註冊資料表都不符的 `tableId` 會傳回說明性訊息。
 
-#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+`domains` 是網域篩選器的選擇；當選中部分網域而未選中其他網域時，UI 會傳送它。資料表所在的網域必須是其中之一，並且是呼叫者可以存取的網域，否則請求會被拒絕，不會向模型傳送任何內容。對於尚未註冊的資料表，`domainId` 指明它將註冊到的網域；給出 `domains` 時必須提供它。
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!], domainId: String, domains: [String!]) → String!`
 
 使用設定的 LLM 為單一欄位產生一句話的描述。資料表的指名方式與 `generateTableDescription` 相同，適用同樣的權限。提示會列出資料表的其他欄位，取自 `columns`，或在給出 `tableId` 時取自已註冊資料表的欄位。
 
@@ -344,6 +352,12 @@ query {
 #### `creationRequests → [CreationRequestType!]!`
 
 待處理的建立請求，對持有相應建立能力的呼叫者可見。當沒有 `create_relationship` 或 `create_view` 的成員提交一項需要權利持有者批准的請求時使用。關係請求向其 `create_relationship` 權利覆蓋其源資料表或目標資料表所在網域的使用者顯示，也向提出請求的使用者顯示。
+
+### 審批掛鈎 {: #approval-hook }
+
+#### `approvalHook → ApprovalHookStatusType!`
+
+[審批掛鈎](security.md#abac-approval-hook)是否生效（`configured`），以及其範圍是否為每張已註冊的資料表（`coversAll`）。資料表和數據來源的表單會在審批旗標旁邊顯示這一點。需要 `table_registration` 或 `source_registration`。
 
 ---
 
@@ -357,7 +371,7 @@ query {
 
 #### `updateSource(input: SourceInput!) → MutationResult`
 
-更新已有數據來源的連線參數、描述和設定，然後在其綁定的引擎上重新準備它、重建 schema 並協調其已載入的資料表，使在一個引擎下儲存的數據來源能由之後切換到的引擎提供服務。對檔案/SharePoint 數據來源斷開並重新掛載 pgwire 端點，使路徑變更立即生效。需要 `source_registration`。
+更新已有數據來源的連線參數、描述和設定，然後在其綁定的引擎上重新準備它、重建 schema 並協調其已載入的資料表，使在一個引擎下儲存的數據來源能由之後切換到的引擎提供服務。對檔案/SharePoint 數據來源斷開並重新掛載 pgwire 端點，使路徑變更立即生效。省略的 `approvalHook` 保留已儲存的旗標；null 會被拒絕（`schema.source_setting_null`）。需要 `source_registration`。
 
 #### `deleteSource(id: String!) → MutationResult`
 
@@ -383,9 +397,9 @@ query {
 
 設定按數據來源的 GraphQL 命名約定。
 
-#### `updateSourceAllowedDomains(sourceId: String!, allowedDomains: [String!]!) → MutationResult`
+#### `updateSourceAllowedDomains(sourceId: String!, allowedDomains: [String!]!, approvalHook: Boolean) → MutationResult`
 
-設定哪些網域可以使用某數據來源（空清單 = 不受限制）。需要 `source_registration`。
+設定哪些網域可以使用該數據來源（空清單 = 不受限制），並在給出 `approvalHook` 時，設定其資料表是否需要[審批掛鈎](security.md#abac-approval-hook)的批准。需要 `source_registration`。
 
 #### `stageKaggleDataset(token, owner, ref, idPrefix) → KaggleStageResultType`
 
@@ -413,7 +427,9 @@ query {
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
-更新一張現有資料表的別名、描述、欄位中繼資料、具體化檢視設定、即時投遞設定，以及輸入攜帶的設定（`gqlNamingConvention`、`roleTtl`、`replicate`、`writeGrants`、`cacheTtl`、`pagination`、`region`、`rowRules`、`draft`），在一個交易中完成，因此任何一項被拒絕，就不會儲存任何內容。省略的設定保留其已儲存的值。需要 `table_registration`。
+更新一張現有資料表的別名、描述、欄位中繼資料、具體化檢視設定、即時投遞設定，以及輸入攜帶的設定（`gqlNamingConvention`、`roleTtl`、`replicate`、`writeGrants`、`cacheTtl`、`pagination`、`region`、`rowRules`、`approvalHook`、`draft`），在一個交易中完成，因此任何一項被拒絕，就不會儲存任何內容。資料表或其某個欄位省略的設定保留其已儲存的值。null 或空清單會清除它；對不能為空的設定（`enableAggregates`、`materialize`、`approvalHook`）使用 null 會被拒絕（`schema.table_setting_null`）。需要 `table_registration`。
+
+輸入帶有讀取該資料表時的 `version`（`tables` 的 `version` 欄位）。如果更新沒有指明版本（`schema.version_missing`），或該資料表自那個版本以來已有變更（`schema.version_stale`，其 `params.changed` 指明變更的內容），更新會被拒絕，不儲存任何內容。資料表的寫入授權有變更時，只會拒絕帶有 `writeGrants` 的更新。答案的 `params.version` 是下一次更新要傳送的版本。
 
 #### `deleteTable(id: Int!) → MutationResult`
 
@@ -461,7 +477,7 @@ query {
 
 #### `createRelationship(input: RelationshipInput!) → MutationResult`
 
-建立關係。檢查看的是源資料表所在的網域（而非目標資料表）。跨網域的邊以 `needsReview: true` 儲存。沒有 `create_relationship` 的呼叫者會作為建立請求排隊。junction（多對多）邊要求鍵清單長度相同。在寫入任何內容之前點名拒絕：已存在的 id（`schema.relationship_id_taken`）；無法解析到任何已註冊資料表或解析到多張資料表的資料表名稱（`schema.relationship_unknown_source`、`_target`、`_junction`、`schema.relationship_ambiguous_table`）；已被同一源資料表的另一個關係佔用的 Cypher 或 GraphQL 別名（`schema.relationship_alias_taken`、`schema.relationship_graphql_alias_taken`）。資料表以其虛擬名稱指定：有別名時即為其別名。
+建立關係。檢查看的是源資料表所在的網域（而非目標資料表）。跨網域的邊以 `needsReview: true` 儲存。沒有 `create_relationship` 的呼叫者會作為建立請求排隊。junction（多對多）邊要求鍵清單長度相同。在寫入任何內容之前拒絕：已存在的 id（`schema.relationship_id_taken`）；無法解析到任何已註冊資料表或解析到多張資料表的資料表名稱（`schema.relationship_unknown_source`、`_target`、`_junction`、`schema.relationship_ambiguous_table`）；已被同一源資料表的另一個關係佔用的 Cypher 或 GraphQL 別名（`schema.relationship_alias_taken`、`schema.relationship_graphql_alias_taken`）。資料表以其虛擬名稱指定：有別名時即為其別名。
 
 #### `updateRelationship(input: RelationshipInput!) → MutationResult`
 
@@ -541,7 +557,7 @@ query {
 
 #### `createTag(input: TagInput!) → MutationResult`
 
-建立標籤定義。已存在的 id 會被拒絕（`schema.tag_id_taken`）。系統標籤和派生標籤不能被重新定義。`appliesTo` 必須是 `["source", "table", "column", "relationship", "command"]` 的非空子集。
+建立標籤定義。已存在的 id 會被拒絕（`schema.tag_id_taken`）。系統標籤和派生標籤不能被重新定義。`appliesTo` 必須是 `["source", "domain", "table", "column", "relationship", "command", "command_column", "product", "term", "rls_rule", "role", "metric", "agent", "document", "section"]` 的非空子集。
 
 #### `updateTag(input: TagInput!) → MutationResult`
 
@@ -561,7 +577,7 @@ query {
 mutation { assignTag(input: {tagId: "pii", objectType: "term", termId: 12}) { success code params } }
 ```
 
-在欄位上，`alsoTerm: true` 會改為把標籤加在該欄位的術語上。結果中的 `params.covers` 說明標籤涵蓋多少欄位：對於欄位，是它的術語持有的其他欄位數；對於術語，是它持有的欄位數。以下情況會被明確拒絕：術語上的非 `pii` 標籤（`tag.not_on_terms`）、不是屬性的術語（`tag.term_not_property`）、草稿術語（`tag.term_not_live`，「定義 *術語* 後才能標記」），以及使用 `alsoTerm` 時的鍵欄位（`tag.key_column`）或沒有術語的欄位（`tag.column_has_no_term`）。直接標記的欄位需要提供原因。
+在欄位上，`alsoTerm: true` 會改為把標籤加在該欄位的術語上。結果中的 `params.covers` 說明標籤涵蓋多少欄位：對於欄位，是它的術語持有的其他欄位數；對於術語，是它持有的欄位數。以下情況會被拒絕：術語上的非 `pii` 標籤（`tag.not_on_terms`）、不是屬性的術語（`tag.term_not_property`）、草稿術語（`tag.term_not_live`，「定義 *術語* 後才能標記」），以及使用 `alsoTerm` 時的鍵欄位（`tag.key_column`）或沒有術語的欄位（`tag.column_has_no_term`）。直接標記的欄位需要提供原因。
 
 #### `unassignTag(input: TagAssignmentInput!) → MutationResult`
 
@@ -642,6 +658,18 @@ mutation { assignTag(input: {tagId: "pii", objectType: "term", termId: 12}) { su
 #### `toggleScheduledTask(taskId: String!, enabled: Boolean!) → MutationResult`
 
 在設定檔中啟用或停用一個排程工作。
+
+#### `runTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+在背景啟動該欄位嵌入的重新整理。該欄位暫停時會被拒絕。需要在資料表所在的網域中擁有 `table_registration`。
+
+#### `pauseTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+暫停該欄位的嵌入，並停止正在進行的執行。暫停狀態在重新啟動之後仍然保留。需要在資料表所在的網域中擁有 `table_registration`。
+
+#### `resumeTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+恢復該欄位已暫停的嵌入並執行它們。需要在資料表所在的網域中擁有 `table_registration`。
 
 ---
 
@@ -759,6 +787,8 @@ mutation {
 | `mvGrain` | 快照粒度：`daily`、`weekly`、`monthly`、`annual`，或自定義的 `3WE` / `LFR` |
 | `viewSql` | 派生檢視的 SQL |
 | `viewMetrics` | 聲明式的、由指標組成的檢視規範——與 `viewSql` 互斥 |
+| `computedColumns` | 資料表的[計算欄位](modeling.md#computed-columns)，`[{ name, expression }]`，在儲存時檢查 |
+| `freshnessGate` | 每次讀取是否先檢查複本是最新的；`null` 繼承數據來源的值 |
 | `dqContract` | YAML/JSON 數據品質契約文字 |
 | `queryTemplate` | Neo4j 資料表的 Cypher |
 | `live` | SSE/Kafka 推送的即時投遞設定 |
@@ -766,6 +796,7 @@ mutation {
 | `gqlNamingConvention` | 資料表的 GraphQL 命名慣例；`null` 表示繼承。省略時，新資料表繼承，更新則保留已儲存的值 |
 | `roleTtl` | 完整的角色對 TTL 清單，`[{ role, ttl }]` |
 | `replicate` | 資料表幾時由其副本提供；`null` 繼承數據來源的值 |
+| `mdmMapping` | 該資料表是[規範 MDM 對照表](entity-resolution.md#the-canonical-mdm-crosswalk-table)，它指明的每個實體都會讀取它。欠缺其中任何一個欄位的儲存會被拒絕，並指明該欄位 |
 | `writeGrants` | 資料表完整的寫入限制集合；需要 `masking_config` |
 | `draft` | `false` 發佈該資料表；否則註冊後為草稿 |
 | `cacheTtl` | 資料表自身的 Cache TTL；`null` 表示冇自身的 |

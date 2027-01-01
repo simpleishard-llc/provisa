@@ -18,7 +18,10 @@ with Jev's re-score where there is one) reach the measure cutoff, with no upper 
 or above the threshold are measured too; below the cutoff a pair is left out unmeasured. Where it
 is measured its key match counts in its Score and may raise or lower it; a low overlap rules it
 out. In a run where the key match is the only test every candidate is measured and its key match
-is its Score. Without Key value overlap a pair under the threshold is left out, unmeasured."""
+is its Score.
+
+REQ-413 (amended 2026-12-23): without Key value overlap a pair that would start selected, at or
+above the threshold, is measured; one under it is left out, unmeasured."""
 
 # Requirements: REQ-413, REQ-1789
 
@@ -96,7 +99,7 @@ async def _judged(
 ):
     events: list[tuple[str, list]] = []
     tally = Tally(total=1, threshold=threshold)
-    kv = KeyValues(_Measure(events, scores), cutoff, only=only) if key_values else None
+    kv = KeyValues(_Measure(events, scores), cutoff if key_values else None, only=only)
     out = await judged(
         list(found), list(apart), kv, refine(events) if refine else None, tally, list(zeros)
     )
@@ -219,13 +222,30 @@ async def test_the_measured_pairs_are_chosen_on_the_models_confidence_with_jevs(
     assert _left(tally).measure is None
 
 
-async def test_without_key_value_overlap_a_band_pair_is_left_out_below_the_threshold_unmeasured():
+async def test_without_key_value_overlap_only_what_would_start_selected_is_measured():
+    # REQ-413 (amended 2026-12-23): HIGH is measured before it can start selected; BAND and LOW
+    # are left out below the threshold, unmeasured.
     out, tally, events = await _judged([HIGH, BAND, LOW], key_values=False)
     assert [p.start[1] for p in out] == ["high"]
     assert _reasons(tally) == {"band": BELOW_THRESHOLD, "low": BELOW_THRESHOLD}
     assert all(_left(tally, i).measure is None for i in range(2))
     assert all(_left(tally, i).score is None for i in range(2))
-    assert events == [] and tally.measured == 0
+    assert events == [("measure", [(1, "high")])] and tally.measured == 1
+    assert out[0].score == KEY_SCORE
+
+
+async def test_without_key_value_overlap_a_low_measure_keeps_the_pair_listed():
+    out, tally, _ = await _judged([HIGH], key_values=False, scores={"high": 0.0})
+    assert [(p.start[1], p.score, p.rank) for p in out] == [("high", 0.0, 0.0)]
+    assert tally.below_threshold == 0
+
+
+async def test_without_key_value_overlap_a_pair_jev_raises_to_the_threshold_is_measured():
+    # Left out on the model's confidence, its Score would still tick it: it is measured first.
+    raised = _semantic((1, "raised"), (2, "id"), 0.6)
+    _, tally, events = await _judged([raised], key_values=False, refine=lambda ev: _jev(ev, 0.95))
+    assert events == [("jev", [(1, "raised")]), ("measure", [(1, "raised")])]
+    assert _left(tally).score == KEY_SCORE and _reasons(tally) == {"raised": BELOW_THRESHOLD}
 
 
 async def test_a_pair_whose_columns_are_not_compared_is_never_measured():

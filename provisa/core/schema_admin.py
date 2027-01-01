@@ -200,6 +200,27 @@ user_profiles = Table(
     Column("last_seen", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
+# REQ-1263, REQ-2219: what each person's last sign-in with the identity provider said that a personal
+# access token of theirs is held to (provisa/auth/owner_sign_ins.py): the role claims and the
+# entitlement lists it carried, the lists NULL when they could not be read, until ``ends_at``; and
+# the name they signed in by, which a directory that can be asked again is asked by. ``read_by`` is
+# the digest of the provider settings it was read under, ``said`` of what it said. ``issued_at``
+# says which of two sign-ins is the later one, NULL where the credential does not say when it was
+# issued. Kept where the credential is validated, on every transport; never administered.
+user_sign_ins = Table(
+    "user_sign_ins",
+    metadata,
+    Column("user_id", Text, primary_key=True),
+    Column("provider", Text, nullable=False),
+    Column("read_by", Text, nullable=False),
+    Column("said", Text, nullable=False),
+    Column("login_name", Text),
+    Column("roles", JSON, nullable=False),
+    Column("lists", JSON(none_as_null=True)),
+    Column("issued_at", DateTime(timezone=True)),
+    Column("ends_at", DateTime(timezone=True)),
+)
+
 user_org_memberships = Table(
     "user_org_memberships",
     metadata,
@@ -476,6 +497,20 @@ ended_sandboxes = Table(
     Column("org_id", Text, primary_key=True),
     Column("demo", Text, nullable=False),
     Column("ended_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)
+
+# REQ-2006: one row for each visit to a live demo, counted by demo, by the link that brought it and by
+# whether a query was run (provisa/api/demo_visits.py). It says nothing of who the visitor was, and has
+# no foreign key: it outlives the sandbox, whose org is deleted when the visit is over.
+demo_visits = Table(
+    "demo_visits",
+    metadata,
+    Column("org_id", Text, primary_key=True),
+    Column("demo", Text, nullable=False),
+    Column("came_from", Text, nullable=False),
+    Column("opened_at", DateTime(timezone=True), nullable=False),
+    # When the visit's first query was run; null when none was.
+    Column("queried_at", DateTime(timezone=True)),
 )
 
 # REQ-2006: when each sandbox tier on the sandbox VM was last in use, by the region it serves (the
@@ -1139,6 +1174,7 @@ REGISTRY_TABLES = [
     orgs,
     org_encryption_keys,
     user_profiles,
+    user_sign_ins,
     user_org_memberships,
     org_auto_join_optouts,
     local_users,
@@ -1162,6 +1198,7 @@ REGISTRY_TABLES = [
     minted_call_tokens,
     demo_sandboxes,
     ended_sandboxes,
+    demo_visits,
     sandbox_tier_use,
     demo_template_readiness,
     scram_credentials,

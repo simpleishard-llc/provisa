@@ -54,6 +54,23 @@ glossary_terms:
   calculation_method: "The adoption inquiries whose status is converted, divided by every adoption inquiry."
   domains:
   - pet-store
+  edges:
+  - to: adoption inquiry
+    rel_type: DERIVED_FROM
+# The adoption_inquiries metric reads what this term names, so the term reaches data (REQ-1387).
+- name: adoption inquiry
+  approve: true
+  definition: "An inquiry from a customer who wants to adopt the pet it is about."
+  domains:
+  - pet-store
+  edges:
+  - to: inquiry type
+    rel_type: VALID_VALUE_OF
+- name: inquiry type
+  approve: true
+  definition: "What a customer's inquiry is about: adopting the pet, or a general question."
+  domains:
+  - pet-store
 - name: personnel record
   approve: true
   definition: "An employee's role and tenure at the shelter, held for staffing and\
@@ -106,8 +123,8 @@ glossary_terms:
   edges:
   - to: shift coverage
     rel_type: PART_OF
-# REQ-2281: the demo's entities, each a kind of term. The inventory names a pet, the store's customer
-# list names a customer and the referral list names a vet. One row of its table is one of it.
+# REQ-2281, REQ-2475: the demo's entities. The inventory names a pet; a party is one person, whom the
+# store's customer list, its referral list and the shelter's staff may each know in a role of its own.
 - name: pet
   approve: true
   definition: "An animal the store holds in inventory, for sale or in permanent care."
@@ -118,26 +135,80 @@ glossary_terms:
     - {table: pets, column: name, role: name}
     canonical:
     - {table: pets, column: name}
-- name: customer
+# Rows holding one email are one person. A name alone is weaker: two similar names that no email
+# joins are suggested for review and never merged. Names are compared within a last name, since a
+# short form such as Bob shares neither the first word nor the sound of Robert.
+- name: party
   approve: true
-  definition: "A person who has asked the store about a pet, to adopt it or to learn about it."
+  definition: "A person the store or the shelter deals with, whatever role each knows them in."
   domains:
   - pet-store
+  - shelter
   entity:
     groundings:
-    - {table: users, column: name, role: name}
+    - {table: users, column: name, role: name, term: customer}
+    - {table: users, column: email, role: identifier, key_space: email_address, term: customer}
+    - {table: employees, column: full_name, role: name, term: employee}
+    - {table: employees, column: email, role: identifier, key_space: email_address, term: employee email}
+    # An SSN identifies an employee, and no record of a party holds it: Not a source.
+    - {table: employees, column: ssn, role: withdrawn}
+    - {table: vets, column: name, role: name, term: vet}
+    - {table: vets, column: email, role: identifier, key_space: email_address, term: vet email}
     canonical:
     - {table: users, column: name}
+    - {table: employees, column: full_name}
+    - {table: vets, column: name}
+    fuzzy_threshold: 0.7
+    blocking_keys: [last_token]
+- name: customer
+  approve: true
+  definition: "A person who has asked the store about a pet, to adopt it or to learn about it, or has adopted one."
+  domains:
+  - pet-store
+  edges:
+  - to: party
+    rel_type: KIND_OF
 - name: vet
   approve: true
   definition: "A veterinarian the store refers a pet to, at an outside practice."
   domains:
   - pet-store
-  entity:
-    groundings:
-    - {table: vets, column: name, role: name}
-    canonical:
-    - {table: vets, column: name}
+  edges:
+  - to: party
+    rel_type: KIND_OF
+- name: veterinarian
+  approve: true
+  definition: "The full word for a vet: a practitioner of animal medicine the store refers a pet to."
+  domains:
+  - pet-store
+  edges:
+  - to: vet
+    rel_type: SYNONYM_OF
+# REQ-2141: the store keeps one account per email, so users.email is a key and is on the customer class.
+# Nothing makes a vet's email unique, so it is a Property, its own term. So is an employee's.
+- name: vet email
+  approve: true
+  definition: "The email address the store writes to a vet at; one address, one vet."
+  domains:
+  - pet-store
+- name: employee
+  approve: true
+  definition: "A person on the shelter's staff."
+  domains:
+  - shelter
+  edges:
+  - to: party
+    rel_type: KIND_OF
+- name: employee email
+  approve: true
+  definition: "An employee's work email address; one address, one employee."
+  domains:
+  - shelter
+- name: adoption
+  approve: true
+  definition: "A pet going home with a customer, on the day it did."
+  domains:
+  - pet-store
 domains:
 - description: "Pet store \u2014 Petstore public API (OpenAPI), internal inventory\
     \ (PG), and customer inquiries (SQLite) federated into one virtual database"
@@ -264,6 +335,14 @@ metrics:
   datatype: double
   description: The share of adoption inquiries that converted to an adoption
   term: adoption rate
+  visible_to:
+  - data_steward
+  - pet_analyst
+- name: adoption_inquiries
+  expression: SUM(CASE WHEN inquiries.inquiry_type = 'adoption' THEN 1 ELSE 0 END)
+  datatype: bigint
+  description: Number of inquiries that ask to adopt a pet
+  term: adoption inquiry
   visible_to:
   - data_steward
   - pet_analyst
@@ -466,6 +545,19 @@ relationships:
   via_source_column: user_id
   via_target_column: pet_id
   via_label_source: fixed
+# The pets a customer adopted: each adoption names its user and its pet.
+- alias: ADOPTED
+  cardinality: one-to-many
+  id: users-adopted-pets
+  relation_kind: related
+  source_column: id
+  source_table_id: users
+  target_column: id
+  target_table_id: pets
+  via_table: adoptions
+  via_source_column: user_id
+  via_target_column: pet_id
+  via_label_source: fixed
 - cardinality: one-to-many
   id: pets-in-playgroups
   relation_kind: related
@@ -478,7 +570,7 @@ relationships:
   via_target_column: playgroup_id
   via_label_source: table
 roles:
-- capabilities: [data_product_read, glossary_read, query_development, usage]
+- capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - pet-store
   - shelter
@@ -907,10 +999,6 @@ tables:
       visible_to:
       - data_steward
       - pet_analyst
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
     visible_to:
     - data_steward
     - pet_analyst
@@ -945,6 +1033,11 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: "Contact details and department for a single staff member \u2014 use\
     \ to route assignment requests or resolve scheduling conflicts"
   domain_id: shelter
@@ -967,10 +1060,6 @@ tables:
       visible_to:
       - data_steward
       - pet_analyst
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
     visible_to:
     - data_steward
     - pet_analyst
@@ -1005,13 +1094,51 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: "All staff eligible for breed assignments \u2014 use to identify who\
     \ can be assigned or scheduled"
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
   class_term: employee
+  computed_columns:
+  - {name: full_name, expression: "first_name || ' ' || last_name"}
+  - {name: email, expression: "contact->>'email'"}
   table: employees
+# REQ-2475: the employees as people, a full name and an email, without the SSN. The roster is the
+# employee's own table; this view only refers to it.
+- columns:
+  - description: Identifier of the shelter employee
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee's full name
+    name: full_name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Employee's work email address
+    name: email
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Shelter staff by full name and work email \u2014 use to recognize an employee among\
+    \ the store's customers and vets"
+  domain_id: shelter
+  schema: views
+  source_id: __derived__
+  table: employee_directory
+  view_sql: SELECT "id", "first_name" || ' ' || "last_name" AS "full_name", "contact"->>'email' AS
+    "email" FROM "shelter"."employees"
 - columns:
   - description: Identifier of the inquiry
     name: id
@@ -1363,6 +1490,39 @@ tables:
   source_id: inquiries-sqlite
   class_term: inquiry
   table: inquiries
+# REQ-2475: an adoption is recorded apart from asking about a pet. The junction behind ADOPTED.
+- columns:
+  - description: Identifier of the adoption
+    name: id
+    is_primary_key: true
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet that was adopted
+    name: pet_id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Customer who adopted the pet
+    name: user_id
+    data_type: bigint
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Date the pet went home
+    name: adopted_on
+    data_type: date
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: "Adoptions \u2014 which customer took which pet home, and when"
+  domain_id: pet-store
+  schema: default
+  source_id: inquiries-sqlite
+  class_term: adoption
+  table: adoptions
 - columns:
   - description: Whether the pet is currently available for purchase
     name: available
@@ -1378,6 +1538,7 @@ tables:
     - pet_analyst
   - description: Unique identifier for the pet record
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -1478,6 +1639,11 @@ tables:
     data_type: varchar
     visible_to:
     - pet_analyst
+    - data_steward
+  - description: Vet's email address
+    name: email
+    data_type: varchar
+    visible_to:
     - data_steward
   description: "Veterinarians the store refers pets to"
   domain_id: pet-store
@@ -1786,10 +1952,12 @@ tables:
   - description: Customer's email address
     name: email
     data_type: varchar
+    is_alternate_key: true
     visible_to:
     - data_steward
   - description: Identifier of the customer
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -1805,7 +1973,7 @@ tables:
     data_type: varchar
     visible_to:
     - data_steward
-  description: Prospective adopters who have submitted inquiries
+  description: Customers — people who have asked about a pet or adopted one
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
@@ -1816,7 +1984,7 @@ tables:
   - {role: org_admin, operation: update, columns: [created_at, email, id, name, phone]}
   - {role: org_admin, operation: delete}
 # REQ-1375: the system pii tag on every demo column that carries contact or identity data — the
-# employee contact object holds email, phone and ssn as nested fields, so the tag sits on the column.
+# employee contact object holds email and phone as nested fields, so the tag sits on the column.
 tag_assignments:
 # REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
 - tag_id: identifier
@@ -1829,8 +1997,32 @@ tag_assignments:
   column_name: contact
 - tag_id: pii
   object_type: column
+  table_ref: graphql-demo.graphql.employee
+  column_name: ssn
+- tag_id: identifier
+  object_type: column
+  table_ref: graphql-demo.graphql.employee
+  column_name: ssn
+- tag_id: pii
+  object_type: column
   table_ref: graphql-demo.graphql.employees
   column_name: contact
+- tag_id: pii
+  object_type: column
+  table_ref: graphql-demo.graphql.employees
+  column_name: ssn
+- tag_id: identifier
+  object_type: column
+  table_ref: graphql-demo.graphql.employees
+  column_name: ssn
+- tag_id: pii
+  object_type: column
+  table_ref: __derived__.views.employee_directory
+  column_name: email
+- tag_id: pii
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.vets
+  column_name: email
 - tag_id: pii
   object_type: column
   table_ref: petstore-api.default.get_user_by_name

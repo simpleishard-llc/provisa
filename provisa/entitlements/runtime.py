@@ -17,10 +17,11 @@ A transport that authenticates a person binds them once per call
   doing (a model build, a scheduled job), which is not masked;
 * :func:`current_mask_hash` is what a cache key includes, empty when nothing is narrowed;
 * :func:`govern_for_request` narrows a role's governance context to the request's mask;
+* :func:`reaches_agent` is whether the person may use an agent (REQ-2465);
 * :func:`warnings` is what a sign-in or the names report shows of a person's lists.
 """
 
-# Requirements: REQ-2219
+# Requirements: REQ-2219, REQ-2465
 
 from __future__ import annotations
 
@@ -32,11 +33,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from provisa.agents.offer import granted
 from provisa.entitlements.index import (
     WILDCARD,
     Finding,
     ObjectIndex,
     OwnedObjects,
+    agent_index,
     build_index,
     check_lists,
     covers,
@@ -192,13 +195,31 @@ def _members(role_id: str) -> tuple[str, ...]:
     return members_of(role_id)
 
 
+def every_agent(state: Any) -> tuple[tuple[str, str], ...]:
+    """(name, domain id) of every agent of the model (REQ-2465)."""
+    return tuple((name, domain_id) for name, domain_id, _roles in state.agent_refs)
+
+
+def _granted_agents(state: Any, role_id: str) -> tuple[tuple[str, str], ...]:
+    """(name, domain id) of each agent granted to ``role_id`` or a role it inherits from: the
+    ceiling of what a list can select of them (REQ-2465)."""
+    from provisa.security.meta_role import reader_chain  # noqa: PLC0415
+
+    return tuple(
+        (name, domain_id)
+        for name, domain_id, roles in state.agent_refs
+        if granted({"roles": roles}, reader_chain(state, role_id))
+    )
+
+
 def _index(state: Any, version: tuple, role_id: str, context: Any) -> ObjectIndex:
     """The objects of ``role_id``'s schema, whose compilation context is ``context``, in bit
     order; built once per model version."""
     names = state.names_table
     products = tuple(state.data_product_refs)
     return state.entitlement_masks.index(
-        (version, role_id), lambda: build_index(names, context, products)
+        (version, role_id),
+        lambda: build_index(names, context, products, _granted_agents(state, role_id)),
     )
 
 
@@ -231,7 +252,9 @@ def _compute(
     context = _role_context(state, role_id)
     if context is None:
         raise RuntimeError(f"role {role_id!r} has no schema to compute entitlements against")
-    model_index = cache.index((version, "*"), lambda: build_index(names, None, products))
+    model_index = cache.index(
+        (version, "*"), lambda: build_index(names, None, products, every_agent(state))
+    )
     members: list[MemberInput] = []
     findings: list[Finding] = []
     owned = owned_of(state)
@@ -271,6 +294,31 @@ def names_anyone(state: Any, role_id: str) -> bool:
         or any(state.idp_entitlements.values())
         or any(state.role_owner_rows.values())
         or any(role_defaults(state.roles.get(member, {})) for member in _members(role_id))
+    )
+
+
+@dataclass(frozen=True)
+class RoleLists:
+    """What narrows one person acting as one role: per kind, where the list in force comes from and
+    what it names, and the dated entries that have ended. No model is read for it."""
+
+    lists: Mapping[str, tuple[str, frozenset[str]]]
+    ended: tuple[ExpiryRule, ...]
+
+
+def held_of(state: Any, user_id: str) -> HeldEntitlements:
+    """What Provisa holds for the person ``user_id``."""
+    return state.held_entitlements.get(user_id, _NOTHING_HELD)
+
+
+def role_lists(
+    role: Mapping[str, Any], role_id: str, idp: IdpLists, held: HeldEntitlements, now: datetime
+) -> RoleLists:
+    """What narrows, at ``now``, a person holding ``idp`` and ``held`` who acts as ``role``."""
+    listed = effective_lists(role_id, idp, held, role_defaults(role))
+    return RoleLists(
+        {kind: (of.origin, frozenset(of.identifiers)) for kind, of in listed.items()},
+        tuple(r for r in held.expiries if r.role_id == role_id and r.ends_at <= now),
     )
 
 
@@ -439,6 +487,40 @@ def reaches_domain(state: Any, spellings: Collection[str], capabilities: Collect
     under it), through a role they act as that holds one of ``capabilities`` (REQ-2219, REQ-2266:
     a domain's owner is whoever ``domain_steward`` reaches it for)."""
     return _reaches(state, "domains", tuple((s.lower(),) for s in spellings), capabilities)
+
+
+def reaches_agent(state: Any, role_id: str, agent: Mapping[str, Any]) -> bool:
+    """Whether the bound person, acting as ``role_id``, is entitled to ``agent`` (its stored row):
+    the one question every way to an agent asks (REQ-2465).
+
+    The roles the agent is granted to are the ceiling: it is reached through a role they act as
+    that is granted it, or inherits from one that is, by that role's own lists, less what a passed
+    expiry rule ended. No list means what the role is granted; an empty one means none. It is read
+    from the agent's row, so it holds from the save, whatever model is built, and for a role with
+    no schema. Raises when no person is bound: an agent is offered to a person, and no person
+    cannot be read as anyone."""
+    from provisa.security.meta_role import reader_chain  # noqa: PLC0415
+
+    request = _current.get()
+    if request is None:
+        raise RuntimeError("no person is bound to this call: who may use an agent cannot be read")
+    held = held_of(state, request.user_id)
+    now = datetime.now(UTC)
+    index = agent_index(agent["name"], agent["domain_id"])
+    acting = (*_members(role_id), *state.meta_qualifiers.get(role_id, ()))
+    for member in dict.fromkeys(acting):
+        if not granted(agent, reader_chain(state, member)):
+            continue
+        # A derived role a request was named with has no definition of its own, so no defaults.
+        role = state.roles.get(member)
+        lists = effective_lists(
+            member, request.idp, held, {} if role is None else role_defaults(role)
+        )
+        rules = tuple(r for r in held.expiries if r.role_id == member)
+        reach = compute_mask(member, index, [MemberInput(member, lists, index, rules)], (), now)
+        if reach.bits:
+            return True
+    return False
 
 
 def warnings(state: Any, role_id: str) -> tuple[Finding, ...]:

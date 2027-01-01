@@ -272,26 +272,26 @@ def test_two_resolutions_at_once_in_one_process_each_extract_whole(tmp_path, mon
 
 _REGISTRY_ENV = ("npm_config_registry", "NPM_CONFIG_REGISTRY")
 
-#: `npm view @oven/bun-<platform>@1.4.2 dist.integrity`, verbatim.
+#: `npm view @oven/bun-<platform>@1.4.5 dist.integrity`, verbatim.
 _BUN_NPM = {
     DARWIN_ARM64: (
         "@oven/bun-darwin-aarch64",
-        "sha512-MXdZkP1featqxZ+/VTXWG1BVjM4OGBehVY2Q88EeUj/7L0UMeCGItmyPYTN+wxvlGJ6F66JEtzsw+GvQWewnag==",
+        "sha512-4MIFXHmctH2EhAxLXm2/qxNtv17dFtLJylvaOCsrgq6KSqHTs6eW5YSrJjRbJxYUJaR901fsN8JfZOa+CsWpWQ==",
         "package/bin/bun",
     ),
     LINUX_X64: (
         "@oven/bun-linux-x64",
-        "sha512-9/E/UXOTpSo3YsV5g+FhtTd/qTpiWoKuxS12cqtuYA1ssu9fRAoPQnipFgGyck3tWO63iUdxBiygq+kELFawng==",
+        "sha512-IWX9BELoGHAUtMonkeSaNaZwXzRk+oDw6Mk+HBFXd3KHYIBNBsIGRupMZPcgNoDbJpLu6gAJjIoIVPZtt1aJ1g==",
         "package/bin/bun",
     ),
     LINUX_ARM64: (
         "@oven/bun-linux-aarch64",
-        "sha512-3BBP9ovJ2RGHFH6Ae1CAtxNtG1+YY6GD6rmYbsUosoAk9+OEl6zeDQ/k4fBkc6dYOJCtWnx8hUxzNzQATSmvYQ==",
+        "sha512-4BXmsSKnjOrlGWqZV4x/oWa7AVoR+B6lCXddMzOAXBIm3t50eslg9wb66gmtW1AamEQ1l1CDvmmruysEhqOWMg==",
         "package/bin/bun",
     ),
     WINDOWS_X64: (
         "@oven/bun-windows-x64",
-        "sha512-+bN6OuVld/9diT/RLSXSW7JE6CvNE3gL9XsAEjULi1nUsXd6DNO6GuA9jNdNb3r8PdJFnYHr5aypNV1Oj3Rd9g==",
+        "sha512-FNvply651vcE/GHgNWz6mZvhmkwBuu8Hw54oNzA+CQog+HW+542rXQmZqNHRkFxazD9L3xi+iTtvO3engAgJfw==",
         "package/bin/bun.exe",
     ),
 }
@@ -311,10 +311,10 @@ def public_registry(monkeypatch):
 def test_bun_is_pinned_to_oven_npm_packages_by_their_published_integrity(key, public_registry):
     package, integrity, executable = _BUN_NPM[key]
     pin = code_runtimes.RUNTIMES["bun"]
-    assert pin.version == "1.4.2"
+    assert pin.version == "1.4.5"
     asset = pin.asset(key)
     basename = package.split("/")[1]
-    assert pin.url(asset) == (f"https://registry.npmjs.org/{package}/-/{basename}-1.4.2.tgz")
+    assert pin.url(asset) == (f"https://registry.npmjs.org/{package}/-/{basename}-1.4.5.tgz")
     assert asset.algorithm == "sha512"
     assert asset.digest == base64.b64decode(integrity.removeprefix("sha512-")).hex()
     assert asset.executable == executable
@@ -339,7 +339,7 @@ def test_an_npm_runtime_comes_from_the_configured_registry(monkeypatch, variable
     monkeypatch.setenv(variable, configured)
     pin = code_runtimes.RUNTIMES["bun"]
     assert pin.url(pin.asset(LINUX_X64)) == (
-        "https://art.example.test/api/npm/npm-remote/@oven/bun-linux-x64/-/bun-linux-x64-1.4.2.tgz"
+        "https://art.example.test/api/npm/npm-remote/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5.tgz"
     )
 
 
@@ -393,4 +393,4 @@ def test_an_npm_tarball_whose_sha512_is_not_the_published_integrity_is_refused(
 
 def test_an_npm_integrity_other_than_sha512_is_refused_at_pin_time():
     with pytest.raises(ValueError, match="sha512"):
-        npm_asset("@oven/bun-linux-x64", "1.4.2", "sha1-AAAA", "package/bin/bun")
+        npm_asset("@oven/bun-linux-x64", "1.4.5", "sha1-AAAA", "package/bin/bun")

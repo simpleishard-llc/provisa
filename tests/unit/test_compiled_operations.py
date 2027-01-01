@@ -22,6 +22,7 @@ import fnmatch
 import importlib
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,7 +44,9 @@ OPERATIONS = (
     "http_graphql",
     "listener",
     "mysqlexec",
+    "sqliteexec",
     "freshness",
+    "graph",
 )
 
 
@@ -75,7 +78,8 @@ def test_every_crate_under_rust_ops_is_an_operation_the_module_links():
 
 @pytest.mark.parametrize("name", OPERATIONS)
 def test_an_operation_cannot_take_the_gil_outside_its_python_module(name):
-    """The crate's core builds without pyo3: only src/python.rs, behind the feature, names it."""
+    """The crate's core builds without pyo3: only src/python.rs and its own modules (src/python/),
+    behind the feature, name it."""
     cargo = _toml(OPS / name / "Cargo.toml")
     assert cargo["dependencies"]["pyo3"]["optional"] is True
     # An operation whose classes take another's (a session) has that one's classes with it.
@@ -86,11 +90,18 @@ def test_an_operation_cannot_take_the_gil_outside_its_python_module(name):
     if encoder is not None:
         assert encoder["optional"] is True
         optional.add("dep:json_encoder")
+    # PackStream's core writes a Bolt answer without Python: only its own feature links it.
+    if "packstream_encoder" in cargo["dependencies"]:
+        packstream = _toml(REPO / "rust" / "encoders" / "packstream" / "Cargo.toml")
+        assert packstream["dependencies"]["pyo3"]["optional"] is True
+        assert "default" not in packstream["features"]
+        optional.add("packstream_encoder/python")
     assert set(cargo["features"]) == {"python"}
     assert "dep:pyo3" in cargo["features"]["python"]
     assert set(cargo["features"]["python"]) <= optional
-    for path in (OPS / name / "src").rglob("*.rs"):
-        if path.name != "python.rs":
+    source = OPS / name / "src"
+    for path in source.rglob("*.rs"):
+        if path != source / "python.rs" and source / "python" not in path.parents:
             assert "pyo3" not in path.read_text(), path
     assert (
         '#[cfg(feature = "python")]\npub mod python;' in (OPS / name / "src" / "lib.rs").read_text()
@@ -301,13 +312,26 @@ def test_the_crates_own_tests_pass(tmp_path):
     cores link no Python, so the test binaries need none."""
     crates = sorted(path.parent.name for path in OPS.glob("*/Cargo.toml"))
     done = subprocess.run(
-        ["cargo", "test", "--locked", *(a for n in crates for a in ("-p", f"ops_{n}"))],
+        [
+            "cargo",
+            "test",
+            "--color=never",
+            "--locked",
+            *(a for n in crates for a in ("-p", f"ops_{n}")),
+        ],
         cwd=REPO / "rust" / "encoders",
         env={**os.environ, "CARGO_TARGET_DIR": str(tmp_path / "target")},
-        capture_output=True,
+        # One stream: cargo names each test binary on stderr, and the binary's result is on stdout.
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
     )
-    assert done.returncode == 0, done.stdout + done.stderr
-    # Every crate ran tests of its own.
-    ran = [line for line in done.stdout.splitlines() if line.startswith("test result: ok.")]
-    assert len([line for line in ran if " 0 passed" not in line]) == len(crates), done.stdout
+    assert done.returncode == 0, done.stdout
+    # Every crate ran tests of its own, whatever test binaries it has besides (rust/ops/*/tests).
+    ran = re.findall(
+        r"Running unittests \S+ \(\S*[/\\]ops_(\w+)-[0-9a-f]+(?:\.exe)?\)"
+        r"(?:(?!Running |Doc-tests ).)*?^test result: ok\. [1-9]\d* passed",
+        done.stdout,
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    assert sorted(ran) == crates, done.stdout

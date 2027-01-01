@@ -68,9 +68,9 @@ def _rule_of(rules: list[dict], role: str) -> str | None:
 def test_the_inputs_are_each_served_link_tables_tagged_columns():
     declared = [
         {"entity": "party", "table_id": 7, "domain_id": "crm", "table_name": "customers",
-         "column_name": "email"},
+         "column_name": "email", "formula": None, "suggested": ()},
         {"entity": "party", "table_id": 9, "domain_id": "billing", "table_name": "accounts",
-         "column_name": "email"},
+         "column_name": "email", "formula": None, "suggested": ()},
     ]  # fmt: skip
     assert link_inputs(declared, {"crm": _LINK}, {}) == [
         LinkInput(_LINK, 7, "crm", "customers", "email")
@@ -81,13 +81,17 @@ def test_the_inputs_are_each_served_link_tables_tagged_columns():
 def test_a_role_that_cannot_see_an_input_column_reads_none_of_its_links():
     tables = [_table(_CUSTOMERS, "customers", ["a"]), _table(_LEADS, "leads", ["a", "b"])]
     rules = with_link_rules([], tables, _INPUTS, _roles("a", "b"))
-    assert _rule_of(rules, "a") is None
-    assert _rule_of(rules, "b") == "source_ref <> 'customers.email'"
+    assert _rule_of(rules, "a") == "source_ref IN ('customers.email', 'leads.email')"
+    assert _rule_of(rules, "b") == (
+        "(source_ref IN ('customers.email', 'leads.email')) AND (source_ref <> 'customers.email')"
+    )
 
 
 def test_an_input_table_missing_from_the_build_reads_no_links():
     rules = with_link_rules([], [_table(_LEADS, "leads", ["a"])], _INPUTS, _roles("a"))
-    assert _rule_of(rules, "a") == "source_ref <> 'customers.email'"
+    assert _rule_of(rules, "a") == (
+        "(source_ref IN ('customers.email', 'leads.email')) AND (source_ref <> 'customers.email')"
+    )
 
 
 def test_a_row_rule_on_an_input_table_is_a_semi_join_on_that_input():
@@ -98,8 +102,8 @@ def test_a_row_rule_on_an_input_table_is_a_semi_join_on_that_input():
     ]  # fmt: skip
     rules = with_link_rules(resolved, tables, _INPUTS, _roles("a"))
     assert _rule_of(rules, "a") == (
-        "(source_ref <> 'customers.email') OR (raw_value IN "
-        '(SELECT "email" FROM "crm"."customers" WHERE id > 1))'
+        "(source_ref IN ('customers.email', 'leads.email')) AND ((source_ref <> 'customers.email') OR (raw_value IN "
+        '(SELECT "email" FROM "crm"."customers" WHERE id > 1)))'
     )
     # The input table keeps its own rule.
     assert [r for r in rules if r["table_id"] == _CUSTOMERS] == resolved
@@ -111,7 +115,9 @@ def test_a_write_rule_on_an_input_is_no_read_of_its_links():
         {"role_id": "a", "table_id": _CUSTOMERS, "right": "U",
          "filter_expr": sqlglot.parse_one("id > 1", read="postgres")},
     ]  # fmt: skip
-    assert _rule_of(with_link_rules(resolved, tables, _INPUTS, _roles("a")), "a") is None
+    assert _rule_of(with_link_rules(resolved, tables, _INPUTS, _roles("a")), "a") == (
+        "source_ref IN ('customers.email', 'leads.email')"
+    )
 
 
 def test_the_link_tables_own_resolved_rules_are_replaced_by_the_derived_ones():
@@ -122,7 +128,9 @@ def test_the_link_tables_own_resolved_rules_are_replaced_by_the_derived_ones():
         {"role_id": "a", "table_id": _LINK, "right": "R",
          "filter_expr": sqlglot.parse_one("region = 'eu'", read="postgres")},
     ]  # fmt: skip
-    assert with_link_rules(resolved, tables, _INPUTS, _roles("a")) == []
+    rules = with_link_rules(resolved, tables, _INPUTS, _roles("a"))
+    assert [r["table_id"] for r in rules] == [_LINK]
+    assert _rule_of(rules, "a") == "source_ref IN ('customers.email', 'leads.email')"
 
 
 def test_a_mask_on_an_input_column_masks_the_raw_values_drawn_from_it():
@@ -215,16 +223,18 @@ def test_a_row_rule_behind_a_view_input_withholds_its_links():
          "filter_expr": sqlglot.parse_one("id > 1", read="postgres")},
     ]  # fmt: skip
     assert _rule_of(with_link_rules(resolved, tables, [_VIEW], _roles("a")), "a") == (
-        "source_ref <> 'v.email'"
+        "(source_ref IN ('v.email')) AND (source_ref <> 'v.email')"
     )
-    assert _rule_of(with_link_rules([], tables, [_VIEW], _roles("a")), "a") is None
+    assert _rule_of(with_link_rules([], tables, [_VIEW], _roles("a")), "a") == (
+        "source_ref IN ('v.email')"
+    )
 
 
 def test_a_view_input_whose_tables_cannot_be_told_reads_no_links():
     tables = [_table(_V, "v", ["a"])]
     unknown = LinkInput(_LINK, _V, "crm", "v", "email", None)
     assert _rule_of(with_link_rules([], tables, [unknown], _roles("a")), "a") == (
-        "source_ref <> 'v.email'"
+        "(source_ref IN ('v.email')) AND (source_ref <> 'v.email')"
     )
 
 
@@ -266,9 +276,21 @@ def _tax_view(sql: str = "SELECT ssn AS tax_id FROM sales.people") -> dict:
     }  # fmt: skip
 
 
+#: A role's rule on the sales link table: rows of its one input, and none of them.
+_TAX_ONLY = "source_ref IN ('v.tax_id')"
+_NO_TAX = f"({_TAX_ONLY}) AND (source_ref <> 'v.tax_id')"
+
+
 def _tax_rules(tables: list[dict], roles: list[dict]) -> dict[str, str | None]:
     declared = [
-        {"table_id": _TAX, "domain_id": "sales", "table_name": "v", "column_name": "tax_id"},
+        {
+            "table_id": _TAX,
+            "domain_id": "sales",
+            "table_name": "v",
+            "column_name": "tax_id",
+            "formula": None,
+            "suggested": (),
+        },
     ]
     inputs = link_inputs(declared, {"sales": _SALES_LINK}, views_behind(tables, {}))
     rules = with_link_rules([], tables, inputs, roles)
@@ -282,24 +304,22 @@ def _tax_rules(tables: list[dict], roles: list[dict]) -> dict[str, str | None]:
 def test_a_view_input_over_a_column_the_role_is_not_served_reads_no_links():
     # The view renames people.ssn, which only admin is served, and grants it to analyst too.
     assert _tax_rules([_people(), _tax_view()], _roles("analyst", "admin")) == {
-        "analyst": "source_ref <> 'v.tax_id'",
-        "admin": None,
+        "analyst": _NO_TAX,
+        "admin": _TAX_ONLY,
     }
 
 
 def test_a_view_input_over_a_domain_the_role_does_not_reach_reads_no_links():
     tables = [_people("hr", ("analyst", "admin")), _tax_view("SELECT ssn AS tax_id FROM hr.people")]
-    assert _tax_rules(tables, _roles("analyst", reach=("sales",))) == {
-        "analyst": "source_ref <> 'v.tax_id'"
-    }
-    assert _tax_rules(tables, _roles("analyst", reach=("sales", "hr"))) == {"analyst": None}
+    assert _tax_rules(tables, _roles("analyst", reach=("sales",))) == {"analyst": _NO_TAX}
+    assert _tax_rules(tables, _roles("analyst", reach=("sales", "hr"))) == {"analyst": _TAX_ONLY}
 
 
 def test_a_view_input_over_a_table_the_build_does_not_serve_reads_no_links():
     tables = [_tax_view()]
     behind = LinkInput(_SALES_LINK, _TAX, "sales", "v", "tax_id", frozenset({_PEOPLE}))
     [rule] = with_link_rules([], tables, [behind], _roles("admin"))
-    assert _sql(rule["filter_expr"]) == "source_ref <> 'v.tax_id'"
+    assert _sql(rule["filter_expr"]) == _NO_TAX
 
 
 def test_a_view_that_calls_a_command_cannot_be_told():
@@ -307,7 +327,7 @@ def test_a_view_that_calls_a_command_cannot_be_told():
     called = _tax_view("SELECT x AS tax_id FROM clips('people')")
     assert views_behind([_people(ssn_to=("analyst", "admin")), called], {}) == {_TAX: None}
     assert _tax_rules([_people(ssn_to=("analyst", "admin")), called], _roles("analyst")) == {
-        "analyst": "source_ref <> 'v.tax_id'"
+        "analyst": _NO_TAX
     }
 
 

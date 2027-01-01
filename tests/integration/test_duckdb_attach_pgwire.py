@@ -37,6 +37,8 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from datetime import date, datetime
+from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -75,9 +77,24 @@ _TABLES = [
         "columns": [
             {"column_name": "id", "visible_to": ["admin"]},
             {"column_name": "amount", "visible_to": ["admin"]},
-            {"column_name": "region", "visible_to": ["admin"]},
+            {"column_name": "region", "visible_to": ["admin", "clerk"]},
         ],
-    }
+    },
+    {
+        "id": 2,
+        "source_id": "sales-pg",
+        "domain_id": "sales",
+        "schema_name": "public",
+        "table_name": "payments",
+        "write_ops": registry_write_ops("postgresql"),
+        "write_returns_rows": registry_write_returns_rows("postgresql"),
+        "write_refused_forms": [],
+        "columns": [
+            {"column_name": "price", "visible_to": ["admin"]},
+            {"column_name": "day", "visible_to": ["admin"]},
+            {"column_name": "made_at", "visible_to": ["admin"]},
+        ],
+    },
 ]
 
 _COL_TYPES: dict[int, list[ColumnMetadata]] = {
@@ -85,13 +102,26 @@ _COL_TYPES: dict[int, list[ColumnMetadata]] = {
         ColumnMetadata(column_name="id", data_type="integer", is_nullable=False),
         ColumnMetadata(column_name="amount", data_type="double", is_nullable=True),
         ColumnMetadata(column_name="region", data_type="varchar", is_nullable=True),
-    ]
+    ],
+    2: [
+        ColumnMetadata(column_name="price", data_type="decimal(10,2)", is_nullable=True),
+        ColumnMetadata(column_name="day", data_type="date", is_nullable=True),
+        ColumnMetadata(column_name="made_at", data_type="timestamp", is_nullable=True),
+    ],
 }
 
 # The rows the stubbed scan returns — DuckDB must decode these from binary COPY.
 _ROWS = [(1, 10.5, "west"), (2, 20.0, "east"), (3, 30.25, None)]
 _COL_NAMES = ["id", "amount", "region"]
 _COL_WIRE_TYPES = ["INTEGER", "DOUBLE", "VARCHAR"]
+
+# The rows of the types that have a binary form of their own, never their text (REQ-2498).
+_PAYMENTS = [
+    (Decimal("1234.50"), date(2024, 3, 1), datetime(2024, 3, 1, 12, 0, 0, 7)),
+    (Decimal("-0.01"), date(1969, 12, 31), datetime(1999, 12, 31, 23, 59, 59)),
+    (None, None, None),
+]
+_PAYMENT_TYPES = ["DECIMAL(10,2)", "DATE", "TIMESTAMP"]
 
 
 def _free_port() -> int:
@@ -100,35 +130,46 @@ def _free_port() -> int:
     return lease_port()
 
 
+# ``admin`` is served every column of ``orders``, ``clerk`` its ``region`` alone.
+_ROLES = {
+    role_id: {
+        "description": "Test role.",
+        "id": role_id,
+        "capabilities": ["usage"],
+        "domain_access": ["*"],
+    }
+    for role_id in ("admin", "clerk")
+}
+
+
+def _context_of(role: dict):
+    return build_context(
+        SchemaInput(
+            tables=_TABLES,
+            relationships=[],
+            column_types=_COL_TYPES,
+            naming_rules=[],
+            role=dict(role),
+            domains=[{"id": "sales", "graphql_alias": None}],
+        )
+    )
+
+
 def _build_state():
     _naming.configure(gql="snake")
-    si = SchemaInput(
-        tables=_TABLES,
-        relationships=[],
-        column_types=_COL_TYPES,
-        naming_rules=[],
-        role={
-            "description": "Test role.",
-            "id": "admin",
-            "domain_access": ["*"],
-            "capabilities": ["usage"],
-        },
-        domains=[{"id": "sales", "graphql_alias": None}],
-    )
-    ctx = build_context(si)
-
     state = with_surfaces(no_replica_routes(MagicMock()))
-    state.contexts = {"admin": ctx}
+    state.contexts = {role_id: _context_of(role) for role_id, role in _ROLES.items()}
     state.rls_contexts = {}
-    state.roles = {
-        "admin": {
-            "description": "Test role.",
-            "id": "admin",
-            "capabilities": ["usage"],
-            "domain_access": ["*"],
-        }
-    }
+    state.roles = {role_id: dict(role) for role_id, role in _ROLES.items()}
+    # The registry a server loads, whose visible_to governance serves a role its columns by: since
+    # DuckDB 2.0.1 a scan with an ORDER BY is described before its COPY, and a Describe is governed
+    # by the pipeline itself, not by the seams below.
+    state.tables = _TABLES
     state.schema_build_cache = {"column_types": _COL_TYPES, "tables": [], "domains": []}
+    # As the real state: the org this deployment serves, which a sign-in without a credential's own
+    # org is served in and every request span names (REQ-1266). Left to the mock, the span recorder
+    # refuses it and the connection ends after its first answer.
+    state.org_id = "default"
     # Trust mode: password ignored, username -> role_id.
     state.admin_db = None  # no control plane: no debug-trace settings to read (REQ-1910)
     state.auth_config = {"provider": "none"}
@@ -154,8 +195,9 @@ def _build_state():
 
 
 @pytest.fixture()
-def pgwire_port():
-    """Live ProvisaServer with a real catalog + stubbed data-execution seams."""
+def pgwire_port(recorder_left_on):
+    """Live ProvisaServer with a real catalog + stubbed data-execution seams, its request spans
+    recorded by the span recorder as a served process's are (REQ-2442)."""
     import provisa.pgwire.server as _srv
     from provisa.pgwire import _pipeline as _pl
     from provisa.transpiler.router import Route
@@ -188,6 +230,12 @@ def pgwire_port():
     async def _fake_execute_plan(plan, _state=None):
         if "orders" in plan.sql:
             return QueryResult(rows=_ROWS, column_names=_COL_NAMES, column_types=_COL_WIRE_TYPES)
+        if "payments" in plan.sql:
+            return QueryResult(
+                rows=_PAYMENTS,
+                column_names=["price", "day", "made_at"],
+                column_types=_PAYMENT_TYPES,
+            )
         # Any other statement the extension sends that the catalog does not answer (its enum
         # probe, a constant SELECT ... LIMIT 0) is answered as an engine would answer it: with
         # the statement's own columns, so every statement of a batch returns its result set.
@@ -245,11 +293,11 @@ def pgwire_port():
             held.close()
 
 
-def _attach(port: int):
+def _attach(port: int, user: str = "admin"):
     con = duckdb.connect()
     con.execute("INSTALL postgres")
     con.execute("LOAD postgres")
-    dsn = f"host=127.0.0.1 port={port} dbname=provisa user=admin password=x"
+    dsn = f"host=127.0.0.1 port={port} dbname=provisa user={user} password=x"
     con.execute(f"ATTACH '{dsn}' AS prov (TYPE postgres, READ_ONLY)")
     return con
 
@@ -292,6 +340,47 @@ def test_scan_types_survive_binary_copy(pgwire_port):
     assert [r[0] for r in rows] == [1, 2, 3]  # int4 survived
     assert sum(r[1] for r in rows) == pytest.approx(60.75)  # float8 survived
     assert rows[2][2] is None  # the region NULL survived as NULL, not ""
+
+
+def test_scan_reads_numeric_dates_and_timestamps(pgwire_port):
+    """Each arrives in PostgreSQL's binary form of the type the catalog declares, which is what
+    DuckDB decodes it by (REQ-2498)."""
+    port, _ = pgwire_port
+    con = _attach(port)
+    rows = con.execute("SELECT price, day, made_at FROM prov.sales.payments").fetchall()
+    con.close()
+    assert rows == _PAYMENTS
+
+
+def test_a_role_without_the_columns_is_refused_and_recorded(pgwire_port):
+    """The scan the admin reads is refused a role that is served ``region`` alone, naming the
+    columns it is not served (V003, REQ-039), and the refusal is recorded against a table the
+    record can name (REQ-1386)."""
+    from provisa.audit import pipeline as audit_pipeline
+    from provisa.audit.query_log import qualified_table_names
+
+    port, state = pgwire_port
+    recorded = []
+
+    def _record(pending, status_code, _state=None, **_outcome):
+        recorded.append((pending, status_code))
+
+    con = _attach(port, user="clerk")
+    with patch.object(audit_pipeline, "enqueue_audit", _record):
+        with pytest.raises(duckdb.Error, match="V003") as refused:
+            con.execute(
+                "SELECT * FROM postgres_query('prov', "
+                "'SELECT id, amount, region FROM sales.orders ORDER BY id')"
+            ).fetchall()
+    con.close()
+    assert "Column 'id' is not visible" in str(refused.value)
+    assert "Column 'amount' is not visible" in str(refused.value)
+    assert "Column 'region'" not in str(refused.value)
+    denials = [(pending, status) for pending, status in recorded if pending.kind == "denial"]
+    assert denials, "the refusal was not recorded"
+    for pending, status in denials:
+        assert (pending.role_id, pending.surface, status) == ("clerk", "pgwire", 403)
+        assert qualified_table_names(pending.table_ids, state.tables) == ["sales-pg.public.orders"]
 
 
 # --- capability (4): transaction control accepted as no-ops ---------------------

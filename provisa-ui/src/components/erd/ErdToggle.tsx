@@ -13,20 +13,32 @@
 
 import { ActionIcon } from "@mantine/core";
 import { Network } from "lucide-react";
+import type { ErdFocus } from "./erd-focus";
 import { useErdView } from "./useErdView";
+
+const TOUR = { tables: "tables", relationships: "rels", entities: "entities" } as const;
 
 /** The ERD view's on/off icon. What it draws is the page header's command description
  *  (PageCommand), so the icon carries no card of its own. */
-export function ErdToggle({ page, label }: { page: "tables" | "relationships"; label: string }) {
+export function ErdToggle({
+  page,
+  label,
+  focusing,
+}: {
+  page: "tables" | "relationships" | "entities";
+  label: string;
+  /** REQ-2459: what it opens narrowed to: the entity the page has open. */
+  focusing?: ErdFocus;
+}) {
   const { on, setOn } = useErdView();
   return (
     <ActionIcon
-      data-tour={`${page === "tables" ? "tables" : "rels"}-erd`}
+      data-tour={`${TOUR[page]}-erd`}
       data-testid={`${page}-erd-toggle`}
       variant={on ? "light" : "subtle"}
       aria-label={label}
       aria-pressed={on}
-      onClick={() => setOn(!on)}
+      onClick={() => setOn(!on, focusing)}
     >
       <Network size={14} />
     </ActionIcon>

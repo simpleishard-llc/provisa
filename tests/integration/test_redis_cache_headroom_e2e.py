@@ -129,6 +129,8 @@ async def test_every_cache_write_is_skipped_and_counted_once_redis_is_at_the_lin
         assert await store.set("held", b"rows", 600, tenant_id=_PREFIX) is True
         hit = await check_cache(store, "held", _PREFIX)
         assert hit is not None
+        with patch.object(hot_tables, "_scope_parts", lambda: (_PREFIX, 1)):
+            reading = await manager.reading(7)
         await _fill(store, server)
         _write_into_the_headroom(server)
         before = await room.skipped(await store.client())
@@ -145,15 +147,17 @@ async def test_every_cache_write_is_skipped_and_counted_once_redis_is_at_the_lin
         assert await landing.finish(Keep(key="answer:k", ttl=60)) is False
 
         with patch.object(hot_tables, "_scope_parts", lambda: (_PREFIX, 1)):
-            await manager._store_rows(7, "regions", [{"id": 1}], "id", "pg", "public", {})
+            await manager._store_rows(7, "regions", [{"id": 1}], "id", "pg", "public", {}, reading)
             assert manager.is_hot(7)  # in this process, without a blob
             assert await manager.get_rows(7) == [{"id": 1}]
+            # REQ-231: nor is there room for the write mark of a table not held before.
+            assert await manager.reading(8) is None
         assert list(server.scan_iter(match=f"{hot_tables.HOT_PREFIX}{_PREFIX}*")) == []
 
         await apq.set("hash", "{ orders { id } }", tenant_id=_PREFIX)
         assert await apq.get("hash", tenant_id=_PREFIX) is None
 
-        assert await room.skipped(await store.client()) == before + 5
+        assert await room.skipped(await store.client()) == before + 6
         # What was cached before is still served.
         assert (await store.get("held", tenant_id=_PREFIX)).data == b"rows"
     finally:

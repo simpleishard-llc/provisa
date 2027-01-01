@@ -15,10 +15,12 @@ from __future__ import annotations
 import concurrent.futures
 import contextvars
 import logging
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Optional, TypeVar
+from urllib.parse import urlsplit
 
 from provisa.llm.anthropic_thinking import thinking_off
 from provisa.llm.limits import Limits, limits_for
@@ -52,6 +54,8 @@ _ANTHROPIC_WHOLE_REQUEST_S = 600.0
 _CUT_OFF_REASONS = frozenset({"length", "max_tokens"})
 #: The host of an OpenAI-wire endpoint that takes OpenRouter's ``reasoning`` request object.
 _OPENROUTER_HOST = "openrouter.ai"
+#: OpenAI's own host: a custom endpoint there is OpenAI (:meth:`ProvisaLLMClient._is_openai`).
+_OPENAI_HOST = "api.openai.com"
 #: The roles that write a query from a natural-language question (REQ-355, REQ-356): each call
 #: asks its model with reasoning off (:meth:`ProvisaLLMClient._reasoning_off`). A sandbox's roles
 #: run the tier's model (REQ-2006, default anthropic/claude-haiku-5.5 on OpenRouter), which reasons
@@ -73,7 +77,28 @@ _REASONING_OFF_OPERATIONS = frozenset(
     }
 )
 
+#: OpenAI's models that reason by default and call function tools in Chat Completions only with
+#: reasoning off. Source: OpenAI's model pages (developers.openai.com/api/docs/models/<id>) and its
+#: Responses migration guide ("Starting with GPT-5.4, Chat Completions does not support tool
+#: calling with reasoning_effort values other than none"), read 2026-12-24. Not here: the gpt-5.4
+#: family, whose default is already none, and GPT-6 Astra and GPT-6.1 on, which call tools only
+#: through the Responses API and answer a Chat Completions call with their own refusal.
+_OPENAI_TOOLS_NEED_REASONING_OFF = frozenset(
+    {"gpt-5.5", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-luna"}
+)
+#: A dated snapshot of an OpenAI model id: gpt-5.5-2026-04-23.
+_OPENAI_SNAPSHOT = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+
 _T = TypeVar("_T")
+
+
+def openai_tool_reasoning(model: str) -> dict[str, str]:
+    """The reasoning setting a call with function tools to OpenAI's own ``model`` must carry:
+    ``reasoning_effort: none`` for a model that refuses tools without it, else nothing (models
+    before them refuse the setting or the value)."""
+    if _OPENAI_SNAPSHOT.sub("", model) in _OPENAI_TOOLS_NEED_REASONING_OFF:
+        return {"reasoning_effort": "none"}
+    return {}
 
 
 @dataclass(frozen=True)
@@ -292,6 +317,17 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         endpoint = self._endpoints.get(vendor)
         return endpoint["style"] if endpoint is not None else vendor
 
+    def _is_openai(self, vendor: str) -> bool:
+        """Whether ``vendor`` is OpenAI's own API: the vendor itself, or a custom endpoint on
+        OpenAI's wire whose host is OpenAI's."""
+        endpoint = self._endpoints.get(vendor)
+        if endpoint is None:
+            return vendor == "openai"
+        return (
+            endpoint["style"] == "openai"
+            and urlsplit(str(endpoint["base_url"])).hostname == _OPENAI_HOST
+        )
+
     def streams(self, vendor: str, model: str, max_tokens: int) -> bool:
         """Whether a request to ``vendor``'s model for ``max_tokens`` is streamed and collected:
         on Anthropic's wire, when its SDK requires it (:func:`anthropic_requires_stream`). The
@@ -332,6 +368,18 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         # This is the documented design, not a fallback.
         return {}
 
+    def _output_limit(self, vendor: str, max_tokens: int) -> dict[str, int]:
+        """The output limit under the name ``vendor`` takes it by. OpenAI's own API takes
+        ``max_completion_tokens`` for every model: it deprecates ``max_tokens``, which its
+        reasoning models refuse with a 400. Every other wire takes ``max_tokens``, a custom
+        endpoint speaking OpenAI's at another host (OpenRouter, vLLM, LiteLLM) among them. So does
+        Azure: its v1 API serves models that take only one name or the other (reasoning models
+        refuse ``max_tokens``, gpt-4 turbo ``max_completion_tokens``) under deployment names the
+        customer chose, so neither the address nor the name says which to send."""
+        if self._is_openai(vendor):
+            return {"max_completion_tokens": max_tokens}
+        return {"max_tokens": max_tokens}
+
     def _json_answer(self, vendor: str, schema: dict[str, Any], name: str) -> dict[str, Any]:
         """The request arguments that hold ``vendor``'s answer to one JSON value following
         ``schema`` (an object schema, every property required and no other allowed), on its wire:
@@ -343,8 +391,10 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
         wire = self._wire(vendor)
         if wire == "anthropic":
             return {"output_config": {"format": {"type": "json_schema", "schema": schema}}}
-        if wire == "openai" and (
-            endpoint is None or _OPENROUTER_HOST in str(endpoint.get("base_url") or "")
+        if self._is_openai(vendor) or (
+            wire == "openai"
+            and endpoint is not None
+            and _OPENROUTER_HOST in str(endpoint.get("base_url") or "")
         ):
             return {
                 "response_format": {
@@ -422,7 +472,7 @@ class ProvisaLLMClient:  # REQ-355, REQ-356, REQ-358
             response = client.chat.completions.create(
                 model=model_id,
                 messages=messages,
-                max_tokens=max_tokens,
+                **self._output_limit(vendor, max_tokens),
                 **asked,
             )
         choice = response.choices[0]

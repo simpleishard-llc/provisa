@@ -8,10 +8,11 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// render_graph's renderer, one process per call: a DrawRequest as JSON on stdin, the PNG on
-// stdout. A failure writes its reason to stderr and exits non-zero.
+// The renderer of render_graph and of an agent's chart image, one process per call: a DrawRequest,
+// or a ChartRequest under `chart`, as JSON on stdin, the PNG on stdout. A failure writes its reason to stderr and exits non-zero.
 
-import { drawPng, type DrawRequest } from "./draw";
+import type { ChartRequest } from "./chart";
+import type { DrawRequest } from "./draw";
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -20,8 +21,13 @@ async function readStdin(): Promise<string> {
 }
 
 try {
-  const req = JSON.parse(await readStdin()) as DrawRequest;
-  process.stdout.write(await drawPng(req));
+  const req = JSON.parse(await readStdin()) as DrawRequest | { chart: ChartRequest };
+  // Loaded for the drawing asked for: a chart needs none of what a graph is drawn with.
+  const png =
+    "chart" in req
+      ? (await import("./chart")).drawChart(req.chart)
+      : await (await import("./draw")).drawPng(req);
+  process.stdout.write(png);
 } catch (e) {
   process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
   process.exitCode = 1;

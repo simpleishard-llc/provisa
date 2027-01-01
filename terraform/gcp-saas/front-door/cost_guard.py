@@ -25,6 +25,11 @@ its autoscaler would only make again, and a benchmark VM that ends itself (maint
 named ``provisa-bench-*``, labelled ``purpose=bench``, whose GCE max run duration deletes it, so it
 still cannot outlive a limit of its own.
 
+A suspend is not taken on trust. Google can accept one and then not do it (UNSUPPORTED_OPERATION,
+hundreds of times from 2026-12-13 to 12-24, while the sandbox VM billed some 14 hours a day), so each
+VM is watched until it is down; one that is still up is stopped, which ends its bill, and for the
+next day it is stopped straight away.
+
 Run by provisa-cost-guard.timer on the front door, apart from the proxy, so a fault in either leaves
 the other working. ``--dry-run`` says what it would do and changes nothing.
 
@@ -50,6 +55,11 @@ DAY = 24 * 3600
 DOWN = ("SUSPENDED", "TERMINATED", "STOPPED")
 # A demo request wakes the coordinator and the sandbox VM together, and the sandbox VM may be first.
 WAKE_GRACE_SECONDS = 600
+#: How long a suspend or stop may take before it has failed (a good suspend took 1 to 3 minutes).
+DOWN_WAIT_SECONDS = 300.0
+DOWN_POLL_SECONDS = 10.0
+#: The state's key for the VMs whose suspend failed: name -> when. No VM name can hold a space.
+REFUSED = "suspend refused"
 
 
 def _token() -> str:
@@ -130,6 +140,38 @@ def record(state: dict, name: str, up: float, now: float) -> list[list[float]]:
     return spans
 
 
+def take_down(path: str, verb: str, state: dict, now: float) -> bool:
+    """Suspend or stop the VM at ``path`` and watch it until it is down; False if it stayed up."""
+    name = path.rsplit("/", 1)[1]
+    refused = state.setdefault(REFUSED, {})
+    if verb == "suspend" and now - refused.get(name, 0.0) < DAY:
+        verb = "stop"
+    asked = time.time()
+    compute_api("POST", f"{path}/{verb}")
+    if went_down(path):
+        return True
+    vm = compute_api("GET", path)
+    if vm["status"] == "RUNNING" and uptime(vm, time.time()) < time.time() - asked:
+        return True  # it went down and a visitor has woken it since
+    if verb == "suspend":
+        refused[name] = now
+        log.error("%s did not suspend in %.0fs; stopping it", name, DOWN_WAIT_SECONDS)
+        compute_api("POST", f"{path}/stop")
+        if went_down(path):
+            return True
+    log.error("%s is STILL UP and billing after a stop", name)
+    return False
+
+
+def went_down(path: str) -> bool:
+    deadline = time.monotonic() + DOWN_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        if compute_api("GET", path)["status"] in DOWN:
+            return True
+        time.sleep(DOWN_POLL_SECONDS)
+    return False
+
+
 def self_deleting_bench(vm: dict) -> bool:
     """A benchmark VM that GCE deletes at its own max run duration (maintainer 2026-12-19)."""
     scheduling = vm.get("scheduling", {})
@@ -207,9 +249,9 @@ def guard(config: dict, state: dict, now: float, *, dry_run: bool) -> bool:
         if dry_run:
             continue
         zone = vm["zone"].rsplit("/", 1)[1]
-        path = f"projects/{config['project']}/zones/{zone}/instances/{vm['name']}/{verb}"
+        path = f"projects/{config['project']}/zones/{zone}/instances/{vm['name']}"
         try:
-            compute_api("POST", path)
+            ok = take_down(path, verb, state, now) and ok
         except OSError as exc:  # URLError and HTTPError among them
             log.error("%s %s failed: %s", verb, vm["name"], exc)
             ok = False

@@ -43,11 +43,13 @@ from tests.unit.test_query_residency import (
     _table,
 )
 from tests.unit.test_replica_facts import (  # noqa: F401 — fixtures
+    NO_ROWS,
     NOW,
     ORG,
     _expired,
     _landed,
     _old_rule,
+    _tolerant,
     plane,
     wiring,
 )
@@ -145,9 +147,9 @@ async def test_probe_reader_task_keeps_running_after_a_dropped_runtime(monkeypat
 @pytest.mark.asyncio
 async def test_probe_live_while_building_table_after_a_failed_refresh(wiring, plane, monkeypatch):  # noqa: F811
     """F3. A busy (promoted, live-attached) table whose refresh failed: answered from the old
-    copy with a warning while FAILED. Once its retry is requested (last_error kept until a build
-    completes) main reads it live (``live_while_building``); the facts must give the same answer."""
-    monkeypatch.setattr(replica_state_view, "OLD_S", 5.0)
+    copy with a warning while FAILED, and still once its retry is requested (last_error kept until a
+    build completes): its statement is addressed to that copy (REQ-2404, amended 2026-12-24). The
+    facts must give the answer Python gives."""
     monkeypatch.setattr(
         "provisa.federation.replica_routing.live_while_building", lambda source, table, engine: True
     )
@@ -156,16 +158,18 @@ async def test_probe_live_while_building_table_after_a_failed_refresh(wiring, pl
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     await _expired(plane, pets)
     await _failed_rebuild(plane, pets)
+    view = view_for(state)
+    view.kept = True
     first = await _residency_of(state)
-    assert first.past_freshness  # FAILED: the old copy with its warning, on main and branch
+    assert first.past_freshness  # FAILED: the old copy with its warning
     async with plane.acquire() as conn:
         assert await replica_state.request_build(conn, _key(pets), replica_state.REASON_OPERATOR)
-    view = view_for(state)
     await view.reread(state, everything=False)  # the background reader's pass
     from_facts = await _residency_of(state)
-    view.forget(current_org.get(None))  # Python decides, as on main
+    view.kept = False
+    view.forget(current_org.get(None))  # Python decides
     by_python = await _residency_of(state)
-    assert _key(pets) not in by_python.replicas_read  # main: read live while the retry runs
+    assert _key(pets) in by_python.replicas_read
     assert from_facts.replicas_read.keys() == by_python.replicas_read.keys()
     assert from_facts.past_freshness == by_python.past_freshness
 
@@ -184,7 +188,7 @@ class _Plane:
 
     @contextlib.asynccontextmanager
     async def _conn(self):
-        yield object()
+        yield NO_ROWS
 
     def acquire(self):
         self.acquires += 1
@@ -202,33 +206,35 @@ def _reader_state(cp: _Plane, monkeypatch):
     return type("S", (), {"tenant_db": cp})()
 
 
-def test_a_permission_is_reckoned_from_when_its_record_was_read():
-    """L2. A read that joins a record another read took moments before gets no longer a
-    permission than that read could have: it ends OLD_S after the record was read."""
-    view = ReplicaStateView()
+def test_a_permission_does_not_lapse_with_the_age_of_its_record():
+    """L2, as amended 2026-12-24 (REQ-2404): a read answered from the old copy is owed its refresh,
+    which the background reader asks for, so the permission has no end to reckon: it stands however
+    long ago the record was read, and each read under it is remembered."""
     key = ("src", "public", "t")
+    view = _tolerant(key)
     rule = freshness.Rule.timed(60.0)
-    taken = time.monotonic() - 0.15  # read 0.15 s ago
+    taken = time.monotonic() - 3600.0
     requested = _landed(key, age=600.0, state=replica_state.REQUESTED)
     view.read(ORG, key, requested, read_at=taken)
-    view.grant_old_on(ORG, key, requested, warn=False, now=NOW)
-    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.OLD
-    late = NOW + 0.1  # 0.25 s after the record was read: past OLD_S
-    assert view.judge(ORG, key, rule, protected=False, store=STORE, now=late)[0] == freshness.PYTHON
+    for now in (NOW, NOW + 0.1, NOW + 3600.0):
+        assert view.judge(ORG, key, rule, protected=False, store=STORE, now=now)[0] == freshness.OLD
+        assert view.facts(ORG).take_past() == [(list(key), rule)]
 
 
 @pytest.mark.asyncio
 async def test_the_reader_leaves_an_entry_a_read_published_after_it_listed_it(monkeypatch):
     """L1. A read publishes a newer record while the reader's statement runs: the reader's older
-    record does not replace it, and gives it no permission."""
+    record does not replace it."""
     cp = _Plane()
     state = _reader_state(cp, monkeypatch)
-    view = view_for(state)
     key = ("src", "public", "t")
-    older = _landed(key, age=600.0, state=replica_state.REQUESTED)
+    view = _tolerant(key, org=None)
+    older = _landed(key, age=600.0)
     newer = _landed(key, age=0.0)
     view.read(None, key, older)
-    view.grant_old_on(None, key, older, warn=False, now=time.time())
+    rule = freshness.Rule.timed(60.0)
+    table = view.facts(None)
+    assert table.judge(key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.OLD
 
     async def read_many(conn, keys):
         view.read(None, key, newer)  # a request's re-read lands while the reader's runs
@@ -238,7 +244,7 @@ async def test_the_reader_leaves_an_entry_a_read_published_after_it_listed_it(mo
     await view.reread(state, everything=False)
     known, record = view.known(None, key)
     assert known and record is newer
-    assert view._table(None).old(key) is None
+    assert table.judge(key, rule, protected=False, store=STORE, now=NOW)[0] == freshness.FRESH
 
 
 @pytest.mark.asyncio

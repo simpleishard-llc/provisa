@@ -56,18 +56,37 @@ async def _ready_sandbox(state: Any) -> None:
         )
 
 
-async def _launch(then: Any, limit: float) -> dict:
-    """One launch: how long its start took, or that it did not end within ``limit``."""
+# The launch left running at the end. Held here: a lifespan nothing holds is shut down when it is
+# collected, and that stops what the whole process shares, its audit writer among it.
+_running: list[Any] = []
+
+
+async def _launch(then: Any, limit: float, *, stop: bool) -> dict:
+    """One launch: how long its start took, or that it did not end within ``limit``. With ``stop``
+    it is shut down again before this returns, as a launch is before the next one starts."""
     from provisa.api.app import create_app, state
 
     app = create_app()
     context = app.router.lifespan_context(app)
+    _running.append(context)
     began = time.monotonic()
     try:
         await asyncio.wait_for(context.__aenter__(), limit)
     except TimeoutError:
         return {"started": False, "after_seconds": round(time.monotonic() - began)}
-    return {"started": True, **(await then(app, state) or {})}
+    outcome = {"started": True, **(await then(app, state) or {})}
+    if stop:
+        await context.__aexit__(None, None, None)
+        _running.remove(context)
+    return outcome
+
+
+def _writes_audit_log(runtime: Any) -> bool:
+    """Whether the thread that writes the audit log of ``runtime``'s org runs (REQ-1882)."""
+    from provisa.audit.writer import audit_writer
+
+    store = audit_writer()._stores.get(id(runtime.record_db))
+    return store is not None and store.running()
 
 
 async def _visit(app: Any, state: Any) -> dict:
@@ -79,6 +98,8 @@ async def _visit(app: Any, state: Any) -> dict:
     from provisa.core.schema_admin import user_org_memberships
     from provisa.federation import engine_wake
 
+    # Before any request: a request starts no thread of its own.
+    writes_at_start = _writes_audit_log(state._default_runtime())
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
@@ -106,7 +127,9 @@ async def _visit(app: Any, state: Any) -> dict:
         "pages": pages.status_code,
         "pages_errors": pages.json().get("errors"),
         "query": [query.status_code, query.json()],
+        "writes_audit_log": writes_at_start,
         "sandbox_built": sandbox is not None,
+        "sandbox_writes_audit_log": sandbox is not None and _writes_audit_log(sandbox),
         "sandbox_generation": None if sandbox is None else sandbox.engine_generation,
         "generation": engine_wake.generation(engine_wake.boot_shard()),
         "seats": [row[0] for row in seats.fetchall()],
@@ -124,11 +147,11 @@ async def _main() -> dict:
     async def _first(_app: Any, state: Any) -> None:
         await _ready_sandbox(state)
 
-    first = await _launch(_first, 120)
+    first = await _launch(_first, 120, stop=True)
     if not first["started"]:
         return {"first launch": first}
     commerce.enabled = lambda: True
-    return await _launch(_visit, 120)
+    return await _launch(_visit, 120, stop=False)
 
 
 if __name__ == "__main__":
@@ -137,5 +160,5 @@ if __name__ == "__main__":
     outcome = asyncio.run(_main())
     print("OUTCOME " + json.dumps(outcome), flush=True)
     sys.stdout.flush()
-    # The launches are left running: what never comes is still being waited for in the background.
+    # The launch is left running: what never comes is still being waited for in the background.
     os._exit(0)

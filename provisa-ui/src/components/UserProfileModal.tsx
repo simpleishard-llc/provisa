@@ -9,14 +9,26 @@
 // permission from the copyright holder.
 
 import { DestructiveConfirmButton } from "./form/DestructiveConfirmButton";
-import { Alert, Badge, Button, Group, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import {
+  Alert,
+  Badge,
+  Button,
+  Group,
+  Stack,
+  Switch,
+  Table,
+  Text,
+  TextInput,
+  Title,
+} from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../context/AuthContext";
 import { deleteAccount, leaveOrg, updateProfile } from "../api/admin";
 import { PersonalAccessTokens } from "./PersonalAccessTokens";
-import { FieldGroup, FormField, FormFooter, FormLayout } from "./form/FormLayout";
+import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "./form/FormLayout";
+import { setPollyHintsOff, usePollyHintsOff } from "../context/pollyHints";
 
 interface Props {
   onClose: () => void;
@@ -47,6 +59,8 @@ export function UserProfileModal({ onClose }: Props) {
   const [membershipError, setMembershipError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState("");
   const dirty = first !== (givenName ?? "") || last !== (familyName ?? "");
+  // REQ-2432: the user setting that turns every Polly hint off, with the person's preferences.
+  const pollyHintsOff = usePollyHintsOff();
 
   async function handleLeave(orgId: string) {
     setMembershipError(null);
@@ -274,6 +288,36 @@ export function UserProfileModal({ onClose }: Props) {
           )}
         </section>
 
+        <section data-testid="profile-preferences">
+          <Title
+            order={4}
+            tt="uppercase"
+            fz="0.75rem"
+            c="dimmed"
+            fw={600}
+            mb="xs"
+            style={{ letterSpacing: "0.05em" }}
+          >
+            {t("userProfileModal.preferencesHeading")}
+          </Title>
+          <FormLayout>
+            <FormChecks>
+              <FormField
+                size="medium"
+                docs="features/#chat-assistant"
+                help={t("userProfileModal.pollyHintsHelp")}
+              >
+                <Switch
+                  data-testid="pref-polly-hints"
+                  label={t("userProfileModal.pollyHints")}
+                  checked={!pollyHintsOff}
+                  onChange={(e) => setPollyHintsOff(!e.currentTarget.checked)}
+                />
+              </FormField>
+            </FormChecks>
+          </FormLayout>
+        </section>
+
         {/* REQ-1263: leaving an org is an account action; the dev principal has no account. */}
         {!devMode && (
           <section data-testid="profile-memberships">
@@ -305,6 +349,7 @@ export function UserProfileModal({ onClose }: Props) {
                       <Table.Td>{m.org_name}</Table.Td>
                       <Table.Td ta="right">
                         <Button
+                          data-changes="true"
                           size="compact-xs"
                           variant="default"
                           onClick={() => handleLeave(m.org_id)}

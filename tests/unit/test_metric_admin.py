@@ -260,13 +260,15 @@ async def test_metric_upsert_regenerates_dependent_view_sql(control_plane):
             await metric_repo.upsert(
                 conn, Metric(name="order_count", expression="COUNT(orders.amount)")
             )
-            assert await regenerate_metric_views(conn, "order_count") == []
+            assert await regenerate_metric_views(conn, "order_count", identity=None) == []
 
             # the referenced metric changes → the stored view SQL is regenerated
             await metric_repo.upsert(
                 conn, Metric(name="net_revenue", expression="SUM(orders.amount)")
             )
-            assert await regenerate_metric_views(conn, "net_revenue") == ["revenue_by_region"]
+            assert await regenerate_metric_views(conn, "net_revenue", identity=None) == [
+                "revenue_by_region"
+            ]
 
             row = await table_repo.get_by_name(conn, "__derived__", "views", "revenue_by_region")
             assert row is not None

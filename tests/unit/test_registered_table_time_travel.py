@@ -79,7 +79,6 @@ def test_a_bitemporal_view_is_judged_under_its_own_schema(monkeypatch: pytest.Mo
 def ontology_plane(control_plane: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
     """A control plane of this test's own, read by the admin API, with the admin source in it."""
     import provisa.api.app as appmod
-    from provisa.api.admin import schema_helpers, schema_query
     from provisa.core.schema_org import domains, registered_tables, sources
     from provisa.federation.engine import build_engine
 
@@ -95,12 +94,8 @@ def ontology_plane(control_plane: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
                 )
             )
 
-    async def _pool() -> Any:
-        return database
-
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     for name, value in (
+        ("model_db", database),
         ("openapi_specs", {}),
         ("api_endpoints", {}),
         ("graphql_remote_sources", {}),

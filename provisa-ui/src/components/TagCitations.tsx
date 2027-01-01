@@ -189,6 +189,7 @@ function AddCitation({
       )}
       <Group>
         <Button
+          data-changes="true"
           size="compact-xs"
           disabled={documentId === null}
           onClick={() => void add()}
@@ -276,6 +277,7 @@ export function TagCitations<C extends CitationRow = LibraryCitation>({
               <CitationState c={c} />
               {!readOnly && proposed && onAccept && (
                 <Button
+                  data-changes="true"
                   size="compact-xs"
                   variant="light"
                   leftSection={<Check size={12} />}
@@ -287,6 +289,7 @@ export function TagCitations<C extends CitationRow = LibraryCitation>({
               )}
               {!readOnly && !proposed && c.needsReview && (confirmable?.(c) ?? true) && (
                 <Button
+                  data-changes="true"
                   size="compact-xs"
                   variant="light"
                   onClick={() => void run(onConfirm(c))}
@@ -298,6 +301,7 @@ export function TagCitations<C extends CitationRow = LibraryCitation>({
               {!readOnly && (
                 <Tip text={t(proposed ? "tagCitations.reject" : "tagCitations.remove")} named>
                   <ActionIcon
+                    data-changes="true"
                     variant="subtle"
                     size="xs"
                     color="gray"

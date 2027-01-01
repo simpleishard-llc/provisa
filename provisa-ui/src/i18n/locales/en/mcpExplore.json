@@ -1,6 +1,6 @@
 {
   "mcpExplore": {
-    "intro": "Chat with an AI assistant that explores the catalog and runs SQL for you through the governed MCP tools that external agents use.",
+    "intro": "Chat with an AI assistant that explores the catalog and runs SQL for you through the governed MCP tools that AI clients use.",
     "roleNote": "Acting as role: {{role}}",
     "noRole": "(no role)",
     "thinking": "Assistant is working…",
@@ -14,8 +14,8 @@
     "toolErrorTooltip": "{{name}} failed. The assistant received the error and may retry with different arguments.",
     "roleNoteHelpTitle": "The role this session runs as",
     "toolExplainTooltip": "{{name}} finished. Click to see the statement it sent and the one that ran.",
-    "explainTitle": "What the agent's query ran",
-    "explainSent": "The statement the agent sent",
+    "explainTitle": "What the assistant's query ran",
+    "explainSent": "The statement the assistant sent",
     "explainRan": "The statement that ran, governed for {{role}}"
   }
 }

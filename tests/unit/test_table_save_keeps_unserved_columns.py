@@ -32,9 +32,14 @@ from provisa.api.admin.catalog_scope import CatalogScope
 from tests.unit.gate_identity import grant
 
 
-def _column(name: str, description: str | None = None):
+def _column(name: str, description: str | None = None, parameter: str | None = None):
     return types.SimpleNamespace(
-        name=name, description=description, visible_to=[], masks=[], scope="domain"
+        name=name,
+        description=description,
+        visible_to=[],
+        masks=[],
+        scope="domain",
+        native_filter_type=parameter,
     )
 
 
@@ -66,16 +71,13 @@ def _stored(monkeypatch):
         def acquire(self):
             return _Conn()
 
-    async def _pool():
-        return _Pool()
-
     async def _stored_table(conn, model):  # noqa: ARG001
         return {"id": 7, "domain_id": "sales"} if model.table_name == "customers" else None
 
     async def _read_table(table_id):  # noqa: ARG001
         return "stored"
 
-    monkeypatch.setattr("provisa.api.admin.schema_helpers._get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool(), raising=False)
     monkeypatch.setattr(_hiding_guard, "stored_table", _stored_table)
     monkeypatch.setattr("provisa.api.mcp.table_edit.read_table", _read_table)
     monkeypatch.setattr(
@@ -120,6 +122,37 @@ async def test_a_served_column_the_save_leaves_out_is_removed(monkeypatch):
     info, _ = grant(monkeypatch, "table_registration")
     saved = await keep_unserved_columns(info, _save(_column("id")))
     assert _named(saved) == [("email", "stored"), ("id", None)]
+
+
+def test_a_caller_answered_a_table_is_answered_its_parameters():
+    """REQ-1986: a parameter is given, not read, and has no grant of its own; the Tables list names
+    them (REQ-1443). A table the caller is served nothing of answers none."""
+    columns = [
+        {"column_name": name, "visible_to": [], "scope": "domain", "native_filter_type": kind}
+        for name, kind in (("id", None), ("email", None), ("_nf_status", "query_param"))
+    ]
+    scope = _scope({7: {"id"}, 8: set()})
+    asked = {"domain_id": "sales", "columns": columns}
+    assert scope.answered_columns({"id": 7, **asked}) == {"id", "_nf_status"}
+    assert scope.answered_columns({"id": 8, **asked}) == set()
+    # Not compiled yet: judged by its stored grants, which serve this caller nothing.
+    assert scope.answered_columns({"id": 9, **asked}) == set()
+
+
+async def test_a_save_changes_a_parameter_it_names_and_keeps_one_it_leaves_out(monkeypatch):
+    info, _ = grant(monkeypatch, "table_registration")
+    monkeypatch.setattr(
+        "provisa.api.mcp.table_edit.table_input",
+        lambda stored: types.SimpleNamespace(
+            columns=[*_stored_columns(), _column("_nf_status", "stored", "query_param")]
+        ),
+    )
+    named = await keep_unserved_columns(
+        info, _save(_column("id"), _column("name"), _column("_nf_status", "new", "query_param"))
+    )
+    assert _named(named)[-1] == ("_nf_status", "new")
+    left_out = await keep_unserved_columns(info, _save(_column("id"), _column("name")))
+    assert _named(left_out)[-1] == ("_nf_status", "stored")
 
 
 async def test_a_column_the_table_does_not_have_yet_is_added(monkeypatch):

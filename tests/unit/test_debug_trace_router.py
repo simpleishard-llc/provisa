@@ -26,6 +26,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.api.admin import debug_trace_router as dr
+from provisa.api.admin.env_rights import EnvRights
 from provisa.api.errors import ApiError
 from provisa.core import trace_scope as ts
 from provisa.core.schema_admin import orgs
@@ -39,8 +40,15 @@ def db(control_plane, monkeypatch) -> Database:
         conn.execute(orgs.insert().values(id="acme", name="Acme"))  # the org the windows are for
     monkeypatch.setattr(dr, "_admin_pool", lambda: database)
     monkeypatch.setattr(dr, "require_deployment_settings", lambda _r: None)
-    monkeypatch.setattr(dr, "_require_org_settings_in", lambda _r, _org, _subject: None)
-    monkeypatch.setattr(dr, "_reach", lambda _r: lambda _scope, _org_id: True)
+
+    async def _admitted(_request, _org_id, _subject):
+        return None
+
+    async def _everything(_request):
+        return lambda _scope, _org_id: True
+
+    monkeypatch.setattr(dr, "_require_org_settings_in", _admitted)
+    monkeypatch.setattr(dr, "_reach", _everything)
     ts.invalidate()
     return database
 
@@ -138,9 +146,12 @@ async def test_every_endpoint_is_gated_before_anything_is_stored(db, monkeypatch
     def _deny(*_args):
         raise ApiError(403, "denied", "denied")
 
+    async def _deny_async(*_args):
+        _deny()
+
     monkeypatch.setattr(dr, "require_deployment_settings", _deny)
-    monkeypatch.setattr(dr, "_require_org_settings_in", _deny)
-    monkeypatch.setattr(dr, "_reach", _deny)
+    monkeypatch.setattr(dr, "_require_org_settings_in", _deny_async)
+    monkeypatch.setattr(dr, "_reach", _deny_async)
     calls = {
         "read": lambda: dr.read_debug_trace(_request()),
         "start": lambda: dr.start_debug_window(
@@ -184,6 +195,11 @@ def _caller(monkeypatch, caps: set[str], active_org: str):
     monkeypatch.setattr(
         "provisa.api.admin.capabilities._resolved_capabilities", lambda _identity, _state: caps
     )
+
+    async def _org_rights(request, _org_id):
+        return EnvRights(request.state.identity, {})
+
+    monkeypatch.setattr("provisa.api.admin.env_rights.org_rights", _org_rights)
     return SimpleNamespace(
         state=SimpleNamespace(
             identity=SimpleNamespace(user_id="caller@example.com"), active_org_id=active_org

@@ -73,6 +73,7 @@
     "editGrantAria": "Editar los roles a los que se concede {{name}}",
     "grantDefault": "Roles predeterminados: {{roles}}",
     "useDefaultGrant": "Usar roles predeterminados",
-    "grantResetMessage": "\"{{name}}\" se concede a sus roles predeterminados"
+    "grantResetMessage": "\"{{name}}\" se concede a sus roles predeterminados",
+    "typeAgent": "Agente"
   }
 }

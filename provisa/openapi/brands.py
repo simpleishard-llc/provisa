@@ -373,6 +373,26 @@ BRANDS: dict[str, Brand] = {
         verify_path="",  # verify_at: one address whichever server its release's spec names
         verify_at="{base_url}/openapi/v3/entity/corpuser?count=1",
     ),
+    # REQ-2495: a BI tool read for its metadata. Each customer runs it at its own host, which
+    # serves API 4.0 under /api/4.0; the spec is the one Looker publishes for its SDKs, pinned. The
+    # credential is an API key pair (client_id, client_secret), exchanged at /login for an access
+    # token sent as a bearer token. The LookML models, explores (with their fields and joins),
+    # looks and dashboards are its GET tables; what discovery reads of them, and the query history
+    # of System Activity, are provisa.looker's.
+    "looker": Brand(
+        id="looker",
+        label="Looker",
+        spec_url=(
+            "https://raw.githubusercontent.com/looker-open-source/sdk-codegen/"
+            "056a659359c3effb4a70d59bdcb163853296099e/spec/Looker.4.0.oas.json"
+        ),
+        url="{base_url}/api/4.0",
+        setup_fields=(SetupField("base_url", BASE_URL_PATTERN),),
+        verify_path="/user",
+        auth_type="oauth2_client_credentials",
+        token_url="{base_url}/api/4.0/login",
+        prose={"*": ("description",)},
+    ),
 }
 
 

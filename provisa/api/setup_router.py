@@ -14,12 +14,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
 from typing import TYPE_CHECKING
 
 import bcrypt
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import func, insert, select
 
@@ -31,6 +32,8 @@ from provisa.security.redaction import note_live_credential
 from provisa.core.demo import is_demo as _is_demo
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from provisa.core.database import Database
 
 router = APIRouter(prefix="/setup", tags=["setup"])
@@ -189,7 +192,9 @@ def _idp_config_update(provider: str) -> tuple[dict, bool] | None:
         # basic and every other IdP: the configured principal is org_admin (REQ-1297: 'admin' is a
         # retired role id). Single-tenant apply_tenancy_role_grants also grants org_admin
         # platform_settings, so this one role reaches the deployment settings as well as the org's data.
-        auth_section["default_assignments"] = [{"role_id": "org_admin", "domain_id": "*"}]
+        auth_section["default_assignments"] = _default_assignments(
+            _multitenant() or bool(cfg.get("multitenancy"))
+        )
 
     # REQ-124: same signing key the wizard writes — PROVISA_IDP=basic skips the wizard entirely,
     # and without a secret the browser's /auth/login answers 503. REQ-1472: written for every
@@ -202,6 +207,13 @@ def _idp_config_update(provider: str) -> tuple[dict, bool] | None:
     if _multitenant():
         cfg["multitenancy"] = True
     return cfg, True
+
+
+def _default_assignments(several_organizations: bool) -> list[dict[str, str]]:
+    """What a person granted no role holds on the deployment setup makes. With one organization,
+    everyone who signs in is its administrator. With several, nothing: a person holds in each what
+    that organization grants them."""
+    return [] if several_organizations else [{"role_id": "org_admin", "domain_id": "*"}]
 
 
 def _multitenant() -> bool:
@@ -251,7 +263,7 @@ async def _auto_configure_idp(provider: str, pool) -> None:
     """Write auth config for provider from env vars — no wizard required — and rebuild on it.
     For a running server (``/setup/status``); the boot writes it before its one build instead
     (``configure_idp_before_build``)."""
-    from provisa.api.admin._config_io import config_path, write_config
+    from provisa.api.admin._config_io import config_path
 
     update = _idp_config_update(provider)
     if update is None:
@@ -259,11 +271,7 @@ async def _auto_configure_idp(provider: str, pool) -> None:
     cfg, fresh = update
     if fresh:
         await _seed_idp_accounts(provider, pool)
-    cfg_path = config_path()
-    write_config(cfg_path, cfg)
-    from provisa.api.app import _load_and_build
-
-    await _load_and_build(str(cfg_path))
+    await _build_configured(config_path(), cfg)
 
 
 def configure_idp_before_build(provider: str) -> bool:
@@ -449,11 +457,68 @@ async def _store_domain_choice(
     await write_org_overrides(model_db, {"naming": naming}, updated_by="platform")
 
 
+async def _build_configured(cfg_path: "Path", cfg: dict) -> None:  # REQ-120, REQ-539
+    """Write ``cfg``, whose auth section is what says the deployment is set up, and build on it.
+    A build that fails leaves the deployment still to be set up: the config file and the auth in
+    force are put back as they were and the failure is raised, so setup can be run again.
+    The same holds when the other workers could not be told. Once they were, or may have been, the
+    file stays whatever becomes of the request: they sign people in by it.
+
+    Returns once every other worker has the sign-in ``cfg`` configures, or refuses its callers
+    (``provisa/auth/sign_in_turned_on.py``)."""
+    from provisa.api.admin._config_io import write_config
+    from provisa.api.app import _load_and_build, state
+    from provisa.auth import sign_in_turned_on
+    from provisa.auth.wiring import bind_auth_config
+    from provisa.core.config_location import note_config_changed
+    from provisa.core.request_deadline import to_its_end
+
+    turns_on = _auth_enabled(cfg["auth"])
+    before = cfg_path.read_bytes() if cfg_path.exists() else None
+    auth_before = state.auth_config
+
+    def _undo() -> None:
+        if before is None:
+            cfg_path.unlink()
+        else:
+            cfg_path.write_bytes(before)
+        note_config_changed()
+        bind_auth_config(state, auth_before)
+
+    announcing = False
+
+    async def _announce_or_undo() -> None:
+        nonlocal announcing
+        announcing = True  # from here on this says whether the file goes back, not the request
+        try:
+            await sign_in_turned_on.announce(state)
+        except sign_in_turned_on.NotAnswered:
+            raise
+        except BaseException:
+            _undo()
+            raise
+
+    write_config(cfg_path, cfg)
+    try:
+        await _load_and_build(str(cfg_path))
+        if turns_on:
+            await to_its_end(_announce_or_undo())
+    except sign_in_turned_on.NotAnswered as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except BaseException:
+        if not announcing:
+            _undo()
+        raise
+    if turns_on:
+        # Past the undo: the others have been told.
+        await asyncio.sleep(sign_in_turned_on.KNOWN_WITHIN_S)
+
+
 @router.post("/")
 async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, REQ-471, REQ-472
     import uuid
-    from provisa.api.app import state, _load_and_build
-    from provisa.api.admin._config_io import config_path, read_config_for_setup, write_config
+    from provisa.api.app import state
+    from provisa.api.admin._config_io import config_path, read_config_for_setup
 
     if body.provider not in ("basic", "firebase", "none"):
         raise ApiError(
@@ -497,18 +562,20 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         cfg = read_config_for_setup()
         cfg["auth"] = {"provider": "none"}
         _apply_naming(cfg)
-        write_config(cfg_path, cfg)
         if body.mode == "single":
             assert state.admin_db is not None
             await _seat_local_admin(state.admin_db)
         await _store_chosen_mode()
-        await _load_and_build(str(cfg_path))
+        await _build_configured(cfg_path, cfg)
         return {"success": True, "provider": "none"}
 
+    cfg = read_config_for_setup()
+    if body.mode == "multi":
+        cfg["multitenancy"] = True
     auth_section: dict = {
         "provider": body.provider,
         "assignments_source": "provisa",
-        "default_assignments": [{"role_id": "org_admin", "domain_id": "*"}],
+        "default_assignments": _default_assignments(bool(cfg.get("multitenancy"))),
     }
 
     if body.provider == "basic":
@@ -523,22 +590,29 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         )
         admin_db = state.admin_db
         assert admin_db is not None
-        admin_id = str(uuid.uuid4())
         async with admin_db.acquire() as conn:
             existing_result = await conn.execute_core(
-                select(local_users.c.id).where(local_users.c.username == body.admin_username)
-            )
-            if existing_result.fetchone() is not None:
-                raise ApiError(409, "auth.username_exists", "Username already exists")
-            await conn.execute_core(
-                insert(local_users).values(
-                    id=admin_id,
-                    username=body.admin_username,
-                    password_hash=pw_hash,
-                    display_name="Admin",
-                    is_active=True,
+                select(local_users.c.id, local_users.c.password_hash).where(
+                    local_users.c.username == body.admin_username
                 )
             )
+            existing = existing_result.fetchone()
+            if existing is None:
+                admin_id = str(uuid.uuid4())
+                await conn.execute_core(
+                    insert(local_users).values(
+                        id=admin_id,
+                        username=body.admin_username,
+                        password_hash=pw_hash,
+                        display_name="Admin",
+                        is_active=True,
+                    )
+                )
+            elif bcrypt.checkpw(body.admin_password.encode("utf-8"), existing[1].encode("utf-8")):
+                # The account a setup whose build failed made: the same person runs it again.
+                admin_id = existing[0]
+            else:
+                raise ApiError(409, "auth.username_exists", "Username already exists")
         # REQ-1394: the wizard is one of the moments a plaintext password exists, so the account
         # setup creates can negotiate SCRAM over pgwire without first changing its password.
         await write_verifier(admin_db, admin_id, body.admin_username, body.admin_password)
@@ -547,6 +621,10 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
             # REQ-1105: only a single-tenant admin holds data. A multi-mode setup seats a platform
             # admin, which is control-plane only, so nothing is named there.
             _name_local_mcp_principal(admin_db, admin_id)
+        else:
+            # The platform administrator is the one who claims the slot at first sign-in
+            # (REQ-1290); the account made above is the only one there is to do it.
+            auth_section["bootstrap_superadmin"] = True
         # REQ-124: the browser exchanges its password for a signed session token at
         # /auth/login, so the basic provider needs a signing key from the moment setup
         # writes the config — otherwise the first sign-in from the UI answers 503.
@@ -565,11 +643,9 @@ async def run_setup(body: SetupRequest):  # REQ-120, REQ-121, REQ-124, REQ-125, 
         auth_section["firebase"] = _firebase_section(project_id)
 
     cfg_path = config_path()
-    cfg = read_config_for_setup()
     cfg["auth"] = auth_section
     _apply_naming(cfg)
-    write_config(cfg_path, cfg)
     await _store_chosen_mode()
-    await _load_and_build(str(cfg_path))
+    await _build_configured(cfg_path, cfg)
 
     return {"success": True, "provider": body.provider}

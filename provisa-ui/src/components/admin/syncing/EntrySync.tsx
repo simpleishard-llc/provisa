@@ -84,6 +84,7 @@ function AcceptButton({
   const { t } = useTranslation();
   const button = (
     <Button
+      data-changes="true"
       size="xs"
       variant="light"
       disabled={refusal !== null || busy}
@@ -150,6 +151,7 @@ function StandingSelect({
   }));
   return (
     <Select
+      data-changes="true"
       size="xs"
       w={180}
       data={data}

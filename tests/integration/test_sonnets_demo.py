@@ -31,9 +31,9 @@ from typing import Any
 
 import httpx
 import pytest
+import yaml
 
 from provisa.core.demo_bundles import store_namespaces
-import yaml
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_vector]
 
@@ -116,6 +116,7 @@ def server(stack, tmp_path_factory):
         env={**stack.env, "PROVISA_DATA_DIR": str(home / "provisa")},
     )
     srv.start(timeout=400)
+    srv.await_first_builds()
     try:
         yield srv
     finally:
@@ -266,6 +267,9 @@ def sandbox_tier(set_up, stack, tmp_path_factory):
         "sonnets_sandbox",
         engine="duckdb",
         config=str(config),
+        # A deployment with a data directory, and so a master key, of its own: on the session's
+        # shared plane it refuses to start once a secret is stored there under another (REQ-918).
+        control_plane="own",
         auth={"provider": "basic", "jwt_secret": _JWT_SECRET, "assignments_source": "provisa"},
         env={
             **stack.env,

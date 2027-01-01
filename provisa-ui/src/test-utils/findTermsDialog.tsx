@@ -14,9 +14,12 @@
 import { useState, type ComponentProps } from "react";
 import { FindTermsDialog } from "../components/admin/FindTermsDialog";
 
-type Props = Omit<ComponentProps<typeof FindTermsDialog>, "openScan" | "onOpenScan">;
+type Props = Omit<ComponentProps<typeof FindTermsDialog>, "openScan" | "onOpenScan"> & {
+  /** The scan the dialog opens on, as a link to its review gives it. */
+  atScan?: number;
+};
 
-export function FindTermsHarness(props: Props) {
-  const [openScan, setOpenScan] = useState<number | null>(null);
+export function FindTermsHarness({ atScan, ...props }: Props) {
+  const [openScan, setOpenScan] = useState<number | null>(atScan ?? null);
   return <FindTermsDialog {...props} openScan={openScan} onOpenScan={setOpenScan} />;
 }

@@ -12,6 +12,7 @@
 // presses a button, shows a list -- naming each element by test id or by role and name, never
 // guessing one, and pressing what changes something only on the user's yes.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { TextInput } from "@mantine/core";
@@ -25,7 +26,8 @@ function SourceForm({ onSave, onCancel }: { onSave: (v: string) => void; onCance
   const [id, setId] = useState("");
   const [type, setType] = useState<string | null>(null);
   return (
-    <div>
+    // A form: a choice in it is made by its Save, which asks (REQ-2471 review 3).
+    <div className="form-layout">
       <TextInput
         label="Source ID"
         required
@@ -251,6 +253,8 @@ describe("navigate with steps", () => {
       presentChoice: vi.fn(async () => true),
       runAdminMutation: vi.fn(),
       chooseFile: vi.fn(),
+      refusals: new RefusedChanges(),
+      refusedBefore: String,
       changed: vi.fn(),
     };
     const out = await executeClientTool(
@@ -286,6 +290,8 @@ describe("navigate with steps", () => {
       presentChoice: vi.fn(),
       runAdminMutation: vi.fn(),
       chooseFile: vi.fn(),
+      refusals: new RefusedChanges(),
+      refusedBefore: String,
       changed: vi.fn(),
     };
     const out = await executeClientTool(

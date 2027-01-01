@@ -68,6 +68,57 @@
   "sqlJoinCanvas": {
     "removeMetric": "Rimuovi metrica {{metricName}}",
     "dimensionsHeading": "Dimensioni",
-    "noDimensions": "Nessuna colonna dimensione correlata trovata"
+    "noDimensions": "Nessuna colonna dimensione correlata trovata",
+    "count": "Tabelle: {{tables}} · Join: {{joins}}",
+    "dropHint": "Trascina le tabelle dalla barra laterale su questa area",
+    "sqlError": "L'SQL contiene un errore alla riga {{line}}, colonna {{col}}: {{message}}. L'area mostra la query come è stata letta l'ultima volta.",
+    "sqlErrorNoPosition": "L'SQL contiene un errore: {{message}}. L'area mostra la query come è stata letta l'ultima volta.",
+    "readFailed": "L'area non ha potuto leggere l'SQL: {{reason}}",
+    "editRefused": "Non modificato: {{reason}}",
+    "readOnly": "L'area mostra questa query in sola lettura; modificala nell'SQL.",
+    "metricNeedsEmpty": "Una metrica avvia una propria query: svuota prima l'SQL.",
+    "notApproved": "Relazione non approvata",
+    "removeJoin": "Rimuovi questo join",
+    "changeJoinType": "Tipo di join: {{type}}. Modifica",
+    "joinKeeps": {
+      "inner": "Solo le righe corrispondenti",
+      "left": "Anche le righe senza corrispondenza in {{table}}",
+      "right": "Tutte le righe di {{table}}, con o senza corrispondenza",
+      "full": "Tutte le righe di entrambi i lati, con o senza corrispondenza"
+    },
+    "alsoInSql": "Anche nell'SQL (sola lettura)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Sottoquery o altra origine",
+      "select": "Espressione",
+      "on": "Condizione di join",
+      "using": "Join USING",
+      "union": "Ramo UNION",
+      "statement": "Istruzione",
+      "statements": "Altre istruzioni"
+    },
+    "onlyMatches": "Mantieni solo le corrispondenze",
+    "onlyMatchesHelp": "Disattivato: le righe senza corrispondenza restano nel risultato. Attivato: ogni join mantiene solo le righe corrispondenti.",
+    "connect": {
+      "ask": "Come si collegano?",
+      "pickHint": "Fai clic tenendo premuto Maiusc su due o più tabelle per vedere come si collegano",
+      "heading": "Come si collegano {{tables}}?",
+      "headingRest": "Come si collega {{table}} al resto?",
+      "close": "Chiudi",
+      "looking": "Ricerca dei collegamenti…",
+      "failed": "Impossibile leggere i collegamenti: {{reason}}",
+      "none": "Nessuna relazione approvata collega queste tabelle.",
+      "noneInDomains": "Nessuna relazione approvata collega queste tabelle nei domini selezionati.",
+      "noneWithin": "Nessun collegamento trovato con al massimo {{max}} tabelle intermedie.",
+      "cut": "Potrebbero esserci altri percorsi: sono elencati solo i più brevi.",
+      "one": "Ogni riga di {{from}} corrisponde a una riga di {{to}}.",
+      "many": "Ogni riga di {{from}} può corrispondere a molte righe di {{to}}.",
+      "oneThrough": "Ogni riga di {{from}} corrisponde a una riga di {{to}}, tramite {{through}}.",
+      "manyThrough": "Ogni riga di {{from}} può corrispondere a molte righe di {{to}}, tramite {{through}}.",
+      "allDirect": "Queste tabelle si uniscono direttamente tra loro.",
+      "allThrough": "Tutte queste tabelle si collegano tramite {{tables}}.",
+      "onCanvas": "Già nell'area",
+      "add": "Aggiungi queste tabelle"
+    }
   }
 }

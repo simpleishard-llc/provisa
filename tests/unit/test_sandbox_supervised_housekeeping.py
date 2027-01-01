@@ -218,6 +218,10 @@ def _free_ports(count: int) -> range:
     return range(first, first + count)
 
 
+#: How long a test waits for a ready child's answer: the fixture's ready limit.
+_ANSWER_LIMIT_S = 20.0
+
+
 async def _probe(port: int) -> bool:
     try:
         async with httpx.AsyncClient(timeout=1.0) as client:
@@ -240,7 +244,7 @@ async def supervisor(tmp_path):
         telemetry_root=tmp_path / "telemetry",
         pg_connections=5 * child_connections(CHILD_POOL_FLOOR),
         starts_at_once=5,
-        ready_timeout_s=20.0,
+        ready_timeout_s=_ANSWER_LIMIT_S,
         env=dict(os.environ),
         clock=clock,
     )
@@ -256,7 +260,13 @@ async def test_a_child_answers_while_another_connection_sends_nothing(supervisor
     fake child still answers the next one, as a real child (uvicorn) does."""
     child = await supervisor.ensure(SANDBOX_A)
     with socket.create_connection(("127.0.0.1", child.port)):
-        assert await _probe(child.port)
+        # One request, its error raised: ``_probe``'s one-second limit, made for the supervisor's
+        # repeated readiness probe, failed this on a loaded runner (run 52000709646) though the
+        # child answered. A child that serves one connection at a time never answers while the
+        # silent one is open, however long this waits.
+        async with httpx.AsyncClient(timeout=_ANSWER_LIMIT_S) as client:
+            answer = await client.get(f"http://127.0.0.1:{child.port}/live")
+    assert answer.status_code == 200
 
 
 async def test_a_sandbox_process_idle_past_the_limit_is_stopped_by_the_supervisor(supervisor):
@@ -377,7 +387,7 @@ async def counted(tmp_path):
         telemetry_root=tmp_path / "telemetry",
         pg_connections=5 * child_connections(CHILD_POOL_FLOOR),
         starts_at_once=5,
-        ready_timeout_s=20.0,
+        ready_timeout_s=_ANSWER_LIMIT_S,
         restart_backoff_s=0.01,
         env=dict(os.environ),
         clock=clock,
@@ -543,8 +553,12 @@ def housekeeper(monkeypatch):
     async def _stop_vm(since: datetime) -> None:
         done.append(("vm idle since", since))
 
+    async def _forget_old():
+        done.append("old visits")
+
     monkeypatch.setattr(demo_sandbox, "reap_visitors_of_another_release", _of_another_release)
     monkeypatch.setattr(demo_sandbox, "reap_expired", _expired)
+    monkeypatch.setattr("provisa.api.demo_visits.forget_old", _forget_old)
     monkeypatch.setattr("provisa.scheduler.jobs.stop_idle_sandbox_vm", _stop_vm)
     monkeypatch.setattr(sandbox_wake, "SANDBOX_INSTANCE", "sandbox-vm")
     return done
@@ -560,14 +574,19 @@ async def test_the_designated_process_reaps_and_counts_the_vm_idle_from_the_supe
     answer = await _post_housekeep(body)
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"reaped": [SANDBOX_B, SANDBOX_A]}
-    assert housekeeper == [("release before", started), "expired", ("vm idle since", used)]
+    assert housekeeper == [
+        ("release before", started),
+        "expired",
+        ("vm idle since", used),
+        "old visits",
+    ]
 
     housekeeper.clear()
     before = datetime.now(UTC)
     answer = await _post_housekeep({**body, "busy": True})
     assert answer.status_code == 200, answer.text
     # Templates being prepared: the tier is in use now.
-    assert housekeeper[-1][1] >= before
+    assert housekeeper[-2][1] >= before
 
 
 async def test_the_housekeeping_route_is_refused_without_the_key_or_outside_a_template(

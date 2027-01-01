@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Alert, Button, Group, Stack, Table, Text, TextInput } from "@mantine/core";
+import { PageLoading } from "../../components/PageLoading";
 import {
   acceptAliases,
   declineAliases,
@@ -111,7 +112,7 @@ export function EntityAliasReview() {
       {problem}
     </Alert>
   );
-  if (review === null) return alert || <Text>{t("entitiesPage.loading")}</Text>;
+  if (review === null) return alert || <PageLoading message={t("entitiesPage.loading")} />;
 
   return (
     <Stack gap="md" mt="md" className="page-aux" data-testid="entity-alias-review">
@@ -142,6 +143,7 @@ export function EntityAliasReview() {
                     {t("list.selectedCount", { count: selected.length })}
                   </Text>
                   <Button
+                    data-changes="true"
                     size="xs"
                     disabled={busy}
                     data-testid="entity-alias-review-accept"
@@ -162,6 +164,7 @@ export function EntityAliasReview() {
                     {t("entitiesPage.aliasReview.accept", { count: selected.length })}
                   </Button>
                   <Button
+                    data-changes="true"
                     size="xs"
                     variant="light"
                     color="red"
@@ -279,7 +282,7 @@ export function EntityAliasReview() {
             />
             {review.hidden_count > 0 && (
               <Text fz="xs" c="dimmed" data-testid="entity-alias-review-hidden">
-                {t("entitiesPage.hiddenSources", { count: review.hidden_count })}
+                {t("entitiesPage.aliasReview.hidden", { count: review.hidden_count })}
               </Text>
             )}
           </>

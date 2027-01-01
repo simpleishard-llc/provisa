@@ -68,6 +68,57 @@
   "sqlJoinCanvas": {
     "removeMetric": "メトリクス {{metricName}} を削除",
     "dimensionsHeading": "ディメンション",
-    "noDimensions": "関連するディメンション列が見つかりません"
+    "noDimensions": "関連するディメンション列が見つかりません",
+    "count": "テーブル: {{tables}} · 結合: {{joins}}",
+    "dropHint": "サイドバーからこのキャンバスにテーブルをドラッグします",
+    "sqlError": "SQL の {{line}} 行 {{col}} 列にエラーがあります: {{message}}。キャンバスは最後に読み取れたクエリを表示しています。",
+    "sqlErrorNoPosition": "SQL にエラーがあります: {{message}}。キャンバスは最後に読み取れたクエリを表示しています。",
+    "readFailed": "キャンバスは SQL を読み取れませんでした: {{reason}}",
+    "editRefused": "変更されていません: {{reason}}",
+    "readOnly": "キャンバスはこのクエリを読み取り専用で表示します。SQL で編集してください。",
+    "metricNeedsEmpty": "メトリクスは独自のクエリを開始します。先に SQL を空にしてください。",
+    "notApproved": "承認されたリレーションシップではありません",
+    "removeJoin": "この結合を削除",
+    "changeJoinType": "結合の種類: {{type}}。変更",
+    "joinKeeps": {
+      "inner": "一致する行のみ",
+      "left": "{{table}} に一致がない行も含む",
+      "right": "一致の有無にかかわらず {{table}} のすべての行",
+      "full": "一致の有無にかかわらず両側のすべての行"
+    },
+    "alsoInSql": "SQL 内のその他の部分 (読み取り専用)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "サブクエリまたは他のソース",
+      "select": "式",
+      "on": "結合条件",
+      "using": "USING 結合",
+      "union": "UNION 分岐",
+      "statement": "ステートメント",
+      "statements": "その他のステートメント"
+    },
+    "onlyMatches": "一致のみを残す",
+    "onlyMatchesHelp": "オフ: 一致がない行も結果に残ります。オン: すべての結合で一致する行だけを残します。",
+    "connect": {
+      "ask": "これらはどうつながりますか?",
+      "pickHint": "2 つ以上のテーブルを Shift キーを押しながらクリックすると、つながりを確認できます",
+      "heading": "{{tables}} はどうつながりますか?",
+      "headingRest": "{{table}} は残りとどうつながりますか?",
+      "close": "閉じる",
+      "looking": "つながりを探しています…",
+      "failed": "つながりを読み取れませんでした: {{reason}}",
+      "none": "これらのテーブルをつなぐ承認されたリレーションシップはありません。",
+      "noneInDomains": "選択したドメイン内に、これらのテーブルをつなぐ承認されたリレーションシップはありません。",
+      "noneWithin": "間に最大 {{max}} 個のテーブルを挟むつながりは見つかりませんでした。",
+      "cut": "ほかにもつながりがある可能性があります。最短のものだけを表示しています。",
+      "one": "{{from}} の各行は {{to}} の 1 行に一致します。",
+      "many": "{{from}} の各行は {{to}} の複数の行に一致することがあります。",
+      "oneThrough": "{{from}} の各行は {{through}} を介して {{to}} の 1 行に一致します。",
+      "manyThrough": "{{from}} の各行は {{through}} を介して {{to}} の複数の行に一致することがあります。",
+      "allDirect": "これらのテーブルは直接結合されます。",
+      "allThrough": "これらのテーブルはすべて {{tables}} を介してつながります。",
+      "onCanvas": "すでにキャンバスにあります",
+      "add": "これらのテーブルを追加"
+    }
   }
 }

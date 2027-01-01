@@ -79,6 +79,21 @@ def test_dialect_supports():
     assert landed.reason == "landed: dialect_supports: source 'odd' cannot run EXISTS"
 
 
+def test_split_part_goes_to_a_source_only_where_its_dialect_has_it():
+    split = "SELECT split_part(a, '|', 2) FROM t"
+    assert _route({"pg"}, split).route == Route.DIRECT
+    for dialect in ("mysql", "tsql", "oracle", "bigquery", "sqlite", "singlestore"):
+        landed = decide_route(
+            {"s"},
+            {"s": "mysql"},
+            {"s": dialect},
+            statement=split,
+            tree=sqlglot.parse_one(split, read="postgres"),
+            operator_floor={},
+        )
+        assert landed.reason == "landed: dialect_supports: source 's' cannot run split_part"
+
+
 def test_an_api_source_is_not_judged_by_a_dialect():
     # An API source's access path is its API caller: a construct no SQL dialect is asked to run
     # does not land it at dialect_supports.

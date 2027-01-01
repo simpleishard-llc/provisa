@@ -216,6 +216,32 @@ def test_a_zone_the_engine_cannot_read_is_refused_where_the_answer_depends_on_it
         assert _simple(connection, "SELECT 7 AS v") == [b"7"]
 
 
+_CLOCKS = [
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "current_timestamp(3)",
+    "localtime",
+    "localtimestamp",
+    "now()",
+    "pg_catalog.now()",
+    "date_trunc('day', now())",
+    "greatest(c, now())",
+    "transaction_timestamp()",
+    "pg_conf_load_time()",
+]
+
+
+@pytest.mark.parametrize("clock", _CLOCKS)
+@pytest.mark.parametrize("item", ["{k}", "{k} AS v"])
+def test_a_clock_is_refused_in_a_zone_the_engine_cannot_read(port, served, clock, item):
+    with _connect(port) as connection:
+        _run(connection, "SET TIME ZONE 5.5")
+        state, message = _refused(connection, f"SELECT {item.replace('{k}', clock)} FROM t")
+        assert state == b"0A000"
+        assert b"DuckDB cannot run this statement" in (message or b"")
+
+
 def test_a_refusal_is_not_a_wrong_zone_for_the_next_statement(port, served):
     with _connect(port) as connection:
         _run(connection, "SET TimeZone = 'Foo5Bar'")
@@ -297,6 +323,29 @@ def test_told_as_refuses_only_what_could_depend_on_the_zone():
         assert told_as("SELECT a FROM t", lambda z: z.name, "X") is None
         with pytest.raises(Exception, match="X cannot run this statement"):
             told_as("SELECT CAST(a AS TEXT) FROM t", lambda z: z.name, "X")
+    finally:
+        reset_zone(token)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "GET_CURRENT_TIME()",
+        "GET_CURRENT_TIMESTAMP()",
+        "get_current_timestamp()",
+        "CURRENT_DATE()",
+        "CURRENT_LOCALTIME()",
+        "CURRENT_LOCALTIMESTAMP()",
+        "NOW()",
+        "CURRENT_TIMESTAMP",
+        "TRANSACTION_TIMESTAMP()",
+    ],
+)
+def test_told_as_reads_each_written_form_of_the_clock(written):
+    token = bind_zone(StatementZone("FOO5BAR"))
+    try:
+        with pytest.raises(Exception, match="X cannot run this statement"):
+            told_as(f"SELECT {written} FROM t", lambda z: z.name, "X")
     finally:
         reset_zone(token)
 

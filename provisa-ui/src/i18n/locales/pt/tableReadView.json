@@ -53,6 +53,10 @@
     "deleteConsequence": "O registro da tabela é excluído.",
     "withdrawConsequence": "Nenhum papel a lê por nenhuma interface, nenhum motor a anexa e sua réplica é removida. Sua definição, permissões e relacionamentos permanecem, e Restabelecer a devolve como estava.",
     "withdrawnNote": "Retirada: nenhum papel lê esta tabela até que ela seja restabelecida. A pré-visualização ainda a lê.",
-    "sourceWithdrawnNote": "Sua fonte {{source}} está retirada: nenhum papel lê esta tabela até que a fonte seja restabelecida."
+    "sourceWithdrawnNote": "Sua fonte {{source}} está retirada: nenhum papel lê esta tabela até que a fonte seja restabelecida.",
+    "generatedFrom": "SQL gerado a partir de",
+    "generatedFromEntities": "As entidades da organização",
+    "generatedFromLibrary": "A biblioteca de referência",
+    "generatedFromMetrics": "As suas métricas e dimensões"
   }
 }

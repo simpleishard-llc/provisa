@@ -1,6 +1,6 @@
 {
   "mcpExplore": {
-    "intro": "Discutez avec un assistant IA qui explore le catalogue et exécute du SQL pour vous via les outils MCP gouvernés qu'utilisent les agents externes.",
+    "intro": "Discutez avec un assistant IA qui explore le catalogue et exécute du SQL pour vous via les outils MCP gouvernés qu'utilisent les clients IA.",
     "roleNote": "Rôle actif : {{role}}",
     "noRole": "(aucun rôle)",
     "thinking": "L'assistant travaille…",
@@ -14,8 +14,8 @@
     "toolErrorTooltip": "{{name}} a échoué. L'assistant a reçu l'erreur et peut réessayer avec d'autres arguments.",
     "roleNoteHelpTitle": "Le rôle sous lequel tourne cette session",
     "toolExplainTooltip": "{{name}} a terminé. Cliquez pour voir l'instruction envoyée et celle exécutée.",
-    "explainTitle": "Ce qu'a exécuté la requête de l'agent",
-    "explainSent": "L'instruction envoyée par l'agent",
+    "explainTitle": "Ce qu'a exécuté la requête de l'assistant",
+    "explainSent": "L'instruction envoyée par l'assistant",
     "explainRan": "L'instruction exécutée, gouvernée pour {{role}}"
   }
 }

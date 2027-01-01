@@ -17,13 +17,20 @@
       "webhook_exists": "O webhook '{{name}}' já existe",
       "mask_constant_not_text": "Uma máscara constante em uma coluna que não é de texto é lida como NULL; só é possível salvar NULL: {{column}} ({{type}})",
       "system_command_read_only": "'{{name}}' é um comando do sistema: a definição não pode ser editada",
-      "system_command_not_found": "'{{name}}' não é um comando do sistema"
+      "system_command_not_found": "'{{name}}' não é um comando do sistema",
+      "agent_exists": "Um agente, que também é um comando, se chama '{{name}}'",
+      "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna",
+      "definition_refused": "Não é possível salvar o comando '{{name}}': {{reason}}",
+      "procedure_ambiguous": "Comando '{{name}}': a origem tem mais de uma rotina chamada '{{function}}'. Informe os nomes dos argumentos da que ele chama.",
+      "procedure_not_listed": "Comando '{{name}}': a fonte '{{source}}' não lista nenhum procedimento armazenado '{{function}}' que um comando possa chamar.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",
       "embedding_library_missing": "O modelo de embeddings {{model}} usa o provedor {{provider}}, que precisa do extra {{extra}} (o módulo {{module}} não está instalado): pip install 'provisa[{{extra}}]'.",
       "vector_model_batch_invalid": "Modelo vetorial {{model}}: {{field}} deve ser um número inteiro maior que zero",
-      "library_setting_invalid": "library.pdf_structure_by_model é true ou false"
+      "library_setting_invalid": "library.pdf_structure_by_model é true ou false",
+      "vector_model_price_invalid": "Modelo vetorial {{model}}: price_per_million_tokens deve ser um número maior ou igual a zero"
     },
     "ai": {
       "key_required": "{{vendor}} não tem chave. Defina uma em Administração, Modelos de IA.",
@@ -176,7 +183,9 @@
       "parameter_required": "A tabela '{{table}}' requer o(s) parâmetro(s) {{parameters}}: dê um valor a cada um (uma condição WHERE sobre a sua coluna em SQL, um argumento em GraphQL).",
       "parameter_wrong_type": "O parâmetro {{parameter}} recebe um valor do tipo {{type}}; '{{value}}' não é um.",
       "statement_failed": "A instrução falhou dentro do servidor ({{kind}}): {{error}}",
-      "view_being_rebuilt": "A view {{view}} está sendo reconstruída: ela, ou uma view que ela lê, foi redefinida depois que suas linhas foram construídas. Ela poderá ser lida quando essa reconstrução terminar."
+      "view_being_rebuilt": "A view {{view}} está sendo reconstruída: ela, ou uma view que ela lê, foi redefinida depois que suas linhas foram construídas. Ela poderá ser lida quando essa reconstrução terminar.",
+      "view_not_built": "A view {{view}} ainda não foi construída. Ela poderá ser lida quando a sua primeira construção terminar.",
+      "statement_not_served": "Esta instrução não é suportada: só são suportadas uma consulta, uma escrita de dados (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e as tabelas temporárias da própria sessão."
     },
     "discovery": {
       "adapter_missing_discover_schema": "O adaptador para '{{source_type}}' não implementa discover_schema",
@@ -208,7 +217,17 @@
       "vendor_unknown": "{{vendor}} não lista modelos aqui; digite o nome do modelo.",
       "answer_unreadable": "A resposta do modelo não continha uma lista legível.",
       "source_tables_outside_domains": "As tabelas de origem escolhidas estão fora dos domínios selecionados no filtro de domínios: {{names}}.",
-      "target_tables_outside_domains": "As tabelas de destino escolhidas estão fora dos domínios selecionados no filtro de domínios: {{names}}."
+      "target_tables_outside_domains": "As tabelas de destino escolhidas estão fora dos domínios selecionados no filtro de domínios: {{names}}.",
+      "defined_table_field_required": "{{field}} é obrigatório.",
+      "defined_table_key_pattern_unreadable": "Este mecanismo lê a tabela Redis {{table}} somente das chaves {{expected}}, não de {{pattern}}. Dê à tabela o nome do seu prefixo de chave.",
+      "defined_table_value_type_unreadable": "Este mecanismo não consegue ler valores Redis do tipo {{value_type}}; consegue ler hash e string.",
+      "defined_table_range_invalid": "O intervalo de tempo {{range}} não é um número seguido de s, m, h ou d, como 1h.",
+      "defined_table_engine_reads_live": "Este mecanismo lê {{source_type}} pelo próprio conector, que não tem tabelas definidas. Escolha a tabela na lista.",
+      "defined_table_registered": "A tabela {{table}} desta fonte já está registrada.",
+      "mdm_no_rule": "Escolha a tabela à qual pelo menos um sistema corresponde.",
+      "mdm_rule_stale": "A tabela ou sua entidade mudou desde esta sugestão: {{what}} não está mais lá. Execute a descoberta de novo.",
+      "mdm_sql_refused": "Não é possível ler o SQL: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "A solicitação ao modelo falhou: {{reason}}",
@@ -217,11 +236,14 @@
     },
     "environments": {
       "in_use": "{{env}} ainda é referenciado por {{count}} item(ns). Remova ou altere cada um e exclua novamente.",
-      "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro."
+      "owner_not_member": "{{user}} criou o ambiente {{env}}, mas não é membro de {{org}}; atuar nele como proprietário exige ser membro.",
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}} e não pode agir sobre {{env}}.",
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     },
     "front_door": {
       "coordinator_waking": "O ambiente está iniciando. Ficará pronto em cerca de cinco minutos.",
-      "coordinator_updating": "O ambiente está a ser atualizado. Estará disponível novamente em breve."
+      "coordinator_updating": "O ambiente está a ser atualizado. Estará disponível novamente em breve.",
+      "coordinator_out_of_hours": "Este ambiente funciona um número limitado de horas por dia, e as de hoje já se esgotaram. Voltará a abrir aproximadamente em: {{opens_at, localTime}}."
     },
     "functions": {
       "approval_denied": "Aprovação negada para '{{name}}': {{reason}}",
@@ -252,7 +274,8 @@
       "no_plain_list": "Nenhuma operação da fonte '{{source_id}}' sem um parâmetro obrigatório devolve as linhas de '{{operation}}', por isso a tabela continua ativada",
       "plain_list_unregistered": "'{{operation}}' da fonte '{{source_id}}' devolve as linhas da sua lista {{lists}}; registre primeiro essa lista como tabela",
       "table_has_dependents": "A tabela '{{table}}' da função '{{name}}' ainda é referenciada por outros objetos; remova primeiro essas referências",
-      "statement_failed": "O comando '{{name}}' falhou: {{error}}"
+      "statement_failed": "O comando '{{name}}' falhou: {{error}}",
+      "procedure_not_committed": "O comando '{{name}}' não foi confirmado: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Falha na introspecção: {{error}}",
@@ -320,7 +343,9 @@
       "view_not_permitted": "Sem permissão para exibir esta organização",
       "org_id_sandbox_prefix": "Ids de organização que começam com {{prefix}} são reservados para sandboxes de demonstração.",
       "no_suspension": "Nenhuma suspensão desse tipo nesta organização",
-      "suspension_target": "Indique exatamente uma suspensão a levantar: um token ou uma pessoa"
+      "suspension_target": "Indique exatamente uma suspensão a levantar: um token ou uma pessoa",
+      "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}}; uma alteração na organização precisa de um emitido para prod.",
+      "member_by_invitation": "Aqui só é possível escolher um membro da sua organização. Convide primeiro a pessoa a participar dela."
     },
     "platform": {
       "control_plane_role_required": "É necessário um administrador da plataforma.",
@@ -342,7 +367,8 @@
       "catalog_view_refused": "{{view}} é uma exibição de catálogo do domínio meta e não pode ser lida em uma instrução junto com uma tabela de uma fonte de dados: leia-as em duas instruções.",
       "engine_starting": "O mecanismo de consulta {{engine}} ainda está iniciando e esta consulta precisa dele. Tente novamente em breve.",
       "function_unsupported": "{{function}}() não tem equivalente em {{dialect}}.",
-      "audit_unavailable": "A consulta não foi executada: não foi possível salvar seu registro de auditoria, e esta implantação não executa nenhuma consulta sem ele. Tente novamente em breve."
+      "audit_unavailable": "A consulta não foi executada: não foi possível salvar seu registro de auditoria, e esta implantação não executa nenhuma consulta sem ele. Tente novamente em breve.",
+      "freshness_unknown": "Não se sabe se {{table}} está atualizada: {{reason}}"
     },
     "replication": {
       "answer_not_json": "A resposta lida para a réplica de {{table}} não é JSON válido: [{{content_type}}] {{cause}} (nos {{kib}} KiB anteriores ao byte {{before_byte}} da resposta).",
@@ -614,7 +640,19 @@
       "log_path_refused": "O log da fonte {{source}}: {{reason}}",
       "log_not_attached": "O log não foi anexado à fonte {{source}}: {{reason}}",
       "log_attached": "O log de {{logs_source}} agora pertence à fonte {{source}}",
-      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte"
+      "table_is_a_sources_log": "A tabela '{{name}}' é o log da fonte {{source}}: desative o log nessa fonte",
+      "view_pivot_refused": "A view '{{view}}' não foi salva. {{reason}}",
+      "view_calls_agent": "Não salvo: a visão {{view}} chama o agente {{agent}}, e uma visão não chama nenhum agente. Pergunte ao agente na instrução que lê a visão.",
+      "trigger_agent_required": "Gatilho {{trigger}}: um gatilho de agente indica o agente que ele inicia",
+      "trigger_table_unread": "Gatilho {{trigger}}: está em {{table}}, que sua função {{role}} não lê. Um gatilho de agente age como você, então deve estar em uma tabela que você lê",
+      "materialize_view_required": "Materializar a view {{view}} exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê: {{domains}}",
+      "metric_rewrites_materialized": "Alterar a métrica {{metric}} mudaria a consulta das views materializadas {{views}}, o que exige o direito 'materialize_view' em cada domínio a que pertencem ou que leem.",
+      "view_sql_from_entity": "O SQL da exibição '{{view}}' é gerado a partir da entidade '{{entity}}': altere a entidade ou crie uma exibição própria que a leia",
+      "view_sql_from_entities": "O SQL da exibição '{{view}}' é gerado a partir das entidades da organização: altere a entidade ou crie uma exibição própria que a leia",
+      "view_sql_from_library": "O SQL da exibição '{{view}}' é gerado a partir da biblioteca de referência: altere os documentos dela ou crie uma exibição própria que a leia",
+      "view_sql_from_metrics": "O SQL da exibição '{{view}}' é gerado a partir das suas métricas: altere-as, mude as métricas e dimensões que a compõem ou crie uma exibição própria que a leia",
+      "golden_record_materialized": "A exibição '{{view}}' contém os registros mestres da entidade '{{entity}}', por isso continua materializada; remova a exibição para deixar de adotá-los",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto é do operador: ele lê o ambiente próprio do servidor e não pode ser alterado aqui. Adicione um seu em vez disso.",
@@ -628,7 +666,8 @@
       "unknown_mode": "modo de segurança desconhecido '{{mode}}'",
       "data_residency_refused": "Não é possível definir a região de {{object}}: a concessão data_residency não cobre {{value}}; uma concessão data_residency que o liste permite isso",
       "data_residency_missing": "Não é possível definir a região de {{object}}: nenhuma concessão data_residency do chamador cobre {{value}}; uma concessão data_residency que o liste permite isso",
-      "withdraw_residency_refused": "Não é possível retirar {{object}}: nenhuma concessão data_residency de quem chama cobre {{value}}, onde é mantido; uma concessão data_residency que o liste permite isso"
+      "withdraw_residency_refused": "Não é possível retirar {{object}}: nenhuma concessão data_residency de quem chama cobre {{value}}, onde é mantido; uma concessão data_residency que o liste permite isso",
+      "session_value_refused": "um valor de sessão contém um caractere que nenhuma instrução pode conter"
     },
     "settings": {
       "auth_required": "{{field}} não pode ser alterado até que a autenticação seja configurada.",
@@ -705,7 +744,8 @@
       "no_fields_to_update": "Nenhum campo para atualizar",
       "self_role_change": "Um usuário não pode alterar a própria função. Peça a outro administrador.",
       "user_not_found": "Usuário não encontrado",
-      "username_taken": "O usuário '{{username}}' já existe"
+      "username_taken": "O usuário '{{username}}' já existe",
+      "account_beyond_org": "Esta conta também pertence a outra organização ou tem um direito de plataforma. Somente a própria pessoa ou um administrador da plataforma pode alterá-la; você pode removê-la da sua organização."
     },
     "cypher": {
       "command_call_refused": "{{reason}}",
@@ -740,7 +780,11 @@
       "undefined_variable_properties": "{{clause}} lê {{variable}}, que nada na instrução vincula: uma variável é vinculada por um padrão MATCH, WITH, UNWIND ou CALL. Vinculadas aqui: {{bound}}. Você quis dizer {{suggestions}}? Cada uma está vinculada a um rótulo com uma propriedade {{variable}}.",
       "non_finite_number": "A resposta contém um número que o JSON não consegue representar: {{column}} é {{value}}.",
       "try_cast_needs_postgres_16": "toInteger, toFloat e toBoolean de um valor que pode não ser convertido exigem PostgreSQL 16 ou posterior neste motor.",
-      "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}"
+      "relationship_unread": "Não foi possível ler um relacionamento, então suas arestas não são exibidas: {{statement}}: {{reason}}",
+      "_modelPartKept": "Os dados do modelo que esta instrução gravou antes de falhar são mantidos; o que ela gravou na sessão de grafo foi desfeito.",
+      "nested_too_deep": "A consulta está aninhada a uma profundidade grande demais para este motor planejar. Cada salto de um caminho acrescenta um nível: dê ao caminho um limite de saltos, ou um menor.",
+      "too_many_stages": "A consulta tem mais etapas do que este motor executa em uma consulta. Cada salto de um caminho acrescenta etapas: dê ao caminho um limite de saltos menor ou indique menos tipos de relacionamento.",
+      "relationship_kept_in_session": "O relacionamento {{type}} foi mantido apenas na sessão: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Seu direito de aprovar relacionamentos não alcança nenhum domínio tocado por esta solicitação ({{domains}})",
@@ -879,7 +923,7 @@
         "tag_wrong_kind": "Este termo tem etiquetas ({{tags}}) que só uma propriedade passa às suas colunas; ele é um {{role}}.",
         "retirement_blocked": "Este termo deveria ser retirado em {{retire_on}}, mas ainda tem dados. Retire-o com um sucessor que os receba.",
         "no_data": "Este conceito em rascunho não está ligado a nenhum termo que contenha dados.",
-        "approved_not_grounded": "Este termo está aprovado mas não alcança dados, por isso nenhum agente o vê.",
+        "approved_not_grounded": "Este termo está aprovado mas não alcança dados, por isso a IA não o vê.",
         "path_pending": "Ancorado · caminho pendente de aprovação: só alcança dados através de termos ainda não aprovados.",
         "path_pending_approve": "Ancorado · caminho pendente de aprovação: aprovar {{approve}} ancora-o.",
         "antonym_value": "Seu antônimo {{antonym}} está vinculado a {{column}} = '{{antonym_value}}'. A coluna contém exatamente {{values}} e nenhum nulo em {{rows}} linhas, então este termo pode ser {{column}} = '{{value}}'.",
@@ -1004,7 +1048,8 @@
     "import": {
       "include_outside_upload": "{{path}} está fora do projeto enviado; um projeto lê apenas os seus próprios arquivos.",
       "filter_value_refused": "{{value}} não pode ser um valor em um filtro de permissão: um valor é uma string, um número, true, false, null, uma lista destes ou uma variável de sessão.",
-      "filter_operator_refused": "{{operator}} não é um operador com o qual um filtro de permissão possa ser convertido."
+      "filter_operator_refused": "{{operator}} não é um operador com o qual um filtro de permissão possa ser convertido.",
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     },
     "relationship": {
       "name_taken": "O nome '{{name}}' já é usado pelo relacionamento '{{held_by}}'. Dê outro nome a este.",
@@ -1129,25 +1174,18 @@
       "was_resumed": "O embedding de {{column}} foi retomado"
     },
     "entity": {
+      "record_not_found": "Não há registro {{key}} de {{name}}, ou você não pode lê-lo.",
       "library_table_source": "A tabela {{table}} é uma tabela de biblioteca, portanto a coluna {{column}} não pode ser fonte de uma entidade: ela não contém registros do termo.",
       "library_grounding_only": "O termo {{term}} está ancorado apenas em tabelas de biblioteca ({{tables}}): elas não contêm registros dele, portanto ele não pode ser uma entidade. Primeiro ancore-o em uma tabela que contenha seus registros.",
-      "bad_crosswalks": "Um adaptador de referências cruzadas indica sua tabela, suas colunas de ID dourado, sistema de origem e chave de origem, e pelo menos um mapeamento.",
-      "crosswalk_table_not_found": "Nenhuma tabela {{address}} que você possa ler: um adaptador de referências cruzadas nomeia tabelas como domain.table.",
-      "crosswalk_requires_parameters": "A tabela {{table}} é parametrizada (por {{parameters}}), então um adaptador de referências cruzadas não pode lê-la por inteiro.",
-      "crosswalk_column_not_found": "A tabela {{table}} não tem a coluna {{column}}.",
-      "crosswalk_source_table_value": "Um mapeamento indica um valor de tabela de origem exatamente quando o adaptador tem uma coluna de tabela de origem (sistema {{system}}).",
-      "crosswalk_table_without_key": "A tabela {{table}} não tem chave, declarada ou inferida, então nenhum texto de chave pode localizar suas linhas.",
-      "crosswalk_key_columns": "A chave da tabela {{table}} é {{key}}: um mapeamento lista cada uma de suas colunas uma vez, na ordem em que suas partes aparecem no texto da chave.",
-      "crosswalk_bad_separator": "Um separador é um texto que não está vazio.",
-      "crosswalk_separator_needed": "A chave da tabela {{table}} tem mais de uma coluna: seu texto de chave precisa de um separador.",
-      "crosswalk_key_type_unsupported": "A coluna de chave {{column}} de {{table}} é {{dataType}}: um texto de chave só é decodificado em uma coluna inteira ou de texto.",
-      "crosswalk_columns_repeat": "As colunas de ID dourado, sistema de origem, tabela de origem e chave de origem de {{table}} devem ser colunas diferentes.",
-      "crosswalk_mapping_repeated": "O sistema de origem {{system}} está mapeado duas vezes.",
-      "crosswalk_not_held": "A entidade {{entity}} não tem esse adaptador de referências cruzadas; indique um novo pela sua tabela.",
-      "crosswalk_repeated": "A entidade {{entity}} recebe uma tabela de referências cruzadas duas vezes.",
-      "crosswalk_unreadable": "A entidade {{entity}} tem um adaptador de referências cruzadas que lê a tabela {{tableId}}, que uma construção não consegue ler (não mais registrada, retirada ou parametrizada); remova-o.",
-      "crosswalk_table_not_a_source": "A entidade {{entity}} mapeia um sistema de origem para a tabela {{table}}, que não é uma de suas fontes: primeiro vincule um nome ou identificador de suas linhas.",
-      "crosswalk_key_changed": "A chave da tabela {{table}} mudou desde que a entidade {{entity}} mapeou um sistema de origem para ela; mapeie-o novamente."
+      "mdm_mapping_missing_column": "{{table}} não pode ser um mapeamento de MDM: não tem a coluna {{missing}}. A tabela canônica de crosswalk de MDM tem as colunas {{columns}}.",
+      "mdm_mapping_parameterized": "{{table}} não pode ser um mapeamento de MDM: para lê-la é preciso informar {{parameters}}.",
+      "mdm_mapping_withdrawn": "{{table}} está marcada como mapeamento de MDM e foi retirada. Restaure-a ou remova a marca.",
+      "unknown_text_type": "{{type}} não é um tipo de nome encontrado no texto.",
+      "text_type_keyed": "A entidade {{entity}} tem chave: somente sua fonte autoritativa adiciona linhas a ela.",
+      "text_type_taken": "Os nomes do tipo {{type}} encontrados no texto já são registros da entidade {{entity}}.",
+      "bad_hub_size_limit": "Um limite de tamanho da mesclagem é um número inteiro de pelo menos 2 linhas, não {{limit}}.",
+      "bad_held_decision": "Uma mesclagem retida é liberada ou mantida separada, não {{decision}}.",
+      "held_not_found": "{{entity}} não tem nenhuma mesclagem retida {{key}} sobre a qual você possa decidir."
     },
     "channel": {
       "already_invited": "{{invitee}} já tem um convite para #{{channel}}",
@@ -1182,6 +1220,74 @@
       "sign_in_required": "Entre para guardar favoritos",
       "target_invalid": "Um favorito de consulta guarda uma linguagem e seu texto; um de visão, métrica ou relatório indica o que guarda",
       "target_not_found": "Não existe esse objeto ({{kind}}) que você possa ler"
+    },
+    "model": {
+      "metric_not_compiled": "Não foi salvo: estas métricas não compilam. {{reasons}}",
+      "metric_unread": "Não foi salvo: uma métrica fora das suas permissões usa o que este salvamento altera."
+    },
+    "agents": {
+      "database_unavailable": "O plano de controle não está acessível",
+      "not_found": "Não existe agente com o nome {{name}}",
+      "no_chat_page": "O agente {{name}} não tem página de chat",
+      "name_taken": "Não salvo: {{reason}}",
+      "invalid": "O agente não é válido: {{reason}}",
+      "unknown_reference": "O agente nomeia um item ({{kind}}) que não existe: {{names}}",
+      "change_not_permitted": "Isso alteraria o agente {{name}}: é necessário {{right}} em {{domains}}",
+      "setting_refused": "A configuração {{setting}} não foi salva: {{reason}}",
+      "no_widget": "A página de {{name}} não tem o bloco {{at}}",
+      "no_source": "O bloco {{at}} da página de {{name}} não lê linhas de uma fonte própria",
+      "value_refused": "Um valor da página foi recusado: {{reason}}",
+      "widget_refused": "Os dados deste widget foram negados: {{reason}}",
+      "no_page": "O agente {{name}} não tem página: ele é chamado como um comando",
+      "uses_itself": "Não salvo: o agente usaria a si mesmo: {{circle}}",
+      "in_use": "Não excluído: {{reason}}",
+      "call_refused": "O agente {{name}}: {{reason}}",
+      "call_failed": "O agente {{name}} não deu resposta: {{reason}}",
+      "called_per_row": "O agente {{name}} é consultado uma vez, nunca uma vez por linha: chame-o sozinho ou em FROM, com valores e sem coluna",
+      "site_not_listed": "O agente {{name}} não pode ser incorporado em {{site}}: os seus proprietários indicam os sites em que pode ser incorporado",
+      "plan_not_fixed": "O plano não pode ser fixado: {{reason}}",
+      "approval_empty": "Diga com suas próprias palavras o que ele pode fazer sem perguntar",
+      "no_question": "Nenhuma pergunta sua como essa aguarda aqui",
+      "question_names_no_change": "Esta pergunta não pede nenhuma alteração",
+      "question_withheld": "O assunto desta pergunta não é mostrado à sua função, por isso não pode ser feita a partir daqui",
+      "command_outside_domains": "Não salvo: o comando {{command}} está no domínio {{domain}}, que não é um dos domínios do agente. Adicione {{domain}} em Outros domínios ou remova o comando."
+    },
+    "improvement_request": {
+      "sign_in_required": "Entre para pedir uma correção.",
+      "text_required": "Diga o que está errado ou faltando.",
+      "kind_unknown": "{{kind}} não é algo que uma solicitação possa indicar para mudar.",
+      "object_type_unknown": "Uma solicitação não pode ser sobre {{type}}.",
+      "object_not_found": "Não há {{name}} que você possa ver.",
+      "agent_required": "Informe o agente de cujas instruções, skill ou modelo se trata.",
+      "object_required": "Informe o objeto de que se trata, ou o domínio a que os dados pertencem.",
+      "no_steward": "O domínio {{domain}} e os domínios acima dele não têm data steward para decidir a solicitação.",
+      "not_found": "Não há solicitação nº {{id}} sobre a qual você possa agir.",
+      "not_pending": "A solicitação nº {{id}} já foi enviada ou decidida.",
+      "note_required": "Diga em uma nota por que pertence a ele.",
+      "domain_not_found": "Não existe o domínio {{domain}}.",
+      "change_unknown": "{{changes}} não é uma alteração que você fez desde o envio da solicitação."
+    },
+    "nl": {
+      "examples_not_written": "O modelo de linguagem não escreveu perguntas de exemplo"
+    },
+    "dashboard": {
+      "unknown_period": "Não existe o período {{period}}: escolha 24h, 7d ou 30d."
+    },
+    "entity_text": {
+      "bad_decision": "Escolha o que fazer com pelo menos um nome: adicioná-lo, torná-lo um alias, mantê-lo ou rejeitá-lo.",
+      "entity_not_listed": "{{type}} não é resolvido com a entidade {{entity}}.",
+      "entity_closed": "A entidade {{entity}} está fechada: somente suas fontes autoritativas adicionam linhas a ela.",
+      "name_never_matches": "{{name}} nunca pode corresponder à entidade {{entity}}: as regras de nome ou os nomes excluídos impedem isso.",
+      "alias_of_no_row": "{{name}} não é uma linha própria de {{entity}}, portanto nenhum nome pode ser um alias dela.",
+      "alias_of_other_type": "Somente um nome de {{entity}} pode ser alias de uma de suas linhas.",
+      "type_ignored": "Os nomes do tipo {{type}} são ignorados. Primeiro defina o tipo como Adicionar ou Revisar.",
+      "type_undecided": "Já existe um termo chamado {{type}}. Primeiro escolha a entidade para este tipo.",
+      "term_not_offered": "Nenhum termo em serviço que você possa escolher se chama {{type}}.",
+      "separate_taken": "Já existe um termo chamado {{name}}.",
+      "bad_choice": "Escolha um termo existente, ou um separado, para um tipo de nome encontrado no texto."
+    },
+    "config": {
+      "materialize_view_required": "Materializar uma view, ou alterar a consulta de uma view materializada, exige o direito 'materialize_view' em cada domínio a que ela pertence ou que lê. Views: {{views}}. Domínios: {{domains}}"
     }
   }
 }

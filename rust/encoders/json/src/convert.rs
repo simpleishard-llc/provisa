@@ -66,7 +66,7 @@ pub fn convert<'a>(p: P<'a>, exact: bool) -> P<'a> {
             text::hex_text(&mut t, b);
             P::Str(Cow::Owned(t))
         }
-        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => {
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..) => {
             let mut t = Vec::new();
             pywrite::temporal_text(&mut t, &p);
             P::Str(Cow::Owned(t))
@@ -110,15 +110,19 @@ fn is_number(s: &[u8]) -> bool {
     n > 0 && n == fraction.len()
 }
 
+/// An integer column's refusal of a value that is no whole number, in words that never hold the
+/// value: the message reaches a client and the log (REQ-2087).
+fn no_whole_number(field: &str) -> String {
+    format!("field '{field}' is typed integer but holds no whole number")
+}
+
 /// `integer_value(p, field)`.
 pub fn integer<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
     match p {
         P::Dec(ref d) => {
             let (neg, digits, exp) = text::decimal_canon(d);
             if exp < 0 {
-                let mut t = Vec::new();
-                text::decimal_str(&mut t, d);
-                return err(format!("field '{}' is typed integer but holds {}", field, String::from_utf8_lossy(&t)));
+                return err(no_whole_number(field));
             }
             let mut s = String::new();
             if neg {
@@ -133,7 +137,7 @@ pub fn integer<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
                 Err(_) => P::BigInt(Cow::Owned(s)),
             })
         }
-        P::DecSpecial(s) => err(format!("field '{field}' is typed integer but holds {s}")),
+        P::DecSpecial(_) => err(no_whole_number(field)),
         other => Ok(other),
     }
 }
@@ -200,9 +204,7 @@ fn walk<'a>(v: P<'a>, field: &str, paths: &JsonPaths, path: &mut Vec<u8>) -> Res
 /// refused here, for Python to decide.
 fn response_integer<'a>(p: P<'a>, field: &str) -> Res<P<'a>> {
     match p {
-        P::Str(s) if matches!(&*s, b"NaN" | b"Infinity" | b"-Infinity") => {
-            err(format!("field '{field}' is typed integer but holds {}", String::from_utf8_lossy(&s)))
-        }
+        P::Str(s) if matches!(&*s, b"NaN" | b"Infinity" | b"-Infinity") => err(no_whole_number(field)),
         other => integer(other, field),
     }
 }
@@ -271,7 +273,11 @@ mod tests {
         assert_eq!(written(P::Float4(f32::NEG_INFINITY)), r#""-Infinity""#);
         assert_eq!(written(P::List(vec![P::Float(5.0), P::Float(f64::INFINITY)])), r#"[5.0,"Infinity"]"#);
         assert_eq!(written(P::Str(Cow::Borrowed(b"NaN"))), r#""NaN""#);
-        assert!(read(P::Str(Cow::Borrowed(b"NaN")), true).is_err());
+        // refused in words that name the column and its type, never the value (REQ-2087)
+        let Err(crate::pyval::Error::Value(said)) = read(P::Str(Cow::Borrowed(b"NaN")), true) else {
+            panic!("a NaN is refused in an integer column")
+        };
+        assert_eq!(said, "field 'f' is typed integer but holds no whole number");
         assert!(matches!(read(P::Str(Cow::Borrowed(b"n")), true), Ok(P::Str(_))));
     }
 

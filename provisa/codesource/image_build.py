@@ -46,7 +46,14 @@ from typing import Any, Sequence
 
 from provisa.codesource import oci, wheel_source
 from provisa.codesource.bundle import BundleRefused, content_hash
-from provisa.codesource.install import Lockfile, Runner, gitconfig, place_lockfile, run_command
+from provisa.codesource.install import (
+    Lockfile,
+    Runner,
+    confined_runner,
+    gitconfig,
+    place_lockfile,
+    set_apart,
+)
 from provisa.codesource.manifest import manifest_hash
 from provisa.codesource.remote import HOST_PORT
 from provisa.codesource.worker import PROTOCOL
@@ -54,6 +61,7 @@ from provisa.runtime_deps.code_runtimes import (
     LINUX_ARM64,
     LINUX_X64,
     CodeRuntimeResolver,
+    running_interpreter,
     uv_executable,
 )
 
@@ -199,7 +207,7 @@ def assemble(
     arch: str,
     workdir: Path,
     *,
-    run: Runner = run_command,
+    run: Runner | None = None,
     base: oci.Registry | None = None,
 ) -> Built:
     """The source's image for ``arch``: blocking (fetches, installs and writes layers)."""
@@ -272,7 +280,7 @@ def _fetched(plan: Plan, code: Any, lock: Lockfile | None, dest: Path) -> Path:
             f"{plan.code_hash}",
             source=plan.source_id,
         )
-    return root
+    return set_apart(root, dest.parent / "bundle")
 
 
 def runtime_layer(resolver: CodeRuntimeResolver, name: str, at: str) -> list[oci.Entry]:
@@ -304,9 +312,20 @@ def uv_install_env(plan: Plan, home: Path) -> dict[str, str]:
     }
 
 
+def uv_runner(plan: Plan, write: Sequence[Path], read: Sequence[Path] = ()) -> Runner:
+    """uv's sandboxed run in an image build, reading and writing only what it is given."""
+    from provisa.python import install as python_install
+
+    tools = python_install.tools(uv_executable(), running_interpreter().executable)
+    return confined_runner(tools=tools, registries=plan.registries, write=write, read=read)
+
+
 def uv_install(arch: str, site: Path) -> list[str]:
+    """uv's arguments installing wheels for the image's platform into ``site``, reading its own
+    settings from the interpreter Provisa runs on and looking for no other."""
     return [
-        "pip", "install", "--target", str(site), "--python-version", "3.12",
+        "pip", "install", "--python", str(running_interpreter().executable),
+        "--target", str(site), "--python-version", "3.12",
         "--python-platform", _UVPLATFORM[arch], "--only-binary", ":all:", "--no-deps",
     ]  # fmt: skip
 
@@ -329,6 +348,8 @@ PROTOCOL_MODULES = (
     "pgcatalog_core/relations.py",
     "pgcatalog_core/statements.py",
     "pgcatalog_core/array_text.py",
+    "pgcatalog_core/dollar_quotes.py",
+    "pgcatalog_core/pg_text.py",
 )
 #: REQ-2194: where the Linux provisa wheels are (PROVISA_WHEELHOUSE, else the build cache's
 #: ``wheels``): the front end writes its DataRows and binary COPY with the encoders
@@ -399,7 +420,7 @@ def _front(
     target: CodeRuntimeResolver,
     arch: str,
     workdir: Path,
-    run: Runner,
+    run: Runner | None,
     worker: list[str],
     front_python: list[oci.Entry] | None,
 ) -> tuple[list[list[oci.Entry]], list[str]]:
@@ -418,9 +439,10 @@ def _front(
     with tempfile.TemporaryDirectory(prefix="front-uv-", dir=workdir) as scratch:
         env = uv_install_env(plan, Path(scratch))
         requirements = here / "front_requirements.txt"
+        run = run or uv_runner(plan, write=[lib, Path(scratch)], read=[requirements])
         run(
             [str(uv), *uv_install(arch, lib), "--require-hashes", "-r", str(requirements)],
-            workdir,
+            lib,
             env,
         )
     executable = target.pin("python").asset(PLATFORM[arch]).executable

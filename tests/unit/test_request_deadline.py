@@ -228,9 +228,12 @@ def test_an_expiry_on_request_gives_the_statement_in_flight_its_drivers_grace(mo
 
 
 @pytest.mark.parametrize("ends_early_twice", [False, True])
-def test_a_statement_is_cancelled_once_whatever_ends_its_budget(ends_early_twice) -> None:
-    """The clock and an early end coincide, or two early ends: one cancel. A driver's cancel names
-    the connection, so a second could reach the statement that runs there next."""
+def test_a_statement_is_cancelled_once_whatever_ends_its_budget(
+    monkeypatch, ends_early_twice
+) -> None:
+    """The clock and an early end coincide, or two early ends: one cancel, which has its grace to
+    end the statement."""
+    monkeypatch.setattr(request_deadline, "_CANCEL_GRACE_S", 5.0)
     cancels: list[int] = []
     cancelled = threading.Event()
 
@@ -246,6 +249,31 @@ def test_a_statement_is_cancelled_once_whatever_ends_its_budget(ends_early_twice
             assert cancelled.wait(5)
             assert deadline.expire("the server is shutting down")
     assert cancels == [1]
+
+
+@pytest.mark.parametrize("ended_by", ["the client disconnected", "the clock"])
+def test_a_statement_its_cancel_did_not_reach_is_cancelled_again(ended_by) -> None:
+    """A server drops a cancel that arrives before the statement does. The statement is asked to end
+    until it has, and not once more after that."""
+    cancels: list[float] = []
+    reached = threading.Event()
+
+    def cancel() -> None:
+        cancels.append(time.monotonic())
+        if len(cancels) == 3:
+            reached.set()
+
+    # Shielded, as a driver's blocking call is out of reach of the raise in its thread.
+    with request_deadline.within(0.05 if ended_by == "the clock" else 30) as deadline:
+        with pytest.raises(TimeoutError) as ended, request_deadline.cancel_on_deadline(cancel):
+            if ended_by != "the clock":
+                assert deadline.expire(ended_by)
+            with request_deadline.shielded().lock:
+                assert reached.wait(10)
+    assert request_deadline.spoiled(ended.value)
+    assert [round(b - a, 1) >= g for a, b, g in zip(cancels, cancels[1:], (0.2, 0.5))] == [True] * 2
+    time.sleep(2 * request_deadline._CANCEL_GRACE_S)
+    assert len(cancels) == 3
 
 
 def test_a_stopped_clock_is_not_charged_and_what_was_left_is_left_afterwards():

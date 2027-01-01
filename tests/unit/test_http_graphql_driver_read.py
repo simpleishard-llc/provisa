@@ -71,6 +71,7 @@ class _Job:
         self.pool_wait_left_s = 10.0
         self.pool_wait_s = 10.0
         self.answered: bytes | None = None
+        self.joined: dict[str, int] | None = None
         self.said: str | None = None
         self.error: BaseException | None = None
 
@@ -83,8 +84,16 @@ class _Job:
     def send(self, text: bytes, read: int) -> bool:  # noqa: ARG002
         raise AssertionError("a single row is written whole")
 
-    def done(self, text: bytes, read: int, rows: int, warnings: list[str]) -> bool:  # noqa: ARG002
+    def done(
+        self,
+        text: bytes,
+        read: int,  # noqa: ARG002
+        rows: int,  # noqa: ARG002
+        warnings: list[str],  # noqa: ARG002
+        joined: dict[str, int],
+    ) -> bool:
         self.answered = text
+        self.joined = joined
         return True
 
     def expired(self) -> bool:
@@ -146,6 +155,22 @@ class _Rows(_Job):
     def send(self, text: bytes, read: int) -> bool:  # noqa: ARG002
         self.sent.append(text)
         return True
+
+
+@pytest.mark.parametrize("kind", ["rows", "one"])
+def test_the_rows_of_each_relationship_are_told_for_the_query_stats(kind):
+    """REQ-2441: the adapter counts them in the read's stats, as Python's path does."""
+    columns = [
+        ColumnRef(None, "id", "id", None),
+        ColumnRef(None, "name", "name", "customer", cardinality="many-to-one"),
+    ]
+    read = http_graphql._DriverRead(
+        _Driver(_Stream([[(1, "x")]])), _Statement(), "format", columns, None, kind, None, None
+    )
+    job = _Rows(read)
+    kept_reads.run(job)
+    assert job.error is None and job.said is None
+    assert job.joined == {"customer": 1}
 
 
 def test_an_encoder_failure_writing_rows_is_pythons_own_not_the_reads_failure():

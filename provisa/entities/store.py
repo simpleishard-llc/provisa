@@ -23,14 +23,14 @@ PostgreSQL (REQ-2014), so an alias is normalized by the same expression its valu
 engine.
 """
 
-# Requirements: REQ-2281, REQ-2374
+# Requirements: REQ-2281, REQ-2374, REQ-2375
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, literal_column, select, update
+from sqlalchemy import delete, func, literal_column, select, update
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
@@ -39,6 +39,7 @@ from provisa.core.schema_org import (
     entity_aliases,
     entity_column_rules,
     entity_exclusions,
+    entity_held_decisions,
     glossary_terms,
     registered_tables,
     table_columns,
@@ -46,14 +47,16 @@ from provisa.core.schema_org import (
 from provisa.entities.blocking import validate_keys
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
+    DEFAULT_HUB_SIZE_LIMIT,
     DISCLOSURES,
-    KEY_ROLE,
+    HELD_DECISIONS,
     KINDS,
     SURVIVORSHIP,
     Entity,
     AliasesRefused,
     EntityRefused,
 )
+from provisa.entities.reading import in_one_reading, once
 from provisa.entities.normalize import (
     NAME_RULES,
     effective_rules,
@@ -112,6 +115,17 @@ def _check_block_size_limit(limit: int) -> None:
         )
 
 
+def _check_hub_size_limit(limit: int) -> None:
+    """REQ-2375: a hub size limit is a count of rows, at least 2 (a hub row of one row merges
+    nothing)."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 2:
+        raise EntityRefused(
+            f"A hub size limit is a whole number of rows of at least 2, not {limit!r}",
+            "entity.bad_hub_size_limit",
+            limit=str(limit),
+        )
+
+
 def _check_kind(kind: str) -> None:
     """REQ-2281 (amended 2026-12-03): an entity is resolved or keyed."""
     if kind not in KINDS:
@@ -152,6 +166,60 @@ def normalization_of(raw: Any) -> dict:
     return out
 
 
+@once
+async def _entity_names(conn: "Connection") -> list[tuple[str, int]]:
+    """Every entity's name and term, retired ones included: a name stays taken."""
+    rows = (await conn.execute_core(select(entities.c.name, entities.c.term_id))).fetchall()
+    return [(r.name, r.term_id) for r in rows]
+
+
+async def refuse_term(conn: "Connection", term_id: int, name: str) -> None:
+    """Refuse, by name, glossary term ``term_id`` named ``name`` where it can be no entity whatever
+    roles its groundings take: its name is reserved or taken, or it is grounded only on library
+    tables. What :func:`create_entity` asks of a term, and what the terms offered by + Entity are
+    listed with (:func:`term_refusals`)."""
+    from provisa.entities.groundings import refuse_library_grounding_only
+    from provisa.entities.text.builtin import is_builtin
+
+    if is_builtin(name):
+        # REQ-2282: text_<type> is the key a type's names found in text are recorded under.
+        raise EntityRefused(
+            f"{name!r} is the key of a type of name found in text",
+            "entity.name_reserved",
+            name=name,
+        )
+    for taken, of_term in await _entity_names(conn):
+        if taken == name or of_term == term_id:
+            raise EntityRefused(
+                f"An entity named {taken!r} already exists: entity names are org-wide",
+                "entity.name_taken",
+                name=taken,
+            )
+    # REQ-2281 (amended 2026-12-16): a term grounded only on library tables has no data grounding.
+    await refuse_library_grounding_only(conn, term_id)
+
+
+@in_one_reading
+async def term_refusals(
+    conn: "Connection", terms: "Iterable[tuple[int, str]]"
+) -> dict[int, EntityRefused | None]:
+    """REQ-2281 (amended 2026-12-24, AN ENTITY CAN ALSO BE STARTED FROM THE ENTITIES PAGE): for
+    each term (its id and name), the refusal Make an entity would answer whatever roles were
+    confirmed, or None for a term that can become an entity."""
+    from provisa.entities.groundings import refuse_without_usable_grounding
+
+    out: dict[int, EntityRefused | None] = {}
+    for term_id, name in terms:
+        try:
+            await refuse_term(conn, term_id, name)
+            await refuse_without_usable_grounding(conn, term_id, name)
+        except EntityRefused as refusal:
+            out[term_id] = refusal
+        else:
+            out[term_id] = None
+    return out
+
+
 async def create_entity(
     conn: "Connection",
     term_id: int,
@@ -163,7 +231,10 @@ async def create_entity(
     name_frequency_threshold: float | None = None,
     blocking_keys: "list[str] | None" = None,
     block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT,
+    hub_size_limit: int = DEFAULT_HUB_SIZE_LIMIT,
     kind: str = "resolved",
+    text_type: str | None = None,
+    text_term: bool = False,
     by: str | None,
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
@@ -172,10 +243,11 @@ async def create_entity(
     identifier whose column is text (REQ-2281, amended 2026-12-02). A keyed entity (amended
     2026-12-03) needs none: it is refused unless the term has exactly one authoritative key
     grounding, whose table becomes its one canonical source; a resolved one is refused with an
-    authoritative key grounding. Returns the entity's name."""
+    authoritative key grounding. ``text_type``: the type of name found in text whose names are its
+    rows, a source of it, so it needs no grounding (REQ-2281, amended 2026-12-27, ONE KIND OF
+    ENTITY); ``text_term``: its term was created for that type. Returns the entity's name."""
     from provisa.entities.groundings import (
         refuse_key_on_resolved,
-        refuse_library_grounding_only,
         refuse_without_authoritative_key,
         refuse_without_name_or_identifier,
     )
@@ -188,6 +260,7 @@ async def create_entity(
     _check_name_frequency_threshold(name_frequency_threshold)
     keys = None if blocking_keys is None else list(validate_keys(blocking_keys))
     _check_block_size_limit(block_size_limit)
+    _check_hub_size_limit(hub_size_limit)
     term = (
         await conn.execute_core(
             select(glossary_terms.c.name, glossary_terms.c.retired).where(
@@ -201,37 +274,17 @@ async def create_entity(
             "entity.term_not_found",
             termId=term_id,
         )
-    from provisa.entities.text.builtin import is_builtin
-
-    if is_builtin(term.name):
-        # REQ-2282 (amended 2026-12-02): text_<type> is a built-in text entity's name.
-        raise EntityRefused(
-            f"{term.name!r} is the name of a built-in text entity",
-            "entity.name_reserved",
-            name=term.name,
-        )
-    taken = (
-        await conn.execute_core(
-            select(entities.c.name).where(
-                (entities.c.name == term.name) | (entities.c.term_id == term_id)
-            )
-        )
-    ).fetchone()
-    if taken is not None:
-        raise EntityRefused(
-            f"An entity named {taken.name!r} already exists: entity names are org-wide",
-            "entity.name_taken",
-            name=taken.name,
-        )
-    # REQ-2281 (amended 2026-12-16): a term grounded only on library tables has no data grounding.
-    await refuse_library_grounding_only(conn, term_id)
+    await refuse_term(conn, term_id, term.name)
+    if text_type is not None:
+        await refuse_text_type(conn, term.name, text_type, kind=kind)
     canonical: list[dict] = []
     if kind == "keyed":
         key = await refuse_without_authoritative_key(conn, term_id)
         # The authoritative source is the keyed entity's one canonical source.
         canonical = [{"table_id": int(key["table_id"]), "column_name": key["column_name"]}]
     else:
-        await refuse_without_name_or_identifier(conn, term_id)
+        if text_type is None:
+            await refuse_without_name_or_identifier(conn, term_id)
         await refuse_key_on_resolved(conn, term_id)
     await conn.execute_core(
         entities.insert().values(
@@ -244,14 +297,67 @@ async def create_entity(
             name_frequency_threshold=name_frequency_threshold,
             blocking_keys=keys,
             block_size_limit=block_size_limit,
+            hub_size_limit=hub_size_limit,
             canonical=canonical,
             closed=False,
             kind=kind,
+            text_type=text_type,
+            text_term=text_term,
             created_by=by,
             created_at=_now(),
         )
     )
     return term.name
+
+
+async def refuse_text_type(conn: "Connection", name: str, text_type: str, *, kind: str) -> None:
+    """Refuse the names of type ``text_type`` as rows of entity ``name``: a type the statistical
+    model does not detect, a keyed entity, which takes no row but its source's, and a type whose
+    names are another entity's rows already."""
+    from provisa.entities.text.builtin import BY_KEY
+
+    if text_type not in BY_KEY:
+        raise EntityRefused(
+            f"{text_type!r} is not one of the types of name found in text: {', '.join(BY_KEY)}",
+            "entity.unknown_text_type",
+            type=text_type,
+        )
+    if kind == "keyed":
+        raise EntityRefused(
+            f"Entity {name!r} is keyed: only its authoritative source adds rows to it",
+            "entity.text_type_keyed",
+            entity=name,
+        )
+    held = (
+        await conn.execute_core(
+            select(entities.c.name).where(
+                (entities.c.text_type == text_type) & (entities.c.name != name)
+            )
+        )
+    ).fetchone()
+    if held is not None:
+        raise EntityRefused(
+            f"The names found in text of type {text_type!r} are rows of entity {held.name!r}",
+            "entity.text_type_taken",
+            type=text_type,
+            entity=held.name,
+        )
+
+
+async def set_text_type(
+    conn: "Connection", name: str, text_type: str | None, *, text_term: bool
+) -> None:
+    """Make the names found in text of type ``text_type`` rows of entity ``name``."""
+    entity = await _require(conn, name)
+    if (entity["text_type"], entity["text_term"]) == (text_type, text_term):
+        return
+    if text_type is not None:
+        await refuse_text_type(conn, name, text_type, kind=entity["kind"])
+    await conn.execute_core(
+        update(entities)
+        .where(entities.c.name == name)
+        .values(text_type=text_type, text_term=text_term)
+    )
 
 
 def _entity_row(row: Any) -> dict:
@@ -260,8 +366,8 @@ def _entity_row(row: Any) -> dict:
     out["canonical"] = list(out["canonical"] or [])
     out["attribute_survivorship"] = dict(out["attribute_survivorship"])
     out["alias_lists"] = list(out["alias_lists"])
-    out["crosswalks"] = list(out["crosswalks"])
     out["value_sources"] = list(out["value_sources"])
+    out["text_term"] = bool(out["text_term"])
     return out
 
 
@@ -275,7 +381,21 @@ def _entity_select():
 async def get_entity(conn: "Connection", name: str) -> dict | None:
     """The entity ``name`` with its term's definition, or None."""
     row = (await conn.execute_core(_entity_select().where(entities.c.name == name))).fetchone()
-    return None if row is None else _entity_row(row)
+    return None if row is None else await _with_live_canonical(conn, _entity_row(row))
+
+
+async def _with_live_canonical(conn: "Connection", entity: dict) -> dict:
+    """``entity`` with the canonical sources that hold a role for it now. REQ-2281: a canonical
+    source lapses with its role, as the role does when its column is grounded to another term, and
+    stands again once the role does."""
+    if entity["canonical"]:
+        from provisa.entities.groundings import canonical_columns
+
+        live = await canonical_columns(conn, entity["term_id"], entity["kind"])
+        entity["canonical"] = [
+            c for c in entity["canonical"] if (int(c["table_id"]), c["column_name"]) in live
+        ]
+    return entity
 
 
 async def list_entities(conn: "Connection") -> list[dict]:
@@ -285,7 +405,76 @@ async def list_entities(conn: "Connection") -> list[dict]:
             _entity_select().where(entities.c.retired.is_(False)).order_by(entities.c.name)
         )
     ).fetchall()
-    return [_entity_row(r) for r in rows]
+    return [await _with_live_canonical(conn, _entity_row(r)) for r in rows]
+
+
+async def resolve_no_longer_against(conn: "Connection", name: str, *, by: str | None) -> None:
+    """REQ-2282: entity ``name`` has left service, so no type of name found in text resolves
+    against it in the org's ``text_scan`` setting, which names entities in service alone."""
+    from provisa.core.schema_org import org_settings
+    from provisa.entities.text.ner import SETTINGS_KEY, without_entity
+
+    held = org_settings.c.key == SETTINGS_KEY
+    row = (await conn.execute_core(select(org_settings.c.value).where(held))).fetchone()
+    if row is None:
+        return  # the org set none: every type is at its default, resolving against no entity
+    left = without_entity(row.value, name)
+    if left != row.value:
+        await conn.execute_core(
+            update(org_settings)
+            .where(held)
+            .values(value=left, updated_by=by, updated_at=func.now())
+        )
+
+
+async def _text_scan(conn: "Connection") -> dict[str, Any]:
+    """The org's ``text_scan`` block as stored; empty where it set none (every type at its
+    default)."""
+    from provisa.core.schema_org import org_settings
+    from provisa.entities.text.ner import SETTINGS_KEY
+
+    stmt = select(org_settings.c.value).where(org_settings.c.key == SETTINGS_KEY)
+    row = (await conn.execute_core(stmt)).fetchone()
+    return {} if row is None else dict(row.value)
+
+
+async def text_type_ignored(conn: "Connection", text_type: str) -> bool:
+    """Whether the org ignores the names found in text of type ``text_type``."""
+    from provisa.entities.text.ner import IGNORE, default_types
+
+    given = ((await _text_scan(conn)).get("types") or {}).get(text_type)
+    return (default_types()[text_type].handling if given is None else given["handling"]) == IGNORE
+
+
+async def ignore_text_type(conn: "Connection", text_type: str, *, by: str | None) -> None:
+    """REQ-2282 (amended 2026-12-27, RETIRING): the term whose entity held the names of type
+    ``text_type`` has left service, so the type is ignored: the next scan does not make it again.
+    An org that set no ``text_scan`` is given one, as a type it leaves out takes its default."""
+    from provisa.core.schema_org import org_settings
+    from provisa.entities.text.ner import IGNORE, SETTINGS_KEY
+
+    block = await _text_scan(conn)
+    types = dict(block.get("types") or {})
+    types[text_type] = {**types.get(text_type, {"resolve_against": []}), "handling": IGNORE}
+    await conn.upsert(
+        org_settings,
+        {
+            "key": SETTINGS_KEY,
+            "value": {**block, "types": types},
+            "updated_at": _now(),
+            "updated_by": by,
+        },
+        index_elements=["key"],
+    )
+
+
+async def restore_entity(conn: "Connection", name: str, *, by: str | None) -> None:
+    """Put entity ``name``, whose term is in service, back in service with it."""
+    await conn.execute_core(
+        update(entities)
+        .where(entities.c.name == name)
+        .values(retired=False, status_reason=None, status_by=by, status_at=func.now())
+    )
 
 
 async def _require(conn: "Connection", name: str) -> dict:
@@ -295,25 +484,62 @@ async def _require(conn: "Connection", name: str) -> dict:
     return entity
 
 
+async def row_name(conn: "Connection", name: str, value: str) -> str | None:
+    """``value`` as entity ``name`` would hold it as a row's name; None where its name rules leave
+    nothing of it or it is a negative alias, so no row can have it."""
+    entity = await entity_for_build(conn, name)
+    norm = await normalize_value(conn, entity.name_rules, value)
+    return None if norm in entity.negative_aliases else norm
+
+
+async def add_value_sources(
+    conn: "Connection", name: str, ref: str, columns: Iterable[tuple[int, str]]
+) -> bool:
+    """REQ-2281 (WHO SEES AN ENTITY'S VALUES): record ``columns`` (table id, column) as what
+    entity ``name``'s values of source ``ref`` were read from, before it holds one; whether any
+    was not recorded before."""
+    held = (await _require(conn, name))["value_sources"]
+    new = [
+        {"ref": ref, "table_id": table_id, "column_name": column}
+        for table_id, column in sorted(set(columns))
+    ]
+    added = [r for r in new if r not in held]
+    if added:
+        await conn.execute_core(
+            update(entities).where(entities.c.name == name).values(value_sources=[*held, *added])
+        )
+    return bool(added)
+
+
+async def refuse_chained(conn: "Connection", items: list[dict[str, str]]) -> None:
+    """Refuse a decision that leaves a canonical name it picked an alias itself: ``items`` each
+    name an ``entity``, an ``alias`` and its ``canonical`` name, already written."""
+    for name in sorted({i["entity"] for i in items}):
+        entity = await entity_for_build(conn, name)
+        for i in items:
+            if i["entity"] != name:
+                continue
+            canonical = await normalize_value(conn, entity.name_rules, i["canonical"])
+            if canonical in entity.aliases:
+                raise EntityRefused(
+                    f"{i['canonical']!r} is itself an alias of entity {name!r}, so it can not be "
+                    f"the canonical name of {i['alias']!r}",
+                    "entity.canonical_is_alias",
+                    entity=name,
+                    canonical=i["canonical"],
+                    alias=i["alias"],
+                )
+
+
 async def record_value_sources(conn: "Connection", name: str, held: Iterable[str]) -> None:
     """REQ-2281 (amended 2026-12-14, WHO SEES AN ENTITY'S VALUES): add every column entity
     ``name`` reads values from now to those its builds have read from (``value_sources``), so a
     value it keeps is judged by the column it came from after that column stops feeding it; and
     each source its hub and values rows name (``held``, ``runner.held_sources``) that no column
-    is known for, with none, so its values are withheld. A built-in text entity reads its names
-    from the text columns scanned now, recorded as its found names' sources
-    (``found.record_found_sources``)."""
+    is known for, with none, so its values are withheld."""
     from provisa.entities.governance import entity_value_sources
     from provisa.entities.groundings import entity_sources
-    from provisa.entities.text.builtin import is_builtin
 
-    if is_builtin(name):
-        from provisa.entities.text.found import record_found_sources
-        from provisa.entities.text.scope import load_targets
-
-        scanned = [(t.table_id, t.column_name) for t in await load_targets(conn)]
-        await record_found_sources(conn, name, scanned)
-        return
     entity = await _require(conn, name)
     listed = [int(a["table_id"]) for a in entity["alias_lists"]]
     tables = {
@@ -326,12 +552,8 @@ async def record_value_sources(conn: "Connection", name: str, held: Iterable[str
             )
         ).fetchall()
     }
-    sources = entity_value_sources(
-        entity,
-        await entity_sources(conn, name),
-        tables,
-        (),  # only a built-in text entity holds found names (plans.load_plans), recorded above
-    )
+    # The texts its names found in text came from were recorded as they were given to it.
+    sources = entity_value_sources(entity, await entity_sources(conn, name), tables)
     recorded = [
         {"ref": ref, "table_id": table_id, "column_name": column}
         for ref, columns in sorted(sources.items())
@@ -363,21 +585,20 @@ async def update_entity(
     blocking_keys: "list[str] | None" = None,
     default_blocking: bool = False,
     block_size_limit: int | None = None,
+    hub_size_limit: int | None = None,
     canonical: "list[dict] | None" = None,
     closed: bool | None = None,
     attribute_survivorship: "dict[str, str] | None" = None,
     alias_lists: "list[dict] | None" = None,
-    crosswalks: "list[dict] | None" = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
-    name frequency threshold, blocking keys, block size limit, canonical sources, whether it is
+    name frequency threshold, blocking keys, block and hub size limits, canonical sources, whether it is
     closed or the survivorship rule of each of its attributes (``attribute_survivorship``,
     {attribute name: rule}, replacing the rules chosen before; REQ-2281 amended 2026-12-07) or its
     alias lists (``alias_lists``, as :func:`check_alias_lists` returns them, replacing the lists
-    before; amended 2026-12-08) or its cross-reference adapters (``crosswalks``, as
-    :func:`provisa.entities.crosswalk_store.check_crosswalks` returns them, replacing those before;
-    amended 2026-12-20); None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every
-    equal name merge, ``default_blocking`` blocks by the roles' defaults (REQ-2374)."""
+    before; amended 2026-12-08); None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off,
+    ``no_name_frequency`` lets every equal name merge, ``default_blocking`` blocks by the roles'
+    defaults (REQ-2374)."""
     await _require(conn, name)
     values: dict[str, Any] = {}
     if normalization is not None:
@@ -405,6 +626,9 @@ async def update_entity(
     if block_size_limit is not None:
         _check_block_size_limit(block_size_limit)
         values["block_size_limit"] = block_size_limit
+    if hub_size_limit is not None:
+        _check_hub_size_limit(hub_size_limit)
+        values["hub_size_limit"] = hub_size_limit
     if canonical is not None:
         values["canonical"] = await _check_canonical(conn, name, canonical)
     if closed is not None:
@@ -415,8 +639,6 @@ async def update_entity(
         )
     if alias_lists is not None:
         values["alias_lists"] = alias_lists
-    if crosswalks is not None:
-        values["crosswalks"] = crosswalks
     if closed is not None or canonical is not None:
         held = await _require(conn, name)
         if values.get("closed", held["closed"]) and not values.get("canonical", held["canonical"]):
@@ -469,10 +691,11 @@ async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) ->
     """REQ-2281 (amended 2026-12-01): canonical sources are name and identifier groundings of the
     entity, in precedence, each once. Anything else is refused by name. A keyed entity's one
     canonical source is its authoritative key (amended 2026-12-03), and nothing else."""
-    from provisa.entities.groundings import entity_kind, entity_sources
+    from provisa.entities.groundings import canonical_roles, entity_kind, entity_sources
 
-    keyed = await entity_kind(conn, name) == "keyed"
-    roles = (KEY_ROLE,) if keyed else ("name", "identifier")
+    kind = await entity_kind(conn, name)
+    keyed = kind == "keyed"
+    roles = canonical_roles(kind)
     sources = {
         (s["table_id"], s["column_name"]): s
         for s in await entity_sources(conn, name)
@@ -977,6 +1200,53 @@ async def active_exclusions(conn: "Connection", name: str) -> list[dict]:
     return [e for e in await exclusions(conn, name) if not e["reversed"]]
 
 
+async def decide_held(
+    conn: "Connection", name: str, hub_key: str, decision: str, *, by: str | None
+) -> None:
+    """REQ-2375: what a steward decides of held hub row ``hub_key`` of entity ``name``
+    (:data:`provisa.entities.model.HELD_DECISIONS`), in place of what was decided before."""
+    if decision not in HELD_DECISIONS:
+        raise EntityRefused(
+            f"A held hub row is decided by one of {', '.join(HELD_DECISIONS)}, not {decision!r}",
+            "entity.bad_held_decision",
+            decision=decision,
+        )
+    await _require(conn, name)
+    await conn.upsert(
+        entity_held_decisions,
+        {
+            "entity": name,
+            "hub_key": hub_key,
+            "decision": decision,
+            "decided_by": by,
+            "decided_at": _now(),
+        },
+        index_elements=["entity", "hub_key"],
+        update_columns=["decision", "decided_by", "decided_at"],
+    )
+
+
+async def held_decisions(conn: "Connection") -> dict[tuple[str, str], dict]:
+    """REQ-2375: every decision on a held hub row, by its entity and hub key."""
+    rows = (await conn.execute_core(select(entity_held_decisions))).fetchall()
+    return {
+        (r.entity, r.hub_key): {"decision": r.decision, "decided_by": r.decided_by} for r in rows
+    }
+
+
+async def released(conn: "Connection", name: str) -> tuple[str, ...]:
+    """REQ-2375: the held hub rows of entity ``name`` a steward lets merge, by hub key."""
+    held = entity_held_decisions.c
+    rows = (
+        await conn.execute_core(
+            select(held.hub_key)
+            .where((held.entity == name) & (held.decision == "release"))
+            .order_by(held.hub_key)
+        )
+    ).fetchall()
+    return tuple(r.hub_key for r in rows)
+
+
 async def set_column_rules(
     conn: "Connection", table_name: str, column_name: str, rules: list[str]
 ) -> None:
@@ -1018,11 +1288,31 @@ async def canonical_refs(conn: "Connection", canonical: list[dict]) -> tuple[str
     )
 
 
+async def _found_aliases(
+    conn: "Connection", text_type: str, rules: "Iterable[str]"
+) -> dict[str, str]:
+    """REQ-2282 (amended 2026-12-26): the names found in text of type ``text_type`` a steward made
+    aliases of others of them, both as the entity folds them."""
+    from provisa.entities.text.builtin import BY_KEY
+    from provisa.entities.text.found import name_aliases
+
+    out: dict[str, str] = {}
+    for alias, canonical in (await name_aliases(conn, BY_KEY[text_type].entity)).items():
+        folded = await normalize_value(conn, rules, alias)
+        stands_for = await normalize_value(conn, rules, canonical)
+        # Names the entity's rules leave nothing of, or fold onto one another, need no alias.
+        if folded is not None and stands_for is not None and folded != stands_for:
+            out[folded] = stands_for
+    return out
+
+
 async def entity_for_build(conn: "Connection", name: str) -> Entity:
     """Entity ``name`` as a build reads it."""
     entity = await _require(conn, name)
     rules = _name_rules(entity)
     folded, negative = await _aliases_for_build(conn, name, rules)
+    if entity["text_type"] is not None:
+        folded = {**await _found_aliases(conn, entity["text_type"], rules), **folded}
     normalization = entity["normalization"]
     return Entity(
         name=name,
@@ -1039,6 +1329,7 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
         # REQ-2374: NULL is the design's "declares none": the roles' defaults block it.
         blocking_keys=(None if entity["blocking_keys"] is None else tuple(entity["blocking_keys"])),
         block_size_limit=int(entity["block_size_limit"]),
+        hub_size_limit=int(entity["hub_size_limit"]),
         canonical=await canonical_refs(conn, entity["canonical"]),
         closed=bool(entity["closed"]),
         kind=entity["kind"],

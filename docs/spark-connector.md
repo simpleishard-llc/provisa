@@ -1,6 +1,6 @@
 # Spark connector
 
-A Spark source is a connection to your Spark cluster through Spark Connect. It has no script. Provisa serves the cluster's own objects from its catalog. Logic the cluster does not hold is written as an ordinary [Python code source](code-sources.md#spark-reference) that opens the Spark source's session by name.
+A Spark source is a connection to your Spark cluster through Spark Connect. It has no script. Provisa serves the cluster's own objects from its catalog. Logic the cluster does not hold is written as an ordinary [Python code source](code-sources.md#python-reference) that opens the Spark source's session by name.
 
 ## Setting up a Spark source
 
@@ -42,7 +42,7 @@ def regional_totals(orders: TableRef[Order]) -> list[Total]:
     return [Total(region=r[0], amount=r[1]) for r in frame.collect()]
 ```
 
-The Python code source ships the Spark Connect client with its code, and the cluster's host must be on the egress allow-list. See the [Spark reference](code-sources.md#spark-reference).
+The Python code source ships the Spark Connect client with its code, and the cluster's host must be on the egress allow-list. See the [Python reference](code-sources.md#python-reference).
 
 ## Small jobs, big jobs, replication and caching
 

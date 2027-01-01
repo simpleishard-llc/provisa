@@ -76,7 +76,7 @@ class ThroughViews:
     def __init__(
         self,
         gov: GovernanceContext,
-        definitions: Mapping[str, str],
+        definitions: Mapping[str, str | exp.Expr],
         names: Mapping[str, str | None],
         expanded: Collection[str],
         stored: Callable[[str], Mapping[str, frozenset[tuple[int, str]]] | None],
@@ -481,7 +481,7 @@ def _untold(select: exp.Select) -> bool:
 def _merges(select: exp.Select) -> bool:
     from provisa.compiler.stage2 import _merging_joins
 
-    return _merging_joins(select)
+    return bool(_merging_joins(select, _relations(select)))
 
 
 def _ctes(with_: exp.Expr | None) -> dict[str, exp.Expr]:

@@ -23,6 +23,7 @@ import re
 import httpx
 
 from provisa.api_source.normalizers import neo4j_tabular
+from provisa.core.auth_models import ApiAuth
 from provisa.neo4j.stop import cancellable
 
 
@@ -44,7 +45,7 @@ async def preview_query(  # REQ-296
     base_url: str,
     database: str,
     cypher: str,
-    auth: tuple[str, str] | None = None,
+    auth: ApiAuth | None = None,
     timeout: float = 10.0,
 ) -> list[dict]:
     """Execute a Cypher preview (LIMIT 5) and return flat row dicts.
@@ -53,7 +54,7 @@ async def preview_query(  # REQ-296
         base_url: e.g. "http://neo4j-host:7474"
         database: target database name
         cypher: steward-supplied Cypher SELECT query
-        auth: optional (username, password) tuple for HTTP Basic auth
+        auth: the source's login, as held; its references are resolved here (REQ-295)
         timeout: request timeout in seconds
 
     Returns:
@@ -63,23 +64,23 @@ async def preview_query(  # REQ-296
         httpx.HTTPError: on network or HTTP errors
     """
     preview_cypher = _ensure_limit(cypher, limit=5)
+    from provisa.api_source.caller import _apply_auth
     from provisa.core.secrets import resolve_secrets
 
     # The source's address is stored as written; a reference in it is resolved here.
     url = f"{resolve_secrets(base_url)}/db/{database}/tx/commit"
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    auth_arg = httpx.BasicAuth(*auth) if auth else httpx.USE_CLIENT_DEFAULT
+    _apply_auth(auth, headers, {})
 
     from provisa.security import sandbox_egress
 
     # REQ-2006: a held org's source is checked at each connection, each request.
     async with httpx.AsyncClient(event_hooks=sandbox_egress.http_event_hooks()) as client:
-        with cancellable(url, auth=auth) as mark:  # REQ-1905
+        with cancellable(url, headers=headers) as mark:  # REQ-1905
             resp = await client.post(
                 url,
                 json={"statements": [{"statement": preview_cypher, "parameters": mark}]},
                 headers=headers,
-                auth=auth_arg,
                 timeout=timeout,
             )
         resp.raise_for_status()

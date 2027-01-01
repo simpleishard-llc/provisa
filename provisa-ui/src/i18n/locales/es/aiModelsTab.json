@@ -64,6 +64,8 @@
     "limitsIncomplete": "Introduzca ambos límites de {{model}} como números enteros mayores que cero.",
     "role_library_pdf_structure": "Leer PDF y texto sin formato sin estructura",
     "libraryPdfStructureLabel": "Leer la estructura de los PDF y del texto sin formato sin estructura con este modelo",
-    "libraryPdfStructureHint": "En un PDF o un documento de texto sin formato sin marcadores, sin números de encabezado y sin encabezados claros, el modelo decide dónde están su índice de contenido, su índice alfabético y sus encabezados, y las reglas lo leen así. Desactivado, o sin modelo, lo leen solo las reglas. Cada archivo se envía una vez."
+    "libraryPdfStructureHint": "En un PDF o un documento de texto sin formato sin marcadores, sin números de encabezado y sin encabezados claros, el modelo decide dónde están su índice de contenido, su índice alfabético y sus encabezados, y las reglas lo leen así. Desactivado, o sin modelo, lo leen solo las reglas. Cada archivo se envía una vez.",
+    "vectorPrice": "Precio (USD por millón de tokens)",
+    "vectorPriceNone": "ninguno"
   }
 }

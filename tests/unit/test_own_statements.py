@@ -10,8 +10,9 @@
 
 """A statement Provisa writes from one it has judged is not refused for Provisa's own names in it
 (REQ-266): the read of a parameter's values and of a kept mutation over a view with rules of its
-own, a code table's key read. Each is governed as the role -- its rows here, on DuckDB and
-ClickHouse -- and a client's statement of the same words is refused still."""
+own, a code table's key read. The parameter's values are read as a step of the governed statement,
+the others governed as the role -- their rows here, on DuckDB and ClickHouse -- and a client's
+statement of the same words is refused still."""
 
 # Requirements: REQ-266, REQ-913, REQ-1986, REQ-1942
 
@@ -68,20 +69,45 @@ def routed(monkeypatch):
         ran.append(physical)
         return SimpleNamespace(rows=_duckdb_rows(physical.copy()), column_names=["key"])
 
+    async def _uncapped(plan, _state):
+        # The step here is the governed statement itself, not a routed plan: no org's caps are
+        # bound to it (the key read's caps: test_row_rules_read_now).
+        return plan
+
     monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
     monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
+    monkeypatch.setattr(_pipeline, "_capped", _uncapped)
     return ran
 
 
-async def _keys(column: str) -> list:
-    """What ``IN (SELECT <column> FROM s.cheap)`` gives an operation's parameter."""
+async def _governed_step(governed):
+    """``governed`` as it is, and the key read's step as the ``routed`` terminal takes it: the
+    governed statement's, of the tables the read is of, not routed (``routed`` binds no caps and
+    lowers it itself)."""
+
+    async def step(key, table_ids):
+        return _pipeline._step(governed, key, parsed=key.copy(), memo={}, table_ids=table_ids)
+
+    return governed, step
+
+
+async def _keys(column: str, stepped) -> list:
+    """What ``IN (SELECT <column> FROM s.cheap)`` gives an operation's parameter. ``stepped``
+    gives the governed statement as it is routed, and the key read's step of it
+    (``_pipeline._key_reader``'s ``route``)."""
     governed = await _pipeline.govern_statement(f"SELECT c.{column} FROM s.cheap c", "analyst")
-    values = governed.tree.sql(dialect="postgres")
-    assert SOURCE_NAME in values
-    read = f'SELECT p.id FROM {_PET} WHERE p."_nf_petId" IN ({values})'
-    bound = bind_parameters(sqlglot.parse_one(read, read="postgres"), [], _TYPES)
+    assert SOURCE_NAME in governed.tree.sql(dialect="postgres")
+    governed, step = await stepped(governed)
+    # The governed statement's own tree, with what governance marked on it, as the binder reads it.
+    values = governed.tree.copy()
+    values.set("limit", None)
+    read = sqlglot.parse_one(f'SELECT p.id FROM {_PET} WHERE p."_nf_petId" IN (SELECT 1)')
+    read.find(sqlglot.exp.In).set("query", sqlglot.exp.Subquery(this=values))
+    bound = bind_parameters(read, [], _TYPES)
     (join,) = bound.joins
-    return await materialization._join_keys(join, governed.ctx, "analyst")
+
+    read = _pipeline._key_reader(governed.table_ids, governed.gov_ctx, app_mod.state, step)
+    return await materialization._join_keys(join, governed.ctx, read)
 
 
 @pytest.mark.asyncio
@@ -91,7 +117,7 @@ async def test_a_parameter_is_given_the_rows_a_views_own_rule_leaves(
     clickhouse,  # noqa: F811
 ):
     _with_view(monkeypatch, _VIEW, "fare < 15")
-    assert await _keys("id") == [1]
+    assert await _keys("id", _governed_step) == [1]
     (physical,) = routed
     assert _on_clickhouse(clickhouse, _without_catalog(physical)) == ["1"]
 
@@ -101,7 +127,7 @@ async def test_a_parameter_is_given_a_views_own_masked_values(monkeypatch, route
     _with_view(monkeypatch, _VIEW, None)
     mask = MaskingRule(mask_type=MaskType.constant, value=0)
     app_mod.state.masking_rules = {(3, "analyst"): {"fare": (mask, "integer")}}
-    assert await _keys("fare") == [None]
+    assert await _keys("fare", _governed_step) == [None]
 
 
 def _without_catalog(physical):
@@ -116,7 +142,7 @@ async def test_a_base_tables_row_rule_holds_on_what_is_read_again(monkeypatch, r
     """The marks governance left on the tree do not pass its tables over: the rule is put again."""
     _with_view(monkeypatch, _VIEW, "fare < 99")
     app_mod.state.rls_contexts["analyst"].rules[1] = source.as_rule("id = 2")
-    assert await _keys("id") == [2]
+    assert await _keys("id", _governed_step) == [2]
     governed = await _pipeline.govern_statement("SELECT id FROM s.trips", "analyst")
     bare = governed.tree.copy()
     for relation in relations(bare):

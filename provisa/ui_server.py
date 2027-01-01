@@ -176,8 +176,8 @@ def _sandbox_org_of(full_path: str, org: str | None) -> str | None:
     for prefix in DEMO_OPEN_PREFIXES:
         if full_path.startswith(prefix):
             demo = full_path[len(prefix) :].split("/", 1)[0]
-            # POST /sandboxes/closing is a sandbox's own request, never an open.
-            if demo and demo != "closing":
+            # POST /sandboxes/closing and /sandboxes/queried are a sandbox's own, never an open.
+            if demo and demo not in ("closing", "queried"):
                 return template_org_id(demo)
     return None
 

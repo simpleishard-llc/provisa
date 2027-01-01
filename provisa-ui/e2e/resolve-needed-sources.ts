@@ -8,42 +8,24 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// What global-setup.ts actually needs to start for THIS invocation: the shared demo-source-
-// containers.ts stack is 9 containers (~5-6GB: Splunk ~1.6GB, Cassandra ~1.4GB, Elasticsearch
-// ~1GB, Neo4j). A run scoped to one file, or one -g pattern within
-// source-to-query.spec.ts, needs at most a handful of these — starting the rest was pure waste.
+// What global-setup.ts starts for THIS invocation and holds up for its whole length: the demo
+// sources (demo-source-containers.ts) of the spec files that do not start their own. The files are
+// read from the Playwright invocation's own positional arguments, so nothing needs to be remembered
+// or declared per-run.
 //
-// This derives the exact subset from the Playwright invocation's own positional spec-file
-// arguments and -g/--grep pattern (the same command line every caller already types), so nothing
-// needs to be remembered or declared per-run.
+// source-to-query.spec.ts is not one of them: it starts each demo source for the cases that read it
+// and removes it after them. Started here instead, all eight were up for the whole of a run that
+// named the file, its mysql and trino cases included: 14.0 of 15.7 GB used (run 52310367840).
+// Neither are the engine-swap specs (REQ-1730): each case starts and removes its own container.
 
-import * as fs from "fs";
 import * as path from "path";
-import { fileURLToPath } from "url";
 
 import { DEMO_SOURCES, type DemoSource } from "./demo-source-containers";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-// Files that pull in one or more DEMO_SOURCES containers by a FIXED set, regardless of any -g
-// filter (each drives exactly one source per file, so there is no finer split to make) —
-// confirmed by grep for E2E_*_PORT usage in each.
+// Files that read one or more DEMO_SOURCES containers and leave starting them to global setup.
 const FIXED_FILE_NEEDS: Record<string, readonly DemoSource[]> = {
   "hasura-import.spec.ts": ["chinook"],
 };
-
-// Files whose tests are each scoped to a single source, named "<sourcename>: ..." — parsing their
-// own test titles (rather than hardcoding the same list a second time here) keeps this in sync
-// automatically as tests are added/renamed/removed there.
-const SOURCE_TO_QUERY_FILE = "source-to-query.spec.ts";
-const TITLE_SCOPED_FILES = [SOURCE_TO_QUERY_FILE];
-// engine-swap.spec.ts needs NO entry anywhere in this module (REQ-1730, 2026-09-16 redesign):
-// every one of its 13 tests — including the 7 that used to ride the shared demo-source-
-// containers.ts fleet this module provisions — now starts and tears down its own container from
-// inside its own scoped test.describe (see that file's per-type beforeAll/afterAll). A run of
-// that file asks this resolver for nothing and gets nothing, by design: a single test creates the
-// resources it needs and tears them down, never depends on what global-setup/another test left
-// running.
 
 // A spec argument may carry a line (and column) filter -- `e2e/x.spec.ts:144` -- which the CI's
 // targeted reruns always pass. Matching only a bare `.spec.ts` suffix dropped those arguments, so a
@@ -56,28 +38,6 @@ function argSpecFiles(): string[] {
     const m = SPEC_ARG.exec(a);
     return m ? [path.basename(m[1])] : [];
   });
-}
-
-function grepPattern(): string | undefined {
-  const argv = process.argv;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "-g" || argv[i] === "--grep") return argv[i + 1];
-    if (argv[i].startsWith("--grep=")) return argv[i].slice("--grep=".length);
-  }
-  return undefined;
-}
-
-function titleScopedNeeds(file: string, grep: string | undefined): DemoSource[] {
-  const text = fs.readFileSync(path.resolve(__dirname, file), "utf8");
-  const titles = [...text.matchAll(/test\(\s*"([^"]+)"/g)].map((m) => m[1]);
-  const matched = grep ? titles.filter((t) => new RegExp(grep).test(t)) : titles;
-  const leadingNames = matched.map((t) => t.split(":")[0].trim());
-  return DEMO_SOURCES.filter((s) => leadingNames.includes(s));
-}
-
-/** The demo sources source-to-query.spec.ts reads: one per test whose title names one. */
-export function sourceToQueryNeeds(): DemoSource[] {
-  return titleScopedNeeds(SOURCE_TO_QUERY_FILE, undefined);
 }
 
 export interface NeededSources {
@@ -96,48 +56,19 @@ function argProjects(): string[] {
   return found;
 }
 
-/**
- * What a run of ONE core-lane project needs, or undefined when the projects named are not
- * exactly one of the two. The core lane is two projects on two runners (playwright.config.ts):
- * "core-provisioning" holds source-to-query.spec.ts, the one file that reads the big demo
- * sources; "core" holds everything else, of which only the Hasura import (chinook) reads a
- * container. Starting all nine for "core" kept Elasticsearch, Cassandra,
- * Splunk, Fuseki and Mongo up for its whole run with no spec in it reading them (run
- * 38050265191: about 5 GB and a share of four cores on a runner at load 15-20).
- */
-function projectNeeds(projects: string[]): NeededSources | undefined {
-  if (projects.length !== 1) return undefined;
-  if (projects[0] === "core") {
-    const fixed = new Set<DemoSource>(Object.values(FIXED_FILE_NEEDS).flat());
-    return { sources: DEMO_SOURCES.filter((s) => fixed.has(s)) };
-  }
-  if (projects[0] === "core-provisioning") {
-    // None: source-to-query.spec.ts starts its demo sources itself and removes them when it ends
-    // (sourceToQueryNeeds), so the project's other specs -- each starting a source of its own --
-    // never run beside the whole set (run 40120866556: Exasol beside Elasticsearch, Cassandra and
-    // Splunk ran the 16 GB runner out of memory).
-    return { sources: [] };
-  }
-  return undefined;
+function needsOf(files: readonly string[]): NeededSources {
+  const needed = new Set(files.flatMap((f) => FIXED_FILE_NEEDS[f] ?? []));
+  return { sources: DEMO_SOURCES.filter((s) => needed.has(s)) };
 }
 
 export function resolveNeededSources(): NeededSources {
   const files = argSpecFiles();
-  if (files.length === 0) {
-    const byProject = projectNeeds(argProjects());
-    if (byProject) return byProject;
-    // No positional spec-file filter — a whole-suite run. Every prior behavior is preserved:
-    // start everything, since some file in the run needs each of them.
-    return { sources: [...DEMO_SOURCES] };
-  }
-  const grep = grepPattern();
-  const sourceSet = new Set<DemoSource>();
-  for (const f of files) {
-    if (TITLE_SCOPED_FILES.includes(f)) {
-      for (const s of titleScopedNeeds(f, grep)) sourceSet.add(s);
-    } else if (FIXED_FILE_NEEDS[f]) {
-      for (const s of FIXED_FILE_NEEDS[f]) sourceSet.add(s);
-    }
-  }
-  return { sources: [...sourceSet] };
+  if (files.length > 0) return needsOf(files);
+  // A run of the "core-provisioning" project alone holds none up: each of its specs starts its own
+  // sources, and none runs beside another's (run 40120866556: Exasol beside Elasticsearch, Cassandra
+  // and Splunk ran the 16 GB runner out of memory).
+  const projects = argProjects();
+  if (projects.length === 1 && projects[0] === "core-provisioning") return { sources: [] };
+  // Any other run without a file argument may reach every file.
+  return needsOf(Object.keys(FIXED_FILE_NEEDS));
 }

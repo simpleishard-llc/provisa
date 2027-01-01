@@ -10,14 +10,19 @@
 
 // REQ-2176: the user's graph session in the Cypher page's left panel. The labels and relationship
 // types a statement created for the session (no table behind them) are listed beside the model's,
-// each with its count, drawn with a dashed outline; a click runs the same MATCH a model pill runs;
-// "Clear session" drops them all. The session is the user's, the same in every tab and client, so
+// each with its count, drawn with a dashed outline; a label's click runs the same MATCH a model pill
+// runs, a type's returns its relationships with both ends, whatever they are;
+// "Clear session" drops them all; the icon beside it saves the Cypher script that rebuilds the
+// session (REQ-2446, GET /data/cypher/session/script), and a line in its place says so where no
+// statement is kept (a session SPARQL alone built). The session is the user's, the same in every tab and client, so
 // it is read from the server (GET /data/cypher/session) and read again only when a statement
 // answers that it changed it.
 
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "@mantine/core";
+import { ActionIcon, Button, Group } from "@mantine/core";
+import { Download } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { downloadBlob } from "./graph-export";
 import { labelColor } from "./graph-model";
 import { Tip } from "../Tip";
 
@@ -25,6 +30,8 @@ import { Tip } from "../Tip";
 export interface GraphSession {
   labels: { label: string; nodes: number; tagged_model_nodes: number }[];
   types: { type: string; relationships: number }[];
+  /** How many statements its script holds. */
+  statements: number;
   empty: boolean;
 }
 
@@ -68,6 +75,7 @@ export function SessionPills({
     if (
       !Array.isArray(body.labels) ||
       !Array.isArray(body.types) ||
+      typeof body.statements !== "number" ||
       typeof body.empty !== "boolean"
     )
       throw new Error("the answer is not a graph session");
@@ -102,6 +110,17 @@ export function SessionPills({
     }
   };
 
+  const download = async () => {
+    try {
+      const res = await fetch("/data/cypher/session/script", { headers: headers() });
+      if (!res.ok) throw new Error(await failure(res));
+      downloadBlob(await res.blob(), "graph-session.cypher");
+      setError(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   return (
     <div className="graph-schema-section" data-testid="graph-session">
       <div className="graph-schema-heading">{t("graphSidebar.session")}</div>
@@ -128,6 +147,7 @@ export function SessionPills({
                   })}
                 >
                   <button
+                    data-changes="false"
                     type="button"
                     className="graph-label-pill graph-label-pill--session"
                     style={{ borderColor: labelColor(l.label) }}
@@ -146,6 +166,7 @@ export function SessionPills({
               <div key={`t:${r.type}`} className="graph-label-item">
                 <Tip text={t("graphSidebar.sessionTypeTip", { count: r.relationships })}>
                   <button
+                    data-changes="false"
                     type="button"
                     className="graph-rel-badge graph-rel-badge--session"
                     onClick={() => onRelClick(r.type)}
@@ -158,15 +179,35 @@ export function SessionPills({
               </div>
             ))}
           </div>
-          <Button
-            size="xs"
-            variant="default"
-            className="graph-session-clear"
-            onClick={clear}
-            data-testid="graph-session-clear"
-          >
-            {t("graphSidebar.sessionClear")}
-          </Button>
+          <Group gap="xs" className="graph-session-actions">
+            <Button
+              data-changes="true"
+              size="xs"
+              variant="default"
+              onClick={clear}
+              data-testid="graph-session-clear"
+            >
+              {t("graphSidebar.sessionClear")}
+            </Button>
+            {session.statements > 0 && (
+              <Tip text={t("graphSidebar.sessionDownload")} named>
+                <ActionIcon
+                  variant="subtle"
+                  size={30}
+                  onClick={download}
+                  aria-label={t("graphSidebar.sessionDownload")}
+                  data-testid="graph-session-download"
+                >
+                  <Download size={14} />
+                </ActionIcon>
+              </Tip>
+            )}
+            {session.statements === 0 && (
+              <div className="graph-schema-empty" data-testid="graph-session-no-script">
+                {t("graphSidebar.sessionNoScript")}
+              </div>
+            )}
+          </Group>
         </>
       )}
     </div>

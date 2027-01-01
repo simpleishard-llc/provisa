@@ -32,6 +32,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import update
 
+from provisa._encoders import http_graphql
 from provisa.api import graph_session
 from provisa.api import graph_session_cache as cache
 from provisa.compiler.temp_tables import TempTable
@@ -195,6 +196,7 @@ def test_an_older_notification_does_not_drop_a_newer_copy():
 
     sessions._lock = threading.Lock()
     sessions._held = {}
+    sessions.empty = http_graphql.Sessions()
     sessions._heard = {}
     sessions._epoch = 0
     sessions._connected = True
@@ -244,6 +246,7 @@ def test_a_none_notification_always_drops_the_copy():
 
     sessions._lock = threading.Lock()
     sessions._held = {}
+    sessions.empty = http_graphql.Sessions()
     sessions._heard = {}
     sessions._epoch = 0
     sessions._connected = True
@@ -435,6 +438,113 @@ async def test_a_clear_on_one_worker_ends_the_copy_on_the_other(workers):
     _until(lambda: _copy(one) is None)
     tables, after = await _read(one)
     assert tables == set() and after > before
+
+
+# --- a read failing on a copy another worker's write has moved past ------------------------------
+
+
+def _deaf(state, monkeypatch) -> None:
+    """The worker hears no notification: its copy stays as it was, as in the moment between
+    another worker's write and its notification's arrival."""
+    monkeypatch.setattr(cache.of(state.tenant_db), "_heard_of", lambda _payload: None)
+
+
+class _Statement:
+    """A read naming the tables of the session it is bound in: refused, as the store refuses a
+    table no longer there, while it is bound in a session holding ``gone``."""
+
+    def __init__(self, gone: set[str] | None = None, *, answers: bool = False) -> None:
+        self.gone = gone
+        self.answers = answers  # refused in its answer, not raised
+        self.ran: list[set[str]] = []
+
+    async def __call__(self, held) -> object:
+        tables = set(held.session.tables)
+        self.ran.append(tables)
+        if self.gone is None or self.gone <= tables:
+            if self.answers:
+                return "refused"
+            raise LookupError("the table is not there")
+        return tables
+
+
+async def test_a_read_failing_on_a_copy_a_clear_on_another_worker_ended_is_read_again(
+    workers, monkeypatch
+):
+    """The named failure (run 51974427228): a clear on one worker drops the session's schema;
+    a read on the other's copy, not yet told, names a table no longer there."""
+    one, two = workers
+    await _write(one, "t1")
+    await _cached(two)
+    _deaf(two, monkeypatch)
+    await graph_session.clear(one, "ada")
+    assert _copy(two) is not None  # still the session the clear ended
+    statement = _Statement({"t1"})
+    assert await graph_session.read_statement(two, "ada", ["analyst"], statement) == set()
+    assert statement.ran == [{"t1"}, set()]
+    assert (await _read(two))[0] == set()
+
+
+async def test_a_read_answering_a_failure_on_a_copy_another_workers_write_moved_is_read_again(
+    workers, monkeypatch
+):
+    one, two = workers
+    await _write(one, "t1")
+    await _cached(two)
+    _deaf(two, monkeypatch)
+    await _write(one, "t2")
+    ran: list[set[str]] = []
+
+    async def refused_in_copy(held) -> object:
+        # The copy lacks t2, which the statement names: refused in its answer.
+        tables = set(held.session.tables)
+        ran.append(tables)
+        return tables if "t2" in tables else "refused"
+
+    answer = await graph_session.read_statement(
+        two, "ada", ["analyst"], refused_in_copy, lambda a: a == "refused"
+    )
+    assert answer == {"t1", "t2"}
+    assert ran == [{"t1"}, {"t1", "t2"}]
+
+
+async def test_a_read_failing_on_a_stale_empty_copy_is_read_again(workers, monkeypatch):
+    one, two = workers
+    async with graph_session.session_for(one, "ada", ["analyst"], writes=True):
+        pass  # the row exists, holding nothing
+    await _cached(two)
+    _deaf(two, monkeypatch)
+    await _write(one, "t1")
+
+    async def needs_t1(held) -> object:
+        if "t1" not in held.session.tables:
+            raise LookupError("Label 'T1' is not registered")
+        return set(held.session.tables)
+
+    assert await graph_session.read_statement(two, "ada", ["analyst"], needs_t1) == {"t1"}
+
+
+async def test_a_read_failing_on_a_copy_no_write_moved_keeps_its_own_failure(workers):
+    one, two = workers
+    await _write(one, "t1")
+    await _cached(two)
+    statement = _Statement()
+    with pytest.raises(LookupError):
+        await graph_session.read_statement(two, "ada", ["analyst"], statement)
+    assert statement.ran == [{"t1"}]
+    answering = _Statement(answers=True)
+    answer = await graph_session.read_statement(
+        two, "ada", ["analyst"], answering, lambda a: a == "refused"
+    )
+    assert answer == "refused" and answering.ran == [{"t1"}]
+
+
+async def test_a_read_failing_under_the_rows_lock_is_not_read_again(worker):
+    """No copy: the row was read under its lock, so nothing moved past it meanwhile."""
+    statement = _Statement()
+    with pytest.raises(LookupError):
+        await graph_session.read_statement(worker, "ada", ["analyst"], statement)
+    assert statement.ran == [set()]
 
 
 # --- shutdown ------------------------------------------------------------------------------------

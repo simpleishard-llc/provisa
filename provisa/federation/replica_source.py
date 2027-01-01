@@ -20,7 +20,8 @@ batches and declares, in one place, the capability it is (``data_replicator.Sour
   batches of rows off its client's own cursor;
 - :class:`ArrowStreamSource` — a driver that yields Arrow batches itself;
 - :class:`DocumentSource` — an adapter whose answer is one document, held whole and then cut
-  into batches. It is declared as what it is: the memory it needs is the document's size.
+  into batches. It is declared as what it is: the memory it needs is the document's size
+  (:class:`ArrowDocumentSource` where the adapter answers with Arrow).
 
 Rows from a cursor or a document become batches through one helper, typed by the table's
 declared columns.
@@ -98,7 +99,9 @@ class EngineTableSource:
         from provisa.federation.execution_auth import SystemAuth, mint_system_token
 
         # REQ-913: built as a tree and written for the engine's driver at the one render.
-        statement = self._engine.bound(self.statement(), [])
+        from provisa.events.source_loader import as_engine_names
+
+        statement = self._engine.bound(as_engine_names(self._engine, self.statement()), [])
         name = ".".join(part.name for part in self._table.parts)
         # The system's own read of a source table for its replica: authorized as such, and
         # pinned to this one statement (REQ-1760).
@@ -320,3 +323,19 @@ class DocumentSource:
         rows = await self._load()
         for start in range(0, len(rows), batch_rows):
             yield rows_to_batch(rows[start : start + batch_rows], self._columns, schema)
+
+
+class ArrowDocumentSource:
+    """:class:`DocumentSource` whose adapter answers with Arrow of the replica's columns
+    (REQ-2194): held whole, and written in slices of it."""
+
+    caps = SourceCaps(frozenset({SourceRead.SINGLE_DOCUMENT}))
+
+    def __init__(self, load: Callable[[], Awaitable[pa.RecordBatch]]) -> None:
+        self._load = load
+
+    async def batches(self, batch_rows: int) -> AsyncIterator[pa.RecordBatch]:
+        whole = await self._load()
+        if whole.num_rows:
+            for part in _bounded(whole, batch_rows):
+                yield part

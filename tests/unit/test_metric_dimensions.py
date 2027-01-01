@@ -222,7 +222,11 @@ def test_the_install_demo_metrics_state_their_dimensions():
         for r in config["relationships"]
     ]
     metrics = [Metric.model_validate(m) for m in config["metrics"]]
-    assert [m.name for m in metrics] == ["fact_pet_inquiries_id_count", "adoption_rate"]
+    assert [m.name for m in metrics] == [
+        "fact_pet_inquiries_id_count",
+        "adoption_rate",
+        "adoption_inquiries",
+    ]
     dims = {m.name: metric_dimensions(m, tables, rels, metrics) for m in metrics}
     assert {"dim_pet.species", "animal_breeds.care_level"} <= set(
         dims["fact_pet_inquiries_id_count"]

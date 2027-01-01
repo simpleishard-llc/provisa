@@ -38,7 +38,7 @@ from provisa.codesource.image_build import (
     runtime_layer,
     scratch_env,
 )
-from provisa.codesource.install import Http, Runner
+from provisa.codesource.install import Http, Runner, confined_runner
 from provisa.node import install
 from provisa.node.install import LOCKFILES as _BY_RUNTIME
 from provisa.runtime_deps.code_runtimes import CodeRuntimeResolver
@@ -64,7 +64,12 @@ def _deno_platform_packages(root: Path) -> list[str]:
 
 
 def layers(
-    plan: Plan, root: Path, target: CodeRuntimeResolver, arch: str, workdir: Path, run: Runner
+    plan: Plan,
+    root: Path,
+    target: CodeRuntimeResolver,
+    arch: str,
+    workdir: Path,
+    run: Runner | None,
 ) -> ImageParts:
     from provisa.node import install as node_install
     from provisa.node.worker import HOST, entry_module
@@ -111,6 +116,11 @@ def layers(
                         f"{', '.join(held[:5])}",
                     )
                 argv = node_install.install_command("deno", executable)
+            run = run or confined_runner(
+                tools=node_install.tools(runtime, executable),
+                registries=plan.registries,
+                write=[root, home],
+            )
             try:
                 run(argv, root, env)
             finally:

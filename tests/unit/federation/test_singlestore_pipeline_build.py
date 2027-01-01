@@ -280,10 +280,11 @@ def test_a_singlestore_engine_builds_an_s3_file_by_pipeline(monkeypatch):
     )
     outcome = asyncio.run(
         replica_builds._build_by_pipeline(
-            state, ("s", "default", "t"), source, None, [source], args, address, _wanted
+            state, ("s", "default", "t"), source, None, [source], args, address, _wanted, True
         )
     )
     assert outcome is not None and outcome.rows_copied == 3
+    assert seen["build"]["keep_if_empty"] is True
     assert seen["record"] == {"method": "store_pipeline", "load_kind": "bulk_stream"}
     assert seen["build"]["target"] == "the-target"
     assert seen["build"]["origin"] == sp.LandOrigin("parquet", "s3://b/k.parquet", "parquet")
@@ -296,7 +297,7 @@ def test_a_local_file_on_a_singlestore_engine_keeps_the_relay(monkeypatch):
     )
     outcome = asyncio.run(
         replica_builds._build_by_pipeline(
-            state, ("s", "default", "t"), source, None, [source], args, address, _wanted
+            state, ("s", "default", "t"), source, None, [source], args, address, _wanted, False
         )
     )
     assert outcome is None and seen == {}

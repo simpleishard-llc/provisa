@@ -16,6 +16,7 @@ import { anonymousFetch } from "./authFetch";
 import { controlPlaneOrigin, isOrgSubdomainHost } from "./authHost";
 import type { InviteInfo } from "../api/admin";
 import { returnTo } from "./crossSubdomainAuth";
+import { cameFrom, FROM_PARAM } from "./demoVisit";
 import { inviteInAddress } from "./pendingInvite";
 import { requestFailed } from "../i18n/serverMessage";
 
@@ -48,6 +49,9 @@ export async function leaveForPublicSandbox(): Promise<boolean> {
   const demo = await demoOpenedBy(token);
   if (demo === null) return false;
   const origin = isOrgSubdomainHost() ? controlPlaneOrigin() : window.location.origin;
-  returnTo(`${origin}/demos/${encodeURIComponent(demo)}?${FOR_PARAM}=${OWN_DATA}`);
+  // The page it leaves for sees only this one before it, so the link goes with it.
+  const from = cameFrom(new URLSearchParams(window.location.search));
+  const params = new URLSearchParams({ [FOR_PARAM]: OWN_DATA, [FROM_PARAM]: from });
+  returnTo(`${origin}/demos/${encodeURIComponent(demo)}?${params}`);
   return true;
 }

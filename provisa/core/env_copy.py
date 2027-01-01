@@ -60,6 +60,7 @@ from provisa.core.environments import org_schema
 from provisa.core.schema_org import metadata as org_metadata
 from provisa.core.schema_org import org_settings
 from provisa.core.org_forget import on_forget, schema_of_org
+from provisa.core.statement_cache import addressed
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -90,7 +91,7 @@ def _scoped(table: Table, schema: str) -> Table:
     existing = md.tables.get(f"{schema}.{table.name}")
     if existing is not None:
         return existing
-    return table.to_metadata(md, schema=schema)
+    return addressed(table, schema, md)
 
 
 def _key(table: Table, row: dict) -> tuple:
@@ -266,6 +267,10 @@ async def copy_model(
             landing,
             apply=True,
         )
+        if seed:
+            await _carry_webhook_approvals(
+                conn, org_schema(org_id, source_env), org_schema(org_id, target_env)
+            )
     return report
 
 
@@ -329,8 +334,10 @@ async def copy_found_texts(conn: "Connection", src_schema: str, dst_schema: str)
     texts they were read from, carried into ``dst_schema``: a clone is given the hubs built from
     them and keeps the table ids that name the texts. Each name keeps whether its text is known
     (``text_recorded``), so the clone withholds what the original does; every name is carried, as
-    the clone's next build of a hub holds only the names it finds here. Replaced whole."""
-    for name in ("text_entity_sources", "text_entity_names"):
+    the clone's next build of a hub holds only the names it finds here. REQ-2394: and the keys
+    of its hub rows and linked rows, so the clone's builds and scans know each by the key it has.
+    Replaced whole."""
+    for name in ("text_entity_sources", "text_entity_names", "entity_hub_keys", "entity_row_keys"):
         table = org_metadata.tables[name]
         src, dst = _scoped(table, src_schema), _scoped(table, dst_schema)
         columns = [c.name for c in table.columns]
@@ -496,6 +503,23 @@ async def _copy_schemas(
     if apply:
         await _resync_sequences(conn, ordered, dst_schema)
     return report
+
+
+async def _carry_webhook_approvals(
+    conn: "Connection", src_schema: str, dst_schema: str
+) -> None:  # REQ-209
+    """A new environment holds each webhook that tells a table's freshness, and is approved where
+    the environment is copied from, as approved (REQ-858): a webhook is served only once it is, and
+    the requests that say so are each environment's own, so without this its tables ask a command
+    it does not serve. One still waiting there waits here, and so does every other webhook: what it
+    does at its address is done whichever environment calls it."""
+    from provisa.core.repositories import creation_request
+
+    async with conn.in_schema(src_schema):
+        approved = await creation_request.approved_freshness_webhooks(conn)
+    async with conn.in_schema(dst_schema):
+        for name, approved_by in approved.items():
+            await creation_request.ensure_executed(conn, "webhook", name, approved_by)
 
 
 async def _rows(conn: "Connection", table: Table) -> dict[tuple, dict]:

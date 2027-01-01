@@ -21,6 +21,7 @@ import pytest
 import sqlglot
 
 from provisa.cache.values_cte import InlineRows, _cte_literal, build_values_cte_sql
+from provisa.transpiler.transpile import transpile
 
 
 def _sql(value, ir_type: str) -> str:
@@ -74,3 +75,24 @@ def test_jsonb_containment_over_a_cte_column_parses_as_jsonb():
     )
     assert "CAST('{\"a\": 1}' AS JSONB)" in sql
     sqlglot.parse_one(sql, dialect="postgres")
+
+
+@pytest.mark.parametrize(
+    ("dialect", "named"),
+    [
+        ("mysql", "SELECT CAST('east' AS CHAR) AS `region`, CAST('East' AS CHAR) AS `label` UNION"),
+        ("tsql", "AS _values([region], [label])"),
+        ("bigquery", "CAST('east' AS STRING) AS `region`, CAST('East' AS STRING) AS `label`"),
+        ("postgres", 'AS _values("region", "label")'),
+    ],
+)
+def test_the_rows_columns_are_named_in_the_relation_itself(dialect, named):
+    """REQ-232: a dialect with no VALUES relation writes the rows as SELECTs, whose columns are
+    otherwise named by their first values: ``'east'`` and ``'East'`` are one name to MariaDB."""
+    entry = InlineRows(
+        rows=[{"region": "east", "label": "East"}, {"region": "west", "label": "West"}],
+        column_names=["region", "label"],
+        column_types={"region": "varchar", "label": "varchar"},
+    )
+    sql = build_values_cte_sql('SELECT "label" FROM "r"', "r", entry)
+    assert named in transpile(sql, dialect, generated=True)

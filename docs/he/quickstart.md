@@ -2,6 +2,17 @@
 
 כדי להעריך את Provisa בלי לבנות מקוד המקור, ראו את [ההתחלה המהירה](index.md): הורידו את תוכנת ההתקנה ל-macOS, Windows או Linux והריצו `provisa start`.
 
+כדי לנסות את הדמו מ-PyPI במקום זאת, על Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+תוספות מוסיפות יכולות: `provisa[vector]` מוסיפה את הספרייה שעליה רצים מודלי הטמעה מקומיים (חיפוש בקטלוג, ספריית העיון), ו-`provisa[demo]` את הבודק שסריקת איכות הנתונים של הדמו מריצה. ב-Linux, הוסיפו `--extra-index-url https://download.pytorch.org/whl/cpu` להתקנה עם `vector` כדי לקבל את torch ל-CPU בלבד. [מדריך ה-CLI](cli.md) מתאר את ההתקנה ביתר פירוט.
+
 המדריך הזה מסביר איך להריץ את Provisa **מתוך המאגר (repository)**, כשאתם מפתחים, מדבגים או תורמים קוד.
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-לפני הפעלת שירותי Docker, הסקריפט בודק אם `.venv` מסונכרן עם `uv.lock`. אם לא, למשל אחרי `git pull` שהוסיף או שינה תלות, הוא יוצא מיד ומדפיס את פקודת התיקון:
+לפני הפעלת שירותי Docker, הסקריפט בודק אם `.venv` מסונכרן עם `uv.lock`. אם לא, למשל אחרי `git pull` ששינה תלות, הוא יוצא מיד ומדפיס את פקודת התיקון:
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ Provisa running:
 
 ## 3. חיבור מקור נתונים {: #3-connect-a-data-source }
 
-Provisa קורא את הקונפיגורציה שלו מתוך `config/`. הוסיפו קובץ מקור, למשל `config/sources/my-db.yaml`:
+Provisa קוראת קובץ הגדרות אחד, זה ש-`PROVISA_CONFIG` מציין. הוסיפו את המקור לרשימת `sources:` ברמה העליונה שלו, וכל טבלה לרשימת `tables:` ברמה העליונה. התקנה חדשה רצה בלי תחומים, ולכן כל טבלה נשמרת תחת תחום ברירת המחדל, `default`; Admin > Domains מפעיל תחומים בהמשך:
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+כל עמודה מציינת את התפקידים שרשאים לקרוא אותה (`visible_to`) ומצהירה על ה-`data_type` שלה. הטוען אינו מקצה סוגים: עמודה שהקובץ משאיר בלי סוג נדחית בעלייה. כדי שהסוגים יתגלו מהמקור, רשמו את הטבלה מהממשק במקום זאת.
 
 הגדירו את משתנה הסביבה וה-Backend יאסוף אותו בטעינה החוזרת הבאה:
 

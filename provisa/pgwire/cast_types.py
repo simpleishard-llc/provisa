@@ -218,7 +218,8 @@ def clock_of_text(value: Any) -> Any:
         return value
     clock = _CLOCK_TEXT.fullmatch(value)
     if clock is None or int(clock[1]) > 23 or int(clock[2]) > 59 or int(clock[3]) > 59:
-        raise ValueError(f'invalid input syntax for type time: "{value}"')
+        # REQ-2087: never the value, as the encoder's own coercer says it
+        raise ValueError("invalid input syntax for type time")
     micros = int((clock[4] or "").ljust(6, "0"))
     return datetime.time(int(clock[1]), int(clock[2]), int(clock[3]), micros)
 
@@ -250,12 +251,13 @@ def interval_of_text(value: Any) -> Any:
             continue
         unit = _INTERVAL_UNITS.get(words[at + 1]) if at + 1 < len(words) else None
         if unit is None or _INTERVAL_AMOUNT.fullmatch(words[at]) is None:
-            raise ValueError(f'invalid input syntax for type interval: "{value}"')
+            # REQ-2087: never the value, as the encoder's own coercer says it
+            raise ValueError("invalid input syntax for type interval")
         months += int(words[at]) * unit[0]
         days += int(words[at]) * unit[1]
         at += 2
     if not value:
-        raise ValueError('invalid input syntax for type interval: ""')
+        raise ValueError("invalid input syntax for type interval")
     return interval_value(months, days, micros)
 
 

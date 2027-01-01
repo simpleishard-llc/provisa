@@ -27,14 +27,35 @@ until the view is dropped, which is the maintainer's decision, not the deploy's)
 
 The types are compared as PostgreSQL's format_type() names them; a type schema.sql uses that this
 script cannot name that way is refused by name, never guessed.
+
+The CHECK constraints too. CREATE TABLE IF NOT EXISTS leaves a table's checks as they were when it
+was made: on 2026-12-24 the 521 release's demo-context task failed on
+reference_citations_citer_kind_check, which the live control DB still held without schema.sql's
+'term', so a glossary term of the default org could not cite a document. What a check should be is
+read from a layout, not from schema.sql's text, which PostgreSQL rewrites (IN becomes = ANY (ARRAY
+...)): the product's own layout (init_registry_schema for public, init_schema over schema.sql for an
+org schema) is run on a throwaway embedded PostgreSQL, and each check pg_get_constraintdef gives
+there is what every org schema's and public's must be. Each difference is a row starting with
+CHECK_PREFIX that names it and the exact ALTER TABLE that brings it to schema.sql. Not reported,
+in an org schema, what the start puts right itself: a check that differs which schema.sql drops and
+adds again (DROP CONSTRAINT IF EXISTS, then ADD), a missing one it adds (ADD CONSTRAINT), one it
+drops; nor, anywhere, a missing check on a column the table does not have yet, which the start adds
+with its column. public's checks are the platform registry's metadata (schema_admin.py) of the
+checkout that runs this.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import shutil
 import sys
+import tempfile
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -43,9 +64,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import provisa  # noqa: E402,F401
 import sqlglot  # noqa: E402
 from sqlglot import exp  # noqa: E402
+from sqlglot.errors import ErrorLevel  # noqa: E402
 
 #: What starts each mismatch row of the script's output.
 MISMATCH_PREFIX = "schema mismatch: "
+
+#: What starts each row of a CHECK constraint that is not schema.sql's.
+CHECK_PREFIX = "check mismatch: "
+
+#: The org whose schema the throwaway layout makes (laid_out_checks): its checks are every org
+#: schema's.
+_LAYOUT_ORG = "default"
 
 #: schema.sql's type spellings (sqlglot's PostgreSQL rendering), as format_type() names them.
 _FORMAT_TYPE = {
@@ -116,7 +145,7 @@ def expected_columns(schema_sql: str) -> dict[str, dict[str, str]]:
     format_type() names, in statement order: CREATE TABLE, then ADD COLUMN (top level and inside
     DO blocks), DROP COLUMN and DROP TABLE."""
     tables: dict[str, dict[str, str]] = {}
-    for statement in sqlglot.parse(schema_sql, read="postgres", error_level="ignore"):
+    for statement in sqlglot.parse(schema_sql, read="postgres", error_level=ErrorLevel.IGNORE):
         if statement is None:
             continue
         if isinstance(statement, exp.Create) and (statement.kind or "").upper() == "TABLE":
@@ -200,9 +229,195 @@ SELECT {_literal(MISMATCH_PREFIX)} || format('%I.%I.%I is %s, schema.sql says %s
  ORDER BY m.nspname, m.relname, m.attname"""
 
 
-def psql_script(schema_sql: str) -> str:
-    """The query as deploy-cloud.sh's run_sql runs it: quiet, rows only, in a READ ONLY
-    transaction, so nothing it runs can change the control plane."""
+@dataclass(frozen=True)
+class Check:
+    """One CHECK constraint as a layout leaves it: ``scope`` is ``public`` (the platform registry)
+    or ``org`` (every org schema), ``definition`` is pg_get_constraintdef's and ``columns`` the
+    columns it reads."""
+
+    scope: str
+    table: str
+    name: str
+    definition: str
+    columns: tuple[str, ...]
+
+
+#: The checks of one schema, by pg_get_constraintdef, with the columns each reads.
+_CHECKS_OF = """
+SELECT c.relname, k.conname, pg_catalog.pg_get_constraintdef(k.oid),
+       coalesce((SELECT array_agg(a.attname::text ORDER BY a.attname)
+                   FROM pg_catalog.pg_attribute a
+                  WHERE a.attrelid = c.oid AND a.attnum = ANY (k.conkey)), '{}')
+  FROM pg_catalog.pg_constraint k
+  JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+ WHERE k.contype = 'c' AND n.nspname = %s
+ ORDER BY c.relname, k.conname
+"""
+
+
+def read_checks(conn: Any, schema: str, scope: str) -> list[Check]:
+    """The checks of ``schema`` on the psycopg connection ``conn``, as ``scope``'s."""
+    return [
+        Check(scope, table, name, definition, tuple(columns))
+        for table, name, definition, columns in conn.execute(_CHECKS_OF, (schema,)).fetchall()
+    ]
+
+
+async def _lay_out(url: str, schema_sql: str) -> None:
+    """The product's layout of a control plane at ``url``: the platform registry in public and
+    org ``_LAYOUT_ORG``'s schema from ``schema_sql``, as a deployment's start lays them out."""
+    from provisa.core.database import Database, create_engine_from_url
+    from provisa.core.db import init_schema
+    from provisa.core.schema_admin import init_registry_schema
+
+    engine = create_engine_from_url(url)
+    try:
+        await init_registry_schema(Database(engine, name="admin"), _LAYOUT_ORG)
+        await init_schema(Database(engine, name="layout"), schema_sql, org_id=_LAYOUT_ORG)
+    finally:
+        engine.dispose()
+
+
+def laid_out_checks(schema_sql: str) -> list[Check]:
+    """Every check the product's layout gives public and an org schema, read from that layout on a
+    throwaway embedded PostgreSQL (pgserver, as the desktop profile's ephemeral control plane),
+    stopped and removed afterwards."""
+    import psycopg
+
+    from provisa.core import control_plane_pg
+    from provisa.core.environments import org_schema
+    from provisa.transpiler.metadata_settings import CLIENT_ROLE
+
+    datadir = Path(tempfile.mkdtemp(prefix="provisa-checks-"))
+    pgdata = datadir / "control-pg"
+    try:
+        host, port, password = control_plane_pg.start(str(pgdata))
+        dsn = f"postgresql://provisa:{password}@/provisa?host={host}&port={port}"
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            # REQ-2190: the role a client's catalog SQL runs as is the cluster's, as a
+            # deployment's control plane has it (tests/pg_control_plane.py build_template).
+            conn.execute(
+                f"DO $$ BEGIN CREATE ROLE {CLIENT_ROLE} NOLOGIN NOINHERIT; "  # type: ignore[arg-type]
+                "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+            )
+        asyncio.run(
+            _lay_out(
+                f"postgresql+psycopg://provisa:{password}@/provisa?host={host}&port={port}",
+                schema_sql,
+            )
+        )
+        with psycopg.connect(dsn) as conn:
+            return [
+                *read_checks(conn, "public", "public"),
+                *read_checks(conn, org_schema(_LAYOUT_ORG), "org"),
+            ]
+    finally:
+        control_plane_pg.stop(str(pgdata))
+        shutil.rmtree(datadir)
+
+
+_DROPPED = re.compile(r"DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+(\w+)", re.I)
+_ADDED = re.compile(r"ADD\s+CONSTRAINT\s+(\w+)", re.I)
+
+
+@dataclass(frozen=True)
+class StartFixes:
+    """What schema.sql does to an org schema's existing constraints at every start, by name:
+    ``dropped`` (DROP CONSTRAINT IF EXISTS), ``added`` (ADD CONSTRAINT, made when it is missing)
+    and ``redone`` (both: whatever the live control DB holds of it, the start makes it
+    schema.sql's)."""
+
+    dropped: frozenset[str]
+    added: frozenset[str]
+
+    @property
+    def redone(self) -> frozenset[str]:
+        return self.dropped & self.added
+
+
+def start_fixes(schema_sql: str) -> StartFixes:
+    """The constraints schema.sql drops or adds at every start (:class:`StartFixes`)."""
+    return StartFixes(
+        frozenset(_DROPPED.findall(schema_sql)), frozenset(_ADDED.findall(schema_sql))
+    )
+
+
+def _names(names: Iterable[str]) -> str:
+    return ", ".join(_literal(name) for name in sorted(names)) or "NULL"
+
+
+def _array(items: Iterable[str]) -> str:
+    return "ARRAY[" + ", ".join(_literal(item) for item in items) + "]::text[]"
+
+
+def check_query(checks: list[Check], fixes: StartFixes) -> str:
+    """One SELECT, read-only: a row per check of public or an org schema that is not the layout's
+    (``checks``) -- one that differs, one missing, one the layout has not -- each naming the exact
+    ALTER TABLE that brings it to schema.sql. ``fixes``: what the start puts right in an org schema
+    itself, left out (a check it redoes that differs, one it adds that is missing, one it drops)."""
+    if not checks:
+        raise SystemExit("the layout has no CHECK constraint to compare: it did not run")
+    rows = ",\n    ".join(
+        f"({_literal(c.scope)}, {_literal(c.table)}, {_literal(c.name)}, {_literal(c.definition)},"
+        f" {_array(c.columns)})"
+        for c in checks
+    )
+    prefix = _literal(CHECK_PREFIX)
+    return f"""WITH expected(scope, tbl, con, def, cols) AS (
+  VALUES
+    {rows}
+),
+tables AS (
+  SELECT c.oid AS rel, n.nspname, c.relname,
+         CASE WHEN n.nspname = 'public' THEN 'public' ELSE 'org' END AS scope
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind IN ('r', 'p') AND (n.nspname = 'public' OR n.nspname LIKE 'org\\_%')
+),
+live AS (
+  SELECT t.rel, t.nspname, t.relname, t.scope, k.conname,
+         pg_catalog.pg_get_constraintdef(k.oid) AS def
+    FROM tables t
+    JOIN pg_catalog.pg_constraint k ON k.conrelid = t.rel AND k.contype = 'c'
+)
+SELECT {prefix} || format('%I.%I: %I is %s, schema.sql has %s; to bring it to schema.sql: '
+         'ALTER TABLE %I.%I DROP CONSTRAINT %I, ADD CONSTRAINT %I %s;',
+         l.nspname, l.relname, l.conname, l.def, e.def,
+         l.nspname, l.relname, l.conname, l.conname, e.def)
+  FROM live l
+  JOIN expected e ON e.scope = l.scope AND e.tbl = l.relname AND e.con = l.conname
+ WHERE l.def <> e.def
+   AND NOT (l.scope = 'org' AND l.conname IN ({_names(fixes.redone)}))
+UNION ALL
+SELECT {prefix} || format('%I.%I: %I is missing, schema.sql has %s; to bring it to schema.sql: '
+         'ALTER TABLE %I.%I ADD CONSTRAINT %I %s;',
+         t.nspname, t.relname, e.con, e.def, t.nspname, t.relname, e.con, e.def)
+  FROM tables t
+  JOIN expected e ON e.scope = t.scope AND e.tbl = t.relname
+ WHERE NOT EXISTS (SELECT 1 FROM live l WHERE l.rel = t.rel AND l.conname = e.con)
+   AND NOT (t.scope = 'org' AND e.con IN ({_names(fixes.added)}))
+   AND NOT EXISTS (
+         SELECT 1 FROM unnest(e.cols) AS col(name)
+          WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                             WHERE a.attrelid = t.rel AND a.attname = col.name
+                               AND a.attnum > 0 AND NOT a.attisdropped))
+UNION ALL
+SELECT {prefix} || format('%I.%I: %I is %s, schema.sql has no such check; '
+         'to bring it to schema.sql: ALTER TABLE %I.%I DROP CONSTRAINT %I;',
+         l.nspname, l.relname, l.conname, l.def, l.nspname, l.relname, l.conname)
+  FROM live l
+ WHERE EXISTS (SELECT 1 FROM expected e WHERE e.scope = l.scope AND e.tbl = l.relname)
+   AND NOT EXISTS (SELECT 1 FROM expected e
+                    WHERE e.scope = l.scope AND e.tbl = l.relname AND e.con = l.conname)
+   AND NOT (l.scope = 'org' AND l.conname IN ({_names(fixes.dropped)}))
+ ORDER BY 1"""
+
+
+def psql_script(schema_sql: str, checks: list[Check]) -> str:
+    """Both queries as deploy-cloud.sh's run_sql runs them: quiet, rows only, in one READ ONLY
+    transaction, so nothing they run can change the control plane. ``checks``: the layout's
+    (:func:`laid_out_checks`)."""
     return (
         "\\set QUIET on\n"
         "\\pset pager off\n"
@@ -210,6 +425,7 @@ def psql_script(schema_sql: str) -> str:
         "\\pset format unaligned\n"
         "BEGIN TRANSACTION READ ONLY;\n"
         f"{mismatch_query(schema_sql)};\n"
+        f"{check_query(checks, start_fixes(schema_sql))};\n"
         "COMMIT;\n"
     )
 
@@ -221,7 +437,8 @@ def main(argv: list[str]) -> int:
     # sqlglot reports each DO block and function body it keeps as a raw command; expected_columns
     # reads the DO blocks' ADD COLUMNs itself and no function body declares a column.
     logging.getLogger("sqlglot").setLevel(logging.ERROR)
-    sys.stdout.write(psql_script(Path(argv[2]).read_text()))
+    schema_sql = Path(argv[2]).read_text()
+    sys.stdout.write(psql_script(schema_sql, laid_out_checks(schema_sql)))
     return 0
 
 

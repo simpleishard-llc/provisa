@@ -2,15 +2,16 @@
 
 ## 执行模型 {: #execution-model }
 
-每个查询最终都要经过联邦引擎，正是它让任意数据源都能与其他数据源联接。数据源怎样到达那里，取决于 Provisa 怎样访问它，据此每个数据源归入五组之一。
+每个查询最终都要经过联邦引擎，正是它让任意数据源都能与其他数据源联接。数据源怎样到达那里，取决于 Provisa 怎样访问它，据此每个数据源归入六组之一。
 
 | 类别 | 拥有直连驱动 | 拥有联邦连接器 | 示例 |
 | --- | --- | --- | --- |
 | **直连型** | 是 | 是 | PostgreSQL、MySQL、MariaDB、SingleStore、SQL Server、Oracle、DuckDB |
-| **仅联邦型** | 否 | 是 | Redshift、Druid、Exasol、Hive、Iceberg、Delta Lake、Hive（S3 支持） |
+| **仅联邦型** | 否 | 是 | Redshift、Exasol、Hive、Iceberg、Delta Lake、Hive（S3 支持） |
 | **直读型（副本）** | 是 | 是 | Snowflake、Databricks、ClickHouse — 驱动读取数据并落地一份副本；查询在活动引擎中针对该副本执行 |
 | **直连（无跨源连接器）** | 是 | 否 | Athena — 单数据源语句在 Athena 中整体执行；跨源联接会落地完整副本 |
-| **物化 → 联邦** | 否 | 否 | REST/OpenAPI、远程 GraphQL、gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、GovData、SharePoint、Salesforce、ServiceNow、云资源清单、Splunk、Qdrant、Azure Cosmos DB、Logs、Google Workspace、Microsoft 365、QuickBooks Online |
+| **由 Provisa 实时读取** | 否 | 由 Provisa 运行的读取器 | REST/OpenAPI、远程 GraphQL、OData、Power BI、Trino、Elasticsearch、Druid、Azure Cosmos DB、SharePoint、Salesforce、ServiceNow、Jira、云资源清单、Splunk、GovData |
+| **物化 → 联邦** | 否 | 否 | gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、Logs、Google Workspace、Microsoft 365、QuickBooks Online |
 
 **直连型**数据源通过自己的驱动回答只涉及它们的查询，耗时不到 100 毫秒，也不经过联邦引擎。它们保留完整的连接器，所以仍然通过引擎与其他数据源联接。
 
@@ -20,13 +21,15 @@
 
 **直连（无跨源连接器）**数据源有一个 DirectDriver，在数据源内整体执行单数据源语句，所有过滤条件、列和限制都会下推。它们没有 Trino 连接器，所以当语句把其中一个与其他数据源联接时，驱动会读取数据并落地一份副本，联接在活动引擎中针对该副本执行。
 
+**由 Provisa 实时读取**的数据源，经由 Provisa 为其运行的读取器访问。读取器使用 PostgreSQL 协议，因此 DuckDB、PostgreSQL 和 ClickHouse 引擎会像附加 PostgreSQL 数据库一样附加它，事先无需复制任何数据。凡是数据源能够精确执行的筛选、列和行数限制，读取器都会发送给数据源，其余由引擎执行。在 Trino 引擎上，如果 Trino 自带该数据源的连接器，例如 Elasticsearch 或 Druid，则通过该连接器读取。无法附加读取器的引擎会落地副本。
+
 **物化**数据源同样没有联邦连接器。Provisa 在启动时或查询时获取其数据，并缓存为 S3 或 PostgreSQL 中的 Parquet。联邦引擎从那里访问它们，进行跨数据源查询。
 
 ---
 
 ## 所有数据源 {: #all-sources }
 
-Provisa 注册了 **85** 种数据源类型，即 Sources 表单所提供的类型。下表覆盖全部 85 种；索引即为计数。
+Provisa 注册了 **87** 种数据源类型，即 Sources 表单所提供的类型。下表覆盖全部 87 种；索引即为计数。
 
 | # | 分组 | 数据源类型 |
 | --- | --- | --- |
@@ -42,12 +45,12 @@ Provisa 注册了 **85** 种数据源类型，即 Sources 表单所提供的类�
 | 52–56 | [基于文件](#file-based) | `sqlite`、`csv`、`parquet`、`files`、`logs` |
 | 57–58 | [可观测性及其他](#observability-other) | `google_sheets`、`prometheus` |
 | 59–67 | [企业级 SaaS](#enterprise-saas-connectors) | `sharepoint`、`salesforce`、`servicenow`、`jira`、`cloudops`、`splunk`、`google_workspace`、`microsoft_365`、[`quickbooks`](#quickbooks) |
-| 68–79 | [API 数据源](#api-sources) | `openapi`、`odata`、[`dbt`](#dbt)、`graphql_remote`、`grpc_remote`、GitHub、GitLab、Shopify、Stripe、OpenMetadata、DataHub、SAP |
-| 80 | [GovData](#govdata) | `govdata` |
-| 81–82 | [数据质量检查器](#data-quality-checkers) | `soda`、`great_expectations` |
-| 83 | [数据剖析器](#data-profiler) | `data_profiler` |
-| 84 | [Kaggle 数据集](#kaggle-datasets) | Kaggle（通过 Sources 表单暂存；注册为 `files` 数据源；参见 [Kaggle 数据集](#kaggle-datasets)） |
-| 85 | [Wikipedia](#wikipedia) | Wikipedia（注册为抓取所指定页面的 `files` 数据源；参见 [Wikipedia](#wikipedia)） |
+| 68–81 | [API 数据源](#api-sources) | `openapi`、`odata`、[`powerbi`](#power-bi)、[`dbt`](#dbt)、`graphql_remote`、`grpc_remote`、GitHub、GitLab、Shopify、Stripe、OpenMetadata、DataHub、Looker（参见 [Looker](#looker)）、SAP |
+| 82 | [GovData](#govdata) | `govdata` |
+| 83–84 | [数据质量检查器](#data-quality-checkers) | `soda`、`great_expectations` |
+| 85 | [数据剖析器](#data-profiler) | `data_profiler` |
+| 86 | [Kaggle 数据集](#kaggle-datasets) | Kaggle（通过 Sources 表单暂存；注册为 `files` 数据源；参见 [Kaggle 数据集](#kaggle-datasets)） |
+| 87 | [Wikipedia](#wikipedia) | Wikipedia（注册为抓取所指定页面的 `files` 数据源；参见 [Wikipedia](#wikipedia)） |
 
 Provisa 支持的每种数据源类型的参考。"Direct driver"（直连驱动）表示单数据源查询直接针对该数据源原生执行（亚 100 毫秒）。"Connector Name"（连接器名称）是当该数据源参与多数据源 JOIN 时所使用的联邦连接器。
 
@@ -129,7 +132,7 @@ Detect 是表单上的一个按钮。它对表单所描述的连接，在活动�
 | `athena` | AthenaDriver | — | athena | 部分（INSERT 始终可用；UPDATE/DELETE/MERGE 仅限 Iceberg 表） | 无服务器 S3 查询；单数据源语句完整在 Athena 中执行；跨源联接落地副本；`federation_hints` 中必填 `region` |
 | `fabric` | MssqlWarehouseDriver | — | tsql | Federated | Microsoft Fabric Warehouse；基于 TDS 的 T-SQL，Azure AD 身份验证；落地副本 |
 | `synapse` | MssqlWarehouseDriver | — | tsql | Federated | Azure Synapse SQL；基于 TDS 的 T-SQL，Azure AD 身份验证；落地副本 |
-| `trino` | SQLAlchemyDriver | — | — | Federated | 通过 SQLAlchemy trino 方言读取远程 Trino/Presto 协调器；在任意引擎上落地副本 |
+| `trino` | SQLAlchemyDriver | — | — | Federated | 实时读取的远程 Trino 或 Presto 协调器。`database` 为 `catalog` 或 `catalog/schema`。端口 443 使用 HTTPS。密码是对保管库或环境变量的引用 |
 
 #### `athena`
 
@@ -208,10 +211,10 @@ MotherDuck 数据源只由 DuckDB 和 Postgres 引擎提供服务。其他引擎
 
 | Source Type | Direct Driver | Connector Name | Dialect | Mutations | Notes |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
-| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | 通过 clickhouse-connect（HTTP）读取；启用 TLS 时在 `federation_hints` 中设置 `secure: "true"` |
-| `druid` | — | druid | druid | No | — |
+| `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | Federated | 通过 clickhouse-connect（HTTP）读取；启用 TLS 时在 `federation_hints` 中设置 `secure: "true"`；`native_port` 供 PostgreSQL 引擎以二进制方式挂接 |
+| `druid` | — | druid (Trino) | druid | No | 从 `host` 和 `port` 处的 broker 实时读取。在 Trino 引擎上由 Trino 的连接器读取 |
 | `exasol` | — | exasol | exasol | No | — |
-| `elasticsearch` | HTTP (native engines) | elasticsearch (Trino) | — | No | 在 Trino 上，连接器读取该数据源，其属性来自该类型的映射 DSL；在其他所有引擎上，Provisa 通过 HTTP 读取索引（Register Table 使用索引和映射，落地时使用滚动读取）并落地这些行 |
+| `elasticsearch` | — | elasticsearch (Trino) | — | No | 实时读取。其表为集群的索引、索引别名，以及您在 `mapping.tables` 中定义的表，列来自索引映射。在 Trino 引擎上由 Trino 的连接器读取，其属性来自该类型的映射 DSL |
 | `pinot` | — | pinot | — | No | Trino `pinot` 连接器；`pinot.controller-urls` = Pinot 控制器的 host:port |
 
 ### Data Lake / Open Table Formats {: #data-lake-open-table-formats }
@@ -229,9 +232,10 @@ MotherDuck 数据源只由 DuckDB 和 Postgres 引擎提供服务。其他引擎
 
 `mongodb`、`cassandra` 和 `redis` 都拥有 Trino 连接器（`redis` 的属性由该类型的映射 DSL 构建）。
 
-| Source Type | Connector Name | Mutations |
-| ------------ | ----------------- | ----------- |
-| `mongodb` | mongodb | No |
+| Source Type | Connector Name | Mutations | Notes |
+| ------------ | ----------------- | ----------- | --- |
+| `mongodb` | mongodb (Trino) | No | 在 DuckDB 引擎上，集合从副本读取。请在数据源或表上设置 `cache_ttl`，或使用 `change_signal: native`；两者都没有时，读取会被拒绝 |
+| `cosmosdb` | — | No | 实时读取。`host` 是账户终结点。使用账户密钥登录，或使用 Microsoft Entra 服务主体登录：将 `federation_hints.auth` 设为 `entra`，并设置 `federation_hints.tenant_id` 和 `federation_hints.client_id`。Cosmos DB 不保存架构，因此表的列就是您注册的列 |
 | `cassandra` | cassandra（Trino）；在其他所有引擎上通过 cassandra-driver 进行 CQL 读取 | No | Keyspace 即为 schema；Register Table 列出某个 keyspace 的表，并根据集群的 schema 元数据为列定型（分区键作为主键）；`cassandra` extra 安装该驱动 |
 | `redis` | redis（Trino）；在其他所有引擎上通过 redis-py 进行无 HTTP 读取 | No | 键前缀 `<table>:*` 即为一张表，一个 hash 即为一行；Register Table 列出存在的前缀，并根据前缀的 hash 为其列定型（`mapping.tables` 条目可覆盖模式、键列、值类型和列） |
 
@@ -271,7 +275,7 @@ MotherDuck 数据源只由 DuckDB 和 Postgres 引擎提供服务。其他引擎
 ```
 
 - `query` 始终是参数；`using`、`filter`、`limit`、`score_threshold` 和 `model` 为可选。`using`、`filter`、`limit` 或 `score_threshold` 中恰好为 `"@name"` 的值同样是参数。
-- 每个参数都是该表的参数（`query_arg`），被严格转换为其声明的类型，并作为 JSON 值放入请求，绝不放入其文本。`query` 的参数是 `array(double)`，且必填。
+- 每个参数都是该表的参数（`query_arg`），被严格转换为其声明的类型，并作为 JSON 值放入请求，绝不放入其文本。查询的参数是 `array(double)`，且必填。
 - 调用方像传递任何参数一样传递它们：SQL 中为 `SELECT id, score, title FROM docs_search WHERE _nf_query_vector = '[0.1, 0.2, …]' AND _nf_lang = 'en'`，GraphQL 中为字段参数。
 - 未给出的可选参数不做任何过滤：其条件从过滤器中省略。没有 `limit` 时，搜索返回 Qdrant 的默认值，即 10 个点。
 - 过滤器由 Qdrant 在选出最近点之前应用，因此是精确的。语句中的其他条件之后才缩小搜索返回的点；不会取回更多。
@@ -312,6 +316,8 @@ WHERE s._nf_k = 3
 | Source Type | Mechanism | Mutations |
 | ------------ | ----------- | ----------- |
 | `ingest` | 外部服务通过 POST 提交 JSON 事件；结果会被物化 | No |
+
+发往 `POST /data/ingest/{source_id}/{table}` 的请求携带一个 JSON 对象或由它们组成的数组。其中的事件要么全部保存，要么全部不保存：它们在一个事务中写入，因此只要有一个无法保存，就一个也不保存，发送方会收到错误并可以重新发送该请求。不是 JSON 对象的项会使请求以状态 400 失败，错误中会指明它的位置（从 1 开始计数）。不同请求的事件绝不会合并为一次写入。
 
 ### Graph & Semantic {: #graph-semantic }
 
@@ -384,7 +390,15 @@ WHERE s._nf_k = 3
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
 
-任何 `files` 数据源也可以在其 mapping 中声明 `crawl`，设置与 [Wikipedia](#wikipedia) 下列出的相同：此时数据源会先读取网页，并将每个 HTML 数据表和每个链接的数据文件作为表落地到其目录中。
+`files` 数据源只读取其路径之下的内容：
+
+- **指向单个文件的路径**只包含该文件。要读取它旁边的文件，请给出文件夹。
+- **表的文件模式**相对于数据源的文件夹。跳出该文件夹、自行指定位置或包含 `${` 的模式会被拒绝。
+- **指向文件夹之外的链接**不会被跟随。通过这种链接到达的表会被拒绝，消息会指明该链接。数据源的其他表仍可读取。
+
+任何 `files` 数据源也可以在其 mapping 中声明 `crawl`，设置与 [Wikipedia](#wikipedia) 下列出的相同：此时数据源会先读取网页，并将每个 HTML 数据表和每个链接的 CSV、TSV、Excel、JSON、DOCX 或 PPTX 文件作为表落地到其目录中。抓取不会落地 Parquet 文件。请下载该文件，并将其注册为 `parquet` 数据源。
+
+`files` 数据源不会读取含有 Brotli 压缩列的 Parquet 文件，Trino 引擎的 `files` 和 `parquet` 数据源也不会。该数据源会被拒绝，并指明文件和列；如果 Provisa 无法打开某数据源的 Parquet 文件进行检查，该数据源同样会被拒绝。请使用 zstd 或 snappy 写入该文件，或在 DuckDB 引擎上将其注册为 `parquet` 数据源。
 
 #### Excel 工作簿 {: #excel-workbooks }
 
@@ -424,7 +438,54 @@ WHERE s._nf_k = 3
 
 #### Logs {: #logs }
 
-`logs` 数据源将 Provisa 服务器上的日志文件变成一张表。你用完整路径或通配符（glob）指定文件，并选择其记录所用的格式。每条记录成为一行。格式无法读取的记录会连同原始文本和原因一并保留，绝不丢弃。
+日志会被读入一张表，每条记录一行。可以在两个地方设置日志：
+
+- **已注册数据源的日志** 在该数据源上开启，并成为它的又一张表。PostgreSQL 和 Snowflake 数据源有这个开关。
+- **`logs` 数据源** 从 Provisa 服务器上的文件读取一份日志。用于不属于任何已注册数据源的日志：应用程序、Web 服务器或系统的日志。
+
+**已注册数据源的日志。** 在 Sources 表单中，打开该数据源的 Settings 标签页，开启 **Read this source's statement log**。该标签页随后会显示日志的表、它有多少行、上次读取的时间，以及上次读取失败时的原因。在配置文件中，日志位于数据源 `mapping` 下的 `log` 中：
+
+```yaml
+sources:
+  - id: orders-pg
+    type: postgresql
+    # host, port, database, username, password
+    mapping:
+      log:
+        query:
+          on: true
+          glob: /var/log/postgresql/*.csv   # the files the server writes its log to
+  - id: warehouse
+    type: snowflake
+    # host, database, username, password, federation_hints
+    mapping:
+      log:
+        query:
+          on: true
+          credential:                       # optional: a login for this log only
+            username: LOG_READER
+            password: ${secret:SF_LOGS}
+            role: AUDITOR
+```
+
+| 数据源 | 读取 | 接受 |
+| --- | --- | --- |
+| `postgresql` | PostgreSQL 自己的日志文件：`.csv`、`.json` 或普通的 `.log`，由通配符中的文件名或 `format` 判断 | `glob`、`format`、`line_prefix` |
+| `snowflake` | `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` | `credential` |
+
+该表以 `<source>_query_log` 注册在 `ops` 域中，数据源 id 中的连字符写成下划线：`orders-pg` 得到 `orders_pg_query_log`。它无需另行告知就描述其数据源。PostgreSQL 每 5 分钟、Snowflake 每小时检查一次其文件或历史中的新记录；设置该表的 Cache TTL 可以改变这一间隔。你在表上设置的内容在日志设置变更时保持不变。
+
+关闭后，日志不再被读取，表保留已有的行。再次开启后，从停止的位置继续读取。该表不能单独删除；它随其数据源一起删除。
+
+`line_prefix` 是服务器的 `log_line_prefix`，用于其普通日志文件；只有当文件是普通格式时（按所选格式或文件名判断），表单才会询问它。前缀中每个指代某项内容的部分（例如表示用户的 `%u`）都会成为一列。服务器使用 PostgreSQL 的默认值 `%m [%p] ` 时可省略。
+
+Snowflake 的历史通过数据源自己的连接、以数据源的登录读取。该登录需要访问 `SNOWFLAKE` 数据库的 `ACCOUNT_USAGE` 模式。`credential` 为日志提供它自己的登录，若你指定，还可带有自己的 `warehouse` 和 `role`。它仅用于读取该日志，别无他用，因此数据源的登录可以不具备该权限。密码必须是对密钥的引用。
+
+Snowflake 历史的刷新从已读取的最新 `END_TIME` 减去 45 分钟处继续，因为 Snowflake 可能在语句结束这么久之后才把它加入视图。读取两次的语句按其 `QUERY_ID` 只算一行。如果视图缺少 Provisa 读取的某一列，刷新会失败并指明该列。
+
+保存数据源时会尝试读取一次 Snowflake 的历史。即使日志无法读取，数据源也会保存，并有一条消息给出原因。当该日志匹配到另一份日志正在读取的文件时，你也会收到一条消息。
+
+**从文件读取的日志。** `logs` 数据源用完整路径或通配符（glob）指定文件，并指定其记录所用的格式。格式无法读取的记录会连同原始文本和原因一并保留，绝不丢弃。
 
 ```yaml
 sources:
@@ -435,7 +496,7 @@ sources:
       format: macos_install
 ```
 
-mapping 接受四个键，其他任何键都会按名称被拒绝：`glob` 和 `format`（均为必填），以及仅 `regex` 格式接受的 `pattern` 和 `record_start`。
+文件日志接受 `glob` 和 `format`，以及只有 `regex` 格式接受的 `pattern` 和 `record_start`。映射不认识的键会被按名称拒绝。
 
 ```yaml
     mapping:
@@ -445,11 +506,40 @@ mapping 接受四个键，其他任何键都会按名称被拒绝：`glob` 和 `
       record_start: '\d{4}-\d{2}-\d{2} '   # a stack trace joins the line it follows
 ```
 
-在 Sources 表单中，Logs 数据源在 File 下显示为“Log files”。**Preview** 按钮会在保存之前显示通配符匹配的文件、格式给出的列，以及最新文件的前 20 行。
+一个 `logs` 数据源只保存一份日志。日志列表（`logs`）和经由另一个数据源读取的日志（`via`）会被按名称拒绝，并指向保存该日志的数据源。
+
+**未注册数据库的日志。** 这只能在配置文件中设置。用 `preset: postgresql` 代替格式，并在 `describes` 中指明该数据库。预设说明哪些列保存语句、语句何时运行以及由谁运行。它接受上文所述的 `format` 和 `line_prefix`。
+
+```yaml
+    mapping:
+      preset: postgresql
+      glob: /var/log/billing/*.csv
+      describes: billing        # the id the database would be registered under
+```
+
+在 Sources 表单中，这样的数据源会显示其日志、它所描述的数据库及其行前缀，并原样保存它们；其文件和格式可以在那里编辑。当有数据源以该 id 注册时，其面板会在标签页上方提供挂接该日志的选项。**Attach the log** 使其成为该数据源自己的日志：表保留其名称、设置和行，日志从已到达的位置继续读取，而该 `logs` 数据源会被删除。
+
+**已位于表中的日志。** `kind`、`describes` 和列映射属于表，因此任何数据源的表都可以带有它们，写在配置文件中的 `log` 下：
+
+```yaml
+tables:
+  - source_id: ops-pg
+    table: statement_history
+    log:
+      kind: query
+      describes: orders-pg
+      mapping:
+        statement_text: sql_text
+        executed_at: ran_at
+```
+
+在 Sources 表单中，Logs 数据源在 File 下显示为“Log files”。表单会询问文件及其格式，并链接到每个已注册的 PostgreSQL 或 Snowflake 数据源，在那里开启该数据源自己的日志。如果你选择 PostgreSQL 格式，表单会说明这是某个数据库的日志，并链接到已注册的 PostgreSQL 数据源以及新建数据源。你仍然可以保存：此时日志是一张由其记录组成的普通表，不描述任何数据库。
+
+**Preview** 按钮会在保存之前显示通配符匹配的文件、格式给出的列，以及最新文件的前 20 行。PostgreSQL 数据源的日志也有同样的按钮。
 
 **通配符。** 它必须是完整路径；`~` 会被展开，相对路径会被拒绝（“name the files by their full path”）。匹配使用 Python 的 `glob` 非递归模式，因此 `**` 的行为与 `*` 相同，只在一级目录内匹配。只取常规文件，按名称排序。空文件在有内容之前会被跳过。 通配符可以引用环境变量，例如 `${env:LOG_DIR}/*.log`。数据源按原样保存该引用，并在每次读取文件时解析它；未设置的变量会被按名称拒绝。
 
-**每一行自带的列。** 这些列排在格式给出的列之前：
+**每一行自带的列。** 在文件日志中，这些列排在格式给出的列之前：
 
 | 列 | 类型 | 含义 |
 | --- | --- | --- |
@@ -516,7 +606,7 @@ Register Table 界面会列出这些列及其类型，并标出键。 读取行�
 /home/me/app.log resolves to /home/me/app.log, outside the directories log files may be read from: /var/log
 ```
 
-保存时的错误码是 `schema.logs_path_refused`；预览时是带有 `logs.path_refused` 的 403。
+保存时的错误码是 `schema.logs_path_refused`，已注册数据源的日志则是 `schema.log_path_refused`；预览时是带有 `logs.path_refused` 的 403。
 
 **托管（SaaS）拒绝。** 承载多个组织的部署不读取自己的任何日志文件。在保存、预览和读取时，所有路径检查都会首先拒绝，并给出“`<path>`: a server that holds many organizations reads no log file of its own”。这些文件属于服务器，而不属于任何一个组织，因此任何租户都不得读取。部署根据其多租户状态判断自己是否承载多个组织。
 
@@ -541,7 +631,7 @@ Kaggle 是下载数据文件的平台。您添加的 Kaggle 数据集会注册�
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia 会抓取你指定的页面。页面上的每个数据表，以及每个链接的 CSV、TSV、Excel、JSON 或 Parquet 文件，都会成为该数据源的一张表。与 Kaggle 一样，它注册为 mapping 中带有 `crawl` 的 `files` 数据源。添加它不会注册任何表：由数据管理员通过常规的 Register Table 界面注册所需的表。
+Wikipedia 会抓取你指定的页面。页面上的每个数据表，以及每个链接的 CSV、TSV、Excel 或 JSON 文件，都会成为该数据源的一张表。与 Kaggle 一样，它注册为 mapping 中带有 `crawl` 的 `files` 数据源。添加它不会注册任何表：由数据管理员通过常规的 Register Table 界面注册所需的表。
 
 **设置字段。**
 
@@ -586,7 +676,7 @@ Provisa 知道这些语言版本的"See also"标题：`en`、`de`、`es`、`it`�
 | `generate_tables_from_html` | 未设置 | HTML 表是否成为表 |
 | `html_table_min_rows` | `2` | 表的最少行数 |
 | `html_table_max_rows` | 未设置 | 表的最多行数 |
-| `allowed_file_extensions` | `csv`、`tsv`、`xlsx`、`xls`、`json`、`parquet` | 会成为表的链接文件类型 |
+| `allowed_file_extensions` | `csv`、`tsv`、`xlsx`、`xls`、`json` | 会成为表的链接文件类型 |
 | `html_cache_ttl` | `1 days` | 抓取结果保留多久 |
 | `max_html_size` | 未设置 | 读取的最大页面，例如 `10MB` |
 | `max_data_file_size` | 未设置 | 读取的最大数据文件，例如 `100MB` |
@@ -606,7 +696,7 @@ Provisa 知道这些语言版本的"See also"标题：`en`、`de`、`es`、`it`�
 
 ### Enterprise SaaS Connectors {: #enterprise-saas-connectors }
 
-Google Workspace 和 Microsoft 365 由各自的加载器读取；参见 [Google Workspace 和 Microsoft 365](#google-workspace-and-microsoft-365)。SharePoint、Salesforce、ServiceNow、Jira、云资源清单和 Splunk 通过以独立进程运行、使用 PostgreSQL 协议通信的驱动读取（`pgwire-sharepoint`、`pgwire-salesforce`、`pgwire-servicenow`、`pgwire-jira`、`pgwire-cloudops`、`pgwire-splunk`），所以它们都没有直连驱动。在 DuckDB 引擎上，驱动的端点通过 postgres 扩展实时挂载：Register Table 从已挂载的目录中列出连接器的表，查询就地读取连接器，过滤和投影会下推给它。其他所有引擎都把数据行落地到物化存储中用于联邦。驱动包按操作系统和架构从固定版本的 release 中获取（`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`；macOS arm64、Linux x86_64、Windows x86_64）。运营方也可以在 Admin → 设置 → 连接器服务器中，按连接器指定一个为本主机构建的包文件夹（`connectors.<connector>.bundle_dir`）；参见 [Admin](admin.md)。五个 Trino 连接器（Jira 没有）始终按不区分大小写的方式匹配名称，与各产品自身一致。
+Google Workspace 和 Microsoft 365 由各自的加载器读取；参见 [Google Workspace 和 Microsoft 365](#google-workspace-and-microsoft-365)。SharePoint、Salesforce、ServiceNow、Jira、云资源清单和 Splunk 通过以独立进程运行、使用 PostgreSQL 协议通信的驱动读取（`pgwire-sharepoint`、`pgwire-salesforce`、`pgwire-servicenow`、`pgwire-jira`、`pgwire-cloudops`、`pgwire-splunk`），所以它们都没有直连驱动。在 DuckDB、PostgreSQL 和 ClickHouse 引擎上，驱动的端点作为 PostgreSQL 服务器实时挂载：Register Table 从已挂载的目录中列出连接器的表，查询就地读取连接器，过滤和投影会下推给它。其他所有引擎都把数据行落地到物化存储中用于联邦。驱动包按操作系统和架构从固定版本的 release 中获取（`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`；macOS arm64、Linux x86_64、Windows x86_64）。运营方也可以在 Admin → 设置 → 连接器服务器中，按连接器指定一个为本主机构建的包文件夹（`connectors.<connector>.bundle_dir`）；参见 [Admin](admin.md)。五个 Trino 连接器（Jira 没有）始终按不区分大小写的方式匹配名称，与各产品自身一致。
 
 #### `sharepoint`
 
@@ -899,7 +989,21 @@ Google 在 `gmail.metadata` 下拒绝搜索，因此将 `mail_content: headers` 
 | `tasks` | `tasks` | `Tasks.ReadWrite` |
 | 每个数据源 | `userinfo.email` | `offline_access`, `User.Read` |
 
-对于组织形态，Microsoft 需要应用程序权限 `Mail.Read` 和 `User.Read.All`，日历和任务还需要 `Calendars.ReadWrite` 和 `Tasks.ReadWrite.All`。Google 的服务账号被授权使用 `DELEGATED_SCOPES` 中的范围，其中还包括目录用户和群组成员的读取。
+对于组织形态，Microsoft 需要应用程序权限 `Mail.Read` 和 `User.Read.All`，日历和任务还需要 `Calendars.ReadWrite` 和 `Tasks.ReadWrite.All`。
+
+对于 Google，由超级管理员在管理控制台中授权服务账号的客户端 ID，位置是 安全性 → 访问权限和数据控制 → API 控制 → 管理全网域授权。输入组织的数据源所使用的范围，用逗号分隔：
+
+| 用途 | 要授权的范围 |
+| --- | --- |
+| 邮件，`mail_content: full` | `https://www.googleapis.com/auth/gmail.readonly` |
+| 邮件，`mail_content: headers` | `https://www.googleapis.com/auth/gmail.metadata` |
+| 日历 | `https://www.googleapis.com/auth/calendar.calendarlist.readonly` 和 `https://www.googleapis.com/auth/calendar.events` |
+| 任务 | `https://www.googleapis.com/auth/tasks` |
+| `mailboxes: everyone` | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| `mailboxes: group` | `https://www.googleapis.com/auth/admin.directory.group.member.readonly` |
+| 用同一服务账号读取某个用户 Google Drive（`gdrive_subject`）的文件数据源 | `https://www.googleapis.com/auth/drive.readonly` |
+
+Google 对每个范围都做精确匹配。较宽的范围不涵盖较窄的范围：如果只授权了 `https://www.googleapis.com/auth/drive`，请求 `drive.readonly` 的数据源会被拒绝。新的授权最多可能需要 24 小时才能生效。
 
 **刷新与新鲜度。** 这些数据源接受的探测类型是 `hash` 和 `none`，变更令牌由其加载器提供：
 
@@ -971,7 +1075,7 @@ GitHub 和 GitLab 是由 `graphql_remote` 承载的品牌数据源：每个都�
 
 #### Shopify {: #shopify }
 
-Shopify 是由 `graphql_remote` 承载的品牌数据源，基于商店的 Admin GraphQL API。表单要求商店名称（其管理地址中 `.myshopify.com` 之前的部分）、API 版本（默认填入 `2026-10`，即取得随附架构时最新的稳定版本）和 Admin API 访问令牌，令牌在 `X-Shopify-Access-Token` 请求头中发送。终结点是 `https://<store>.myshopify.com/admin/api/<version>/graphql.json`。添加数据源会检查令牌，不注册任何表；它的表在命名空间 `shopify` 下提供。Shopify 为每次查询定价，并拒绝超过 1,000 点的查询，因此表按注册时所选的列定价，超出时会带着 Shopify 给出的数字被拒绝；被限流的读取会按 Shopify 说它的桶所需的时间等待。参见[远程架构：Shopify](remote-schemas.md#shopify)。尚未针对实际商店读取过。
+Shopify 是由 `graphql_remote` 承载的品牌数据源，基于商店的 Admin GraphQL API。表单要求商店名称（其管理地址中 `.myshopify.com` 之前的部分）、API 版本（默认填入 `2026-10`，即取得随附架构时最新的稳定版本）和 Admin API 访问令牌，令牌在 `X-Shopify-Access-Token` 请求头中发送。终结点是 `https://<store>.myshopify.com/admin/api/<version>/graphql.json`。添加数据源会检查令牌，不注册任何表；它的表在命名空间 `shopify` 下提供。Shopify 为每次查询定价，并拒绝超过 1,000 点的查询，因此表按注册时所选的列定价，超出时会带着 Shopify 给出的数字被拒绝；被限流的读取会按 Shopify 说它的桶所需的时间等待。参见[远程架构：Shopify](remote-schemas.md#shopify)。
 
 #### Stripe {: #stripe }
 
@@ -1028,6 +1132,72 @@ WHERE t.columns @> jsonb_build_array(
 同样的模式可以找到目录与您的域之间不同的所有者，以及在一处认证而在另一处缺失的表。
 
 在为另一个目录提供品牌数据源之前，您可以用它自己的 base URL 和规范 URL，把它作为普通 OpenAPI 数据源添加。
+
+#### Looker {: #looker }
+
+Looker 是由 `openapi` 承载的品牌数据源。它在 Sources 表单中显示为 Looker，位于 Enterprise 下。你读取的是 Looker 所掌握的关于你的数据的信息：它的 LookML 模型和 explore（及其字段和连接），以及它的 look 和仪表板。
+
+| 设置 | 值 |
+|---|---|
+| 基础 URL | 你的 Looker 实例的地址，例如 `https://example.cloud.looker.com`，末尾不带斜杠 |
+| API 调用地址 | `<base URL>/api/4.0` |
+| 凭据 | 一对 API 密钥：某个 Looker 用户的客户端 id 和客户端密钥 |
+| 凭据检查方式 | `GET /api/4.0/user` |
+
+Provisa 在 `<base URL>/api/4.0/login` 用这对密钥换取访问令牌，并在每次调用时发送该令牌。规范是 Looker 为 API 4.0 发布的规范。它随 Provisa 一起提供，添加数据源时不会去获取。
+
+添加数据源不会注册任何表。与任何 OpenAPI 数据源一样，每个 `GET` 操作都是一张可供注册的表，其他每个操作都是一条可供注册的命令，你注册需要的那些。
+
+Looker 返回的是这对密钥所属用户可以看到的内容。要读取 explore 字段背后的 SQL，请为该用户分配一个在该模型上具有 `see_lookml` 权限的角色。
+
+#### Power BI {: #power-bi }
+
+`powerbi` 数据源读取 Power BI 所掌握的关于你的数据的信息：它的工作区，它的语义模型（及其表、列、度量值和关系），它的报表和仪表板，以及它的活动日志。它在 Sources 表单中显示为 Power BI，位于 API 下。它是内置的[代码数据源](code-sources.md)。Provisa 在你保存数据源时编写其代码，代码归 Provisa 所有。
+
+| 设置 | 值 |
+|---|---|
+| `path` | Power BI REST API 根地址，`https://api.powerbi.com/v1.0/myorg` |
+| `fabric_url` | Fabric REST API 根地址，`https://api.fabric.microsoft.com/v1` |
+| `auth` | 服务主体：`type: oauth2_client_credentials`、`token_url`（`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`）、`client_id` 和 `client_secret` |
+| `workspaces` | 要读取的工作区的 id |
+| `activity_days` | 读取多少天的活动日志，1 到 28 |
+
+客户端密钥必须是 `${secret:NAME}` 引用。以值形式给出密钥的数据源在保存时会被拒绝，并且密钥绝不会写入数据源的代码。没有工作区，或 `activity_days` 不在 1 到 28 之间的数据源会被按名称拒绝。Power BI 保留 28 天的活动。
+
+**它调用什么。** 服务主体使用客户端凭据授权登录两次，一次用于 Power BI REST API，一次用于 Fabric REST API。然后数据源调用：
+
+- 管理扫描器，每次调用最多 100 个工作区：`POST admin/workspaces/getInfo`，然后调用 `scanStatus` 直到扫描成功，再调用 `scanResult`。这会读取工作区、其语义模型（含表、列、度量值（其 DAX）和源表达式）、其报表和仪表板；
+- 通过 Fabric 的 `getDefinition?format=TMSL` 读取每个语义模型的 TMSL 定义。这会读取它的关系，以及每列的描述和源列；
+- 活动日志，`GET admin/activityevents`，在最近 `activity_days` 天内按 UTC 日逐日读取。
+
+失败的调用，或检查 60 次后仍未完成的扫描，会被拒绝，并附上地址和 Power BI 的回答。对 API 的一次读取在五分钟内回答每张表的读取。
+
+**它的表。** 每张表在被读取时从 API 落地。
+
+| 表 | 键 | 保存 |
+|---|---|---|
+| `workspaces` | `id` | 每个工作区，及其类型、状态、描述和容量 |
+| `semantic_models` | `id` | 每个语义模型，及其工作区、配置者、存储模式和创建时间 |
+| `model_tables` | `semantic_model_id`、`name` | 每张模型表，及其源表达式和其背后的数据库表（`backing_server`、`backing_database`、`backing_schema`、`backing_table`），或在没有时由 `unresolved` 说明原因 |
+| `model_columns` | `semantic_model_id`、`table_name`、`name` | 每一列，及其数据类型、描述和源列 |
+| `measures` | `semantic_model_id`、`table_name`、`name` | 每个度量值，其 DAX 在 `expression` 中 |
+| `relationships` | `semantic_model_id`、`name` | 每个关系，及其两端、基数、交叉筛选以及是否处于活动状态 |
+| `reports` | `id` | 每个报表，及其工作区、语义模型、类型，以及最后一次修改的时间和修改者 |
+| `dashboards` | `id` | 每个仪表板，及其工作区和是否只读 |
+| `activity_events` | `id` | 活动日志的每个事件：时间、操作、Power BI 用户（`user_id`）、项目以及是否成功 |
+
+每张带有 `workspace_id` 的表都与 `workspaces` 关联，每张带有 `semantic_model_id` 的表都与 `semantic_models` 关联；数据源自己声明这些关系。描述列被标记为散文。
+
+Provisa 在模型表的 Power Query M 表达式中查找其背后的表。它查找指明服务器和数据库的 `Sql.Database`、`PostgreSQL.Database`、`MySQL.Database` 或 `Oracle.Database` 调用，以及指明模式和项目的导航步骤。引用模型共享表达式的步骤会透过该表达式读取。原生查询、文件、Web 调用或其他任何内容都会使该表保持未解析，原因写在 `unresolved` 中。
+
+**发现。** `POST /admin/discover/bi/{source_id}` 读取数据源的语义模型，并保留它们提出的建议，每条建议都等待人工接受或拒绝：
+
+- 每张模型表建议其背后的数据库表，位于能访问该数据库的已注册数据源上。在该表注册之前，接受会被拒绝；
+- 每个两端都是已注册表的关系建议在它们之间建立关系，与其他候选关系一起列出；
+- 每个度量值建议一个指标。对一列做单个 `SUM`、`AVERAGE`、`MIN`、`MAX`、`COUNT`、`COUNTA` 或 `DISTINCTCOUNT`，或对一张表做 `COUNTROWS` 的度量值，会被翻译为针对其背后已注册表的 SQL 聚合。接受它会保存该指标，并保留 DAX 作为其定义。其他度量值会连同其 DAX 和未被翻译的原因一起保留，且不能被接受；
+- 每条描述建议一个术语表条目，作为草稿。
+
+`GET /admin/discover/bi/proposals` 列出背后表和指标的建议及其决定。`POST /admin/discover/bi/proposals/{id}/accept` 和 `.../reject` 对其中一条作出决定。再次读取数据源会更新仍在等待的建议，已决定的建议保持其决定。
 
 #### 规范构建数据源上的排除项 {: #exclusions-on-a-specification-built-source }
 
@@ -1366,7 +1536,10 @@ sources:
     password: ${env:CLICKHOUSE_PASSWORD}
     federation_hints:
       secure: "true"              # optional — enables TLS on the HTTP interface
+      native_port: "9440"         # optional — ClickHouse's native protocol port (9000, 9440 with TLS)
 ```
+
+`port` 始终是 ClickHouse 的 HTTP 端口。PostgreSQL 引擎通过 pg_clickhouse 就地读取 ClickHouse 数据源。声明了 `native_port` 时，它在该端口用 pg_clickhouse 的二进制驱动挂接，该驱动会保持连接打开。未声明时，挂接使用 `port` 上的 http 驱动，它为发往 ClickHouse 的每条语句打开一个新连接。对每个外层行运行一次的子查询会每行发送一条语句。在并发下，这些已关闭的连接可能会耗尽引擎主机的本地端口（对同一个 ClickHouse 地址每秒约 470 个新连接），此后读取该数据源会以 `Connection reset by peer` 失败。对在 PostgreSQL 引擎上读取的 ClickHouse 数据源，请声明 `native_port`。不是 1 到 65535 之间端口的值在保存数据源时会被拒绝，在其他任何数据源类型上设置 `native_port` 也会被拒绝。
 
 将某个仓库注册为命名数据源，与是否选择该同一仓库作为联邦引擎相互独立。一个基于 DuckDB 引擎的 Snowflake 数据源会将副本落地到 DuckDB 中，而不是 Snowflake 中。
 
@@ -1400,7 +1573,7 @@ sources:
 | `password` | No | `""` | 密码；使用 `${env:VAR}` 或 `${secret:NAME}` 而非字面值（见下文） |
 | `path` | No | `null` | 基于文件及对象/湖类数据源的文件路径或云 URI |
 | `base_url` | No | `null` | OpenAPI 数据源的基础 URL |
-| `pool_min` | No | `1` | 最小连接池大小 |
+| `pool_min` | No | `1` | 每个 worker 进程向此数据源保持打开的最少连接数 |
 | `pool_max` | No | `10` | 每个 worker 进程向此数据源打开的最多连接数；参见[到数据源的连接](how-to-scale.md#connections-to-a-source) |
 | `use_pgbouncer` | No | `false` | 通过 PgBouncer 路由连接 |
 | `pgbouncer_port` | No | `6432` | PgBouncer 端口 |
@@ -1712,6 +1885,10 @@ auth:
 
 `assignments_source: claims` 从 JWT claims 中读取角色分配。`assignments_source: provisa` 从 Provisa 自身的分配存储中读取。
 
+有多个组织时，请将 `default_assignments` 留空。每个人的角色来自其邀请或其管理员。
+
+使用 `firebase` 时，把 Provisa 读取的关于某人的所有内容都放进账号的自定义 claims，用 Admin SDK 的 `set_custom_user_claims` 设置：`roles`、权限列表，以及行规则所比较的属性。当 pgwire 或 Bolt 连接保持打开时，以及当订阅运行且其角色来自 claims（`assignments_source: claims`）或设置了 `auth.directory` 时，Provisa 会再次读取该账号。只存在于令牌中的 claim（例如传给 `create_custom_token` 的，或由阻塞函数添加的）不在账号上。此时连接或订阅会结束，并要求此人重新登录。当账号上的某个 claim 被更改或移除时，也是如此。
+
 ---
 
 ## 执行路由 {: #execution-routing }
@@ -1736,7 +1913,7 @@ Cypher 查询必须在 `RETURN` 子句中使用属性访问（`RETURN n.id AS id
 
 在 YAML 中声明一个 `neo4j` 数据源及其表。每张表都需要一个 `query_template`（产生其行数据的 Cypher）以及有类型的列。`query_template` 键在任何其他数据源类型下都是非法的。
 
-一个数据源需要 `host`、`port` 和 `database`。 行数据通过向 `/db/<database>/tx/commit`（Neo4j HTTP 事务 API）POST `{"statements": [{"statement": <cypher>}]}` 来获取。响应中的 `errors` 列表非空会被视为查询失败，而不是空结果。
+一个数据源需要 `host`、`port` 和 `database`。 设置 `federation_hints: {use_https: "true"}` 以通过 HTTPS 连接；若不设置，请求及其携带的登录凭据会经未加密的 http 传输。行数据通过向 `/db/<database>/tx/commit`（Neo4j HTTP 事务 API）POST `{"statements": [{"statement": <cypher>}]}` 来获取。响应中的 `errors` 列表非空会被视为查询失败，而不是空结果。
 
 每一列都需要 `data_type`。加载器将配置类型映射到查询时使用的 API 列类型：
 
@@ -1979,7 +2156,7 @@ sources:
   cache_ttl: 86400
 ```
 
-在配置文件中，需要自行写明终结点和每日刷新。在 Sources 表单中，选择 Wikidata 会自动填入这两项。
+在配置文件中，需要自行写明终结点和每日刷新。在 Sources 表单中，选择 Wikidata 会自动填入这两项。如需完整的设置，并与 GLEIF 和你自己的客户关联，请参见[完整示例](entities-gleif-wikidata.md)。
 
 
 ## 连接示例 {: #connection-examples }
@@ -2032,6 +2209,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### 跨数据源查询 {: #cross-source-query }

@@ -3,8 +3,15 @@
 # pgwire-bundles-*, trino-plugins-*), and the runs after it fetched the jars from Maven Central and
 # were refused with HTTP 429. lane.yml keeps no image cache; this workflow removes what is left over:
 # - on a branch's deletion, every cache saved on that branch;
-# - on the schedule, every cache whose branch no longer exists, and every images-* cache on any ref
-#   (one saved before lane.yml stopped saving them, or by a release branch cut before that).
+# - on the schedule, and after a branch's deletion:
+#   - every cache whose branch no longer exists;
+#   - every cache of a tag no run is using: no other ref can read it;
+#   - every images-* cache on any ref (one saved before lane.yml stopped saving them, or by a
+#     release branch cut before that);
+#   - while the rest is over 8 GB, the least recently used entry of a ref no run is using, never
+#     main's. A live release branch goes on saving its extension builds, about 7 GB of them.
+# A deletion sweeps too because one run at a time waits in the concurrency group: the next
+# deletion's run cancels a waiting one, and has to do its work.
 name: Cache prune
 
 on:
@@ -47,28 +54,61 @@ jobs:
           done <<< "$ids"
 
   sweep:
-    name: sweep caches of gone branches and image caches
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: sweep caches no ref needs and keep the store under its limit
+    # !cancelled(): deleted-branch is skipped on the schedule, and that alone would skip this job.
+    needs: deleted-branch
+    if: >-
+      !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      || github.event_name == 'delete')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
-      - name: Delete caches of gone branches and every image cache
+      - name: Delete the caches of gone branches and finished tags, image caches, and the oldest over 8 GB
         run: |
           set -euo pipefail
-          branches="$(gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name')"
+          limit=8000000000
+          # The caches are listed first: a branch or a run that starts after that is seen below.
           caches="$(gh api --paginate "repos/$REPO/actions/caches?per_page=100" \
-            --jq '.actions_caches[] | "\(.id) \(.ref) \(.key)"')"
+            --jq '.actions_caches[] | "\(.last_accessed_at) \(.id) \(.size_in_bytes) \(.ref) \(.key)"' \
+            | sort -u)"
           [ -n "$caches" ] || { echo "no caches"; exit 0; }
-          while read -r id ref key; do
+          branches="$(gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name')"
+          # A run names its branch or its tag alike, so it holds both. A pull request's run names
+          # the source branch, not refs/pull/N/merge, so it holds every pull request's caches.
+          # In the order a run moves through them, so one that moves on meanwhile is still seen.
+          in_use=""
+          for status in requested waiting pending queued in_progress; do
+            refs="$(gh api --paginate "repos/$REPO/actions/runs?status=$status&per_page=100" \
+              --jq '.workflow_runs[] | "refs/heads/\(.head_branch)", "refs/tags/\(.head_branch)",
+                (select(.event | startswith("pull_request")) | "refs/pull/")')"
+            in_use="$in_use$refs"$'\n'
+          done
+          used() {
+            local ref="$1"
+            case "$ref" in refs/pull/*) ref="refs/pull/" ;; esac
+            grep -qxF -- "$ref" <<< "$in_use"
+          }
+          delete() {
+            echo "delete $1 $2 ($3): $4"
+            gh api -X DELETE "repos/$REPO/actions/caches/$1"
+          }
+
+          total=0
+          kept=""
+          while read -r accessed id size ref key; do
             reason=""
             case "$ref" in
               refs/heads/*)
-                branch="${ref#refs/heads/}"
-                if ! grep -qxF -- "$branch" <<< "$branches"; then
+                if ! grep -qxF -- "${ref#refs/heads/}" <<< "$branches"; then
                   reason="branch gone"
+                fi
+                ;;
+              refs/tags/*)
+                if ! used "$ref"; then
+                  reason="no run of the tag is active"
                 fi
                 ;;
             esac
@@ -78,7 +118,22 @@ jobs:
               esac
             fi
             if [ -n "$reason" ]; then
-              echo "delete $id $key ($ref): $reason"
-              gh api -X DELETE "repos/$REPO/actions/caches/$id"
+              delete "$id" "$key" "$ref" "$reason"
+            else
+              total=$((total + size))
+              kept="$kept$accessed $id $size $ref $key"$'\n'
             fi
           done <<< "$caches"
+
+          while [ "$total" -gt "$limit" ] && read -r accessed id size ref key; do
+            [ -n "$id" ] || continue
+            if [ "$ref" = refs/heads/main ] || used "$ref"; then
+              continue
+            fi
+            delete "$id" "$key" "$ref" "store at $total bytes, last used $accessed"
+            total=$((total - size))
+          done <<< "$kept"
+          echo "$total bytes kept"
+          if [ "$total" -gt "$limit" ]; then
+            echo "still over $limit bytes: what is left is main's or of a ref a run is using"
+          fi

@@ -153,6 +153,50 @@ export async function clearOtherParams(
   }
 }
 
+/** The Swagger UI the docs page made (openapi_spec.py: window.ui): its store, from which it builds
+ * the call Execute sends. */
+interface DocsSystem {
+  specSelectors: {
+    /** Each parameter's value, by `<in>.<name>`. */
+    parameterValues(pathMethod: [string, string]): { toJS(): Record<string, unknown> };
+  };
+  oas3Selectors: { requestBodyValue(path: string, method: string): unknown };
+}
+
+function docsSystem(block: Element): DocsSystem {
+  return (block.ownerDocument.defaultView as unknown as { ui: DocsSystem }).ui;
+}
+
+/** Whether the store's value of a parameter is the one the call names; "" is none. */
+function holds(held: unknown, named: string): boolean {
+  if (held === undefined || held === null || held === "") return named === "";
+  if (!Array.isArray(held)) return String(held) === named;
+  const items = held.map((item) => (typeof item === "string" ? item : JSON.stringify(item)));
+  // Sorted: a multi-select (`fields`) holds its choices in the order it offers them.
+  const wanted = named === "" ? [] : listItems(named);
+  return JSON.stringify(items.sort()) === JSON.stringify(wanted.sort());
+}
+
+/** The parameters the docs do not hold as the call names them: one it names with another value, or
+ * one it does not name with any. A field reports its value to the store some time after it is
+ * typed (350 ms after typing pauses, then a render), and Execute sends what the store holds. */
+export function paramsNotHeld(block: Element, handed: URLSearchParams): string[] {
+  const values = docsSystem(block)
+    .specSelectors.parameterValues([operationPath(block), operationMethod(block)])
+    .toJS();
+  // Every parameter of the REST document is in the query (openapi_spec.py).
+  return Array.from(
+    block.querySelectorAll("tr[data-param-name]"),
+    (row) => row.getAttribute("data-param-name") ?? "",
+  ).filter((name) => !holds(values[`query.${name}`], handed.get(name) ?? ""));
+}
+
+/** Whether the docs hold this request body. */
+export function bodyHeld(block: Element, text: string): boolean {
+  const { requestBodyValue } = docsSystem(block).oas3Selectors;
+  return requestBodyValue(operationPath(block), operationMethod(block)) === text;
+}
+
 export function bodyInput(block: Element): HTMLTextAreaElement | null {
   return block.querySelector<HTMLTextAreaElement>(BODY_INPUT);
 }

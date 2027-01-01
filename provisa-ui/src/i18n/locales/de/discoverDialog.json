@@ -7,7 +7,7 @@
     "semanticsNoKey": "Semantik: nicht verfügbar. Kein KI-Anbieter hat einen Schlüssel. Legen Sie einen unter Admin, KI-Modelle fest.",
     "keyValues": "Schlüsselwert-Überlappung",
     "threshold": "Anhaken ab",
-    "thresholdHint": "Vorschläge mit dieser Bewertung oder höher sind angehakt. Das Modell erfährt diesen Wert.",
+    "thresholdHint": "Vorschläge mit dieser Bewertung oder höher werden an ihren Daten geprüft; wer besteht, ist anfangs angehakt. Das Modell erfährt diesen Wert.",
     "samplesPerColumn": "Beispielwerte je Spalte",
     "samplesPerColumnHint": "Die unterschiedlichen Werte jeder verglichenen Spalte, die das Modell sieht.",
     "cutoff": "Messen ab",

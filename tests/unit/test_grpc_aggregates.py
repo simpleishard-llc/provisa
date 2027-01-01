@@ -47,7 +47,7 @@ def _agg_ctx(**kw):
         for table_id, columns in kw["aggregate_columns"].items()
         for column, _type in columns
     }
-    return SimpleNamespace(**kw)
+    return SimpleNamespace(gql_json_columns=set(), **kw)
 
 
 def _make_si(enable_aggregates: bool = False, enable_group_by: bool = False):

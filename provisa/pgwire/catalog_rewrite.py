@@ -28,6 +28,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog_data import (
     _KNOWN_SETTINGS,
@@ -651,7 +652,8 @@ def _rewrite_for_duckdb(sql: str, role_id: str, database: str) -> str:
         return sql
     vectors = _vector_names(tree)
 
-    def _transform(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    @joins_kept
+    def _transform(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Dot) and node.expression.name.lower() in ("x", "n"):
             call = _expandarray_call(node.this)
             if call is not None:

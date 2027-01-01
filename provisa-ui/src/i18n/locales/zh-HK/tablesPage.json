@@ -95,6 +95,20 @@
     "withdrawn": "已撤回",
     "withdrawnTitle": "已停止生產使用：在恢復之前，任何角色都無法讀取",
     "sourceWithdrawnTitle": "其數據來源 {{source}} 已撤回：在數據來源恢復之前，任何角色都無法讀取",
-    "suggestProduct": "建議產品"
+    "suggestProduct": "建議產品",
+    "tagFilter": "標籤",
+    "tagName": {
+      "fact": "事實",
+      "dimension": "維度",
+      "data_quality": "數據質素",
+      "entity_links": "實體連結",
+      "library": "文件庫",
+      "parameterized": "參數化",
+      "not_generated": "非自動產生"
+    },
+    "generatedTitle": {
+      "entity_links": "由 Provisa 產生：該網域的實體連結及其實體之間的邊",
+      "library": "由 Provisa 產生：該網域文件庫中的文件及其章節"
+    }
   }
 }

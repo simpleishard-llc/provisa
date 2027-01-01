@@ -352,8 +352,11 @@ def plan_request(
     return Request(f"{root}/{path}", tuple(options), tuple(sent), limit, top, params)
 
 
-async def _get(client: Any, url: str, headers: dict, table: str) -> dict:
-    resp = await client.get(url, headers=headers)
+async def _get(client: Any, source: str, url: str, headers: dict, table: str) -> dict:
+    """The page at ``url`` of the service at ``source``, whose requests carry ``headers``."""
+    from provisa.security.next_address import headers_for, withheld
+
+    resp = await client.get(url, headers=headers_for(source, url, headers))
     if resp.status_code >= 400:
         try:
             message = resp.json()["error"]["message"]
@@ -361,7 +364,11 @@ async def _get(client: Any, url: str, headers: dict, table: str) -> dict:
                 message = message["value"]
         except (ValueError, KeyError, TypeError):
             message = resp.text
-        raise ODataError(f"{table}: the OData service answered {resp.status_code}: {message}")
+        kept = withheld(source, url, headers, resp.status_code)
+        raise ODataError(
+            f"{table}: the OData service answered {resp.status_code}: {message}"
+            + (f"; {kept}" if kept else "")
+        )
     return resp.json()
 
 
@@ -406,7 +413,7 @@ async def read(
         while True:
             if pages == max_pages:
                 raise ReadBoundReached(table, max_pages, len(rows))
-            body = await _get(client, url, headers, table)
+            body = await _get(client, request.url, url, headers, table)
             pages += 1
             page, next_link = _page(body, v2, table)
             fingerprint = json.dumps(page[:1], sort_keys=True, default=str) + str(len(page))

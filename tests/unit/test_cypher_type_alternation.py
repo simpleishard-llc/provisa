@@ -10,13 +10,14 @@
 
 """``[r:A|B]`` on a single hop (REQ-1586, REQ-345): types that are rows of one junction, told apart
 by its type column, are one join of that junction whose type column holds any of their values;
-type(r) is the type its row names. OPTIONAL keeps one row for a node with none of them. An
-alternation over types that are not one junction's rows is refused by name. Each case runs on
-DuckDB against the rows it must answer."""
+type(r) is the type its row names. OPTIONAL keeps one row for a node with none of them. Types that
+are not one junction's rows are each read as their own relationship, one row for each. A type no
+relationship is, is refused by name. Each case runs on DuckDB against the rows it must answer."""
 
 # Requirements: REQ-1586, REQ-345
 
 import json
+from collections import Counter
 
 import pytest
 
@@ -24,7 +25,9 @@ from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import CypherTranslateError
-from tests.unit.test_cypher_junction_relationships import _fk_edge, _term_node
+from tests.unit import test_cypher_hops_of_one_type as hops
+from tests.unit.test_cypher_hops_of_one_type import con  # noqa: F401  (fixture)
+from tests.unit.test_cypher_junction_relationships import _term_node
 from tests.unit.test_cypher_translator_correctness import _rows, terms  # noqa: F401  (fixture)
 from tests.unit.test_sql_to_cypher_shapes import _edge
 
@@ -89,76 +92,110 @@ def test_an_alternation_in_a_pattern_predicate(terms):  # noqa: F811
     ) == [("party",)]
 
 
-@pytest.mark.parametrize(
-    "pattern",
-    [
-        "(a:GlossaryTerm)-[r:KIND_OF|OWNER]->(b:GlossaryTerm)",  # a junction's type and an FK's
-        "(a:GlossaryTerm)-[r:KIND_OF|ANTONYM_OF]->(b:GlossaryTerm)",  # a type not declared
-        "(a:GlossaryTerm)-[r:KIND_OF|PART_OF]-(b:GlossaryTerm)",  # both ways round
-    ],
-)
-def test_an_alternation_that_is_not_one_junction_s_rows_is_refused(pattern):
-    kind, part = _edge("KIND_OF", "kind_of"), _edge("PART_OF", "part_of")
-    owner = _fk_edge("OWNER", "GlossaryTerm", "GlossaryTerm")
-    lm = CypherLabelMap(
-        nodes={"GlossaryTerm": _term_node()},
-        relationships={"KIND_OF": kind, "PART_OF": part, "OWNER": owner},
-        aliases={"KIND_OF": [kind], "PART_OF": [part], "OWNER": [owner]},
-    )
-    with pytest.raises(CypherTranslateError, match="one pattern per type"):
-        cypher_to_sql(parse_cypher(f"MATCH {pattern} RETURN a.name"), lm, {})
-
-
-def test_an_untyped_hop_over_a_junction_reads_each_of_its_rows_of_any_type(terms):  # noqa: F811
-    # A row of a type no relationship declares is a relationship of an untyped hop all the same:
-    # the hop is every row of the junction, never the declared types' rows only. Its type is its
-    # stored value, as it has no declared name.
-    terms[1].execute(
-        "INSERT INTO provisa_admin.public.glossary_term_edges VALUES (11, 1, 2, 'other', NULL)"
-    )
+def test_an_alternation_both_ways_round_answers_each_relationship_from_either_end(terms):  # noqa: F811
     assert _rows(
-        terms, "MATCH (a:GlossaryTerm)-[r]->(b:GlossaryTerm) RETURN a.name, b.name, r.id, type(r)"
+        terms,
+        "MATCH (a:GlossaryTerm)-[r:KIND_OF|PART_OF]-(b:GlossaryTerm) RETURN a.name, type(r), b.name",
     ) == sorted(
         [
-            ("customer", "party", 7, "KIND_OF"),
-            ("ledger", "party", 8, "PART_OF"),
-            ("ledger", "customer", 9, "KIND_OF"),
-            ("ledger", "party", 10, "KIND_OF"),
-            ("party", "customer", 11, "other"),
+            ("customer", "KIND_OF", "party"),
+            ("party", "KIND_OF", "customer"),
+            ("ledger", "PART_OF", "party"),
+            ("party", "PART_OF", "ledger"),
+            ("ledger", "KIND_OF", "customer"),
+            ("customer", "KIND_OF", "ledger"),
+            ("ledger", "KIND_OF", "party"),
+            ("party", "KIND_OF", "ledger"),
         ],
         key=repr,
     )
 
 
-def test_a_match_s_where_holds_beside_an_optional_match_s_own(terms):  # noqa: F811
-    # Each WHERE is its clause's: the MATCH's filters the rows, the OPTIONAL MATCH's the pattern.
-    assert _rows(
-        terms,
-        "MATCH (a:GlossaryTerm) WHERE a.name = 'ledger' "
-        "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:GlossaryTerm) WHERE b.name = 'party' "
-        "RETURN a.name, b.name",
-    ) == [("ledger", "party")]
-    assert _rows(
-        terms,
-        "MATCH (a:GlossaryTerm) WHERE a.name = 'party' "
-        "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:GlossaryTerm) WHERE b.name = 'zz' "
-        "RETURN a.name, b.name",
-    ) == [("party", None)]
-
-
-def test_an_optional_junction_hop_constrained_at_its_far_end_keeps_no_refused_row(terms):  # noqa: F811
-    # ledger KIND_OF customer and party: the customer edge is no match, not a row with no node.
-    assert _rows(
-        terms,
-        "MATCH (a:GlossaryTerm) OPTIONAL MATCH (a)-[r:KIND_OF]->(b:GlossaryTerm) "
-        "WHERE b.name = 'party' RETURN a.name, b.name",
-    ) == sorted([("customer", "party"), ("ledger", "party"), ("party", None)], key=repr)
-
-
-def test_an_optional_relationship_that_matched_none_is_null(terms):  # noqa: F811
-    rows = _rows(
-        terms,
-        "MATCH (a:GlossaryTerm) WHERE a.name = 'party' "
-        "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:GlossaryTerm) RETURN r",
+def test_an_alternation_naming_a_type_no_relationship_is_is_refused():
+    kind = _edge("KIND_OF", "kind_of")
+    lm = CypherLabelMap(
+        nodes={"GlossaryTerm": _term_node()},
+        relationships={"KIND_OF": kind},
+        aliases={"KIND_OF": [kind]},
     )
-    assert rows == [(None,)]
+    query = "MATCH (a:GlossaryTerm)-[r:KIND_OF|ANTONYM_OF]->(b:GlossaryTerm) RETURN a.name"
+    with pytest.raises(CypherTranslateError, match="names ANTONYM_OF, which no relationship"):
+        cypher_to_sql(parse_cypher(query), lm, {})
+
+
+# --- a foreign key's type beside a junction's ------------------------------------------------------
+
+
+@pytest.fixture
+def owns_and_moves(monkeypatch):
+    """OWNS, papers' foreign key on a venue, and MOVES, a junction's rows: the edges of both."""
+    named = hops._relationship
+
+    def relationship(rel_id: int, column: str) -> dict:
+        return {**named(rel_id, column), "alias": "OWNS" if column == "a" else "MOVES"}
+
+    monkeypatch.setattr(hops, "_relationship", relationship)
+    return [(p, "OWNS", v) for p, v, _ in hops._edges(("a",))] + [
+        (p, "MOVES", v) for p, v, _ in hops._edges(("f",))
+    ]
+
+
+def _both(con, query: str) -> Counter:  # noqa: F811
+    return Counter(hops._answer(con, ("a", "f"), query))
+
+
+@pytest.mark.parametrize("arrow", ["->", "-"])
+def test_types_of_different_relationships_answer_a_row_each(con, owns_and_moves, arrow):  # noqa: F811
+    query = f"MATCH (p:Papers)-[r:OWNS|MOVES]{arrow}(v:Venues) RETURN p.id, type(r), v.id"
+    assert _both(con, query) == Counter(owns_and_moves)
+
+
+def test_an_optional_one_keeps_one_row_for_a_node_with_none(con, owns_and_moves):  # noqa: F811
+    query = (
+        "MATCH (p:Papers) OPTIONAL MATCH (p)-[r:OWNS|MOVES]-(v:Venues) RETURN p.id, type(r), v.id"
+    )
+    held = {p for p, _, _ in owns_and_moves}
+    none = [(p, None, None) for p in hops.PAPER_IDS if p not in held]
+    assert none and _both(con, query) == Counter(owns_and_moves + none)
+
+
+def test_one_after_another_hop_of_an_optional_match(con, owns_and_moves):  # noqa: F811
+    query = (
+        "MATCH (v:Venues) OPTIONAL MATCH (v)-[s:MOVES]-(p:Papers)-[r:OWNS|MOVES]-(w:Venues) "
+        "WHERE v.id <> w.id RETURN v.id, p.id, type(r), w.id"
+    )
+    want = [
+        (v, p, kind, w)
+        for p, moved, v in owns_and_moves
+        if moved == "MOVES"
+        for q, kind, w in owns_and_moves
+        if q == p and w != v
+    ]
+    reached = {row[0] for row in want}
+    want += [(v, None, None, None) for v in hops.VENUE_IDS if v not in reached]
+    assert _both(con, query) == Counter(want)
+
+
+def test_its_rows_are_counted_filtered_and_paged_together(con, owns_and_moves):  # noqa: F811
+    match = "MATCH (p:Papers)-[r:OWNS|MOVES]->(v:Venues)"
+    kinds = Counter(kind for _, kind, _ in owns_and_moves)
+    assert _both(con, f"{match} RETURN type(r), count(*)") == Counter(list(kinds.items()))
+    owned = [(p, v) for p, kind, v in owns_and_moves if kind == "OWNS"]
+    assert _both(con, f"{match} WHERE type(r) = 'OWNS' RETURN p.id, v.id") == Counter(owned)
+    paged = hops._answer(
+        con,
+        ("a", "f"),
+        f"{match} RETURN v.id, p.id, type(r) ORDER BY v.id DESC, p.id, type(r) LIMIT 3",
+    )
+    assert (
+        paged
+        == sorted(
+            ((v, p, kind) for p, kind, v in owns_and_moves), key=lambda r: (-r[0], r[1], r[2])
+        )[:3]
+    )
+
+
+def test_one_in_a_pattern_predicate(con, owns_and_moves):  # noqa: F811
+    query = "MATCH (p:Papers) WHERE NOT EXISTS { MATCH (p)-[:OWNS|MOVES]->(:Venues) } RETURN p.id"
+    held = {p for p, _, _ in owns_and_moves}
+    assert _both(con, query) == Counter((p,) for p in hops.PAPER_IDS if p not in held)

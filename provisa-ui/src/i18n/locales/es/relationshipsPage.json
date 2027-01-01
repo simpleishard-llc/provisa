@@ -32,7 +32,7 @@
     "lastPage": "Última página",
     "pageOf": "Página {{page}} / {{totalPages}}",
     "purposeTitle": "Para qué sirven las relaciones",
-    "purposeBody": "Una relación declara cómo se unen dos tablas, incluso entre orígenes distintos. Con una declarada, una consulta, un agente o el diagrama ER pueden pasar de una tabla a otra sin adivinar una unión. Las uniones están gobernadas, así que un rol solo recorre las relaciones sobre las que tiene derechos.",
+    "purposeBody": "Una relación declara cómo se unen dos tablas, incluso entre orígenes distintos. Con una declarada, una consulta, la IA o el diagrama ER pueden pasar de una tabla a otra sin adivinar una unión. Las uniones están gobernadas, así que un rol solo recorre las relaciones sobre las que tiene derechos.",
     "purposeAdd": "Declárela a mano cuando conozca las claves, o use Sugerir con IA para proponer candidatas y aceptar o rechazar cada una.",
     "purposeAria": "Acerca de las relaciones",
     "erdHelpTitle": "Diagrama entidad-relación",

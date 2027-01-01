@@ -2,8 +2,10 @@
 
 use crate::{int_ascii, EncErr, R};
 
-fn bad(what: &str, t: &str) -> EncErr {
-    EncErr::Value(format!("not a {what}: {t:?}"))
+/// What is no `what`, in words that never hold the text: the message reaches the client and the
+/// log (REQ-2087).
+fn bad(what: &str) -> EncErr {
+    EncErr::Value(format!("not a {what}"))
 }
 
 /// buenavista _tsvector_binary: tsvectorsend of a tsvector's text. Each lexeme NUL-terminated,
@@ -24,7 +26,7 @@ pub fn tsvector_send(t: &str, out: &mut Vec<u8>) -> R<()> {
             continue;
         }
         if text[i] != '\'' {
-            return Err(bad("tsvector", t));
+            return Err(bad("tsvector"));
         }
         i += 1;
         let mut lexeme = String::new();
@@ -70,7 +72,7 @@ pub fn tsvector_send(t: &str, out: &mut Vec<u8>) -> R<()> {
                 }
             }
             if items.is_empty() {
-                return Err(bad("tsvector", t));
+                return Err(bad("tsvector"));
             }
             for item in items {
                 let weight = match item.chars().last() {
@@ -82,7 +84,7 @@ pub fn tsvector_send(t: &str, out: &mut Vec<u8>) -> R<()> {
                 let pos: i64 = item
                     .trim_end_matches(['A', 'B', 'C', 'D'])
                     .parse()
-                    .map_err(|_| bad("tsvector", t))?;
+                    .map_err(|_| bad("tsvector"))?;
                 positions.push((weight << 14) | pos);
             }
             i = k;
@@ -151,7 +153,7 @@ fn tokens(t: &str) -> R<(Vec<Tok>, Vec<Operand>)> {
     let mut toks = Vec::new();
     let mut vals = Vec::new();
     let mut i = 0;
-    let err = || bad("tsquery", t);
+    let err = || bad("tsquery");
     while i < c.len() {
         let ch = c[i];
         if ch.is_whitespace() {
@@ -259,7 +261,7 @@ fn parse(t: &str) -> R<Option<Node>> {
     let mut pos = 0;
     let node = parse_expr(&toks, &vals, &mut pos, 0, t)?;
     if pos != toks.len() {
-        return Err(bad("tsquery", t));
+        return Err(bad("tsquery"));
     }
     Ok(Some(node))
 }
@@ -293,7 +295,7 @@ fn parse_unary(toks: &[Tok], vals: &[Operand], pos: &mut usize, t: &str) -> R<No
             *pos += 1;
             let inner = parse_expr(toks, vals, pos, 0, t)?;
             if toks.get(*pos) != Some(&Tok::Close) {
-                return Err(bad("tsquery", t));
+                return Err(bad("tsquery"));
             }
             *pos += 1;
             Ok(inner)
@@ -303,7 +305,7 @@ fn parse_unary(toks: &[Tok], vals: &[Operand], pos: &mut usize, t: &str) -> R<No
             let (lexeme, weight, prefix) = vals[k].clone();
             Ok(Node::Val { lexeme, weight, prefix })
         }
-        _ => Err(bad("tsquery", t)),
+        _ => Err(bad("tsquery")),
     }
 }
 

@@ -64,7 +64,7 @@ commands registrados (`command`), referências simples de coluna (`identity`) e 
 
 Uma aresta vinda de uma chamada de command é renderizada como uma linha roxa tracejada na UI.
 
-### Abaixo da tabela registrada
+### Abaixo da tabela registrada {: #beneath-the-registered-table }
 
 Um usuário com registro de fontes vê mais um salto abaixo de cada coluna de origem: o campo como a fonte o lê, numa caixa para o lugar de onde é lido. A caixa traz o logotipo e o rótulo de tipo da fonte, como a página Sources os mostra, e o endereço conforme o tipo de fonte:
 

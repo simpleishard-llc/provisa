@@ -14,8 +14,9 @@
 
 import React, { useRef } from "react";
 import { X, Check, Minus } from "lucide-react";
-import { ActionIcon, Text } from "@mantine/core";
+import { ActionIcon, Button, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { Tip } from "../Tip";
 import { CARD_HEADER_H, CARD_W, COL_ROW_H, columnsTop } from "./geometry";
 
 export interface ColumnSelection {
@@ -23,6 +24,14 @@ export interface ColumnSelection {
   onToggle: (colName: string) => void;
   /** Every column selected (``cols`` all of them) or none (``cols`` empty). */
   onSetAll: (cols: string[]) => void;
+}
+
+/** An expression of the select list that reads this table alone. */
+export interface CardExpression {
+  /** Its name in the result; null when the statement gives it none. */
+  name: string | null;
+  reads: string;
+  sql: string;
 }
 
 export interface CanvasTableCardProps {
@@ -33,6 +42,20 @@ export interface CanvasTableCardProps {
   onStartConnect: (colName: string) => void;
   /** Absent where the canvas selects no columns. */
   selection?: ColumnSelection;
+  /** REQ-2429: a ticked row each, below the columns; one is let go by unticking it. */
+  expressions?: { rows: CardExpression[]; onRemove: (sql: string) => void };
+  /** REQ-2429: the table's name where it is not ``ct.tableName`` (a table a statement reads is
+   * keyed by the name the statement calls it). */
+  label?: string;
+  /** The alias the statement reads the table under, shown whole however long the name is. */
+  alias?: string;
+  /** REQ-2506: a Shift-click on the card (or Shift+Enter in it) selects it or lets it go. Absent
+   * where the canvas selects no cards. */
+  onPick?: () => void;
+  picked?: boolean;
+  /** REQ-2506: given for a table no join ties to the rest, whose card says so: asks how they
+   * connect. */
+  onAskConnect?: () => void;
 }
 
 function Box({ state }: { state: "on" | "off" | "some" }) {
@@ -58,6 +81,9 @@ function Box({ state }: { state: "on" | "off" | "some" }) {
     </span>
   );
 }
+
+/** The height of the "Not connected" tag. */
+const TAG_H = 20;
 
 const rowStyle: React.CSSProperties = {
   height: COL_ROW_H,
@@ -85,6 +111,12 @@ export function CanvasTableCard({
   onRemove,
   onStartConnect,
   selection,
+  expressions,
+  label,
+  alias,
+  onPick,
+  picked = false,
+  onAskConnect,
 }: CanvasTableCardProps) {
   const { t } = useTranslation();
   const dragRef = useRef<{
@@ -122,10 +154,30 @@ export function CanvasTableCard({
   const chosen = selection ? names.filter((n) => selection.selected.has(n)).length : 0;
   const all: "on" | "off" | "some" = chosen === 0 ? "off" : chosen === names.length ? "on" : "some";
   const toggleAll = () => selection?.onSetAll(all === "on" ? [] : names);
-  const cardH = columnsTop(selection !== undefined) + tbl.columns.length * COL_ROW_H;
+  const rows = tbl.columns.length + (expressions === undefined ? 0 : expressions.rows.length);
+  const cardH = columnsTop(selection !== undefined) + rows * COL_ROW_H;
+
+  // Taken before the card's own controls: a Shift-click ticks no column and starts no drag.
+  const pick = (e: React.SyntheticEvent, act: boolean) => {
+    if (onPick === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (act) onPick();
+  };
 
   return (
     <div
+      data-testid={`canvas-table-card-${ct.tableName}`}
+      data-picked={picked}
+      onMouseDownCapture={(e) => {
+        if (e.shiftKey) pick(e, false);
+      }}
+      onClickCapture={(e) => {
+        if (e.shiftKey) pick(e, true);
+      }}
+      onKeyDownCapture={(e) => {
+        if (e.shiftKey && (e.key === "Enter" || e.key === " ")) pick(e, true);
+      }}
       style={{
         position: "absolute",
         left: ct.x,
@@ -138,8 +190,35 @@ export function CanvasTableCard({
         boxShadow: "0 2px 8px rgba(0,0,0,0.18)",
         zIndex: 10,
         userSelect: "none",
+        outline: picked ? "3px solid var(--primary)" : undefined,
+        outlineOffset: 2,
       }}
     >
+      {onAskConnect !== undefined && (
+        // Outside the card's rows, whose places the join lines are drawn to: above it, or below
+        // it where the canvas ends above.
+        <div
+          style={{
+            position: "absolute",
+            insetInlineStart: 0,
+            ...(ct.y < TAG_H + 4 ? { top: cardH + 4 } : { top: -TAG_H - 4 }),
+          }}
+        >
+          <Tip text={t("sqlCanvasTableCard.notConnectedMeans")}>
+            <Button
+              size="compact-xs"
+              h={TAG_H}
+              variant="outline"
+              color="orange"
+              bg="var(--surface)"
+              onClick={onAskConnect}
+              data-testid="canvas-table-card-not-connected"
+            >
+              {t("sqlCanvasTableCard.notConnected")}
+            </Button>
+          </Tip>
+        </div>
+      )}
       {/* Header */}
       <div
         onMouseDown={handleHeaderMouseDown}
@@ -150,6 +229,7 @@ export function CanvasTableCard({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          gap: 6,
           padding: "0 8px",
           borderRadius: "5px 5px 0 0",
           cursor: "grab",
@@ -162,11 +242,28 @@ export function CanvasTableCard({
           c="inherit"
           fz="0.78rem"
           fw={600}
+          title={label === undefined ? ct.tableName : label}
+          data-testid="canvas-table-card-name"
           style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
         >
-          {ct.tableName}
+          {label === undefined ? ct.tableName : label}
         </Text>
+        {alias !== undefined && (
+          <Text
+            span
+            c="inherit"
+            fz="0.7rem"
+            ff="monospace"
+            px={5}
+            title={t("sqlCanvasTableCard.aliasTitle", { alias })}
+            data-testid="canvas-table-card-alias"
+            style={{ flexShrink: 0, borderRadius: 3, background: "rgba(255,255,255,0.22)" }}
+          >
+            {alias}
+          </Text>
+        )}
         <ActionIcon
+          data-changes="false"
           type="button"
           variant="transparent"
           size="xs"
@@ -294,6 +391,43 @@ export function CanvasTableCard({
                 zIndex: 20,
               }}
             />
+          </div>
+        );
+      })}
+
+      {/* Expressions: no join is drawn to one, so it has no dot and no data-col. */}
+      {expressions?.rows.map(({ name, reads, sql }, i) => {
+        const remove = () => expressions.onRemove(sql);
+        return (
+          <div
+            key={`${i}:${sql}`}
+            role="checkbox"
+            aria-checked
+            tabIndex={0}
+            aria-label={t("sqlCanvasTableCard.toggleColumn", { columnName: name ?? sql })}
+            title={sql}
+            data-testid="canvas-table-card-expression"
+            onClick={remove}
+            onKeyDown={(e) => activate(e, remove)}
+            style={{ ...rowStyle, cursor: "pointer" }}
+          >
+            <Box state="on" />
+            <Text span c="var(--text)" fz="0.72rem" ff="monospace" truncate>
+              {name ?? sql}
+            </Text>
+            {name !== null && (
+              <Text
+                span
+                c="var(--text-muted)"
+                fz="0.6rem"
+                ff="monospace"
+                truncate
+                // The name is shown whole first; what it reads takes the room left.
+                style={{ flex: "1 1 0", minWidth: 0, marginInlineStart: 4, textAlign: "end" }}
+              >
+                {reads}
+              </Text>
+            )}
           </div>
         );
       })}

@@ -22,6 +22,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import as_any_process_writes
 from provisa.pgwire.catalog_server_answers import macros
 from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.transpile import transpile
@@ -80,7 +81,7 @@ def test_the_larger_or_smaller_of_nan_reads_nan_last(name):
     ],
 )
 def test_a_float_outside_its_domain_raises_postgresqls_error(sql, state):
-    assert f"FAIL('postgresql-error {state}:" in _trino(sql)
+    assert f"FAIL('postgresql-error {state}:" in as_any_process_writes(_trino(sql))
 
 
 @pytest.mark.parametrize("name", ["acosh", "asinh"])
@@ -383,7 +384,7 @@ def test_postgresql_fdw_validator_checks_each_options_name(options, catalog, ans
     ],
 )
 def test_an_integer_edge_raises_postgresqls_error(sql, message):
-    assert f"FAIL('postgresql-error {message}" in _trino(sql)
+    assert f"FAIL('postgresql-error {message}" in as_any_process_writes(_trino(sql))
 
 
 @pytest.mark.parametrize(

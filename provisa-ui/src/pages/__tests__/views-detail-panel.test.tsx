@@ -100,6 +100,8 @@ function table(
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
@@ -121,6 +123,7 @@ function table(
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,
@@ -143,6 +146,7 @@ function table(
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     ...overrides,
   };
 }

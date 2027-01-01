@@ -11,8 +11,8 @@
 """A source's connection pool holds 10 connections per worker unless the source says otherwise.
 
 REQ-1882 (amended 2026-12-14): five held one worker to about 4.7 of PostgreSQL's CPUs. The default
-is one definition, ``provisa.core.sync_pool.SOURCE_POOL_MAX``; the hand-written schema and the docs
-are held to it here. A size set on a source stays as set."""
+is one definition, ``provisa.core.source_pool_size.SOURCE_POOL_MAX``; the hand-written schema and
+the docs are held to it here. A size set on a source stays as set."""
 
 # Requirements: REQ-1882
 

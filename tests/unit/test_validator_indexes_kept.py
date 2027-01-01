@@ -135,21 +135,22 @@ def test_only_the_first_statement_reads_the_whole_model():
     assert (ctx.tables.reads, ctx.joins.reads, raw.reads) == read
 
 
-def _median_seconds(model, rounds: int = 20) -> float:
-    samples = []
-    for _ in range(rounds):
-        start = time.perf_counter()
-        _codes(_JOIN, model)
-        samples.append(time.perf_counter() - start)
-    return statistics.median(samples)
+def _seconds(model) -> float:
+    """The CPU time this thread spends validating one statement: the work, which a process or
+    thread running beside it does not add to as it adds to the wall clock."""
+    start = time.thread_time()
+    _codes(_JOIN, model)
+    return time.thread_time() - start
 
 
 def test_a_statement_s_validation_does_not_grow_with_the_model():
     small, big = _model(10), _model(_BIG)
     for model in (small, big):
         assert _codes(_JOIN, model) == []  # the first statement builds the indexes
-    # Interleaved, so a burst of load on the machine lands on both sides alike.
-    timed = [(_median_seconds(small), _median_seconds(big)) for _ in range(5)]
+    # Interleaved statement by statement, so a burst of load on the machine lands on both sides
+    # alike. Blocks of 20 statements a side let one burst land on one side only: 2.5x in a full
+    # unit run (52208227547) whose statements did the same work on both models.
+    timed = [(_seconds(small), _seconds(big)) for _ in range(100)]
     small_t, big_t = (statistics.median(side) for side in zip(*timed, strict=True))
     assert big_t / small_t <= _RATIO_BUDGET, (
         f"validating on {_BIG} tables took {big_t / small_t:.1f}x the time on 10 "

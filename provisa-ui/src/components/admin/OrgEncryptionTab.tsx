@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Badge, Button, Group, PasswordInput, Radio, Stack, Text } from "@mantine/core";
 import { fetchOrgEncryption, setOrgEncryption, type OrgEncryptionState } from "../../api/admin";
@@ -62,7 +63,7 @@ export function OrgEncryptionTab() {
   };
 
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("orgEncryptionTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("orgEncryptionTab.loading")} />;
 
   return (
     <Stack gap="md" data-testid="org-encryption">

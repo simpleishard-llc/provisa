@@ -53,6 +53,10 @@
     "deleteConsequence": "テーブルの登録が削除されます。",
     "withdrawConsequence": "どのロールもどのインターフェースからも読み取れなくなり、どのエンジンもアタッチせず、レプリカは削除されます。定義、権限、リレーションシップは残り、「戻す」で元の状態に戻ります。",
     "withdrawnNote": "取り下げ中：戻すまで、どのロールもこのテーブルを読み取れません。プレビューでは引き続き読み取れます。",
-    "sourceWithdrawnNote": "ソース {{source}} が取り下げ中です：ソースを戻すまで、どのロールもこのテーブルを読み取れません。"
+    "sourceWithdrawnNote": "ソース {{source}} が取り下げ中です：ソースを戻すまで、どのロールもこのテーブルを読み取れません。",
+    "generatedFrom": "SQLの生成元",
+    "generatedFromEntities": "組織のエンティティ",
+    "generatedFromLibrary": "リファレンスライブラリ",
+    "generatedFromMetrics": "メトリクスとディメンション"
   }
 }

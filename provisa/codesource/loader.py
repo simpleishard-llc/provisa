@@ -36,6 +36,8 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+import pyarrow as pa
+
 #: The field a loader call's row carries its key in (provisa/python/host.py, host-core.mjs).
 KEY = "$key"
 
@@ -65,23 +67,30 @@ def assign(
     table: str,
     sets: Sequence[dict[str, Any]],
     hashes: Sequence[str],
-    answered: Sequence[dict],
+    answered: pa.Table,
     sent: set[str],
-) -> list[dict]:
-    """Each joining set's rows: the rows answered under its key, carrying the set's own values for
-    the key's parameters. A row under a key the batch did not send is refused by name."""
+) -> tuple[pa.Table, dict[str, list[Any]]]:
+    """Each joining set's rows, the sets in order: of the rows ``answered``, those under its key,
+    without it; and what each row is given in place of what the function answered -- the set's own
+    values for the key's parameters, by field, None where the set gives none. A row under a key the
+    batch did not send is refused by name."""
     from provisa.codesource.table import CodeTableRefused
 
-    by_key: dict[str, list[dict]] = {}
-    for row in answered:
-        key = row.get(KEY)
+    under: dict[str, list[int]] = {}
+    for row, key in enumerate(answered.column(KEY).to_pylist()):
         if key not in sent:
             raise CodeTableRefused(
                 table, f"its loader answered with key {key!r}, which the batch did not send"
             )
-        by_key.setdefault(key, []).append({k: v for k, v in row.items() if k != KEY})
-    out: list[dict] = []
+        under.setdefault(key, []).append(row)
+    rows = answered.drop_columns([KEY])
+    places: list[int] = []
+    given: dict[str, list[Any]] = {
+        name: [] for name in rows.schema.names if any(name in values for values in sets)
+    }
     for values, key in zip(sets, hashes, strict=True):
-        for row in by_key.get(key, []):
-            out.append({**row, **{k: v for k, v in values.items() if k in row}})
-    return out
+        found = under.get(key, [])
+        places.extend(found)
+        for name, held in given.items():
+            held.extend([values.get(name)] * len(found))
+    return rows.take(pa.array(places, pa.int64())), given

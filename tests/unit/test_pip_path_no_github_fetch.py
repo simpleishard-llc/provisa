@@ -112,6 +112,12 @@ ALLOWED: dict[tuple[str, str], str] = {
     ): "Stripe's published spec, read only at build time by scripts/bake_openapi_brand_spec.py; "
     "the wheel ships the baked copy (_known_specs). No move.",
     (
+        "provisa/openapi/brands.py",
+        "https://raw.githubusercontent.com/looker-open-source/sdk-codegen/"
+        "056a659359c3effb4a70d59bdcb163853296099e/spec/Looker.4.0.oas.json",
+    ): "Looker's published API 4.0 spec, pinned, read only at build time by "
+    "scripts/bake_openapi_brand_spec.py; the wheel ships the baked copy (_known_specs). No move.",
+    (
         "provisa/api/metadata_export/openlineage.py",
         "https://github.com/provisa-dev/provisa",
     ): "OpenLineage producer URI, an identifier in emitted events, never fetched. No move.",
@@ -167,6 +173,18 @@ ALLOWED: dict[tuple[str, str], str] = {
         "https://github.com/",
     ): "the form of a repository address, named in the refusal of a malformed one (REQ-2389); "
     "never fetched. No move.",
+    # A JavaScript code source's lockfile, written by the user, may take a package from a Git
+    # repository: the check that such an entry is at a whole commit knows it by its host.
+    (
+        "provisa/node/install.py",
+        "github.com",
+    ): "host by which a code source's npm lockfile entry is recognised as a Git one, to refuse it "
+    "unless it is at a whole commit; compared, never fetched. No move.",
+    (
+        "provisa/node/install.py",
+        "gist.github.com",
+    ): "host by which a code source's npm lockfile entry is recognised as a Git one, to refuse it "
+    "unless it is at a whole commit; compared, never fetched. No move.",
     # --- UI: links shown to the user and vendored-file provenance; the browser fetches none. ---
     (
         "provisa-ui/src/plugins/graphiql-explorer-fork.cjs",
@@ -239,7 +257,8 @@ HOSTS: dict[str, str] = {
     # --- Dependency fetches outside the three registries: each names its move. ---
     "github.com": "GitHub release assets and links; each reference is listed with its move in "
     "ALLOWED above.",
-    "raw.githubusercontent.com": "Stripe spec read only at build time; see ALLOWED above. No move.",
+    "raw.githubusercontent.com": "Stripe and Looker specs read only at build time; see ALLOWED "
+    "above. No move.",
     "nodejs.org": "Node for JavaScript code sources (provisa/runtime_deps/code_runtimes.py). Move "
     "(follow-up): resolve the runtime through the organization's configured npm registry from "
     "per-platform Node packages on npm.",
@@ -282,6 +301,7 @@ HOSTS: dict[str, str] = {
     "api.cohere.com": _USER_SERVICE,
     "api.deepseek.com": _USER_SERVICE,
     "api.fabric.microsoft.com": _USER_SERVICE,
+    "api.powerbi.com": _USER_SERVICE,
     "api.fireworks.ai": _USER_SERVICE,
     "api.github.com": "API of a GitHub service the user connects (model remote, GraphQL brand, "
     "reference-library repository), "
@@ -345,6 +365,7 @@ HOSTS: dict[str, str] = {
     "www.uscis.gov": _DATASET,
     "www2.census.gov": _DATASET,
     # --- Namespaces, schemas and scopes. ---
+    "analysis.windows.net": _NAMESPACE,
     "docs.oasis-open.org": _NAMESPACE,
     "maven.apache.org": _NAMESPACE,
     "openlineage.io": _NAMESPACE,
@@ -374,6 +395,7 @@ HOSTS: dict[str, str] = {
     # --- Placeholders and examples. ---
     "amzn-s3-demo-bucket.s3.us-west-2.amazonaws.com": _PLACEHOLDER,
     "api.example.com": _PLACEHOLDER,
+    "app.example.com": _PLACEHOLDER,
     "cargo.example.com": _PLACEHOLDER,
     "catalog.example.com": _PLACEHOLDER,
     "ci.example.com": _PLACEHOLDER,
@@ -381,6 +403,7 @@ HOSTS: dict[str, str] = {
     "data.example.com": _PLACEHOLDER,
     "datahub.example.com": _PLACEHOLDER,
     "dbc-xxxxx.cloud.databricks.com": _PLACEHOLDER,
+    "example.cloud.looker.com": _PLACEHOLDER,
     "example.com": _PLACEHOLDER,
     "example.org": _PLACEHOLDER,
     "goproxy.example.com": _PLACEHOLDER,

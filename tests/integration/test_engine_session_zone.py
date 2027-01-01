@@ -226,6 +226,41 @@ def test_clickhouse_answers_as_postgresql_17_answered(clickhouse, set_zone, name
     assert tuple(_sent(set_zone, value) for value in rows) == want
 
 
+#: Reads of an instant a call computes, each beside the read of the column it answers as.
+_COMPUTED = {
+    "text": "(coalesce((coalesce(c, c))::text, 'x'))::text",
+    "date": "(coalesce(c, c))::date",
+    "hour": "extract(hour from coalesce(c, c))",
+    "trunc": "date_trunc('day', coalesce(c, c))",
+    "second": "date_trunc('second', coalesce(c, c))",
+}
+
+
+@pytest.mark.requires_clickhouse
+@pytest.mark.parametrize("set_zone", ["SET TimeZone = 'America/New_York'", "SET TimeZone = 'UTC'"])
+def test_clickhouse_reads_a_computed_instant_as_the_instant(clickhouse, set_zone):
+    """The form binds a computed value to a lambda's parameter, whose type names its zone."""
+    for name, read in _COMPUTED.items():
+        rows = _in_zone(
+            set_zone,
+            lambda: clickhouse.query_arrow(
+                transpile(f"SELECT {read} AS v FROM t ORDER BY i", "clickhouse", generated=False)
+            ),
+        ).column(0)
+        got = tuple(_sent(set_zone, value) for value in rows.to_pylist())
+        assert got == ANSWERS[set_zone][name], name
+
+
+@pytest.mark.requires_clickhouse
+def test_clickhouse_answers_nested_text_casts_and_an_aggregates_text(clickhouse):
+    def first(read: str) -> Any:
+        sql = transpile(f"SELECT {read} AS v FROM t", "clickhouse", generated=False)
+        return clickhouse.query_arrow(sql).column(0)[0].as_py()
+
+    assert first("max(substring((left((c)::text, 4))::text from 2))") == "026"
+    assert first("(max(c))::text") == "2026-07-01 12:00:00.5+00"
+
+
 @pytest.mark.requires_clickhouse
 def test_a_clickhouse_client_after_another_is_on_its_own_zone(clickhouse):
     def current() -> str:

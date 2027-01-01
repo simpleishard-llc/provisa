@@ -14,10 +14,10 @@ import type { ResultRedirect } from "../../types/resultRedirect";
 import { ResultRedirectNotice } from "../../components/ResultRedirectNotice";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { Badge, Box, Button, Table } from "@mantine/core";
+import { Badge, Box, Button, Group, Table } from "@mantine/core";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { entityName } from "../../components/entityName";
-import { History, BarChart2, Maximize2 } from "lucide-react";
+import { History, BarChart2, FileJson, Maximize2 } from "lucide-react";
 import { ResultsGrid } from "./ResultsGrid";
 import type { ResultsGridState } from "./useResultsGrid";
 import type { ResultTab, HistoryEntry } from "./types";
@@ -36,6 +36,12 @@ import { StatementTabs } from "../../components/StatementTabs";
 import { ResultPanel } from "../../components/explore/ResultPanel";
 import { statementLabel } from "./statementResults";
 import type { StatementResult } from "./statementResults";
+import type { ScreenSample } from "../../mcp/screenState";
+import type { EditorView } from "@codemirror/view";
+import { AskPollyButton, INLINE_POLLY_HOST } from "../../components/InlinePolly";
+import { useInlinePollyReady } from "../../components/inlinePollyReady";
+import { usePolly } from "../../context/pollyState";
+import { SQL_LANGUAGE, errorAsk } from "./inlinePollySql";
 
 interface ResultsPanelProps {
   resultTab: ResultTab;
@@ -52,6 +58,8 @@ interface ResultsPanelProps {
   resultColumns: string[];
   /** REQ-1937: the rows held are only part of the result, so a filter applies to those loaded. */
   rowsPartial?: boolean;
+  /** REQ-2430: the rows held are the run's sample (its mode and row count); null when not. */
+  rowsSample?: ScreenSample | null;
   /** The tab's statement has been run: no rows held is then its answer, not a tab yet to run. */
   answered?: boolean;
   /** A batch's results, one per statement; the result* props are the one shown. */
@@ -67,6 +75,8 @@ interface ResultsPanelProps {
   sqlText: string;
   setSqlText: React.Dispatch<React.SetStateAction<string>>;
   setRole: React.Dispatch<React.SetStateAction<string>>;
+  /** REQ-2436: the editor the statement is in, where Polly's fix of an error may go. */
+  editorViewRef: React.MutableRefObject<EditorView | null>;
 }
 
 export function ResultsPanel({
@@ -79,6 +89,7 @@ export function ResultsPanel({
   resultRedirect = null,
   resultRows,
   rowsPartial = false,
+  rowsSample = null,
   answered = false,
   statements,
   statementIndex,
@@ -92,8 +103,11 @@ export function ResultsPanel({
   sqlText,
   setSqlText,
   setRole,
+  editorViewRef,
 }: ResultsPanelProps) {
   const { t } = useTranslation();
+  const inlineReady = useInlinePollyReady();
+  const { askInline } = usePolly();
   const { profile, handleDownloadProfile } = grid;
   const [analyzeExpanded, setAnalyzeExpanded] = React.useState(false);
   // A wide or long result set is cramped in the results strip; the expand control reopens the
@@ -193,18 +207,39 @@ export function ResultsPanel({
         ) : resultRedirect ? (
           <ResultRedirectNotice redirect={resultRedirect} />
         ) : resultError ? (
-          <pre
-            data-testid="sql-results-error"
-            style={{
-              margin: "0.75rem",
-              fontSize: "0.8rem",
-              color: "var(--destructive)",
-              whiteSpace: "pre-wrap",
-              fontFamily: "monospace",
-            }}
+          // REQ-2436: Ask Polly stands beside the error, not in it, so the error reads as it was said.
+          <Group
+            align="flex-start"
+            gap={4}
+            wrap="nowrap"
+            style={{ margin: "0.75rem" }}
+            {...(inlineReady ? { [INLINE_POLLY_HOST]: "" } : {})}
           >
-            {resultError}
-          </pre>
+            <pre
+              data-testid="sql-results-error"
+              style={{
+                margin: 0,
+                // As wide as the error, so Ask Polly stands beside its text.
+                flex: "0 1 auto",
+                minWidth: 0,
+                fontSize: "0.8rem",
+                color: "var(--destructive)",
+                whiteSpace: "pre-wrap",
+                fontFamily: "monospace",
+              }}
+            >
+              {resultError}
+            </pre>
+            {inlineReady && (
+              <AskPollyButton
+                testId="sql-error-ask-polly"
+                // The statement that raised the error was run from the editor: it has its view.
+                onAsk={(anchor) =>
+                  askInline(errorAsk(editorViewRef.current!, anchor, resultError, SQL_LANGUAGE, t))
+                }
+              />
+            )}
+          </Group>
         ) : resultRows.length === 0 ? (
           <div
             data-testid="sql-results-empty"
@@ -232,8 +267,10 @@ export function ResultsPanel({
               grid={grid}
               totalRowCount={resultRows.length}
               rowsPartial={rowsPartial}
+              rowsSample={rowsSample}
               // REQ-1441: in the workbench the statement in the editor IS the construction.
               provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
+              pollyStatement={statements[statementIndex]?.statement}
             />
             <ModalLayout
               opened={resultsExpanded}
@@ -247,7 +284,9 @@ export function ResultsPanel({
                 grid={grid}
                 totalRowCount={resultRows.length}
                 rowsPartial={rowsPartial}
+                rowsSample={rowsSample}
                 provenance={[{ label: t("tablePreview.provStatement"), value: sqlText }]}
+                pollyStatement={statements[statementIndex]?.statement}
               />
             </ModalLayout>
           </div>
@@ -266,26 +305,19 @@ export function ResultsPanel({
             {t("sqlResultsPanel.profileEmpty")}
           </div>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                padding: "0.25rem 0.75rem",
-                borderBottom: "1px solid var(--border)",
-                flexShrink: 0,
-                background: "var(--surface)",
-              }}
-            >
-              <Button
-                variant="default"
-                size="compact-xs"
+          // REQ-2431: the profile's own command floats over it, in a host that does not scroll.
+          <div
+            className={HOVER_BAR_HOST}
+            style={{ display: "flex", flexDirection: "column", height: "100%" }}
+          >
+            <HoverBar>
+              <HoverBarButton
+                label={t("profilePanel.downloadJsonLabel")}
+                icon={<FileJson size={HOVER_BAR_ICON} />}
                 onClick={handleDownloadProfile}
-                data-testid="download-profile-btn"
-              >
-                {t("sqlResultsPanel.downloadJson")}
-              </Button>
-            </div>
+                testId="download-profile-btn"
+              />
+            </HoverBar>
             <div style={{ flex: 1, overflow: "auto" }}>
               <Table className="data-table" style={{ fontSize: "0.75rem" }}>
                 <Table.Thead>

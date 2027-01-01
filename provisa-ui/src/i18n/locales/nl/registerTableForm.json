@@ -131,6 +131,8 @@
     "errorSparqlQuery": "Voer de SPARQL-query in die de rijen van de tabel oplevert.",
     "errorQueryPreviewFirst": "Bekijk eerst een voorbeeld van de query, zodat de kolommen en hun typen bekend zijn.",
     "previewFailed": "Het voorbeeld is mislukt: {{error}}",
-    "previewNoRows": "Het voorbeeld leverde geen rijen op."
+    "previewNoRows": "Het voorbeeld leverde geen rijen op.",
+    "modeListed": "Uit de lijst",
+    "modeDefined": "Hier gedefinieerd"
   }
 }

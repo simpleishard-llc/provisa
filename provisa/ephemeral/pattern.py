@@ -55,11 +55,12 @@ class CreatePattern:
 class CreateOf:
     """A statement's CREATE, as the ephemeral layer reads it from the graph IR: the text of its
     leading clauses, its patterns, the variables those clauses bind (which it reaches back to
-    rather than creates), and the clause following it, if any (RETURN, SET, ...)."""
+    rather than creates; :func:`bound_by`), and the clause following it, if any (RETURN, SET,
+    ...)."""
 
     prefix: str
     pattern: CreatePattern
-    bound: set[str]
+    bound: dict[str, tuple[str, ...]]
     trailing: str | None
 
 
@@ -168,18 +169,34 @@ def paths_pattern(paths: list[Any], *, undirected: bool = False) -> CreatePatter
     return out
 
 
-def bound_by(steps: list[Any]) -> set[str]:
-    """The variables a write's leading clauses (MATCH, UNWIND, WITH) bind."""
+def bound_by(steps: list[Any]) -> dict[str, tuple[str, ...]]:
+    """The variables a write's leading clauses (MATCH, UNWIND, WITH) bind, each with the labels
+    its patterns say its node has, every one of them: none for a variable that is no node, or
+    whose pattern names no label or one of several (``:A|B``)."""
+    from provisa.gql.expr_ast import Variable
     from provisa.gql.ir import MatchStep, UnwindClause, WithClause
 
-    out: set[str] = set()
+    out: dict[str, tuple[str, ...]] = {}
     for step in steps:
         if isinstance(step, MatchStep):
             for m in step.matches:
-                out.update(n.variable for n in getattr(m.pattern, "nodes", []) if n.variable)
-                out.update(r.variable for r in getattr(m.pattern, "rels", []) if r.variable)
+                for n in getattr(m.pattern, "nodes", []):
+                    if n.variable:
+                        said = () if n.label_alternation else tuple(n.labels)
+                        out[n.variable] = out.get(n.variable, ()) + said
+                for r in getattr(m.pattern, "rels", []):
+                    if r.variable:
+                        out[r.variable] = ()
         elif isinstance(step, UnwindClause):
-            out.add(step.variable)
+            out[step.variable] = ()
         elif isinstance(step, WithClause):
-            out.update(item.alias or item.name for item in step.items)
+            names = {item.alias or item.name: item.expression for item in step.items}
+            # A node keeps its labels under the name the WITH carries it on by; a name it does
+            # not carry on may be bound anew.
+            held = out if "*" in names else dict.fromkeys(out, ())
+            carried = {
+                name: out.get(e.name, ()) if isinstance(e, Variable) else ()
+                for name, e in names.items()
+            }
+            out = {**held, **carried}
     return out

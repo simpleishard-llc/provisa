@@ -49,7 +49,7 @@ Usage:
     python -m provisa.core.control_plane_pg start <datadir> [--init-sql db/init.sql]
     python -m provisa.core.control_plane_pg stop  <datadir>
     python -m provisa.core.control_plane_pg reset <datadir>
-    python -m provisa.core.control_plane_pg dump-table <datadir> --table T --out FILE
+    python -m provisa.core.control_plane_pg dump-table <datadir> --table T --out FILE [--without KEY]...
     python -m provisa.core.control_plane_pg apply <datadir> --file FILE
 """
 
@@ -59,7 +59,7 @@ import argparse
 import os
 import re
 import secrets
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -401,12 +401,23 @@ def _has_table(srv, table: str) -> bool:
     )
 
 
-def dump_table(datadir: str, table: str, out: str) -> bool:
+def _without_keys(sql: str, keys: Iterable[str]) -> str:
+    """``sql``, a table's rows as pg_dump writes them (one INSERT a line), less the rows whose
+    first column is one of ``keys``."""
+    left_out = tuple(f"VALUES ('{key}', " for key in keys)
+    return "".join(
+        line
+        for line in sql.splitlines(keepends=True)
+        if not (line.startswith("INSERT INTO ") and any(row in line for row in left_out))
+    )
+
+
+def dump_table(datadir: str, table: str, out: str, without: Iterable[str] = ()) -> bool:
     """Write every schema's rows of *table* to *out* as INSERTs, returning whether anything was written.
 
     Used to carry a table across :func:`reset`. A control plane that has never held the table yields
     ``False`` and no file — a fresh install has nothing to retain, which is a fact about the plane
-    rather than a failure.
+    rather than a failure. The rows keyed by one of ``without`` stay behind.
     """
     import subprocess
 
@@ -428,7 +439,7 @@ def dump_table(datadir: str, table: str, out: str) -> bool:
                 f"--table=*.{table}",
             ]
         )
-    Path(out).write_text(sql.decode())
+    Path(out).write_text(_without_keys(sql.decode(), without))
     return True
 
 
@@ -453,6 +464,9 @@ def main() -> None:
         "--table", default=None, help="dump-table: the table to carry across a reset"
     )
     parser.add_argument("--out", default=None, help="dump-table: file the INSERTs are written to")
+    parser.add_argument(
+        "--without", action="append", default=[], help="dump-table: a row's key to leave behind"
+    )
     parser.add_argument("--file", default=None, help="apply: SQL file to run against the database")
     args = parser.parse_args()
     if args.command == "start":
@@ -473,7 +487,8 @@ def main() -> None:
     elif args.command == "dump-table":
         if not args.table or not args.out:
             parser.error("dump-table needs --table and --out")
-        print("DUMPED=1" if dump_table(args.datadir, args.table, args.out) else "DUMPED=0")
+        dumped = dump_table(args.datadir, args.table, args.out, args.without)
+        print("DUMPED=1" if dumped else "DUMPED=0")
     else:
         if not args.file:
             parser.error("apply needs --file")

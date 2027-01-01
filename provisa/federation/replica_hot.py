@@ -268,6 +268,7 @@ def hot_candidates(
     cannot hold exactly (a numeric with no declared size or over 38 digits, money, an interval, an
     array) stays live, where its source answers exactly (REQ-2171)."""
     from provisa.cache.values_cte import inexact_columns, value_judged_columns
+    from provisa.core.replicate import resolved_freshness_gate
     from provisa.federation.replica_converge import builds_here, home_region, whole_copy
     from provisa.federation.replica_routing import has_live_attach, owns_replica
     from provisa.federation.role_ttl import missing_landing_ttl, never_expires
@@ -311,7 +312,7 @@ def hot_candidates(
                 source.change_signal,
                 reg.cache_ttl,
                 source.cache_ttl,
-                gated=source.freshness_gate,
+                gated=resolved_freshness_gate(source, reg),
             )
             is not None
         ):
@@ -398,6 +399,7 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
     from provisa.core.boot_lock import expected_workers
     from provisa.core.environments import PROD
     from provisa.core.parameters import is_parameter
+    from provisa.core.replicate import resolved_freshness_gate
     from provisa.core.request_context import current_env, require_current_org
     from provisa.federation.policy_summary import HotView
     from provisa.federation.replica_converge import whole_copy
@@ -427,7 +429,7 @@ def hot_view(state: Any, source: Any, table: Any) -> "HotView":
                 source.change_signal,
                 table.cache_ttl,
                 source.cache_ttl,
-                gated=source.freshness_gate,
+                gated=resolved_freshness_gate(source, table),
             )
             is not None
         ):

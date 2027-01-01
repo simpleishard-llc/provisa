@@ -39,6 +39,7 @@ ODD = 'a"; DROP TABLE keep_me; --'
 @pytest.fixture(autouse=True)
 def _clean():
     """Each test has its own store: what this process remembers of the last one goes too."""
+    from provisa.api.data import hydration
     from provisa.api_source import engine_cache
 
     def forget():
@@ -46,6 +47,10 @@ def _clean():
         fill_cache._shapes.clear()
         fill_cache._made.clear()
         engine_cache._SCHEMA_EXISTS_CACHE.clear()
+        # The tables one test landed are in its store alone. Remembered as landed, the next test
+        # to read the same call was pointed at a table its own store does not hold.
+        engine_cache._TABLE_EXISTS_CACHE.clear()
+        hydration._source_hydration_expiry.clear()
 
     forget()
     yield
@@ -75,7 +80,9 @@ def store(bind_org):
         isolated_sync=isolated_sync,
         landed_table_exists=landed_table_exists,
     )
-    state = SimpleNamespace(org_id="o1", federation_engine=engine, source_catalogs={})
+    state = SimpleNamespace(
+        org_id="o1", federation_engine=engine, source_catalogs={}, source_federation_hints={}
+    )
     yield state, con
     con.close()
 
@@ -168,7 +175,10 @@ def test_an_engine_with_no_cache_catalog_caches_in_the_catalog_it_reads_the_sour
     caches in the catalog the source resolves to, never in a per-source name nothing provisions."""
     engine = SimpleNamespace(cache_catalog=lambda: None)
     state = SimpleNamespace(
-        org_id="o1", federation_engine=engine, source_catalogs={"api": "provisa_admin"}
+        org_id="o1",
+        federation_engine=engine,
+        source_catalogs={"api": "provisa_admin"},
+        source_federation_hints={},
     )
     table = fill_cache.fill_table(state, _endpoint(), _api_source())
     assert table.loc.catalog == "provisa_admin"
@@ -509,7 +519,6 @@ def _pets_feeding_by_id() -> SimpleNamespace:
 def api_step(store, monkeypatch):
     """The API step of a statement over the store: ``read(endpoint, args, ctx)`` gives the cache
     table the statement is pointed at and the rows it holds."""
-    from provisa.api.data import hydration
     from provisa.api.data.materialization import _mat_api_ep_table, _StatementHot
     from provisa.api_source import engine_cache
 
@@ -519,8 +528,6 @@ def api_step(store, monkeypatch):
     state.response_cache_default_ttl = 300
     state.tables = []
     state.tenant_db = None
-    engine_cache._TABLE_EXISTS_CACHE.clear()
-    hydration._source_hydration_expiry.clear()
     monkeypatch.setattr(engine_cache, "_scope", lambda: "scope")
     # No org runtime is built here: redirect settings are the platform's, as a deployment that
     # installs no org resolver reads them (an earlier test's app import leaves one installed).
@@ -548,9 +555,7 @@ def api_step(store, monkeypatch):
         )
         return table, held.fetchall()
 
-    yield state, read
-    engine_cache._TABLE_EXISTS_CACHE.clear()
-    hydration._source_hydration_expiry.clear()
+    return state, read
 
 
 def _one_pet(request: httpx.Request) -> httpx.Response:

@@ -13,10 +13,16 @@ Rules:
   V005 – Masked columns must not appear in WHERE or HAVING clauses (prevents plaintext inference).
   V006 – Every relation must be a registered table (or a CTE, or a pure row generator), for every
           role including domain_access ["*"]: a table function or unregistered name reaches the
-          engine's internals or its host filesystem, not governed data.
+          engine's internals or its host filesystem, not governed data. Nor does a statement the
+          role wrote name a registered table's row type (row_types). Nor does a statement, or a
+          view it reads, hold a column form only DuckDB has (column_forms).
   V007 – No call of a function that reads or acts on its server outside the governed tables, or
-          of one of the product's own (transpiler.server_functions).
+          of one of the product's own (transpiler.server_functions), or of ``fail`` with more
+          than one argument, which names the error it raises.
   V008 – No name of Provisa's own (``_provisa_...``) for a table, a column, a CTE or an output.
+  V009 – No call, in a statement as its caller wrote it, of a function that is none of
+          PostgreSQL's, the engine's or Provisa's, nor a query command the role may use
+          (called_functions, judged before the statement is prepared).
 
 Security model / layer responsibilities:
   Layer 0 – Introspection filtering (schema_gen): the GraphQL schema, SQL catalog, and
@@ -55,25 +61,41 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
-from provisa.compiler.cte_utils import cte_in_scope, names_a_cte_in_scope, shown_to
+from provisa.compiler.column_forms import column_forms
+from provisa.compiler.cte_utils import cte_in_scope, folded, names_a_cte_in_scope, shown_to
 from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.governed_relation import reserved_names_written
 from provisa.compiler.params import IMPLIED_VALUE
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.name_binding import NameNotBound, bind_written_columns
-from provisa.compiler.relation_columns import RECORD_FUNCTION_COLUMNS, model_columns
+from provisa.compiler.name_binding import (
+    ItemsShown,
+    NameNotBound,
+    bind_written_columns,
+    items_around_each,
+)
+from provisa.compiler.relation_columns import (
+    RECORD_FUNCTION_COLUMNS,
+    columns_given,
+    model_columns,
+)
+from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
+from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, recursing_walk
 from provisa.compiler.sql_types import key_list
 from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
     GovernanceContext,
     approved_join_key,
+    key_name,
+    bind_fields,
+    in_a_condition,
     flatten_leftmost_join_groups,
     parenthesised_join_message,
     parenthesised_join_tables,
-    registered_name,
+    names_read,
+    read_name,
 )
 from provisa.security.rights import (
     TRAVERSABLE_DOMAINS,
@@ -82,7 +104,7 @@ from provisa.security.rights import (
     reaches_domain,
     unserved_join_message,
 )
-from provisa.transpiler.server_functions import refused_in_a_governed_statement
+from provisa.transpiler.server_functions import postgres_functions, refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
 
 if TYPE_CHECKING:
@@ -330,7 +352,12 @@ def _validate_sql(
 ) -> list[ValidationViolation]:
     # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
     written = built_as_read(sql.copy())
+    # REQ-039: named before a step below reads the columns such a form stands for.
+    refused_forms = column_forms(written)
+    if refused_forms:
+        return [ValidationViolation("V006", message) for message in refused_forms]
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
+    bind_fields(written, gov_ctx, structured=True)  # as stage 2 does: a field reads its column
     # As stage 2 does, next: each column is judged at the table its schema names (REQ-2204).
     try:
         bind_written_columns(written, model_columns(gov_ctx))
@@ -555,6 +582,7 @@ def _violations(
     violations: list[ValidationViolation] = []
     violations += _check_registered_relations(tree, gov_ctx, ctx, table_functions, view_commands)
     violations += _check_unreadable_shapes(tree, gov_ctx)
+    violations += _check_row_types(tree, gov_ctx, ctx)
 
     tables = table_indexes(ctx)
     domain_access: list[str] = role["domain_access"]
@@ -626,13 +654,106 @@ def client_table_function(tbl: exp.Table, table_functions: Collection[str]) -> b
     Explode, not by its name: it is PostgreSQL's unnest all the same (REQ-2204). Only that Explode
     -- in :data:`READ`, ``explode`` and its kin are read by their own names, so an Explode was
     written ``unnest``; a subclass (``Posexplode``) is another function."""
-    if tbl.catalog or tbl.db not in ("", "pg_catalog"):
+    if not _postgres_own(tbl):
         return False
-    target = tbl.this
+    return _client_call(tbl.this, table_functions)
+
+
+def _postgres_own(tbl: exp.Table) -> bool:
+    """Whether the function FROM item ``tbl`` calls is written unqualified or in pg_catalog."""
+    return not tbl.catalog and tbl.db in ("", "pg_catalog")
+
+
+def _client_call(target: exp.Expr, table_functions: Collection[str]) -> bool:
+    """Whether the call ``target`` is, by its name, one of ``table_functions``. PostgreSQL's own
+    is matched as PostgreSQL reads the name: quoted, exactly, so ``"JSONB_EACH"`` is another
+    function."""
     if isinstance(target, exp.Anonymous):
-        return target.name.lower() in table_functions
+        name = target.name.lower()
+        quoted = isinstance(target.this, exp.Identifier) and target.this.quoted
+        if quoted and target.name != name and name in postgres_functions():
+            return False
+        return name in table_functions
     written = _TYPED_TABLE_FUNCTIONS.get(type(target))
     return written is not None and written in table_functions
+
+
+#: PostgreSQL's functions that give the rows of the JSON they are passed, and read nothing else.
+#: Its ``json_populate_record`` and kin are not among them: their row type names a table.
+_JSON_ROWS = frozenset(
+    f"{kind}_{gives}"
+    for kind in ("json", "jsonb")
+    for gives in (
+        "array_elements",
+        "array_elements_text",
+        "each",
+        "each_text",
+        "object_keys",
+        "to_record",
+        "to_recordset",
+    )
+) | {"jsonb_path_query", "jsonb_path_query_tz"}
+
+
+def _lateral_violation(  # REQ-001, REQ-266
+    lateral: exp.Lateral, table_functions: Collection[str]
+) -> ValidationViolation | None:
+    """V006 for what ``lateral`` reads -- LATERAL, APPLY, LATERAL VIEW -- unless it is a subquery
+    or VALUES, whose own relations are judged where they stand, or a call, unqualified or in
+    pg_catalog, that FROM admits: a row generator, unnest, a client table function, or a function
+    of the JSON it is passed (:data:`_JSON_ROWS`).
+
+    A registered command is not admitted here: its call is run, and its table arguments judged,
+    only where it stands as a table (``command_localize``, :func:`view_command_reads`). So a name
+    of ``table_functions`` is admitted only where it is PostgreSQL's own."""
+    target = lateral.this
+    if isinstance(target, (exp.Subquery, exp.Values)):
+        return None
+    *qualifiers, call = target.flatten() if isinstance(target, exp.Dot) else [target]
+    # A qualifier is a name: ``f(x).y`` reads a member of what a call gives.
+    schema = [q.name if isinstance(q, exp.Identifier) else None for q in qualifiers]
+    if schema in ([], ["pg_catalog"]) and (
+        isinstance(call, (*_ROW_GENERATORS, exp.Unnest))
+        or _client_call(call, _JSON_ROWS | {"unnest"})
+        or (
+            isinstance(call, exp.Func)
+            and _client_call(call, table_functions)
+            and pg_call_name(call) in postgres_functions()
+        )
+    ):
+        return None
+    return not_governed(call)
+
+
+def not_governed(call: exp.Expr) -> ValidationViolation:
+    fn = pg_call_name(call).upper() if isinstance(call, exp.Func) else "?"
+    return ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
+
+
+def _unknown_relations(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-001, REQ-266
+    """V006 for each item standing where a statement reads a relation -- FROM, a join, USING, a
+    parenthesised item -- that is of no kind the relation checks judge (:data:`_RELATIONS`, or a
+    query in parentheses), or that a write names as its target and is no table. Refused by
+    default: a kind not listed is never passed."""
+    items: list[exp.Expr] = []
+    unknown: list[exp.Expr] = []
+    for node in tree.find_all(exp.Insert, exp.Update, exp.Delete, exp.Merge):
+        if isinstance(node.parent, exp.When):
+            continue  # a MERGE's action, on the MERGE's own target
+        target = node.this.this if isinstance(node.this, exp.Schema) else node.this
+        if not isinstance(target, exp.Table):
+            unknown.append(target)
+    for node in tree.find_all(exp.From, exp.Join, exp.Merge, exp.Delete, exp.Subquery):
+        if isinstance(node, (exp.Merge, exp.Delete)):
+            using = node.args.get("using") or []
+            items += using if isinstance(using, list) else [using]
+        elif not (isinstance(node, exp.Subquery) and isinstance(node.this, exp.Query)):
+            items.append(node.this)
+    unknown += [item for item in items if not isinstance(item, _RELATIONS)]
+    return [
+        ValidationViolation("V006", f"{type(item).__name__.upper()} is not a governed relation")
+        for item in unknown
+    ]
 
 
 def view_command(tbl: exp.Table, view_commands: Mapping[str, dict]) -> dict | None:
@@ -773,27 +894,31 @@ def _check_registered_relations(  # REQ-001, REQ-266
     table_functions: frozenset[str] = frozenset(),
     view_commands: Mapping[str, dict] | None = None,
 ) -> list[ValidationViolation]:
-    """Every relation the statement reads is a registered table, a CTE, or a row generator.
+    """Every relation the statement reads is a registered table, a CTE, or a row generator,
+    wherever it stands: what follows LATERAL is judged as what stands without it
+    (:func:`_lateral_violation`), and an item of any other kind is refused
+    (:func:`_unknown_relations`).
 
     Checked for EVERY role: ``domain_access: ["*"]`` widens which DOMAINS a role reads, never
     what counts as governed data. Anything else is engine internals or the engine host —
     ``duckdb_secrets()`` prints http-secret headers (a ClickHouse X-ClickHouse-Key) in clear text,
     ``duckdb_databases()`` attached DSNs, ``read_csv('/etc/passwd')`` and a quoted
     ``"/path/x.csv"`` (DuckDB's replacement scan) read host files."""
-    violations: list[ValidationViolation] = []
+    violations = _unknown_relations(tree)
+    for lateral in tree.find_all(exp.Lateral):
+        refused = _lateral_violation(lateral, table_functions)
+        if refused is not None:
+            violations.append(refused)
     for tbl in tree.find_all(exp.Table):
         target = tbl.this
-        if isinstance(target, _ROW_GENERATORS):
+        if isinstance(target, _ROW_GENERATORS) and _postgres_own(tbl):
             continue
         if client_table_function(tbl, table_functions):
             continue  # REQ-2190: a statement of the catalog, on the role that runs client SQL
         if view_commands and view_command(tbl, view_commands) is not None:
             continue  # REQ-2249: its table arguments are judged as the view's inputs
         if not isinstance(target, exp.Identifier):
-            fn = pg_call_name(target).upper() if isinstance(target, exp.Func) else "?"
-            violations.append(
-                ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
-            )
+            violations.append(not_governed(target))
             continue
         if names_a_cte_in_scope(tbl):
             continue  # a CTE, the statement's own or an embedded statement's (EXISTS, COLLECT)
@@ -825,6 +950,22 @@ def _check_registered_relations(  # REQ-001, REQ-266
                 ValidationViolation("V006", f"Relation {ref!r} is not a registered table")
             )
     return violations
+
+
+def _check_row_types(  # REQ-039
+    tree: exp.Expr, gov_ctx: GovernanceContext, ctx: CompilationContext
+) -> list[ValidationViolation]:
+    """V006 for each registered table's row type a role's own statement names
+    (:func:`~provisa.compiler.row_types.row_types_named`). A statement a surface built casts to
+    its columns' own types, and a view's body is its administrator's: neither is the role's. The
+    refusal does not say what the type is of: the table may be one the role is not to know of."""
+    if not gov_ctx.role_wrote:
+        return []
+    return [
+        ValidationViolation("V006", f"Type {node.sql(dialect='postgres')} is not served")
+        for node in row_types_named(tree, ctx)
+        if not _in_view_body(node)
+    ]
 
 
 def _check_unreadable_shapes(  # REQ-039
@@ -1228,7 +1369,8 @@ def tables_outside_relationships(  # REQ-603
         return unrelated_tables(
             tree,
             resolve_table_id=lambda tbl: _resolve_table_id(tbl, gov_ctx),
-            columns_of=lambda table_id: {c for c, _ in gov_ctx.all_columns.get(table_id, [])},
+            columns_of=lambda table_id: names_read(gov_ctx, table_id),
+            stored_name=lambda table_id, name: key_name(gov_ctx, table_id, name),
             registered=along.pairs,
             exempt_table=exempt,
             same_remote_source=same_remote_source,
@@ -1303,6 +1445,19 @@ def tables_outside_relationships(  # REQ-603
         violations.append(
             ValidationViolation("V002", said, tables=(pair.left_table, pair.right_table))
         )
+    if violations and recursing_walk(tree):
+        # What refuses it is that it recursed, which its author wrote nothing of: said first.
+        said = (
+            f"A path of a variable number of relationships over nodes of several types is checked "
+            f"relationship by relationship, from a start whose table has a registered primary key, "
+            f"where they lead on from one another in at most {MOST_WAYS} ways, over at most "
+            f"{MOST_TAKEN} relationships counted at each hop. This one takes more, starts at a "
+            f"table with no primary key and may take a path the model's own routes do not give, or "
+            f"has no greatest number in a statement that orders its rows. Give it a greatest number "
+            f"of hops, fewer hops, fewer relationships, or the types it may take, or register the "
+            f"start's primary key"
+        )
+        violations.insert(0, ValidationViolation("V002", said, tables=violations[0].tables))
     return violations
 
 
@@ -1320,13 +1475,16 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
     (REQ-039, amended 2026-11-04): each column is judged in its own SELECT scope, where it
     resolves, and a nested SELECT's columns in the nested SELECT's scope."""
     violations = []
-    scopes = _relation_names_by_scope(tree)
+    around = items_around_each(tree)
     for select in tree.find_all(exp.Select):
         am = _alias_map(select, gov_ctx)
         for expr in select.expressions:
             if not _is_star(expr):
                 continue
-            if isinstance(expr, exp.Column) and _names_no_relation(expr, scopes):
+            if isinstance(expr, exp.Column) and _names_no_relation(expr, around):
+                violations.append(_no_relation_violation(expr))
+                continue
+            if isinstance(expr, exp.Column) and _stars_in_other_letters(expr, around, gov_ctx):
                 violations.append(_no_relation_violation(expr))
                 continue
             # A star's columns are the ones the role is served (stage2._expand_star); it is
@@ -1335,10 +1493,13 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
             if star is not None:
                 violations.append(star)
         outputs = _output_names(select)
+        in_view = _in_view_body(select)
         for col in _scope_columns(select):
             tbl_ref = col.table
             col_name = col.name
-            if _names_no_relation(col, scopes):
+            if _names_no_relation(col, around):
+                if _reads_a_returned_row(col):
+                    continue  # the target's row, governed as the target (stage2._returned_rows)
                 violations.append(_no_relation_violation(col))
                 continue
             if col_name in SERVED_WITH_EVERY_TABLE:
@@ -1351,7 +1512,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                 # relationship field): read by the engine to join, never returned (REQ-603).
                 continue
             if not tbl_ref:
-                if _unqualified_refused(col, select, outputs, gov_ctx):
+                if _unqualified_refused(col, select, outputs, gov_ctx, around, in_view):
                     violations.append(
                         ValidationViolation(
                             "V003",
@@ -1359,7 +1520,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                         )
                     )
                 continue
-            named = _qualified_relation(col, gov_ctx, field_named or {})
+            named = _qualified_relation(col, gov_ctx, field_named or {}, around)
             if named is None:
                 violations.append(
                     ValidationViolation(
@@ -1369,15 +1530,17 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                     )
                 )
                 continue
-            if not isinstance(named, int):
-                continue  # _DERIVED: a derived relation's own SELECT is checked where it is
-            tid = named
-            vis = gov_ctx.visible_columns.get(tid)
             # Refuse when no governance data (key absent = fail closed) OR when the role's
-            # visible set exists and excludes this column (REQ-2226, REQ-039).
-            if (tid not in gov_ctx.visible_columns) or (
-                vis is not None and registered_name(gov_ctx, tid, col_name) not in vis
-            ):
+            # visible set exists and excludes this column (REQ-2226, REQ-039). A derived
+            # relation's own SELECT is checked where it is (_DERIVED).
+            refused = isinstance(named, int) and (
+                named not in gov_ctx.visible_columns
+                or (
+                    (vis := gov_ctx.visible_columns[named]) is not None
+                    and read_name(gov_ctx, named, col_name) not in vis
+                )
+            )
+            if refused or (in_view and _may_read_hidden(col, around, gov_ctx, field_named or {})):
                 violations.append(
                     ValidationViolation(
                         "V003",
@@ -1395,7 +1558,9 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
     scope. A star standing as a select-list item is judged apart (:func:`_star_violation`); a
     whole-row ``t.*`` inside an expression (``to_jsonb(c.*)``) is judged here, as a column. In an
     administrator's view body only the select list is judged: its other clauses are the
-    administrator's (REQ-039, amended 2026-11-04)."""
+    administrator's (REQ-039, amended 2026-11-04) -- but for its FROM items, whose values the
+    select list reads (:func:`_in_from_item`, REQ-039 amended 2026-12-26). Those of a query in a
+    condition of the body (``stage2.in_a_condition``) give the select list none."""
     list_items = {id(e) for e in select.expressions}
     in_view = _in_view_body(select)
     return [
@@ -1403,8 +1568,31 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
         for col in _own_scope_nodes(select)
         if isinstance(col, exp.Column)
         and not (isinstance(col.this, exp.Star) and id(col) in list_items)
-        and (not in_view or _in_select_list(col, select))
+        and (
+            not in_view
+            or _in_select_list(col, select)
+            or (_in_from_item(col, select) and not in_a_condition(col))
+        )
     ]
+
+
+#: Where in a FROM item an expression chooses which rows are read, its value read by no column.
+_ROW_CHOOSERS = frozenset({"on", "using", "match_condition", "sample"})
+
+
+def _in_from_item(col: exp.Column, select: exp.Select) -> bool:
+    """Whether ``col`` stands in one of ``select``'s FROM items, not in what chooses its rows (a
+    join's condition, a sample): a table function's argument, an UNNEST, a VALUES row, a LATERAL
+    item, a PIVOT or an UNPIVOT. Each turns what it reads into the columns the select list reads;
+    a PIVOT's FOR column chooses which column a value lands in, so a value told apart by it says
+    it, and a table function's row count says what its arguments are (REQ-039, amended
+    2026-12-26)."""
+    node: exp.Expr = col
+    while node.parent is not None and node.parent is not select:
+        if node.arg_key in _ROW_CHOOSERS:
+            return False
+        node = node.parent
+    return node.parent is select and node.arg_key in ("from_", "joins", "laterals")
 
 
 def _in_select_list(node: exp.Expr, select: exp.Select) -> bool:
@@ -1440,6 +1628,8 @@ def _unqualified_refused(  # REQ-039
     select: exp.Select,
     outputs: set[str],
     gov_ctx: GovernanceContext,
+    around: Around,
+    in_view: bool,
 ) -> bool:
     """Whether the unqualified column ``col`` of ``select`` is refused, resolved as PostgreSQL
     resolves it. A bare ORDER BY key names an output first; any other name an input column first
@@ -1447,30 +1637,125 @@ def _unqualified_refused(  # REQ-039
     relations in scope that have it; failing those it is passed to the engine when a source no
     registry governs is known to provide it (a table function's alias or column, a derived
     table's column, VALUES' column1..N); failing that it is looked up in each enclosing SELECT
-    (an outer reference). A name nothing resolves is refused when a governed relation is in
-    scope (:func:`_unqualified_column_refused`)."""
+    (an outer reference). In a FROM item, only the items before it are in scope. A name nothing
+    resolves is refused when a governed relation is in scope
+    (:func:`_unqualified_column_refused`). ``in_view``: see :func:`_may_read_hidden`."""
     name = col.name
     key = _sort_or_group_key(col, select)
     if key == "order" and name in outputs:
         return False
-    scope: exp.Expr | None = select
-    scope_am = _alias_map(select, gov_ctx, col)
     in_scope: dict[str, int] = {}
-    while isinstance(scope, exp.Select):
-        held = _held_by_registered(name, scope_am, gov_ctx)
-        if held is not None:
-            return held
-        if name in _provided_names(scope, col):
+    for depth, items in enumerate(_items_around(col, around)):
+        if items.write:
+            break
+        held = _held_by_registered(name, _registered(items.seen, gov_ctx), gov_ctx)
+        if held:
+            return True
+        if held is False or name in _provided_names(items.seen):
+            return in_view and _may_read_hidden(col, around, gov_ctx, {})
+        if not depth and key == "group" and name in outputs:
             return False
-        if scope is select and key == "group" and name in outputs:
-            return False
-        in_scope.update({f"{id(scope)}.{alias}": tid for alias, tid in scope_am.items()})
-        scope = _nearest_scope(scope)
-        if isinstance(scope, exp.Select):
-            scope_am = _alias_map(scope, gov_ctx, col)
+        given = [item for item in items.held if shown_to(item, col)]
+        in_scope.update(
+            (f"{depth}.{alias}", tid) for alias, tid in _registered(given, gov_ctx).items()
+        )
     # Nothing resolves the name: refused when a governed relation is in this or an enclosing
     # scope, as a physical column the model does not serve is never passed through.
     return _unqualified_column_refused(name, in_scope, gov_ctx)
+
+
+#: The FROM items around each column reference of a statement (``name_binding.items_around_each``).
+Around = Mapping[int, list[ItemsShown]]
+
+
+def _items_around(col: exp.Column, around: Around) -> list[ItemsShown]:
+    """The FROM items around ``col``, a reference of the statement ``around`` was read of, nearest
+    first."""
+    return around[id(col)]
+
+
+def _registered(items: list[exp.Expr], gov_ctx: GovernanceContext) -> dict[str, int]:
+    """The registered tables among ``items``, by the name each is read by."""
+    return {
+        _called(item): tid
+        for item in items
+        if isinstance(item, exp.Table) and (tid := _resolve_table_id(item, gov_ctx)) is not None
+    }
+
+
+def _called(item: exp.Expr) -> str:
+    """The name the FROM item ``item`` is read by, as it is written: its alias, else a table's
+    name, else a function's -- as PostgreSQL names an unaliased ``generate_series(1, 3)``."""
+    if item.alias:
+        return item.alias
+    if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier):
+        return item.name
+    call = item.this if isinstance(item, (exp.Table, exp.Lateral)) else item
+    if isinstance(call, exp.Func):  # Unnest and GenerateSeries are
+        return pg_call_name(call)
+    return "" if isinstance(call, (exp.Subquery, exp.Values)) else call.name.lower()
+
+
+def _may_read_hidden(  # REQ-039
+    col: exp.Column, around: Around, gov_ctx: GovernanceContext, field_named: Mapping[str, int]
+) -> bool:
+    """Whether an engine may read ``col``, of an administrator's view body, as a column hidden from
+    the reader, past the item its name was found in: no hidden column is missing from what the body
+    reads, as one is from what the reader's own SQL does.
+
+    PostgreSQL reads a qualified column of the relation of that name it is shown, and never as a
+    field of a column of that name; and an item it does not show ``col`` gives it nothing. DuckDB
+    compares names without letter case, and goes past a relation that lacks the column. So the
+    search ends only at an item both read ``col`` of."""
+    registered = model_columns(gov_ctx)
+    for items in _items_around(col, around):
+        ends = False
+        for item in items.named if col.table else items.seen:
+            called = _called(item)
+            if col.table and folded(called) != folded(col.table):
+                continue
+            tid = _resolve_table_id(item, gov_ctx) if isinstance(item, exp.Table) else None
+            if tid is None and isinstance(item, exp.Table) and not item.db:
+                if not names_a_cte_in_scope(item) and item.name not in temp_tables.names():
+                    tid = field_named.get(item.name)
+            if tid is not None and _hides(tid, col.name, gov_ctx):
+                return True
+            if called != col.table and col.table or not any(item is i for i in items.shown):
+                continue
+            ends = (
+                ends
+                or columns_given(item, registered).has(col) is True
+                or (not col.table and col.name in _provided_names([item]))
+            )
+        if ends:
+            return False
+    return False
+
+
+def _hides(tid: int, name: str, gov_ctx: GovernanceContext) -> bool:
+    """Whether ``name``, in any letter case, is a column of table ``tid`` the role is not served.
+    One a served column is published under is that column, whatever else is stored under it."""
+    hidden, served = _hidden_columns(tid, gov_ctx), served_columns(tid, gov_ctx)
+    read = read_name(gov_ctx, tid, name)
+    if read in hidden:
+        return True
+    if read in served or any(folded(name) == folded(c) for c in served):
+        return False
+    return any(folded(name) == folded(c) for c in hidden)
+
+
+def _stars_in_other_letters(  # REQ-039
+    star: exp.Column, around: Around, gov_ctx: GovernanceContext
+) -> bool:
+    """Whether ``star`` (``x.*``) names a registered table only in another letter case: DuckDB
+    reads every column of its governed relation by it, one kept for a join among them."""
+    for items in _items_around(star, around):
+        alike = [i for i in items.named if folded(_called(i)) == folded(star.table)]
+        if any(_called(i) == star.table for i in alike):
+            return False
+        if _registered(alike, gov_ctx):
+            return True
+    return False
 
 
 def _held_by_registered(name: str, am: dict[str, int], gov_ctx: GovernanceContext) -> bool | None:
@@ -1478,7 +1763,7 @@ def _held_by_registered(name: str, am: dict[str, int], gov_ctx: GovernanceContex
     else whether one of those that have it hides it."""
     held = False
     for tid in am.values():
-        reg = registered_name(gov_ctx, tid, name)
+        reg = read_name(gov_ctx, tid, name)
         vis = gov_ctx.visible_columns.get(tid)
         registered = {c for c, _ in gov_ctx.all_columns.get(tid, [])}
         if reg in registered or (vis is not None and reg in vis):
@@ -1488,31 +1773,20 @@ def _held_by_registered(name: str, am: dict[str, int], gov_ctx: GovernanceContex
     return False if held else None
 
 
-def _provided_names(  # REQ-039
-    select: exp.Select,
-    reader: exp.Expr,
-) -> set[str]:
-    """The column names the sources of ``select`` that no registry governs, and ``reader`` may read
-    (``cte_utils.shown_to``), are known to provide:
+def _provided_names(items: list[exp.Expr]) -> set[str]:  # REQ-039
+    """The column names those of ``items`` that no registry governs are known to provide:
     a CTE's or derived table's columns, VALUES' column1..N, a table function's columns or its
     alias, WITH ORDINALITY's ``ordinality``. A registered or unknown table provides none here."""
     names: set[str] = set()
-    for item in _scope_relations(select):
-        if not _in_from_clause(item, select) or not shown_to(item, reader):
-            continue  # a scalar or IN subquery is no source of the scope's names
+    for item in items:
         if isinstance(item, exp.Table) and isinstance(item.this, exp.Identifier):
             if names_a_cte_in_scope(item):
                 names |= _value_columns(item)
             continue
         names |= _source_columns(item)
+        if isinstance(item.this, (exp.Unnest, exp.Values)):  # LATERAL unnest(..), (VALUES ..)
+            names |= _source_columns(item.this)
     return names
-
-
-def _in_from_clause(node: exp.Expr, select: exp.Select) -> bool:
-    """Whether ``node`` stands in ``select``'s FROM clause or one of its joins."""
-    while node.parent is not None and node.parent is not select:
-        node = node.parent
-    return node.parent is select and node.arg_key in ("from", "from_", "joins")
 
 
 def _source_columns(item: exp.Expr) -> set[str]:
@@ -1560,19 +1834,8 @@ def _source_columns(item: exp.Expr) -> set[str]:
 _DERIVED = object()
 
 
-#: The nodes that name a relation a column may be qualified by.
+#: The nodes that name a relation of a FROM.
 _RELATIONS = (exp.Table, exp.Subquery, exp.Lateral, exp.Unnest, exp.Values)
-
-
-def _scope_relations(scope: exp.Expr) -> list[exp.Expr]:
-    """The relations ``scope`` itself names: its FROM items and joins at any depth of
-    parenthesised join groups (a BI tool's left-deep ``((a JOIN b) JOIN c)``), and a DML
-    statement's target -- not those of a SELECT nested in it, which is its own scope."""
-    return [
-        node
-        for node in _own_scope_nodes(scope)
-        if node is not scope and isinstance(node, _RELATIONS)
-    ]
 
 
 def _own_scope_nodes(scope: exp.Expr) -> Iterator[exp.Expr]:
@@ -1585,14 +1848,11 @@ def _own_scope_nodes(scope: exp.Expr) -> Iterator[exp.Expr]:
     return scope.walk(prune=lambda n: n is not scope and isinstance(n, _SCOPES))
 
 
-def _nearest_scope(node: exp.Expr) -> exp.Expr | None:
-    return node.find_ancestor(*_SCOPES)
-
-
 def _qualified_relation(  # REQ-039, REQ-2226
     col: exp.Column,
     gov_ctx: GovernanceContext,
     field_named: Mapping[str, int],
+    around: Around,
 ) -> int | object | None:
     """The registered table a qualified column ``col`` reads, found by its qualifier in the
     column's own SELECT and then each enclosing one (a correlated reference reads an outer
@@ -1600,11 +1860,9 @@ def _qualified_relation(  # REQ-039, REQ-2226
     table no registered table resolves, or no relation at all. None is refused, never read as a
     column there is nothing to check: unresolved, ``o.secret`` was served to a role whose grant
     does not name it (REQ-2226)."""
-    select = _nearest_scope(col)
-    while select is not None:
-        items = [i for i in _scope_relations(select) if shown_to(i, col)]
-        for item in items:
-            if item.alias_or_name != col.table:
+    for items in _items_around(col, around):
+        for item in items.named:
+            if _called(item) != col.table:
                 continue
             if not isinstance(item, exp.Table) or not isinstance(item.this, exp.Identifier):
                 return _DERIVED
@@ -1614,12 +1872,11 @@ def _qualified_relation(  # REQ-039, REQ-2226
             if tid is None and not item.db:
                 tid = field_named.get(item.name)
             return tid
-        if any(col.table in _value_columns(item) for item in items):
+        if any(col.table in _value_columns(item) for item in items.named):
             # ``"__b"."n"`` over ``UNNEST($1) AS _uw0(__b)``, ``"m"."k"`` over ``FROM _w0`` whose
             # SELECT gives ``m``: the qualifier is a value column of a derived relation, a field
             # of which the column reads -- checked where that relation's own SELECT is.
             return _DERIVED
-        select = _nearest_scope(select)
     return None
 
 
@@ -1658,7 +1915,7 @@ def _unqualified_column_refused(  # REQ-039, REQ-2190
     does not serve is never passed through."""
     holders: list[int] = []
     for tid in am.values():
-        name = registered_name(gov_ctx, tid, col_name)
+        name = read_name(gov_ctx, tid, col_name)
         vis = gov_ctx.visible_columns.get(tid)
         registered = {c for c, _ in gov_ctx.all_columns.get(tid, [])}
         if name in registered or (vis is not None and name in vis):
@@ -1694,7 +1951,7 @@ def _hidden_join_keys(  # REQ-039
     for join in select.args.get("joins") or []:
         for key in join.args.get("using") or []:
             if any(
-                registered_name(gov_ctx, tid, key.name) in _hidden_columns(tid, gov_ctx)
+                read_name(gov_ctx, tid, key.name) in _hidden_columns(tid, gov_ctx)
                 for tid in am.values()
             ):
                 violations.append(
@@ -1752,49 +2009,34 @@ def served_columns(tid: int, gov_ctx: GovernanceContext) -> list[str]:
 _SCOPES = (exp.Select, exp.Update, exp.Delete, exp.Insert, exp.Merge)
 
 
-def _relation_names_by_scope(tree: exp.Expr) -> dict[int, set[str]]:
-    """The names a column may be qualified by in each scope of ``tree`` (by ``id`` of its
-    statement node): each FROM item's alias, else a table's name, else a function's name -- as
-    PostgreSQL names an unaliased ``generate_series(1, 3)``. A CTE's name is listed where the CTE
-    is declared; it is a relation where it is read. A derived FROM item's value columns
+def _names_no_relation(col: exp.Column, around: Around) -> bool:  # REQ-039
+    """Whether ``col`` is qualified by a name that matches no relation it may read in its own scope
+    or any enclosing one -- compared exactly, in the reading of the statement ``around`` was taken
+    from. PostgreSQL refuses it (a missing FROM-clause entry); governance refuses it before that,
+    never reading it as a column it need not check. A derived FROM item's value columns
     (:func:`_value_columns`) are names too, each a value whose fields a qualified column reads --
     ``"__b"."n"`` over ``UNNEST($1) AS _uw0(__b)``, as REQ-2176 unwinds the rows a write gave;
     ``"m"."k"`` over a WITH's rows carrying the map ``m``."""
-    names: dict[int, set[str]] = {}
-    for scope in tree.find_all(*_SCOPES):
-        for item in _scope_relations(scope):
-            names.setdefault(id(scope), set()).update(_value_columns(item))
-    for node in tree.find_all(exp.TableAlias, exp.Table, exp.Unnest):
-        if isinstance(node, exp.TableAlias):
-            name = node.name
-        elif node.alias:
-            continue  # its TableAlias names it
-        elif isinstance(node, exp.Table) and isinstance(node.this, exp.Identifier):
-            name = node.name
-        else:
-            fn = node.this if isinstance(node, exp.Table) else node
-            if fn is None:
-                continue
-            name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
-        scope = node.find_ancestor(*_SCOPES)
-        if name and scope is not None:
-            names.setdefault(id(scope), set()).add(name)
-    return names
+    return bool(col.table) and not any(
+        _called(item) == col.table or col.table in _value_columns(item)
+        for items in _items_around(col, around)
+        for item in items.named
+    )
 
 
-def _names_no_relation(col: exp.Column, scopes: dict[int, set[str]]) -> bool:  # REQ-039
-    """Whether ``col`` is qualified by a name that matches no relation in its own scope or any
-    enclosing one -- compared exactly, in the reading of the statement ``scopes`` was taken from.
-    PostgreSQL refuses it (a missing FROM-clause entry); governance refuses it before that, never
-    reading it as a column it need not check."""
-    if not col.table:
+def _reads_a_returned_row(col: exp.Column) -> bool:  # REQ-039
+    """Whether ``col``, qualified by a name no relation round it goes by, reads ``old`` or ``new``
+    of a write whose RETURNING it stands in: the row before the write or after it (PostgreSQL
+    18), which no FROM names."""
+    said = col.args.get("table")
+    if not isinstance(said, exp.Identifier) or col.args.get("db") is not None:
         return False
-    scope = col.find_ancestor(*_SCOPES)
-    while scope is not None:
-        if col.table in scopes.get(id(scope), ()):
-            return False
-        scope = scope.find_ancestor(*_SCOPES)
-    return True
+    if (said.name if said.quoted else said.name.lower()) not in ("old", "new"):
+        return False
+    returning = col.find_ancestor(exp.Returning)
+    return returning is not None and isinstance(
+        returning.parent, (exp.Update, exp.Delete, exp.Insert, exp.Merge)
+    )
 
 
 def _no_relation_violation(col: exp.Column) -> ValidationViolation:
@@ -1816,7 +2058,7 @@ def _filters_plaintext(gov_ctx: GovernanceContext, tid: int, col_name: str) -> b
     column's predicates read its fake -- the faked projection of its table -- never the real value
     (REQ-1494), so it may be filtered on. So may an entity's name withheld by its source
     (REQ-2281, amended 2026-12-23): the governed relation gives the name or NULL."""
-    entry = gov_ctx.masking_rules.get((tid, registered_name(gov_ctx, tid, col_name)))
+    entry = gov_ctx.masking_rules.get((tid, read_name(gov_ctx, tid, col_name)))
     if entry is None:
         return False
     from provisa.security.masking import bars_conditions
@@ -1839,7 +2081,19 @@ def _check_xml_mappings(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-216
 _NOT_SERVED = {
     "server": "it reads or acts on its server, outside the tables a statement is governed by",
     "own": "it is the product's own",
+    "named": "with more than one argument it raises an error under a name the statement chooses",
 }
+
+
+def not_served(name: str, why: str) -> ValidationViolation:
+    """V007 of the function ``name``, for the reason ``why`` (:data:`_NOT_SERVED`)."""
+    return ValidationViolation("V007", f"Function {name!r} is not served: {_NOT_SERVED[why]}")
+
+
+#: A function that raises an error of the code its first argument gives (Trino's ``fail(code,
+#: message)``): the name of that error is what a source's error is told by, so a statement could
+#: choose it by a row's value.
+_NAMES_ITS_ERROR = "fail"
 
 
 def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ-001
@@ -1853,7 +2107,8 @@ def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ
     the product's own inside a view's body is governance's (a mask on the view's own table,
     mv.view_read._with_own_rules) or the administrator's, marked where it was expanded
     (``view_expand.VIEW_MARK``), which no statement a role writes can name. The XML mappings are
-    refused by their own rule (:func:`_check_xml_mappings`)."""
+    refused by their own rule (:func:`_check_xml_mappings`). ``fail`` with more than one argument is
+    refused wherever it is called: it raises an error under the name its code gives."""
     names_a_table = any(
         isinstance(tbl.this, exp.Identifier) and not names_a_cte_in_scope(tbl)
         for tbl in tree.find_all(exp.Table)
@@ -1866,10 +2121,9 @@ def _check_server_functions(tree: exp.Expr) -> list[ValidationViolation]:  # REQ
             continue
         if why is not None and name not in MAPPINGS:
             refused[name] = why
-    return [
-        ValidationViolation("V007", f"Function {name!r} is not served: {_NOT_SERVED[why]}")
-        for name, why in sorted(refused.items())
-    ]
+        elif name == _NAMES_ITS_ERROR and len(call.expressions) > 1:
+            refused[name] = "named"
+    return [not_served(name, why) for name, why in sorted(refused.items())]
 
 
 def _check_masked_in_xmltable(  # REQ-040, REQ-2167
@@ -1880,12 +2134,12 @@ def _check_masked_in_xmltable(  # REQ-040, REQ-2167
     Masks are written on the statement's projections and visibility checked on its select lists,
     and XMLTABLE is in FROM, so its rows would come from the plaintext."""
     violations = []
-    scopes = _relation_names_by_scope(tree)
+    around = items_around_each(tree)
     for select in tree.find_all(exp.Select):
         am = _alias_map(select, gov_ctx)
         for table in select.find_all(exp.XMLTable):
             for col in table.find_all(exp.Column):
-                if _names_no_relation(col, scopes):
+                if _names_no_relation(col, around):
                     violations.append(_no_relation_violation(col))
                     continue
                 tids = [am[col.table]] if col.table in am else []
@@ -1902,7 +2156,7 @@ def _check_masked_in_xmltable(  # REQ-040, REQ-2167
                     # Refuse when no governance data (key absent = fail closed) OR when the role's
                     # visible set exists and excludes this column (REQ-039).
                     if (tid not in gov_ctx.visible_columns) or (
-                        vis is not None and registered_name(gov_ctx, tid, col.name) not in vis
+                        vis is not None and read_name(gov_ctx, tid, col.name) not in vis
                     ):
                         violations.append(
                             ValidationViolation(
@@ -1927,7 +2181,7 @@ def _check_masked_in_predicate(  # REQ-040, REQ-263
     """Reject masked columns in WHERE/HAVING — they would filter on plaintext,
     allowing inference of the unmasked value despite output masking."""
     violations = []
-    scopes = _relation_names_by_scope(tree)
+    around = items_around_each(tree)
     for select in tree.find_all(exp.Select):
         am = _alias_map(select, gov_ctx)
         for clause in (select.args.get("where"), select.args.get("having")):
@@ -1936,7 +2190,7 @@ def _check_masked_in_predicate(  # REQ-040, REQ-263
             for col in clause.find_all(exp.Column):
                 col_name = col.name
                 tbl_ref = col.table
-                if _names_no_relation(col, scopes):
+                if _names_no_relation(col, around):
                     violations.append(_no_relation_violation(col))
                     continue
                 if approved_join_key(col, gov_ctx):

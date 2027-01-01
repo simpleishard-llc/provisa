@@ -12,6 +12,8 @@
 
 import { useCallback, useState } from "react";
 import { useCodeResolvers } from "../../hooks/useAdminQueries";
+import { REQUEST_QUEUED } from "../../hooks/useMaterializeBecomesRequest";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { serverMessage } from "../../i18n/serverMessage";
 import type { ListedTable, MutationResult } from "../../types/admin";
 import { NEEDS_REBUILD_EVERY, rebuildEverySeconds } from "./incrementalOption";
@@ -44,6 +46,14 @@ export function useCodeResolverForm(page: CodeResolverFormPage) {
     page;
   // The form changes an existing set, whose id and kind stay as they are.
   const changing = form.targetType === "resolver" && form.originalId !== "";
+  // The matches are a materialized view calling the resolver over the two tables (REQ-2249): a new
+  // set makes it, and another resolver or table changes its query (REQ-2516).
+  const stored = changing ? codeResolvers.find((c) => c.id === form.originalId) : undefined;
+  const rewritesMatches =
+    form.targetType === "resolver" &&
+    (stored?.resolver !== form.resolver ||
+      stored?.sourceTable !== form.sourceTableId ||
+      stored?.targetTable !== form.targetTableId);
 
   const save = useCallback(async () => {
     if (!form.id || !form.sourceTableId || !form.sourceColumn) return;
@@ -90,8 +100,12 @@ export function useCodeResolverForm(page: CodeResolverFormPage) {
       setSaveProblem(serverMessage(result, result.message));
       return;
     }
-    // The set's one relationship opens: its junction, named by the set's id (REQ-2249).
-    detail.open(form.id);
+    if (result.code === REQUEST_QUEUED) {
+      notifySuccess(serverMessage(result, result.message)); // REQ-2516: nothing of it is made yet
+    } else {
+      // The set's one relationship opens: its junction, named by the set's id (REQ-2249).
+      detail.open(form.id);
+    }
     setForm(EMPTY_FORM);
     setShowForm(false);
   }, [
@@ -143,5 +157,5 @@ export function useCodeResolverForm(page: CodeResolverFormPage) {
     [codeResolvers, detail, setForm, setSaveProblem, setShowForm],
   );
 
-  return { saving, changing, save, retire, change };
+  return { saving, changing, rewritesMatches, save, retire, change };
 }

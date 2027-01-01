@@ -172,7 +172,7 @@ async def _grpc_plans(door: _Door) -> list[Any]:
     ctx, schema = door.surface.context, door.surface.schema
     if type_name.endswith("Aggregate") or type_name.endswith("GroupBy"):
         return await _graphql_plans(
-            door, aggregate_graphql_text(ctx, type_name, body, door.role_id), None
+            door, aggregate_graphql_text(ctx, type_name, body, door.role_id, schema=schema), None
         )
     text, variables, _mask = row_read_graphql(
         ctx, schema, type_name, int(body.get("limit", 100)), body, door.role_id

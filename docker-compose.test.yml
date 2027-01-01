@@ -154,7 +154,12 @@ services:
       - "${GREENPLUM_PORT:-15432}:5432"
     healthcheck:
       # gpadmin's login shell is dash — use POSIX `.` (not bash `source`) to load greenplum_path.sh.
-      test: ["CMD-SHELL", "su - gpadmin -c '. /opt/greenplum-db-6.8.1/greenplum_path.sh && psql -p 5432 -d postgres -Atc \"select 1\"' 2>/dev/null | grep -qx 1 || exit 1"]
+      # Healthy only once the image's start chain has passed its restart: install_and_start_gpdb.sh
+      # runs gpinitsystem (whose first master already answers), opens pg_hba.conf to every host and
+      # restarts the cluster (gpstop, gpstart); a client connecting then is dropped. Only after that
+      # does /entrypoint.sh create the database testdb (its GP_DB default; it never exits), so a
+      # connection to testdb over TCP, the path a host client takes, means the restart is over.
+      test: ["CMD-SHELL", "su - gpadmin -c '. /opt/greenplum-db-6.8.1/greenplum_path.sh && psql -h 127.0.0.1 -p 5432 -d testdb -Atc \"select 1\"' 2>/dev/null | grep -qx 1 || exit 1"]
       interval: 10s
       timeout: 10s
       retries: 40
@@ -496,7 +501,8 @@ services:
     command: ["QuickStart", "-type", "batch"]
     ports:
       - "${PINOT_CONTROLLER_PORT:-9010}:9000"
-      - "${PINOT_BROKER_PORT:-8099}:8099"
+      # QuickStart's broker listens on 8000 (QuickstartRunner's first broker port), not 8099.
+      - "${PINOT_BROKER_PORT:-8099}:8000"
     environment:
       JAVA_OPTS: "-Xms256M -Xmx1G"
     healthcheck:

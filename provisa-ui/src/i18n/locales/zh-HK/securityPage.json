@@ -127,6 +127,7 @@
     },
     "reachHeading": "可達範圍",
     "restrictedColumns": "受限欄位",
+    "restrictedColumnsCount": "受限欄位 ({{count}})",
     "reachError": "無法讀取該角色的欄位限制：{{reason}}",
     "restrictedColumn": "<column>{{column}}</column>，限於 <role>{{role}}</role>"
   }

@@ -79,14 +79,14 @@ COLUMN_FIELDS = (
 )
 TABLE_FIELDS = (
     "id version sourceId domainId schemaName tableName alias description watermarkColumn changeSignal "
-    "probeQuery probeType viewSql dqContract profilerSourceId queryTemplate fileGlob "
-    "sourceFileColumn importSet arguments landingFilter readWait loadProtected offPeakWindow "
+    "probeQuery probeType freshnessCommand viewSql dqContract profilerSourceId queryTemplate fileGlob "
+    "sourceFileColumn importSet arguments landingFilter readWait freshnessGate loadProtected offPeakWindow "
     "offPeakTz "
     "materialize mvRefreshInterval mvDebounceQuiet mvDebounceMaxDelay pushDebounceQuiet "
     "pushDebounceMaxDelay mvConsistency mvPreprocess mvHoldOnFailingChecks businessKey "
     "validTime recordedTime mvPersist mvIncremental mvCalendar mvGrain mvAllowedLateness "
     "mvExpectedEvents mvBusinessDayGrain modelingRole modelingHistory productIds enableAggregates "
-    "enableGroupBy approvalHook uniqueConstraints { name columns } "
+    "enableGroupBy approvalHook mdmMapping uniqueConstraints { name columns } "
     "live { strategy watermarkColumn pollInterval queryId kafka { topic format keyColumn landingTimeColumn } "
     "outputs { type topic keyColumn bootstrapServers role } } "
     f"columns {{ {COLUMN_FIELDS} }}"
@@ -101,6 +101,7 @@ _TABLE_EMPTY_IS_NULL = (
     "changeSignal",
     "probeQuery",
     "probeType",
+    "freshnessCommand",
     "viewSql",
     "dqContract",
     "profilerSourceId",
@@ -119,6 +120,7 @@ _TABLE_AS_IS = (
     "schemaName",
     "tableName",
     "readWait",
+    "freshnessGate",
     "loadProtected",
     "offPeakWindow",
     "offPeakTz",
@@ -142,6 +144,7 @@ _TABLE_AS_IS = (
     "enableAggregates",
     "enableGroupBy",
     "approvalHook",
+    "mdmMapping",
 )
 _COLUMN_EMPTY_IS_NULL = (
     "alias",

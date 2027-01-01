@@ -1,6 +1,6 @@
 {
   "mcpServerTab": {
-    "intro": "The Model Context Protocol (MCP) server exposes governed catalog discovery and SQL execution to external AI agents. Every call is governed by the caller's role, and the server never defaults to admin.",
+    "intro": "The Model Context Protocol (MCP) server exposes governed catalog discovery and SQL execution to AI clients. Every call is governed by the caller's role, and the server never defaults to admin.",
     "loading": "Loading…",
     "statusLabel": "Status",
     "statusEnabled": "Enabled",

@@ -256,6 +256,7 @@ def _check(
             re.search(r"^ENCRYPTION_KEY_SECRET=.*$", _SCRIPT.read_text(), re.M).group(0),
             _function("key_fingerprint"),
             _function("recorded_key_fingerprint"),
+            _function("held_key_fingerprint"),
             _function("release_key_matches"),
             "release_key_matches provisa-saas-coordinator-old",
             "echo KEY-MATCHES",
@@ -496,6 +497,30 @@ def test_the_release_checks_the_key_after_waking_the_old_coordinator_and_before_
     )
     assert body.index("release_preflight") < body.index("wake_and_hold") < check
     assert check < body.index("release_create")
+
+
+def test_the_release_checks_the_old_control_dbs_schema_before_creating_the_slot():
+    """521: the live control DB's CHECK constraints were older than schema.sql, and the release
+    arm ran no schema check at all."""
+    arms = _SCRIPT.read_text().rsplit('case "$TARGET" in', 1)[1]
+    arm = re.search(r"^  release\)\n(.*?);;$", arms, re.M | re.S)
+    assert arm is not None
+    body = arm.group(1)
+    check = body.index(
+        'phase_reached created || release_schema_check "$(slot_coordinator "$OLD_SLOT")"'
+    )
+    assert body.index("wake_and_hold") < check < body.index("release_create")
+    found = re.search(r"^release_schema_check\(\) \{\n(.*?)^\}", _SCRIPT.read_text(), re.M | re.S)
+    assert found is not None
+    body = found.group(1)
+    # Against the tag's schema.sql, which the new pair lays out, not the checkout's.
+    assert (
+        'git -C "$REPO" show "$RELEASE_TAG:provisa/core/schema.sql" > "$STAGE/release-schema.sql"'
+        in body
+    )
+    assert 'NODE="$1" preflight_schema_types "$STAGE/release-schema.sql"' in body
+    assert body.index("fetch_release_tag") < body.index("preflight_schema_types")
+    assert "exit 1" in body
 
 
 def test_the_runbook_says_how_the_secret_is_set_to_the_current_key():

@@ -23,7 +23,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from provisa.cypher.expr_parser import CypherExprParseError, parse_expression
-from provisa.gql.expr_ast import CypherExpr, Variable, walk
+from provisa.gql import virtual
+from provisa.gql.expr_ast import (
+    CypherExpr,
+    FunctionCall,
+    ListLiteral,
+    Parameter,
+    Variable,
+    walk,
+)
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap
@@ -41,6 +49,7 @@ from provisa.gql.mistakes import (
 )
 from provisa.gql.translator_types import CypherMistake
 from provisa.gql.ir import (
+    INLINE_PREFIX,
     CreateClause,
     DeleteClause,
     MergeClause,
@@ -229,10 +238,6 @@ def _tokenize(text: str) -> tuple[list[Token], list[str]]:
 # ---------------------------------------------------------------------------
 
 
-#: The prefix of the name an anonymous pattern with an inline property map is given.
-INLINE_PREFIX = "__inline"
-
-
 def _in_scope(pipeline: list) -> list[str]:
     """The variables in scope after ``pipeline``: what its last WITH carries, and what each clause
     after it binds, in the order bound."""
@@ -240,6 +245,9 @@ def _in_scope(pipeline: list) -> list[str]:
 
     scope: list[str] = []
     for step in pipeline:
+        if isinstance(step, CallSubquery):
+            scope.extend(n for n in step.returned if n not in scope)
+            continue
         if isinstance(step, WithClause):
             scope = []
             for item in step.items:
@@ -454,6 +462,9 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
         # REQ-2176: whether write clauses are read (parse_cypher_statement); a write pattern's
         # inline properties are then expressions, and its anonymous nodes stay anonymous.
         self._writes = writes
+        # REQ-2168: the steps of a call of apoc.create.vNode and its like that starts the statement,
+        # and the variable they bind: what it returns where it stands alone.
+        self._made_alone: tuple[list, str] | None = None
         self._write_pattern = False
 
     # --- helpers ---
@@ -549,6 +560,10 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
         call_subqueries: list[CallSubquery] = []
         union_parts: list[tuple[CypherAST, bool]] = []
 
+        def _scope() -> list[str]:
+            held = CypherAST(pipeline, None, [], None, None, call_subqueries=call_subqueries)
+            return _in_scope(held.steps)
+
         def _flush_match_step() -> None:
             nonlocal current_matches, current_where
             if current_matches:
@@ -597,7 +612,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             elif kw == "WITH":
                 self._advance()
                 _flush_match_step()
-                pipeline.append(self._parse_with(_in_scope(pipeline)))
+                pipeline.append(self._parse_with(_scope()))
 
             elif kw == "UNWIND":
                 self._advance()
@@ -610,9 +625,12 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                 if _next is not None and _next.type == "IDENT":
                     # REQ-2168: a procedure called in the statement, its rows a source.
                     _flush_match_step()
-                    pipeline.append(self._parse_procedure_call(pipeline))
+                    pipeline.extend(self._parse_procedure_call(pipeline))
                 else:
-                    call_subqueries.append(self._parse_call_subquery())
+                    # What follows it goes on from its rows, so it closes the MATCH before it.
+                    _flush_match_step()
+                    call = self._parse_call_subquery()
+                    call_subqueries.append(dataclasses.replace(call, at=len(pipeline)))
 
             elif kw == "UNION":
                 self._advance()
@@ -628,7 +646,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             elif kw == "RETURN":
                 self._advance()
                 _flush_match_step()
-                return_clause = self._parse_return(_in_scope(pipeline))
+                return_clause = self._parse_return(_scope())
 
             elif self._writes and kw in _WRITE_KEYWORDS:
                 _flush_match_step()
@@ -660,19 +678,19 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
         _flush_match_step()
 
         # A call standing alone returns what it yields (openCypher's StandaloneCall, REQ-572).
+        alone: list[str] = []
+        if len(pipeline) == 1 and isinstance(pipeline[0], ProcedureCall):
+            alone = [variable for _, variable in pipeline[0].yields]
+        elif self._made_alone is not None and pipeline == self._made_alone[0]:
+            alone = [self._made_alone[1]]
         if (
             return_clause is None
-            and len(pipeline) == 1
-            and isinstance(pipeline[0], ProcedureCall)
-            and pipeline[0].yields
+            and alone
             and not (call_subqueries or union_parts or order_by or skip is not None)
             and limit is None
         ):
             return_clause = ReturnClause(
-                items=[
-                    ReturnItem(expression=Variable(name=variable), name=variable)
-                    for _, variable in pipeline[0].yields
-                ]
+                items=[ReturnItem(expression=Variable(name=v), name=v) for v in alone]
             )
 
         if return_clause is None and not call_subqueries and not self._has_write(pipeline):
@@ -776,7 +794,13 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                     break
                 depth -= 1
             elif depth == 0 and (
-                t.type in stop_types or (t.type == "IDENT" and t.value.upper() in _CLAUSE_KEYWORDS)
+                t.type in stop_types
+                or (
+                    t.type == "IDENT"
+                    and t.value.upper() in _CLAUSE_KEYWORDS
+                    # A keyword after a dot is a property's name (row.order), no clause.
+                    and not (read and read[-1].type == "DOT")
+                )
             ):
                 break
             read.append(self._advance())
@@ -1103,13 +1127,29 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             every_hop=every_hop,
         )
 
+    def _map_key(self) -> str:
+        """A map's key. A quoted key holding a colon (`a:b`) is one name: _tokenize reads it as
+        the parts of a compound label, each at the quoted name's position, which joined give it."""
+        first = self._expect("IDENT")
+        parts = [first.value]
+        while (
+            (colon := self._peek())
+            and colon.type == "COLON"
+            and colon.pos == first.pos
+            and self._pos + 1 < len(self._tokens)
+            and self._tokens[self._pos + 1].pos == first.pos
+        ):
+            self._advance()
+            parts.append(self._expect("IDENT").value)
+        return ":".join(parts)
+
     def _parse_map_literal(self) -> tuple[dict[str, Any], dict[str, str]]:
         """A ``{key: value, ...}`` map: each value, and its text as the statement writes it."""
         self._expect("LBRACE")
         props: dict[str, Any] = {}
         text: dict[str, str] = {}
         while (_tmp := self._peek()) and _tmp.type != "RBRACE":
-            key = self._expect("IDENT").value
+            key = self._map_key()
             self._expect("COLON")
             written = self._peek()
             if self._write_pattern:
@@ -1250,6 +1290,21 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             items.extend(self._parse_return_items())
         return items
 
+    def _calls_next(self, before: Token) -> bool:
+        """Whether a CALL clause begins here, after ``before`` (WITH n CALL proc(n)): the word
+        and then a procedure's name or a subquery, not a property's or a variable's name."""
+        t, *after = self._tokens[self._pos : self._pos + 2]
+        return (
+            t.type == "IDENT"
+            and t.value.upper() == "CALL"
+            and before.type != "DOT"
+            and bool(after)
+            and (
+                after[0].type == "LBRACE"
+                or (after[0].type == "IDENT" and after[0].value.upper() != "AS")
+            )
+        )
+
     def _parse_return_items(self) -> list[ReturnItem]:
         items: list[ReturnItem] = []
         _stop_kws = {
@@ -1290,7 +1345,15 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                         and bool(read)
                         and read[-1].value.upper() in ("STARTS", "ENDS")
                     )
-                    stops = t.type == "COMMA" or t.value.upper() in (_stop_kws | {"AS"})
+                    stops = (
+                        t.type == "COMMA"
+                        # A word after a dot is a part of a name (apoc.create.vNode).
+                        or (
+                            t.value.upper() in (_stop_kws | {"AS"})
+                            and not (read and read[-1].type == "DOT")
+                        )
+                        or (bool(read) and self._calls_next(read[-1]))
+                    )
                     if stops and not in_operator:
                         break
                 read.append(self._advance())
@@ -1336,14 +1399,20 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
 
     # --- CALL procedure ---
 
-    def _parse_procedure_call(self, pipeline: list) -> "ProcedureCall | MatchStep":  # REQ-2168
+    def _parse_procedure_call(self, pipeline: list) -> list:  # REQ-2168
         """Parse ``ns.name(args) YIELD col [AS var], … [WHERE …]`` after CALL. A call composed
-        in a statement names what it yields: its rows are a source the rest of it reads."""
+        in a statement names what it yields: its rows are a source the rest of it reads. The steps
+        it is: the call itself, or what one compiled into the statement stands for."""
         name = [self._expect("IDENT").value]
         while (t := self._peek()) is not None and t.type == "DOT":
             self._advance()
             name.append(self._expect("IDENT").value)
         proc = ".".join(name)
+        made = virtual.PROCEDURES.get(proc.lower())
+        if made is not None and not pipeline and self._peek_val() in (None, "YIELD"):
+            # REQ-2001: a standalone call without parentheses takes the parameters its arguments
+            # are named after.
+            return self._virtual_call(proc, [Parameter(name=n) for n in made[0]], pipeline)
         if (t := self._peek()) is None or t.type != "LPAREN":
             # REQ-2001: only a standalone call binds its arguments from same-named parameters.
             raise CypherParseError(
@@ -1373,6 +1442,8 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             current.append(self._advance().value)
         if current or args:
             args.append(" ".join(current))
+        if made is not None:
+            return self._virtual_call(proc, [parse_expression(a) for a in args], pipeline)
         yields: list[tuple[str, str]] = []
         # No YIELD: a VOID command's call, which yields nothing and keeps every row (REQ-2001);
         # a command with outputs is refused once it is known (cypher_commands.put_command_rows).
@@ -1385,18 +1456,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                 f"CALL {proc}(…) YIELD column [AS variable], …"
             )
         if self._opt_keyword("YIELD"):
-            while True:
-                if (t := self._peek()) is not None and t.type == "STAR":
-                    raise CypherParseError(
-                        f"CALL {proc} … YIELD * is not read in a larger statement; name the columns"
-                    )
-                column = self._expect("IDENT").value
-                variable = self._expect("IDENT").value if self._opt_keyword("AS") else column
-                yields.append((column, variable))
-                if (t := self._peek()) is None or t.type != "COMMA":
-                    break
-                self._advance()
-            where = _where(self._parse_where()) if self._opt_keyword("WHERE") else None
+            yields, where = self._parse_yield(proc)
         call = ProcedureCall(
             name=proc,
             args=[parse_expression(a) for a in args],
@@ -1404,8 +1464,66 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
             where=where,
         )
         if proc.lower() in _PATH_PROCEDURES:
-            return _path_procedure(call, self._pos, pipeline)
-        return call
+            return [_path_procedure(call, self._pos, pipeline)]
+        return [call]
+
+    def _parse_yield(self, proc: str) -> tuple[list[tuple[str, str]], WhereClause | None]:
+        """What follows YIELD: each column with the variable it is bound to, and the WHERE."""
+        yields: list[tuple[str, str]] = []
+        while True:
+            if (t := self._peek()) is not None and t.type == "STAR":
+                raise CypherParseError(
+                    f"CALL {proc} … YIELD * is not read in a larger statement; name the columns"
+                )
+            column = self._expect("IDENT").value
+            variable = self._expect("IDENT").value if self._opt_keyword("AS") else column
+            yields.append((column, variable))
+            if (t := self._peek()) is None or t.type != "COMMA":
+                break
+            self._advance()
+        return yields, _where(self._parse_where()) if self._opt_keyword("WHERE") else None
+
+    def _virtual_call(self, proc: str, args: list[CypherExpr], pipeline: list) -> list:
+        """``CALL apoc.create.vNode(…) YIELD node`` and its like (REQ-2168) as the steps that bind
+        what it makes: ``UNWIND [apoc.create.vNode(…)] AS node``, and for vNodes one node for each
+        map of its list."""
+        takes, column = virtual.PROCEDURES[proc.lower()]
+        if len(args) != len(takes):
+            raise CypherParseError(f"CALL {proc} takes ({', '.join(takes)})")
+        variable, where = column, None
+        if self._opt_keyword("YIELD"):
+            yields, where = self._parse_yield(proc)
+            if [c for c, _ in yields] != [column]:
+                raise CypherParseError(f"CALL {proc} yields {column}")
+            variable = yields[0][1]
+        elif pipeline or self._peek() is not None:
+            raise CypherParseError(
+                f"CALL {proc}: name the column it returns with YIELD: "
+                f"CALL {proc}(…) YIELD {column} [AS variable]"
+            )
+        steps: list = []
+        name = proc
+        if proc.lower() == virtual.VNODES:
+            given = f"_vnode{self._pos}"
+            steps.append(UnwindClause(expression=args[1], variable=given))
+            name, args = virtual.VNODE, [args[0], Variable(name=given)]
+        made = ListLiteral(items=[FunctionCall(name=name, args=args)])
+        steps.append(UnwindClause(expression=made, variable=variable))
+        if where is not None:
+            carried = [*_in_scope([*pipeline, *steps[:-1]]), variable]
+            steps.append(
+                WithClause(
+                    items=[
+                        ReturnItem(expression=Variable(name=n), name=n)
+                        for n in dict.fromkeys(carried)
+                        if not n.startswith("_vnode")
+                    ],
+                    where=where,
+                )
+            )
+        if not pipeline:
+            self._made_alone = (list(steps), variable)
+        return steps
 
     # --- CALL subquery ---
 
@@ -1461,7 +1579,7 @@ class _Parser:  # REQ-345, REQ-346, REQ-347, REQ-348, REQ-571
                 else:
                     break
             # Only treat as correlated if followed by a statement-starting keyword
-            _BODY_START = {"MATCH", "OPTIONAL", "UNWIND", "WITH", "CALL"}
+            _BODY_START = {"MATCH", "OPTIONAL", "UNWIND", "WITH", "CALL", "RETURN"}
             if (
                 imported_vars
                 and i < len(inner_tokens)
@@ -1600,8 +1718,23 @@ def parse_cypher(  # REQ-345, REQ-346, REQ-571
     return ast
 
 
+def _write_word(tokens: list[Token]) -> str | None:
+    """The first write clause's keyword among ``tokens``; a word after a dot is a part of a name
+    (apoc.create.vNode, REQ-2168), never a clause."""
+    for before, token in zip([None, *tokens], tokens):
+        named = before is not None and before.type == "DOT"
+        if token.type == "IDENT" and token.value.upper() in _WRITE_KEYWORDS and not named:
+            return token.value.upper()
+    return None
+
+
 def _names_write_clause(tokens: list[Token]) -> bool:
-    return any(t.type == "IDENT" and t.value.upper() in _WRITE_KEYWORDS for t in tokens)
+    return _write_word(tokens) is not None
+
+
+def _drops_index(tokens: list[Token]) -> bool:
+    words = [t.value.upper() for t in tokens]
+    return ("DROP", "INDEX") in zip(words, words[1:])
 
 
 def _calls_write_mode(tokens: list[Token]) -> bool:
@@ -1633,9 +1766,10 @@ def has_write_clause(query: str) -> bool:
 
 def writes_in(query: str) -> bool:
     """Whether the statement writes, so its graph session is bound for it alone (REQ-2176): it
-    holds a write clause, or calls a graph algorithm in its write mode (REQ-2448)."""
+    holds a write clause, drops a session index, or calls a graph algorithm in its write mode
+    (REQ-2448)."""
     tokens, _ = _tokenize(_normalize_legacy_params(query))
-    return _names_write_clause(tokens) or _calls_write_mode(tokens)
+    return _names_write_clause(tokens) or _drops_index(tokens) or _calls_write_mode(tokens)
 
 
 def parse_cypher_statement(  # REQ-2176, REQ-2135
@@ -1669,8 +1803,14 @@ def _parse_statement(query: str) -> CypherAST:
     refuse_cypher_definition(query)
     # A write reached the read parser: the write path did not read it. Its refusal says why --
     # the form it is in, or MERGE / DETACH DELETE / REMOVE -- never that writes are unsupported.
-    tokens_raw = re.findall(r"\b\w+\b", query)
-    written = next((tok.upper() for tok in tokens_raw if tok.upper() in _WRITE_KEYWORDS), None)
+    # A word inside a string or a comment writes nothing.
+    written = _write_word(
+        [
+            Token(m.lastgroup, m.group(), m.start())
+            for m in _MASTER_RE.finditer(query)
+            if m.lastgroup is not None and m.lastgroup not in ("SKIP_WS", "NEWLINE", "COMMENT")
+        ]
+    )
     if written is not None:
         from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write
 

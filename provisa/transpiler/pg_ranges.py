@@ -38,7 +38,7 @@ from dataclasses import dataclass, replace
 import sqlglot.expressions as exp
 
 from provisa.core import pg_range
-from provisa.core.pg_error import MARK, PostgresError
+from provisa.core.pg_error import END, MARK, PostgresError
 from provisa.core.pg_range import MULTIRANGE_TYPES, RANGE_TYPES, Multirange, Range, RangeType
 from provisa.transpiler.form_templates import fill
 from provisa.transpiler.pg_literals import array_input, values_cast
@@ -812,7 +812,7 @@ class _Writer:
 
     def raised(self, sqlstate: str, message: str) -> exp.Expr:
         """An expression of integer type raising PostgreSQL's error ``message``."""
-        text = _string(f"{MARK} {sqlstate}: {message}")
+        text = _string(f"{MARK} {sqlstate}: {message}{END}")
         if self.dialect == "clickhouse":
             return _call("throwIf", _int(1), text)
         name = _RAISE.get(self.dialect)
@@ -2226,8 +2226,25 @@ class _Rewrite:
             written = self._function(node)
             if written is not None:
                 return written
+        if isinstance(node, exp.Cast) and node.to.is_type(_T.ARRAY) and self.dialect == "duckdb":
+            return self._array_of_ranges(node)
         value = self.value(node)
         return self.writer.text(value) if value is not None else node
+
+    def _array_of_ranges(self, node: exp.Cast) -> exp.Expr:
+        """A cast to an array of ranges or multiranges as a list of their texts, each item read as
+        a cast of it alone is. DuckDB has lists and no range type; the other engines' arrays of
+        ranges are refused by name (polyfill.ranges). Any other cast is returned as it is."""
+        given = array_input(node)
+        assert isinstance(given, exp.Cast)  # array_input returns a cast for a cast
+        element = given.to.expressions[0] if given.to.expressions else None
+        if element is None or element.this not in _CAST_RANGES | _CAST_MULTIRANGES:
+            return node
+        held = self.rewritten(given.this)
+        if isinstance(given.this, exp.Array):
+            items = [exp.Cast(this=i.copy(), to=element.copy()) for i in given.this.expressions]
+            held = exp.Array(expressions=[self.rewritten(item) for item in items])
+        return exp.cast(held, exp.DataType.build("TEXT[]", dialect="postgres"))
 
     def _operator(self, node: exp.Expr) -> exp.Expr:
         shown, verb = _BOOLEAN_NODES[type(node)]

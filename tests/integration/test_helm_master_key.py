@@ -81,19 +81,39 @@ class TestMasterKeyHasAHome:
     def test_a_secret_is_given_to_the_api_as_the_key(self):
         r = _render("encryption.existingSecret=provisa-master-key")
         assert r.returncode == 0, r.stderr
-        _pod, container = _api(r.stdout)
+        pod, container = _api(r.stdout)
         key = _env(container)["PROVISA_ENCRYPTION_KEY"]
         assert key["valueFrom"]["secretKeyRef"] == {
             "name": "provisa-master-key",
             "key": "master-key",
         }
         assert "value" not in key  # never a literal in the manifest
-        assert "PROVISA_DATA_DIR" not in _env(container)
+        # The Secret is the key's only home: the data directory is the pod's own disk. Only its
+        # audit-gaps folder is on a claim (REQ-2410, tests/unit/test_helm_audit_gaps_volume.py).
+        data_dir = _env(container)["PROVISA_DATA_DIR"]["value"]
+        mounts = {
+            m["mountPath"]: m["name"]
+            for m in container["volumeMounts"]
+            if m["mountPath"] == data_dir or m["mountPath"].startswith(f"{data_dir}/")
+        }
+        assert set(mounts) == {data_dir, f"{data_dir}/audit-gaps"}
+        (volume,) = [v for v in pod["volumes"] if v["name"] == mounts[data_dir]]
+        assert volume == {"name": mounts[data_dir], "emptyDir": {}}
         assert not [
             d
             for d in _documents(r.stdout)
             if d["kind"] == "PersistentVolumeClaim" and "provisa-data" in d["metadata"]["name"]
         ]
+
+    def test_a_secret_and_no_audit_gaps_volume_set_no_data_directory(self):
+        r = _render(
+            "encryption.existingSecret=provisa-master-key",
+            "provisa.auditGaps.volume.enabled=false",
+        )
+        assert r.returncode == 0, r.stderr
+        env = _env(_api(r.stdout)[1])
+        assert "PROVISA_ENCRYPTION_KEY" in env
+        assert "PROVISA_DATA_DIR" not in env
 
     def test_the_secrets_key_name_is_the_operators(self):
         r = _render("encryption.existingSecret=vault-synced", "encryption.secretKey=PROVISA_KEY")

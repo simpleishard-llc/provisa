@@ -174,6 +174,7 @@ async def sql_client(monkeypatch):
     app_mod.state.roles = {}
     app_mod.state.masking_rules = {}
     app_mod.state.source_types = {}
+    app_mod.state.tables = []
     app_mod.state.source_dialects = {}
     app_mod.state.schema_build_cache = _prev_schema_build_cache
     app_mod.state.source_pools = SourcePool()

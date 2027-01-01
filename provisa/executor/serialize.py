@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
@@ -38,25 +37,13 @@ from provisa.core.ir_types import (
     infinity_of,
     iso8601_duration,
     json_instant,
+    temporal_text,
 )
 from provisa.core.json_refusal import JsonValueRefused
 from provisa.core.numeric_type import FLOAT_SPECIALS, DecimalText, decimal_text
 from provisa.core.statement_warnings import ServerWarning
 from provisa.compiler.sql_gen import ColumnRef, CompiledQuery
 from provisa.executor.result import QueryResult
-
-
-_FRACTION_ZEROS = re.compile(r"(\.\d*?[1-9])0+(?=$|[+-])")
-
-
-def temporal_text(value: date) -> str:
-    """A date, time or timestamp as JSON writes it at any depth: PostgreSQL's json, which has the T
-    and no trailing zeros in a fraction. PostgreSQL's infinite date or timestamp is its own text,
-    ``infinity`` or ``-infinity``, as pgwire writes it (REQ-1867)."""
-    sign = infinity_of(value)
-    if sign:
-        return "infinity" if sign > 0 else "-infinity"
-    return _FRACTION_ZEROS.sub(r"\1", value.isoformat())
 
 
 class JsonNumber(float):
@@ -120,7 +107,8 @@ def integer_value(
     represented it as: a DuckDB HUGEINT read through Arrow is a ``decimal128(38,0)`` Decimal."""
     if isinstance(val, Decimal):
         if val != val.to_integral_value():
-            raise ValueError(f"field {field!r} is typed integer but holds {val}")
+            # REQ-2087: the message reaches the client and the log, so it never holds the value
+            raise ValueError(f"field {field!r} is typed integer but holds no whole number")
         return int(val)
     return val
 

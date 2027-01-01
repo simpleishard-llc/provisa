@@ -14,7 +14,7 @@ title: EOD reporting without copying the ledger
 description: >-
   A bank's end-of-day totals, built at each day's close in the warehouse straight from a ledger
   that is never copied there. Each day reads as it was reported and as restated since, and the
-  dashboard, BI and an agent give the same answer, down to the postings behind every total.
+  dashboard, BI and an AI client give the same answer, down to the postings behind every total.
 screenshot: card.png
 published: false
 # REQ-2035: the regions the demo runs in. start-ui-install.sh starts a headless node for each

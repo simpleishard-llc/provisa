@@ -161,11 +161,44 @@ def test_a_list_s_entries_are_counted_without_reading_a_value(text, sizes):
 
 
 def test_a_list_in_a_shape_the_cap_has_no_form_for_is_refused_by_name():
+    # Several lists over joined tables are numbered in one source of their columns: of tables
+    # whose columns are not known, there is none.
     tree = sqlglot.parse_one(
         "SELECT json_agg(a.x), json_agg(b.y) FROM a JOIN b ON a.id = b.id", read="postgres"
     )
-    with pytest.raises(ListNotCappable, match="a select of several lists"):
+    with pytest.raises(ListNotCappable, match="a joined source of no known columns"):
         cap_lists(tree, 2)
+
+
+def _capped_rows(written: str, limit: int) -> list[tuple]:
+    tree = sqlglot.parse_one(written, read="postgres")
+    assert cap_lists(tree, limit)
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t (id INTEGER, r VARCHAR)")
+    con.execute("INSERT INTO t VALUES (1, 'east'), (2, NULL), (3, 'west')")
+    return con.execute(
+        transpile_to_duckdb(tree.sql(dialect="postgres"), generated=False)
+    ).fetchall()
+
+
+def test_several_lists_of_one_select_are_each_held_to_the_limit():
+    # Cypher RETURN collect(o.id), collect(o.region): each list skips its nulls, and holds at
+    # most the limit's entries.
+    written = (
+        "SELECT COALESCE(ARRAY_AGG(o.id ORDER BY o.id) FILTER(WHERE NOT o.id IS NULL), ARRAY[]), "
+        "COALESCE(ARRAY_AGG(o.r ORDER BY o.id) FILTER(WHERE NOT o.r IS NULL), ARRAY[]) "
+        "FROM t AS o"
+    )
+    assert _capped_rows(written, 5) == [([1, 2, 3], ["east", "west"])]
+    ((ids, regions),) = _capped_rows(written, 2)
+    assert len(ids) == 2 and len(regions) <= 2
+
+
+def test_a_lone_filtered_list_is_read_within_the_limit_of_the_rows_it_keeps():
+    # collect(o.r): the rows it skips are not counted toward the limit, and its condition reads
+    # the source, which only the limited read has.
+    written = "SELECT COALESCE(ARRAY_AGG(o.r) FILTER(WHERE NOT o.r IS NULL), ARRAY[]) FROM t AS o"
+    assert sorted(_capped_rows(written, 2)[0][0]) == ["east", "west"]
 
 
 def test_a_capped_list_s_filter_is_its_aggregate_s_on_each_engine():

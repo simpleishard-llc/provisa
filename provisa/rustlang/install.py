@@ -36,6 +36,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +51,7 @@ from provisa.codesource.install import (
     Lockfile,
     UploadCode,
     get,
+    get_answered,
     http_get,
 )
 from provisa.codesource.manifest import RUST_RULES, Manifest, read_manifest
@@ -178,7 +180,7 @@ def fetch_crate(code: CrateCode, registries: Sequence[Resolved], http: Http, des
             index=shown_address(index),
         )
     url = download_url(config["dl"], code.crate, code.version)
-    data = get(http, url, headers, ca_bundle)
+    data = get_answered(http, base, url, headers, ca_bundle)
     unpack(f"{code.crate}-{code.version}.tar.gz", data, dest)
     root = dest / f"{code.crate}-{code.version}"
     if not (root / "Cargo.toml").is_file():
@@ -196,9 +198,28 @@ def fetch(code: Code, registries: Sequence[Resolved], http: Http, dest: Path) ->
     return shared.fetch_kept(code, registries, dest)
 
 
-def check_lockfile(crate: Path, toolchain: str) -> dict:
+def _check_pinned(lock: Path) -> None:
+    """Refuse a Cargo.lock's crate fetched over the network that nothing pins
+    (:func:`provisa.codesource.install.refuse_unpinned`): one of a registry with no checksum, or
+    a Git one at no whole commit. A crate with no source is the code's own (a path or a workspace's member) and has none by
+    design."""
+    for package in tomllib.loads(lock.read_text()).get("package", []):
+        source = package.get("source")
+        if source is None:
+            continue
+        name = f"{package['name']} {package['version']}"
+        remedy = "Write the lockfile again with cargo generate-lockfile."
+        if source.startswith("git+"):
+            if not shared.full_commit(source.partition("#")[2]):
+                shared.refuse_unpinned("Cargo.lock", name, "names no whole Git commit", remedy)
+        elif not package.get("checksum"):
+            shared.refuse_unpinned("Cargo.lock", name, "has no checksum", remedy)
+
+
+def check_lockfile(crate: Path, toolchain: str, code: Path) -> dict:
     """The crate's Cargo.toml; a crate that depends on others carries the Cargo.lock they are
-    checked against."""
+    checked against, in the code (its root ``code``), and every crate it takes from a registry has
+    its checksum there (:func:`_check_pinned`)."""
     manifest = crate_manifest(crate, toolchain)
     depends = any(
         manifest.get(section) for section in ("dependencies", "build-dependencies")
@@ -206,7 +227,10 @@ def check_lockfile(crate: Path, toolchain: str) -> dict:
         isinstance(t, dict) and (t.get("dependencies") or t.get("build-dependencies"))
         for t in (manifest.get("target") or {}).values()
     )
-    if depends and not build.lock_of(crate).is_file():
+    lock = build.lock_of(crate, code)
+    if lock.is_file():
+        _check_pinned(lock)
+    elif depends:
         raise BundleRefused(
             "lockfile_missing",
             "the crate's Cargo.toml depends on other crates and it carries no Cargo.lock: add one "
@@ -234,8 +258,8 @@ def install_host(
 ) -> Manifest:
     """The code read and its host compiled for ``target`` at ``dest``; the manifest."""
     crate = crate_dir(root, entry)
-    package = check_lockfile(crate, toolchain.version)["package"]["name"]
-    document = read_document(reader_binary, crate, toolchain.version)
+    package = check_lockfile(crate, toolchain.version, root)["package"]["name"]
+    document = read_document(reader_binary, crate, toolchain.version, root)
     manifest = read_manifest(document, RUST_RULES)
     # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
     # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
@@ -244,6 +268,7 @@ def install_host(
         setup = registry_setup(registries, Path(scratch))
         build.build_host(
             toolchain=toolchain,
+            code=root,
             crate=crate,
             package=package,
             document=document,
@@ -251,6 +276,7 @@ def install_host(
             target=target,
             cargo_home=cargo_home,
             dest=dest,
+            staging_in=Path(scratch),
             registry_args=setup.args,
             registry_env=setup.env,
             run=run,

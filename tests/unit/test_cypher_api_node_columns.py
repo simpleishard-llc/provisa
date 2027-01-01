@@ -44,8 +44,12 @@ def test_an_api_node_reads_the_sql_names_it_was_materialized_under():
     assert "photoUrls" not in _node_table_expr(nm, "n").sql(dialect="postgres")
 
 
-def test_a_database_node_keeps_its_physical_names():
+def test_a_database_node_is_read_by_its_published_names():
+    """Its governed relation exposes them (REQ-040); its physical name is what a write writes."""
     nm = CypherLabelMap.from_schema(_ctx("postgresql"), [ALL_DOMAINS]).nodes["PetByStatus"]
 
     assert nm.physical_properties["photoUrls"] == "photoUrls"
-    assert '"photoUrls" AS photo_urls' in _node_table_expr(nm, "n").sql(dialect="postgres")
+    assert nm.read_as("photoUrls") == nm.properties["photoUrls"] == "photo_urls"
+    assert _node_table_expr(nm, "n").sql(dialect="postgres") == (
+        '"pet_store"."public"."pet_by_status" AS n'
+    )

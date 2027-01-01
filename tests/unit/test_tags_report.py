@@ -34,6 +34,7 @@ from provisa.core.models import Tag, TagAssignment
 from provisa.core.repositories import tag as tag_repo
 from provisa.core.repositories.model_names import write_names_table
 from provisa.core.schema_org import (
+    agents,
     data_products,
     domains,
     glossary_term_domains,
@@ -63,10 +64,12 @@ APPROVED = Tag(id="approved", applies_to=["table"], requires_citation=True)
 SENSITIVITY = Tag(id="sensitivity", applies_to=["column"], param_policy="required")
 CHECKED = Tag(id="checked", applies_to=["column"], requires_citation=True)
 OWNER_REVIEWED = Tag(id="owner_reviewed", applies_to=["table"], required=True)
+CLASSED = Tag(id="classed", applies_to=["domain"], required=True)
 REVIEWED = Tag(
     id="reviewed",
     applies_to=[
         "source",
+        "domain",
         "relationship",
         "command",
         "product",
@@ -74,6 +77,7 @@ REVIEWED = Tag(
         "rls_rule",
         "role",
         "metric",
+        "agent",
         "document",
     ],
 )
@@ -163,6 +167,8 @@ async def _model(conn) -> tuple[int, int]:
         await conn.execute_core(
             insert(metrics).values(name=metric, expression="count(*)", visible_to=readers)
         )
+    for agent, readers in (("a_sales", ["teller"]), ("a_analyst", ["clerk"])):  # REQ-2465
+        await conn.execute_core(insert(agents).values(name=agent, domain_id="sales", roles=readers))
     await write_names_table(
         conn,
         build_names_table(
@@ -188,6 +194,8 @@ async def _model(conn) -> tuple[int, int]:
 REVIEWED_ON = [
     TagAssignment(tag_id="reviewed", object_type="source", source_id="pg"),
     TagAssignment(tag_id="reviewed", object_type="source", source_id="crm"),
+    TagAssignment(tag_id="reviewed", object_type="domain", domain_id="sales"),
+    TagAssignment(tag_id="reviewed", object_type="domain", domain_id="hr"),
     TagAssignment(tag_id="reviewed", object_type="relationship", relationship_id="r_sales"),
     TagAssignment(tag_id="reviewed", object_type="relationship", relationship_id="r_cross"),
     TagAssignment(tag_id="reviewed", object_type="command", command_name="f_sales"),
@@ -202,6 +210,8 @@ REVIEWED_ON = [
     TagAssignment(tag_id="reviewed", object_type="role", role_id="clerk"),
     TagAssignment(tag_id="reviewed", object_type="metric", metric_name="m_sales"),
     TagAssignment(tag_id="reviewed", object_type="metric", metric_name="m_analyst"),
+    TagAssignment(tag_id="reviewed", object_type="agent", agent_name="a_sales"),
+    TagAssignment(tag_id="reviewed", object_type="agent", agent_name="a_analyst"),
 ]
 
 
@@ -212,22 +222,33 @@ async def report(control_plane):
     handbook's and the policy's object keys."""
     db = control_plane.org()
     async with db.acquire() as conn:
-        for name in ("derived_tags", "effective_column_tags", "tag_instances"):
+        for name in (
+            "derived_tags",
+            "effective_column_tags",
+            "tag_instances",
+            "tag_objects",
+            "tag_assignments",
+            "tag_expiry",
+        ):
             await conn.execute_core(text(_META_TABLE_VIEWS[name]))
         await conn.execute_core(text(_OPS_REPORT_VIEWS["tags_report"]))
         handbook, policy = await _model(conn)
-        for tag in (APPROVED, SENSITIVITY, CHECKED, REVIEWED, OWNER_REVIEWED):
+        for tag in (APPROVED, SENSITIVITY, CHECKED, REVIEWED, OWNER_REVIEWED, CLASSED):
             await tag_repo.upsert(conn, tag)
         await tag_repo.assign(conn, _on_table("approved", 1))
         await tag_repo.assign(conn, _on_table("approved", 2))
         await tag_repo.assign(conn, _on_table("owner_reviewed", 1))
+        await tag_repo.assign(
+            conn, TagAssignment(tag_id="classed", object_type="domain", domain_id="sales")
+        )
         await tag_repo.assign(conn, _on_column("sensitivity:high", "email"))
         await tag_repo.assign(
             conn, _on_column("deprecated", "total", reason="replaced", expires_on="2020-01-01")
         )
         await tag_repo.assign(conn, _on_column("checked", "email"))
         for assignment in REVIEWED_ON:
-            await tag_repo.assign(conn, assignment)
+            planned = assignment.model_copy(update={"expires_on": "2999-01-01"})
+            await tag_repo.assign(conn, planned)
         for document_id in (handbook, policy):
             await tag_repo.assign(
                 conn,
@@ -262,7 +283,12 @@ def test_the_tags_report_is_a_meta_table_and_a_standard_report():
     assert "tag_instances" in _META_TABLES
     # A standard report is an ops-domain relation; the Reports list is the ops domain's tables.
     assert "tags_report" in _OPS_REPORT_VIEWS
-    assert TAG_ROW_VIEWS == {(META_DOMAIN_ID, "tag_instances"), (OPS_DOMAIN_ID, "tags_report")}
+    assert TAG_ROW_VIEWS.keys() == {
+        (META_DOMAIN_ID, "tag_instances"),
+        (OPS_DOMAIN_ID, "tags_report"),
+        (META_DOMAIN_ID, "tag_assignments_meta"),
+        (META_DOMAIN_ID, "tag_expiry"),
+    }
     # Read as the tag admin reads assignments, not by the catalog's table scope.
     assert "tag_instances" not in META_ROW_SCOPED_VIEWS
 
@@ -274,6 +300,10 @@ async def test_one_row_per_tag_on_an_object(report):
         ("approved", "table:1"): "assigned",
         ("approved", "table:2"): "assigned",
         ("checked", "column:1:email"): "assigned",
+        ("classed", "domain:sales"): "assigned",
+        # required on every domain: hr does not carry it, and Provisa's own are not asked to
+        ("classed", "domain:hr"): "missing",
+        ("classed", "domain:entities"): "missing",  # a business domain every org has (REQ-2281)
         ("deprecated", "column:1:total"): "assigned",
         ("owner_reviewed", "table:1"): "assigned",
         # required on every table: table 2 does not carry it
@@ -306,6 +336,12 @@ async def test_each_row_names_its_object_and_tag(report):
     sensitivity = rows[("sensitivity:high", "column:1:email")]
     assert (sensitivity["base_tag_id"], sensitivity["parameter"]) == ("sensitivity", "high")
     assert (sensitivity["domain_id"], sensitivity["table_id"]) == ("sales", 1)
+    classed = rows[("classed", "domain:sales")]
+    assert (classed["object_kind"], classed["object_id"], classed["domain_id"]) == (
+        "domain",
+        "sales",
+        "sales",
+    )
     expired = rows[("deprecated", "column:1:total")]
     assert (expired["reason"], expired["expires_on"], expired["expired"]) == (
         "replaced",
@@ -339,6 +375,9 @@ async def test_each_row_rolls_up_to_a_status_with_its_reason(report):
             "needs attention",
             "a cited section changed since it was cited",
         ),
+        ("classed", "domain:sales"): ("clean", None),
+        ("classed", "domain:hr"): ("needs attention", "required tag missing"),
+        ("classed", "domain:entities"): ("needs attention", "required tag missing"),
         ("deprecated", "column:1:total"): ("needs attention", "the assignment expired"),
         ("owner_reviewed", "table:1"): ("clean", None),
         ("owner_reviewed", "table:2"): ("needs attention", "required tag missing"),
@@ -347,26 +386,32 @@ async def test_each_row_rolls_up_to_a_status_with_its_reason(report):
 
 
 async def _read(db, role: dict, readable_in: frozenset[str] | None) -> set[str]:
-    """The object keys of the reviewed tag's rows ``role`` reads."""
-    predicate = tag_row_predicate(role, readable_in).sql(dialect="postgres")
+    """The object keys of the reviewed tag's rows ``role`` reads, in the report; the relations of
+    assignments read the same ones, but for the library's, which they do not hold."""
+    read: dict[str, set[str]] = {}
     async with db.acquire() as conn:
-        read = (
-            await conn.execute_core(
-                text(
-                    f"SELECT object_key FROM tags_report WHERE tag_id = 'reviewed' AND {predicate}"
-                )
+        for (_domain, relation), columns in TAG_ROW_VIEWS.items():
+            predicate = tag_row_predicate(role, readable_in, columns).sql(dialect="postgres")
+            rows = await conn.execute_core(
+                text(f"SELECT object_key FROM {relation} WHERE tag_id = 'reviewed' AND {predicate}")
             )
-        ).fetchall()
-    return {r[0] for r in read}
+            keys = [r[0] for r in rows.fetchall()]
+            assert len(keys) == len(set(keys)), relation
+            read[relation] = set(keys)
+    assert read["tag_instances"] == read["tags_report"]
+    held = {k for k in read["tags_report"] if not k.startswith("document:")}
+    assert read["tag_assignments_meta"] == read["tag_expiry"] == held
+    return read["tags_report"]
 
 
 def _role(role_id: str, *capabilities: str) -> dict:
-    return {"id": role_id, "capabilities": list(capabilities)}
+    return {"id": role_id, "capabilities": list(capabilities), "acting_chain": [role_id]}
 
 
 def _sales_scoped(policy: str) -> set[str]:
     return {
         "source:pg",  # no allowed domains: every domain reads it; crm is hr's
+        "domain:sales",
         "relationship:r_sales",  # both its tables in sales; r_cross reaches hr
         "command:f_sales",
         "product:p_sales",
@@ -374,6 +419,7 @@ def _sales_scoped(policy: str) -> set[str]:
         policy,  # the whole org's; the handbook is hr's
         "role:clerk",  # the reader's own role
         "metric:m_analyst",  # granted to the reader
+        "agent:a_analyst",  # granted to the reader
     }
 
 
@@ -409,11 +455,30 @@ async def test_a_metric_tag_is_read_by_a_role_the_metric_is_granted_to(report):
 
 
 @pytest.mark.asyncio
+async def test_an_agents_tag_is_read_by_a_grant_or_the_right_to_define_it(report):  # REQ-2465
+    db = report[0]
+    heir = {**_role("apprentice"), "acting_chain": ["apprentice", "teller"]}
+    both = {"agent:a_sales", "agent:a_analyst"}
+    for role, readable_in, expected in (
+        (_role("teller"), None, {"agent:a_sales"}),
+        (heir, None, {"agent:a_sales"}),
+        (_role("auditor"), None, set()),
+        (_role("steward", "agent_rw"), None, both),
+        (_role("steward", "agent_rw"), frozenset({"sales"}), both),
+        (_role("steward", "agent_rw"), frozenset({"hr"}), set()),
+    ):
+        read = await _read(db, role, readable_in)
+        assert {k for k in read if k.startswith("agent:")} == expected, (role, readable_in)
+
+
+@pytest.mark.asyncio
 async def test_a_whole_catalog_reader_without_the_rights_reads_no_rule_role_or_metric_tag(report):
     db, _rows, (handbook, policy) = report
     assert await _read(db, _role("auditor"), None) == {
         "source:pg",
         "source:crm",
+        "domain:sales",
+        "domain:hr",
         "relationship:r_sales",
         "relationship:r_cross",
         "command:f_sales",
@@ -430,7 +495,10 @@ async def test_a_whole_catalog_reader_without_the_rights_reads_no_rule_role_or_m
 @pytest.mark.asyncio
 async def test_a_table_or_column_tag_is_read_in_the_tables_domain(report):
     db = report[0]
-    predicate = tag_row_predicate(_role("clerk"), frozenset({"sales"})).sql(dialect="postgres")
+    columns = TAG_ROW_VIEWS[(OPS_DOMAIN_ID, "tags_report")]
+    predicate = tag_row_predicate(_role("clerk"), frozenset({"sales"}), columns).sql(
+        dialect="postgres"
+    )
     async with db.acquire() as conn:
         read = (
             await conn.execute_core(
@@ -440,6 +508,7 @@ async def test_a_table_or_column_tag_is_read_in_the_tables_domain(report):
     assert {tuple(r) for r in read if r[0] != "reviewed"} == {
         ("approved", "table:1"),
         ("checked", "column:1:email"),
+        ("classed", "domain:sales"),
         ("deprecated", "column:1:total"),
         ("owner_reviewed", "table:1"),
         ("sensitivity:high", "column:1:email"),
@@ -448,12 +517,14 @@ async def test_a_table_or_column_tag_is_read_in_the_tables_domain(report):
     assert ("owner_reviewed", "table:2") not in {tuple(r) for r in read}
 
 
-def test_the_compiler_applies_the_predicate_to_both_relations():
+def test_the_compiler_applies_the_predicate_to_every_relation():
     ctx = CompilationContext()
     for tid, name, domain, field in (
         (100, "tag_instances", META_DOMAIN_ID, "tag_instances"),
         # An ops table's field carries its schema's prefix (naming.SYSTEM_SCHEMA_GQL_PREFIX).
         (101, "tags_report", OPS_DOMAIN_ID, "op_tags_report"),
+        (102, "tag_assignments_meta", META_DOMAIN_ID, "tag_assignments"),
+        (103, "tag_expiry", META_DOMAIN_ID, "tag_expiry"),
     ):
         ctx.tables[name] = TableMeta(
             table_id=tid,
@@ -478,6 +549,6 @@ def test_the_compiler_applies_the_predicate_to_both_relations():
         write_rules: dict = {}
 
     gov = build_governance_context("sales", _NoRules(), {}, ctx, [], role)
-    expected = tag_row_predicate(role, frozenset({"sales"}))
-    assert gov.rls_rules[100] == expected
-    assert gov.rls_rules[101] == expected
+    for tid, tm in ((tm.table_id, tm) for tm in ctx.tables.values()):
+        columns = TAG_ROW_VIEWS[(tm.domain_id, tm.table_name)]
+        assert gov.rls_rules[tid] == tag_row_predicate(role, frozenset({"sales"}), columns)

@@ -780,7 +780,9 @@ def run_all(args: argparse.Namespace) -> int:
                 with httpx.Client(timeout=ct.REQUEST_TIMEOUT) as client:
                     _, status, answer = ct.timed_request(client, stack.url(PROVISA), body, headers)
                 why = ct.rows_failure(form, PROVISA, status, answer, want[form.id][PROVISA])
-                ww.warm(stack, PROVISA, body, headers, len(answer), ww.times_for(cell.rows))
+                ww.warm(
+                    stack, PROVISA, body, headers, ct.data_size(answer), ww.times_for(cell.rows)
+                )
                 sent = capture(stack, body, headers, log.of)
                 got = cc_counter(answer_rows(read_raw(stack.dsn, sent), form.columns), form.columns)
                 same_raw = got == want[form.id][PROVISA]
@@ -809,7 +811,7 @@ def run_all(args: argparse.Namespace) -> int:
                             {"sql": s.sql, "values": list(s.values), "named": s.named} for s in sent
                         ],
                         "pgbench_script": script,
-                        "answer_bytes": len(answer),
+                        "answer_bytes": ct.data_size(answer),
                     }
                 )
                 for again in range(args.rounds):
@@ -834,7 +836,7 @@ def run_all(args: argparse.Namespace) -> int:
                             body,
                             headers,
                             clients,
-                            len(answer),
+                            ct.data_size(answer),
                             args.warmup_s,
                             args.window_s,
                             postgresql,

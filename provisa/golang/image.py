@@ -45,7 +45,12 @@ HOST = f"{ROOT}/host/host"
 
 
 def layers(
-    plan: Plan, root: Path, target: CodeRuntimeResolver, arch: str, workdir: Path, run: Runner
+    plan: Plan,
+    root: Path,
+    target: CodeRuntimeResolver,
+    arch: str,
+    workdir: Path,
+    run: Runner | None,
 ) -> ImageParts:
     go = CodeRuntimeResolver(cache_root=plan.cache_root).resolve("go")
     package = plan.entry or "."

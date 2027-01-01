@@ -27,7 +27,7 @@ import concurrent.futures
 import contextlib
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
@@ -46,6 +46,7 @@ if TYPE_CHECKING:
         LookedUpTable,
     )
     from provisa.entities.references import Link
+    from provisa.entities.served import GoldenView
     from provisa.entities.weights import NameWeight
 
     #: A table whose change signal an entity's or edge view's refresh reads.
@@ -129,6 +130,37 @@ def entity_store(state: Any, reason: str) -> EntityStore:
     return _store(state, reason)
 
 
+async def _adopted(conn: "Connection", tables: list[dict]) -> "list[GoldenView]":
+    """REQ-2281 (amended 2026-12-25, ADOPTING RELATES THE VIEW): the materialized views among the
+    build's ``tables`` that hold an entity's golden records. One whose definition was edited to
+    give no ``hub_key`` has nothing to be related on."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import registered_tables
+    from provisa.entities.served import GoldenView
+
+    by_id = {t["id"]: t for t in tables}
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, registered_tables.c.golden_record)
+            .where(registered_tables.c.golden_record.is_not(None))
+            .order_by(registered_tables.c.id)
+        )
+    ).fetchall()
+    return [
+        GoldenView(
+            entity=r.golden_record["entity"],
+            table_id=r.id,
+            domain_id=t["domain_id"],
+            table_name=t["table_name"],
+            name=t["alias"] or t["table_name"],
+        )
+        for r in rows
+        if (t := by_id.get(r.id)) is not None
+        and any(c["column_name"] == "hub_key" for c in t["columns"])
+    ]
+
+
 async def entity_relationships(
     conn: "Connection",
     relationships: list[dict],
@@ -141,35 +173,40 @@ async def entity_relationships(
     nothing: the schema build's step (:func:`register_entity_tables`) and its dry run
     (``apply_dry_run.check_model_build``) read the same rows."""
     from provisa.entities import served, store
-    from provisa.entities.mention_edges import stating
+    from provisa.entities.mention_edges import stating, text_mentions
     from provisa.entities.groundings import entity_sources
     from provisa.entities.reading import one_reading
-    from provisa.entities.text.builtin import served_rows
 
     ids = served.served_ids(tables)
     with one_reading(conn):
         entities = await store.list_entities(conn)
-        # REQ-2282 (amended 2026-12-02): each built-in text entity's hub and values views are
-        # registered in the Entities domain like any entity's once it holds a name; it has no
-        # groundings, so no relationship is generated to a source table.
-        with_builtin = [*entities, *served_rows()]
         declared = await entity_sources(conn)
         # REQ-2281 (amended 2026-11-30): what states each edge view's edges, and the
         # relationships between hubs (below).
         declarations = await stating(conn)
+        # Rule 13 (amended 2026-12-26): what each scanned text names, its row an entity's or not.
+        mentions = await text_mentions(conn)
+    adopted = await _adopted(conn, tables)
     rels = served.relationships(
-        with_builtin,
+        entities,
         declared,
         registered=relationships,
         naming_rules=naming_rules,
         ids=ids,
         tables={t["id"]: t for t in tables},
+        adopted=adopted,
     )
     # REQ-2281 (amended 2026-11-30): the relationships between hubs each edge view's stating
     # relationships yield (amended 2026-12-01: edges follow from the kind), and (rule 13) from
-    # each document entity's hub to the hubs its texts mention, a built-in one included.
-    rels += served.edge_relationships(
-        with_builtin, declarations, naming_rules=naming_rules, ids=ids
+    # each document entity's hub to the hubs its texts mention.
+    rels += served.edge_relationships(entities, declarations, naming_rules=naming_rules, ids=ids)
+    rels += served.mention_relationships(
+        mentions,
+        declared,
+        naming_rules=naming_rules,
+        ids=ids,
+        tables={t["id"]: t for t in tables},
+        adopted=adopted,
     )
     return rels, entities, declared, declarations
 
@@ -192,9 +229,9 @@ async def register_entity_tables(
         value_inputs,
         views_behind,
     )
+    from provisa.entities.mention_edges import text_mentions
     from provisa.entities.reading import one_reading
     from provisa.entities.served import EDGES, LINKS, served_ids
-    from provisa.entities.text.found import builtin_held_rows
     from provisa.entities.text.scope import link_input_rows, load_targets
 
     ids = served_ids(tables)
@@ -204,10 +241,10 @@ async def register_entity_tables(
             conn, relationships, naming_rules, tables
         )
         targets = await load_targets(conn)
-        builtin = await builtin_held_rows(conn)
+        mentions = await text_mentions(conn)
     relationships.extend(rels)
     org_id, env = bound()
-    served.publish(org_id, env, declarations)
+    served.publish(org_id, env, declarations, mentions)
     # REQ-2281 GOVERNANCE: the inputs each link and edge view draws on, which its row rules and
     # masks are derived from once the build's own are resolved. REQ-2282: each scanned text
     # column is an input of its domain's link view, so its mentions are governed by the text.
@@ -224,16 +261,11 @@ async def register_entity_tables(
     ]
     # REQ-203: what the approval hook is asked for with each of them, and with each hub and
     # values view.
-    state.entity_value_inputs = value_inputs(
-        entities, declared, builtin, [t.table_id for t in targets], ids
-    )
-    # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from, a
-    # built-in text entity's found names from every text scanned now or recorded as theirs.
+    state.entity_value_inputs = value_inputs(entities, declared, ids)
+    # REQ-2281 (amended 2026-12-14): the columns each hub and values view's rows came from.
     state.entity_held_inputs = held_inputs(
         entities,
         declared,
-        builtin,
-        [(t.table_id, t.column_name) for t in targets],
         ids,
         tables,
         behind,
@@ -275,8 +307,9 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     """Refresh every entity in service (or those ``names``) and, when ``edges`` (None: when every
     entity is refreshed), every edge view, through the materialized view machinery. The views'
     registrations are brought up to date first; when they changed the schema is rebuilt, so it
-    serves them: True then. Each materialized view adopting the records of an entity whose hub
-    the refresh built (or registered) is built then (:func:`build_golden_records`).
+    serves them: True then. Each materialized view adopting the records of an entity refreshed is
+    built then, where the refresh first built (or registered) the entity's hub or the view was
+    never built (:func:`build_golden_records`).
 
     A build that fails records each entity it was building as failed with the error (its scan
     status), and raises :class:`EntityRefreshFailed` naming the entity; a store refusal
@@ -299,27 +332,31 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     await _rebuild_schemas(announce=False, if_stale=True)
     with_edges = names is None if edges is None else edges
     golden = await views.refresh(state, names, edges=with_edges)
-    if changed:
-        if names is None:
-            from provisa.entities import store
+    if names is None:
+        from provisa.entities import store
 
-            async with state.model_db.acquire() as conn:
-                names = {e["name"] for e in await store.list_entities(conn)}
+        async with state.model_db.acquire() as conn:
+            names = {e["name"] for e in await store.list_entities(conn)}
+    if changed:
         golden |= names
-    if golden:
-        await build_golden_records(golden)
+    if names:
+        await build_golden_records(golden, refreshed=names)
     return changed
 
 
-async def build_golden_records(names: set[str]) -> None:
+async def build_golden_records(names: set[str], *, refreshed: Collection[str] = ()) -> None:
     """REQ-2281: build each materialized view adopting the records of an entity of ``names``, and
     schedule its refresh, once the entity's hub is served: a view a configuration declares is
-    loaded before the first refresh builds the hub it reads."""
+    loaded before the first refresh builds the hub it reads. One adopting an entity of
+    ``refreshed`` is built where it never was: the event loop may have built the hub before the
+    refresh did, and a read of the view reads its stored rows alone (REQ-1922)."""
     from sqlalchemy import select
 
     from provisa.api.admin.schema_common import activate_view_mv
     from provisa.api.app import state
     from provisa.core.schema_org import registered_tables
+    from provisa.core.view_builds import view_build_id
+    from provisa.mv.view_rebuild import built_here_never
 
     assert state.model_db is not None, "an org's entities are its model"
     async with state.model_db.acquire() as conn:
@@ -337,7 +374,11 @@ async def build_golden_records(names: set[str]) -> None:
             )
         ).fetchall()
     for row in rows:
-        if row.golden_record["entity"] in names:
+        entity = row.golden_record["entity"]
+        if entity in names or (
+            entity in refreshed
+            and await built_here_never(state, view_build_id(row.schema_name, row.table_name))
+        ):
             await activate_view_mv(row.schema_name, row.table_name)
 
 
@@ -392,9 +433,18 @@ async def blocks(name: str, domains: list[str]) -> list[dict]:
     return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
 
 
+async def held_hub_rows(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2375: entity ``name``'s held hub rows in the held tables of ``domains``, read as the
+    system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_held
+
+    return await read_held(entity_store(state, f"held hub rows of {name}"), name, domains)
+
+
 async def crosswalk_refusals(name: str, domains: list[str]) -> list[dict]:
-    """REQ-2281 (amended 2026-12-20): entity ``name``'s cross-reference rows its adapters refused,
-    in the observation tables of ``domains``, read as the system."""
+    """REQ-2281 (amended 2026-12-24): the rows of the MDM crosswalk tables naming entity ``name``
+    that are not applied, in the observation tables of ``domains``, read as the system."""
     from provisa.api.app import state
     from provisa.entities.runner import read_crosswalk_refusals
 

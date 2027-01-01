@@ -69,6 +69,7 @@ def _state(model_db):
     return SimpleNamespace(
         # AppState.org_id: the deployment's own org, the one the requests here act in.
         org_id=ORG,
+        multitenancy=False,
         model_db=model_db,
         roles=roles,
         # One org here, the deployment's: its definitions are where platform rights are read.
@@ -79,6 +80,7 @@ def _state(model_db):
         idp_entitlements={},
         names_table=_names(),
         data_product_refs=(),
+        agent_refs=(),
         glossary_term_refs=(),
         judgment_basis_ids=(),
         entitlement_masks=MaskCache(),

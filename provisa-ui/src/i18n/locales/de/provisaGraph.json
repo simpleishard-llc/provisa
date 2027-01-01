@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "Legende",
+    "expandBox": "{{name}} zu ihren Tabellen ausklappen",
+    "collapseBox": "{{name}} einklappen",
     "hint": "Ziehen zum Verschieben · Scrollen zum Bewegen · Strg/⌘ + Scrollen zum Zoomen",
     "layingOut": "Wird angeordnet…",
     "type": {
       "product": "Datenprodukt",
+      "entity": "Entität",
       "source": "Quelle",
       "domain": "Domäne",
       "group": "Gruppe",
@@ -34,8 +37,10 @@
     "overCapDomains": "Domänen auswählen",
     "overCapFilter": "Filtern",
     "includeParameterized": "Parametrisierte Tabellen einbeziehen",
-    "parameterizedHidden": "Ausgeblendete parametrisierte Tabellen: {{n}}",
     "includeViews": "Sichten einbeziehen",
-    "viewsHidden": "Ausgeblendete Sichten: {{n}}"
+    "standing": {
+      "source": "Quelle der Entität",
+      "reference": "Verweist auf die Entität"
+    }
   }
 }

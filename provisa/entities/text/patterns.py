@@ -14,8 +14,8 @@ to what a mention of it links to:
 * ENTITY -- every name an in-service hub row holds (its canonical and display value and each name
   observation in its values table, normalized by the entity's name rules) and every confirmed
   alias of the entity, keyed to the hub row holding that name; an alias of a name no hub row holds
-  is keyed as the build mints it (``md5('<entity>|n||' || <normalized value>)``). A negative alias
-  is never a pattern (REQ-2282, amended 2026-12-01).
+  is keyed by the key held for the hub row that name would be (:func:`unheld_names`, REQ-2394). A
+  negative alias is never a pattern (REQ-2282, amended 2026-12-01).
 * TERM -- every glossary term's name and its synonyms' names (``SYNONYM_OF`` edges, either way),
   keyed to the term's id.
 * SCHEMA -- every registered table's and column's name and served alias, split at snake and camel
@@ -67,6 +67,9 @@ class Pattern:
     phrase: str
     key: PatternKey
     score: float = EXACT_SCORE
+    #: Whether its entity holds the name only because a scan added it, so it is still a guess
+    #: (REQ-2282, A KNOWN ENTITY WINS OVER A GUESS).
+    guess: bool = False
 
 
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -121,10 +124,10 @@ def forms(words: list[str]) -> dict[str, float]:
     return out
 
 
-def hub_key(entity_name: str, normalized: str) -> str:
-    """The hub key the build mints for the hub row whose least node is the name ``normalized``
-    (``build.hub_key_expr`` over ``build.node_expr('name', None, ...)``): md5 of the entity's name,
-    a bar and the name node ``n||<value>``."""
+def name_identity(entity_name: str, normalized: str) -> str:
+    """The identity of the hub row whose least node is the name ``normalized``, what its key is
+    held against (REQ-2394; ``build.identity_expr`` over ``build.node_expr('name', None, ...)``):
+    md5 of the entity's name, a bar and the name node ``n||<value>``. Never a key itself."""
     node = f"n||{normalized}"
     return hashlib.md5(f"{entity_name}|{node}".encode(), usedforsecurity=False).hexdigest()
 
@@ -133,14 +136,18 @@ def hub_key(entity_name: str, normalized: str) -> str:
 class EntityValues:
     """An entity as the pattern list reads it: its in-service hub rows (hub key, canonical value,
     display value), every name those rows hold (hub key, normalized name: the name observations of
-    its values table), its aliases (normalized alias -> normalized canonical value) and its
-    negative aliases."""
+    its values table), its aliases (normalized alias -> normalized canonical value), its negative
+    aliases and the hub key held for each name an alias stands for that no row holds
+    (:func:`unheld_names`)."""
 
     name: str
     rows: tuple[tuple[str, str, str], ...] = ()
     names: tuple[tuple[str, str], ...] = ()
     aliases: dict[str, str] = field(default_factory=dict)
     negative_aliases: frozenset[str] = frozenset()
+    unheld: dict[str, str] = field(default_factory=dict)
+    #: The normalized names it holds only because a scan added them.
+    guessed: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -160,20 +167,56 @@ class SchemaTable:
     columns: tuple[tuple[str, str | None], ...] = ()
 
 
+#: REQ-2394: how a hub key was written before keys were random. No identity holds one: a hub row a
+#: build of before then wrote has one until its entity is built again.
+FORMER_KEY = "^[0-9a-f]{32}$"
+
+
+def _former(key: str) -> bool:
+    return re.match(FORMER_KEY, key) is not None
+
+
+def unheld_names(
+    rows: Iterable[tuple[str, str, str]],
+    names: Iterable[tuple[str, str]],
+    aliases: dict[str, str],
+) -> list[str]:
+    """The names ``aliases`` stand for that no hub row of the entity (:class:`EntityValues`'s
+    ``rows`` and ``names``) holds under a key of its identity (:data:`FORMER_KEY`)."""
+    held = {canonical for key, canonical, _ in rows if not _former(key)}
+    held |= {name for key, name in names if not _former(key)}
+    return sorted(set(aliases.values()) - held)
+
+
 def entity_patterns(entity: EntityValues) -> list[Pattern]:
+    """The patterns of ``entity``'s names and aliases. A hub row under a key no identity holds
+    (:data:`FORMER_KEY`) is none: its names are patterns once its entity is built again."""
     negatives = {phrase_of(n) for n in entity.negative_aliases}
     out: list[Pattern] = []
     # The hub rows holding each normalized name: an alias stands for every row its name is a name of.
     keys: dict[str, set[str]] = {}
     for key, canonical, display in entity.rows:
+        if _former(key):
+            continue
         keys.setdefault(canonical, set()).add(key)
+        guess = canonical in entity.guessed
         for value in (canonical, display):
-            out.append(Pattern(phrase_of(value), PatternKey(ENTITY, key, entity=entity.name)))
+            out.append(
+                Pattern(phrase_of(value), PatternKey(ENTITY, key, entity=entity.name), guess=guess)
+            )
     for key, name in entity.names:
+        if _former(key):
+            continue
         keys.setdefault(name, set()).add(key)
-        out.append(Pattern(phrase_of(name), PatternKey(ENTITY, key, entity=entity.name)))
+        out.append(
+            Pattern(
+                phrase_of(name),
+                PatternKey(ENTITY, key, entity=entity.name),
+                guess=name in entity.guessed,
+            )
+        )
     for alias, canonical in entity.aliases.items():
-        for key in sorted(keys.get(canonical) or {hub_key(entity.name, canonical)}):
+        for key in sorted(keys[canonical] if canonical in keys else {entity.unheld[canonical]}):
             out.append(Pattern(phrase_of(alias), PatternKey(ENTITY, key, entity=entity.name)))
     return [p for p in out if p.phrase and p.phrase not in negatives]
 
@@ -220,7 +263,7 @@ class PatternList:
     def fingerprint(self) -> str:
         """Changes when any pattern does: part of every item's scan fingerprint."""
         listed = sorted(
-            (p.phrase, p.key.kind, p.key.key, p.key.entity or "", p.key.one_word, p.score)
+            (p.phrase, p.key.kind, p.key.key, p.key.entity or "", p.key.one_word, p.score, p.guess)
             for p in self.patterns
         )
         return hashlib.sha256(repr(listed).encode()).hexdigest()
@@ -260,11 +303,11 @@ def build(
         patterns.extend(term_patterns(t))
     for table in tables:
         patterns.extend(schema_patterns(table))
-    # One pattern per phrase and key: the highest-scoring form of it.
+    # One pattern per phrase and key: a known name's before a guess, then the highest-scoring form.
     best: dict[tuple[str, PatternKey], Pattern] = {}
     for p in patterns:
         held = best.get((p.phrase, p.key))
-        if held is None or p.score > held.score:
+        if held is None or (not p.guess, p.score) > (not held.guess, held.score):
             best[(p.phrase, p.key)] = p
     return PatternList(
         tuple(best[k] for k in sorted(best, key=lambda k: (k[0], k[1].kind, k[1].key))),

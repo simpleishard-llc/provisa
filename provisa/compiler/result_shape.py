@@ -33,12 +33,13 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import sqlglot.expressions as exp
-from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import SqlglotError
 from sqlglot.tokens import TokenType
 
 from provisa.core.ir_types import base_type
+from provisa.pgcatalog_core.pg_text import pg_tokens
 from provisa.transpiler.node_names import pg_type_name
+from provisa.transpiler.pg_syntax import CALLED_AS
 from provisa.transpiler.pg_money import money_type, statement_columns
 
 # Dialects a registered type string may be spelled in: the registry stores what the bound engine or
@@ -58,7 +59,12 @@ _PG_TYPNAME = {
     exp.DataType.Type.BOOLEAN: "bool",
     exp.DataType.Type.TIMESTAMPTZ: "timestamptz",
     exp.DataType.Type.VARCHAR: "varchar",
+    exp.DataType.Type.CHAR: "bpchar",
 }
+
+
+#: The function PostgreSQL reads each side of a TRIM as.
+_TRIMS = {"BOTH": "btrim", "LEADING": "ltrim", "TRAILING": "rtrim"}
 
 
 class RegisteredType(str):
@@ -188,7 +194,9 @@ def _pg_column_name(node: exp.Expr) -> str:
 
 def _cast_type_name(target: exp.DataType) -> str:
     """The last part of a cast's type name, as FigureColname names a cast: pg_catalog.regclass is
-    regclass, and bit(3) is bit."""
+    regclass, bit(3) is bit, char(2) is bpchar, and an array's is that of its elements."""
+    while target.this == exp.DataType.Type.ARRAY and target.expressions:
+        target = target.expressions[0]
     kind = target.args.get("kind")
     if isinstance(kind, exp.Dot):
         return kind.expression.name.lower()
@@ -206,8 +214,20 @@ def _figured(node: exp.Expr) -> tuple[str, int]:
         if strength > 1:
             return inner, strength
         return _cast_type_name(node.to), 1
-    if isinstance(node, (exp.Paren, exp.Window, exp.Filter)):
-        return _figured(node.this)  # a window's or a FILTER's call: the function's own name
+    if isinstance(
+        node, (exp.Paren, exp.Window, exp.Filter, exp.WithinGroup, exp.Collate, exp.Bracket)
+    ):
+        # A window's, a FILTER's or a WITHIN GROUP's call: the function's own name. A COLLATE's
+        # or a subscript's value: its own.
+        return _figured(node.this)
+    if isinstance(node, exp.Tuple):
+        return "row", 2
+    if isinstance(node, exp.AtTimeZone):
+        return "timezone", 2  # the function PostgreSQL reads it as, as it does a TRIM
+    if isinstance(node, exp.Trim):
+        return _TRIMS[(node.text("position") or "BOTH").upper()], 2
+    if isinstance(node, exp.Interval):
+        return "interval", 1  # a constant's cast
     if isinstance(node, exp.Subquery):
         return _sublink_name(node.this), 2
     if isinstance(node, exp.Exists):
@@ -220,6 +240,8 @@ def _figured(node: exp.Expr) -> tuple[str, int]:
         return "array", 2  # ARRAY(SELECT ...)
     if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Func):
         return _figured(node.expression)  # pg_catalog.f(): the function's own name
+    if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Identifier):
+        return node.expression.name, 2  # a field: (row).field
     if isinstance(node, exp.Anonymous):
         return node.name.lower(), 2
     if isinstance(node, exp.Case):
@@ -237,6 +259,8 @@ def _sublink_name(query: exp.Expr) -> str:
     operation's output names are its leftmost select's."""
     if isinstance(query, exp.Subquery):
         return _sublink_name(query.this)
+    if isinstance(query, exp.Values):
+        return "column1"
     (item,) = cast(exp.Query, query).selects
     if isinstance(item, exp.Alias):
         return item.alias
@@ -263,8 +287,6 @@ _QUOTED_TOKENS = frozenset(
         TokenType.UNICODE_STRING,
     }
 )
-
-_PG_TOKENIZER = Postgres.Tokenizer()
 
 
 class UnnamedCall(LookupError):
@@ -308,7 +330,7 @@ def _pg_spelled_name(cls: type[exp.Func], args: _ProbeArgs) -> tuple[str, int]:
     sqlglot cannot build or write raises, naming the class."""
     try:
         probe = cls(**{key: list(v) if isinstance(v, tuple) else v for key, v in args})
-        tokens = _PG_TOKENIZER.tokenize(probe.sql(dialect="postgres"))
+        tokens = pg_tokens(probe.sql(dialect="postgres"))
     except Exception as err:  # re-raised naming the class: sqlglot fails a write many ways
         raise UnnamedCall(
             f"cannot name a {cls.__name__} call as PostgreSQL spells it: {err}"
@@ -333,7 +355,10 @@ def _pg_function_name(node: exp.Func) -> tuple[str, int]:
     PostgreSQL writes as an operator is named as PostgreSQL names an operator, ?column?
     (``ARRAY[1] @> ARRAY[2]``, ``lower(a) ~ b``). The name is read from the call's probe
     (:func:`_pg_spelled_name`, once per class and argument shape), never from the statement's
-    text (REQ-913)."""
+    text (REQ-913); of a call sqlglot reads as another's node, it is the one the parse kept
+    (``pg_syntax.CALLED_AS``)."""
+    if (called := node.meta.get(CALLED_AS)) is not None:
+        return called, 2
     return _pg_spelled_name(type(node), _probe_args(node))
 
 
@@ -542,6 +567,28 @@ def typed_statement(
     return cast(exp.Query, annotated), registered
 
 
+#: The named query a stored view's build is, as written, where its columns are named around it
+#: (``mv.item_names``, REQ-2131).
+NAMED_AROUND = "__provisa_named"
+
+
+def _as_written(scope: Any, item: exp.Expr) -> tuple[Any, exp.Expr]:
+    """``item`` of the statement ``scope`` is of, and its scope: as the query it is named around
+    has it, where it is a column of :data:`NAMED_AROUND`, else as it is."""
+    from sqlglot.optimizer.scope import Scope
+
+    if not isinstance(item, exp.Column) or not isinstance(scope, Scope):
+        return scope, item
+    source = scope.sources.get(item.table)
+    if not isinstance(source, Scope) or not isinstance(source.expression, exp.Select):
+        return scope, item
+    named = source.expression.parent
+    if not isinstance(named, exp.CTE) or named.alias != NAMED_AROUND:
+        return scope, item
+    said = named.alias_column_names or [s.alias_or_name for s in source.expression.selects]
+    return source, source.expression.selects[said.index(item.name)].unalias()
+
+
 def _column_source(scope: Any, column: exp.Column) -> tuple[Any, str]:
     """The relation ``column`` reads and its name there, read through every derived table that
     passes the column on unchanged (REQ-039: a governed relation serves a column as it is under
@@ -590,7 +637,7 @@ def _annotated_shape(
     aligned = original if len(original) == len(selects) else None
     shape: list[tuple[str, str]] = []
     for i, sel in enumerate(selects):
-        inner = sel.unalias() if isinstance(sel, exp.Alias) else sel
+        at, inner = _as_written(root, sel.unalias() if isinstance(sel, exp.Alias) else sel)
         written = aligned[i] if aligned is not None else sel
         name = written.alias if isinstance(written, exp.Alias) else None
         if not name:
@@ -601,8 +648,8 @@ def _annotated_shape(
             )
 
         col_type: str | None = None
-        if isinstance(inner, exp.Column) and root is not None:
-            source, column = _column_source(root, inner)
+        if isinstance(inner, exp.Column) and at is not None:
+            source, column = _column_source(at, inner)
             if isinstance(source, exp.Table):
                 columns = registered.get((source.db, source.name))
                 if columns is not None:

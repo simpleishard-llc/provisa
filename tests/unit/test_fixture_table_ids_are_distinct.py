@@ -18,6 +18,7 @@ Each case runs in a process of its own, under that seed."""
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -47,3 +48,16 @@ def test_distinct_names_get_distinct_table_ids_under_a_colliding_seed(probe):
         [sys.executable, "-c", _PROBES[probe]], cwd=_REPO, env=env, capture_output=True, text=True
     )
     assert out.returncode == 0, out.stderr
+
+
+def test_no_fixture_numbers_a_table_by_a_salted_hash():
+    # Two fixtures kept hash(label) after table_ids came: unit run 52001386515 read C as B in
+    # three tests of test_cypher_session_patterns.
+    salted = re.compile(r"table_id\s*=\s*(abs\()?hash\(")
+    found = [
+        f"{path.relative_to(_REPO)}:{n}"
+        for path in sorted((_REPO / "tests").rglob("*.py"))
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if salted.search(line)
+    ]
+    assert found == []

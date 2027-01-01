@@ -303,24 +303,36 @@ def _reading(watch: psycopg.Connection) -> list[str | None]:
     ]
 
 
-def test_the_first_rows_are_sent_before_the_last_are_read(server):
+def _left(watch: psycopg.Connection, records: Records) -> None:
+    """Wait until a read whose client has left is over: the server sees it gone some time after, and
+    only then ends its statement and records it."""
+    _until(lambda: not _reading(watch))
+    _until(lambda: bool(records.rest()))
+
+
+def test_the_first_rows_are_sent_before_the_last_are_read(server, records):
     """The process holds a batch of the answer at a time, whoever reads it slowly: the rows wait at
     the source (REQ-2399)."""
     _kept(server, _LARGE, _LAST, role="reader")
-    with _connect(server) as sock, psycopg.connect(_dsn(server), autocommit=True) as watch:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        sock.sendall(_asked_for_all())
-        got = sock.recv(4096)
-        assert got.startswith(b"HTTP/1.1 200 OK\r\n"), got
-        # While the kernel still takes rows the source waits and goes on by turns: it has stopped when
-        # it is found waiting every time for a second.
-        waited, deadline = 0, time.monotonic() + 20
-        while waited < 10:
-            waits = _reading(watch)
-            assert waits, "the source was read to its end before the client took the rows"
-            assert time.monotonic() < deadline, f"the source never stopped for the client: {waits}"
-            waited = waited + 1 if waits == ["ClientWrite"] else 0
-            time.sleep(0.1)
+    records.settled()
+    with psycopg.connect(_dsn(server), autocommit=True) as watch:
+        with _connect(server) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sock.sendall(_asked_for_all())
+            got = sock.recv(4096)
+            assert got.startswith(b"HTTP/1.1 200 OK\r\n"), got
+            # While the kernel still takes rows the source waits and goes on by turns: it has stopped when
+            # it is found waiting every time for a second.
+            waited, deadline = 0, time.monotonic() + 20
+            while waited < 10:
+                waits = _reading(watch)
+                assert waits, "the source was read to its end before the client took the rows"
+                assert time.monotonic() < deadline, (
+                    f"the source never stopped for the client: {waits}"
+                )
+                waited = waited + 1 if waits == ["ClientWrite"] else 0
+                time.sleep(0.1)
+        _left(watch, records)
 
 
 def _dsn(boot: WorkerBoot) -> str:
@@ -347,7 +359,7 @@ def test_a_client_that_leaves_part_way_ends_the_statement(server, records):
             sock.sendall(_asked_for_all())
             assert sock.recv(4096)
             assert len(_reading(watch)) == 1
-        _until(lambda: not _reading(watch))
+        _left(watch, records)
     assert [row["status_code"] for row in records.rest()][:1] == [500]
     records.settled()
     assert _ask(server, "{ zones { id } }", role="reader").status == 200
@@ -403,6 +415,32 @@ def test_a_read_that_fails_at_a_row_ends_as_pythons_does(server, records, at):
         {k: v for k, v in r.items() if k not in own} for r in theirs
     ]
     assert [r["status_code"] for r in kept] == [500, 200, 200]
+
+
+def test_a_read_that_fails_part_way_is_told_as_pythons_is(server, records):
+    """The answer names what failed, in the words Python's own path has for it."""
+    query = "{ brittle(order_by: {id: asc}) { id part } zones(order_by: {id: asc}) { id } }"
+    at = _STREAM_BATCH_ROWS + 30_000
+    _kept(server, query, role="reader")
+    with psycopg.connect(_dsn(server), autocommit=True) as conn:
+        conn.execute("ALTER TABLE public.brittle RENAME TO brittle_kept")
+        # The same columns, one of them now a text that is no number at row `at`.
+        conn.execute(
+            "CREATE VIEW public.brittle AS SELECT id, "
+            f"(CASE WHEN id = {at} THEN 'row-' || id ELSE '1' END)::integer AS part, whole "
+            "FROM public.brittle_kept ORDER BY id"
+        )
+        try:
+            served = _state(server)["served"]
+            failed = _ask(server, query, role="reader")
+            assert _state(server)["served"] == served + 1
+            pythons = _ask(server, query, role="reader", **_PYTHONS)
+            records.settled()
+        finally:
+            conn.execute("DROP VIEW public.brittle")
+            conn.execute("ALTER TABLE public.brittle_kept RENAME TO brittle")
+    assert json.loads(failed.body)["errors"] == json.loads(pythons.body)["errors"]
+    assert b"row-" not in failed.body
 
 
 def test_a_value_root_after_a_list_already_sent_fails_the_request_as_pythons_does(server, records):
@@ -490,6 +528,7 @@ def test_the_deadline_part_way_ends_the_answer_unfinished(server, records):
             while more := sock.recv(1 << 20):
                 got = got[-64:] + more
         assert not got.endswith(b"0\r\n\r\n")
+        _until(lambda: bool(records.rest()))
         assert [r["status_code"] for r in records.rest()][:1] == [500]
         records.settled()
         assert _ask(server, "{ zones { id } }", role="reader").status == 200

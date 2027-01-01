@@ -185,7 +185,9 @@ def test_a_meta_role_inlines_each_members_inherited_constants(monkeypatch):
     ]
     # REQ-2153: the build keeps each role's own domain access beside its reach.
     roles = {r["id"]: r for r in flatten_role_dicts(with_own_domains(stored))}
-    tables = [{"id": 1, "source_id": "pg", "domain_id": "sales", "columns": []}]
+    tables = [
+        {"id": 1, "source_id": "pg", "domain_id": "sales", "columns": [], "computed_columns": []}
+    ]
     state = RoleState(
         roles=dict(roles),
         rls_contexts={
@@ -283,13 +285,9 @@ async def plane(monkeypatch, control_plane):
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
 
-    async def _pool():
-        return db
-
     async def _rebuild() -> None:
         return None
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     return db
 

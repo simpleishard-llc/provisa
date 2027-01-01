@@ -200,7 +200,7 @@ def test_the_read_context_is_a_type_named_and_never_read(reader, toolchain, tmp_
         pub fn hinted(context: ReadContext) -> Vec<Row> { vec![] }
         """,
     )
-    document = read_document(reader, code, toolchain.version)
+    document = read_document(reader, code, toolchain.version, code)
     (hinted,) = document["exports"]
     (signature,) = hinted["signatures"]
     assert signature["parameters"][0]["type"] == {"kind": "ref", "name": "ReadContext"}
@@ -299,7 +299,7 @@ def test_the_sdk_registers_a_loader_and_its_batch_size(reader, toolchain, tmp_pa
         '[package]\nname = "rows"\nversion = "0.1.0"\nedition = "2021"\n\n'
         '[dependencies]\nprovisa-sdk = { path = "unused" }\n'
     )
-    document = read_document(reader, code, toolchain.version)
+    document = read_document(reader, code, toolchain.version, code)
     assert document["diagnostics"] == [
         "c: provisa_sdk::table!'s loader is true or a batch size, not false",
         "c: provisa_sdk::stream! takes no option loader",
@@ -338,7 +338,7 @@ def test_the_generated_call_passes_the_context_and_answers_a_loader_keyed(
         }
         """,
     )
-    document = read_document(reader, code, toolchain.version)
+    document = read_document(reader, code, toolchain.version, code)
     source = build.exports_source(document, read_manifest(document, RUST_RULES))
     assert (
         '("scores", |a: &Args| { keyed(code::r#scores(inputs(a)?, context(a)?)'

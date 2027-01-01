@@ -45,6 +45,9 @@ export interface LanesOptions {
   lanes: { id: string; title: string }[];
   /** The lane whose own lines (between two of its nodes) run beside it, on its right. */
   beside?: string;
+  /** The parts a lane's nodes stand in, top to bottom, each titled over its first node; a node names
+   * its own (GraphNodeSpec.section). A lane none of whose nodes names one is not in parts. */
+  sections?: { id: string; title: string }[];
   /** A glance (a card): the lanes sit closer. */
   tight?: boolean;
 }
@@ -59,6 +62,9 @@ const LANE_EDGE = 2;
 const LANE_TITLE = 12;
 /** The least gap between two nodes of a lane. */
 export const NODE_GAP = 8;
+/** The height of a section's title, and the room it keeps from the section above it. */
+const SECTION_TITLE = 14;
+const SECTION_GAP = 10;
 /** How far right of its lane's widest node the first line beside the lane runs, and the step out
  * to each next one. */
 const TRACK_INSET = 14;
@@ -70,13 +76,35 @@ const NAME_END = 8;
 /** A line's name: its text background's padding (stylesheet) and its line height. */
 const NAME_PAD = 2;
 const NAME_LINE = 1.25;
+const NAME_HEIGHT = SIZE.edgeLabel * NAME_LINE + 2 * NAME_PAD;
+/** How far inside its node's top and bottom a run leaves it (sidePorts): a name on it reaches less
+ * than half the node gap past the node. */
+const PORT_INSET = NODE_GAP / 2;
+/** The least drop between two of a node's runs: a run clears the name on the next one. */
+const PORT_STEP = 8;
 
-/** A node as placeLanes reads it: its size. */
+/** A node as placeLanes reads it: its size, and the place of its section among its lane's. */
 export interface LaneItem {
   id: string;
   w: number;
   h: number;
+  section?: number;
 }
+
+/** A lane: its nodes, and the width its sections' titles need. */
+export interface LaneOf {
+  id: string;
+  items: LaneItem[];
+  minWidth?: number;
+}
+
+const sectionOf = (n: LaneItem) => n.section ?? 0;
+/** How wide a lane is: its widest node, or its widest section title. */
+const laneWidth = (l: LaneOf) => Math.max(l.minWidth ?? 0, ...l.items.map((n) => n.w));
+/** The gap between two nodes of a lane, one under the other: a section's title stands in it where the
+ * lower one starts a section. */
+const gapBetween = (above: LaneItem, below: LaneItem) =>
+  sectionOf(above) === sectionOf(below) ? NODE_GAP : SECTION_GAP + SECTION_TITLE + NODE_GAP / 2;
 
 /** A line between two nodes, and its name (drawn beside it when it runs beside its lane). */
 export interface LaneLine {
@@ -104,14 +132,15 @@ const same = (p: number, q: number) =>
  * product) stand next to those reaching the most of the same nodes two or more lanes on (the terms
  * their columns bind): each after the first is the one sharing most with the one before it, ties and
  * none shared in the order given. Placing a lane moves no lane to its left, so each lane is sorted on
- * its left neighbours' final places. */
+ * its left neighbours' final places. A lane in sections is sorted within each, the sections in their
+ * order (REQ-2459, amended 2026-12-24). */
 export function sortLanes(
-  lanes: { id: string; items: LaneItem[] }[],
+  lanes: LaneOf[],
   lines: LaneLine[],
   beside?: string,
   gap: number = LANE_GAP,
   overlay: ReadonlySet<string> = new Set(),
-): { id: string; items: LaneItem[] }[] {
+): LaneOf[] {
   const laneOf = new Map<string, number>();
   lanes.forEach((l, i) => l.items.forEach((n) => laneOf.set(n.id, i)));
   const near = new Map<string, string[]>();
@@ -138,7 +167,7 @@ export function sortLanes(
     }
     return out;
   };
-  const out = lanes.map((l) => ({ id: l.id, items: [...l.items] }));
+  const out = lanes.map((l) => ({ ...l, items: [...l.items] }));
   for (let i = 1; i < out.length; i++) {
     if (out[i].id === beside) continue;
     const at = placeAcross(out, lines, beside, gap, overlay, spreadRows(out, beside));
@@ -165,11 +194,19 @@ export function sortLanes(
     }
     const sorted = out[i].items
       .map((n, order) => ({ n, k: key.get(n.id) ?? Infinity, order }))
-      .sort((p, q) => (same(p.k, q.k) ? 0 : p.k - q.k) || p.order - q.order);
+      .sort(
+        (p, q) =>
+          sectionOf(p.n) - sectionOf(q.n) || (same(p.k, q.k) ? 0 : p.k - q.k) || p.order - q.order,
+      );
     const items: LaneItem[] = [];
     for (let a = 0; a < sorted.length;) {
       let b = a + 1;
-      while (b < sorted.length && same(sorted[b].k, sorted[a].k)) b++;
+      while (
+        b < sorted.length &&
+        same(sorted[b].k, sorted[a].k) &&
+        sectionOf(sorted[b].n) === sectionOf(sorted[a].n)
+      )
+        b++;
       items.push(
         ...chainShared(
           sorted.slice(a, b).map((x) => x.n),
@@ -251,7 +288,7 @@ function besideTracks(order: string[], lines: LaneLine[]): Map<string, number> {
  * the beside lane's rows are placed by placeRows on the places of the lanes to its left; its
  * ``overlay`` lines place nothing. */
 export function placeLanes(
-  lanes: { id: string; items: LaneItem[] }[],
+  lanes: LaneOf[],
   lines: LaneLine[] = [],
   beside?: string,
   gap: number = LANE_GAP,
@@ -263,7 +300,7 @@ export function placeLanes(
 /** The lanes placed as placeLanes places them, with ``rows`` the height of each node of every lane
  * but the beside lane. */
 function placeAcross(
-  lanes: { id: string; items: LaneItem[] }[],
+  lanes: LaneOf[],
   lines: LaneLine[],
   beside: string | undefined,
   gap: number,
@@ -274,7 +311,7 @@ function placeAcross(
   const drawn = lanes.filter((l) => l.items.length > 0);
   let left = 0;
   for (const [i, { id, items }] of drawn.entries()) {
-    const width = Math.max(...items.map((n) => n.w));
+    const width = laneWidth(drawn[i]);
     const ys = id === beside ? placeRows(items, lines, overlay, (m) => out.get(m)?.y) : rows;
     for (const n of items) out.set(n.id, { x: left + width / 2, y: ys.get(n.id) as number });
     let room = 0;
@@ -286,7 +323,7 @@ function placeAcross(
       for (const b of besideNames(routes, lines).values()) room = Math.max(room, b.x2 - right);
     }
     const boxes = 2 * (LANE_PAD + LANE_EDGE);
-    const named = drawn[i + 1] ? crossingRoom(items, width, drawn[i + 1].items, lines) : 0;
+    const named = drawn[i + 1] ? crossingRoom(items, width, drawn[i + 1], lines) : 0;
     left += width + room + boxes + Math.max(gap, named - room - boxes);
   }
   return out;
@@ -297,15 +334,10 @@ function placeAcross(
  * apart, with an arrowhead's room and their lane boxes' padding at each end, the name clear of both
  * boxes; a node narrower than its lane's widest sits short of the lane's edge, which moves the name
  * toward the narrower side by half the difference. */
-function crossingRoom(
-  here: LaneItem[],
-  width: number,
-  next: LaneItem[],
-  lines: LaneLine[],
-): number {
-  const nextWidth = Math.max(...next.map((n) => n.w));
+function crossingRoom(here: LaneItem[], width: number, next: LaneOf, lines: LaneLine[]): number {
+  const nextWidth = laneWidth(next);
   const inHere = new Map(here.map((n) => [n.id, n]));
-  const inNext = new Map(next.map((n) => [n.id, n]));
+  const inNext = new Map(next.items.map((n) => [n.id, n]));
   let need = 0;
   for (const k of lines) {
     if (!k.label) continue;
@@ -323,10 +355,7 @@ function crossingRoom(
  * tallest of them packed, its first node at the top, its last at the bottom, the space between
  * shared evenly (a lone node at the middle). The sort reads a lane's order from these, so a lane's
  * key does not wait on the lanes it orders. */
-function spreadRows(
-  lanes: { id: string; items: LaneItem[] }[],
-  beside: string | undefined,
-): Map<string, number> {
+function spreadRows(lanes: LaneOf[], beside: string | undefined): Map<string, number> {
   const packed = (items: LaneItem[]) =>
     items.reduce((sum, n) => sum + n.h, 0) + NODE_GAP * Math.max(0, items.length - 1);
   const height = Math.max(0, ...lanes.filter((l) => l.id !== beside).map((l) => packed(l.items)));
@@ -355,7 +384,7 @@ function spreadRows(
  * place in the order, a node gap below the node before it (above the node after it when none is
  * before it); a lane where no node reaches the fixed lane is packed from the top. */
 function alignedRows(
-  lanes: { id: string; items: LaneItem[] }[],
+  lanes: LaneOf[],
   lines: LaneLine[],
   beside: string | undefined,
 ): Map<string, number> {
@@ -411,7 +440,7 @@ function stack(items: LaneItem[], want: Map<string, number>, out: Map<string, nu
   // The packed offset of each node from the first: the least distance the order allows.
   const off: number[] = [0];
   for (let i = 1; i < items.length; i++)
-    off.push(off[i - 1] + items[i - 1].h / 2 + NODE_GAP + items[i].h / 2);
+    off.push(off[i - 1] + items[i - 1].h / 2 + gapBetween(items[i - 1], items[i]) + items[i].h / 2);
   const wanting = items.flatMap((n, i) => (want.has(n.id) ? [i] : []));
   const y: (number | undefined)[] = items.map(() => undefined);
   if (wanting.length === 0) items.forEach((_, i) => (y[i] = items[0].h / 2 + off[i]));
@@ -659,32 +688,128 @@ function routesBeside(
   const tracks = besideTracks(order, lines);
   const tracked = lines.filter((k) => tracks.has(k.id));
   const right = Math.max(...items.map((n) => n.x + n.w / 2));
-  // The first track stands far enough out that each node's names (besideNames) fit end to end on
-  // its runs across to the tracks, clear of every line running down them.
-  const room = new Map<string, number>();
-  ownEnds(tracked).forEach((end, id) => {
-    const text = tracked.find((k) => k.id === id)?.label ?? "";
-    if (text === "") return;
-    room.set(end, (room.get(end) ?? NAME_END + NAME_GAP) + nameWidth(text) + NAME_GAP);
+  const ports = sidePorts(byId, tracked, tracks);
+  /** Where line ``k`` leaves ``n``'s side. */
+  const leaves = (n: (typeof items)[number], k: LaneLine): At => ({
+    x: n.x + n.w / 2,
+    y: n.y + (ports.get(n.id)?.get(k.id) ?? 0), // a node carrying no name has its lines at its middle
   });
+  // The first track stands far enough out that each node's names (besideNames) fit on its runs
+  // across to the tracks, clear of every line running down them.
+  const names = sideNames(tracked, (k, end) => leaves(byId.get(end) as (typeof items)[number], k));
   const inset = Math.max(
     TRACK_INSET,
-    ...[...room].map(([id, w]) => {
-      const n = byId.get(id) as (typeof items)[number];
-      return w - (right - (n.x + n.w / 2));
-    }),
+    ...[...names.values()].map(
+      (own) => own[0].at.x + NAME_END + columnsWidth(columnsOf(own)) + NAME_GAP - right,
+    ),
   );
   for (const k of tracked) {
     const t = tracks.get(k.id) as number;
     const x = right + inset + t * TRACK_STEP;
     const s = byId.get(k.source) as (typeof items)[number];
     const g = byId.get(k.target) as (typeof items)[number];
-    out.set(k.id, [
-      { x: s.x + s.w / 2, y: s.y },
-      { x, y: s.y },
-      { x, y: g.y },
-      { x: g.x + g.w / 2, y: g.y },
-    ]);
+    const [a, b] = [leaves(s, k), leaves(g, k)];
+    out.set(k.id, [a, { x, y: a.y }, { x, y: b.y }, b]);
+  }
+  return out;
+}
+
+/** A name on one of a node's runs: its line, its width, and where its run leaves the node. */
+interface SideName {
+  id: string;
+  w: number;
+  at: At;
+}
+
+/** The names of ``lines`` by the node each is drawn at (ownEnds), ``leaves`` where a line leaves it. */
+function sideNames(
+  lines: LaneLine[],
+  leaves: (k: LaneLine, end: string) => At,
+): Map<string, SideName[]> {
+  const out = new Map<string, SideName[]>();
+  const own = ownEnds(lines);
+  for (const k of lines) {
+    const end = own.get(k.id) as string;
+    if (!k.label) continue;
+    const name = { id: k.id, w: nameWidth(k.label), at: leaves(k, end) };
+    out.set(end, [...(out.get(end) ?? []), name]);
+  }
+  return out;
+}
+
+/** ``names`` (one node's) in the columns they stand in, left first: each, top to bottom, in the first
+ * column whose last name is a name's height above it. */
+function columnsOf(names: SideName[]): SideName[][] {
+  const columns: SideName[][] = [];
+  for (const n of [...names].sort((p, q) => p.at.y - q.at.y)) {
+    const free = columns.find((c) => n.at.y - c[c.length - 1].at.y >= NAME_HEIGHT);
+    if (free) free.push(n);
+    else columns.push([n]);
+  }
+  return columns;
+}
+
+/** The width of ``columns`` of names, ``NAME_GAP`` apart. */
+const columnsWidth = (columns: SideName[][]): number =>
+  columns.reduce((s, c) => s + Math.max(...c.map((n) => n.w)), 0) + (columns.length - 1) * NAME_GAP;
+
+/** The lines of each node that carries a name (ownEnds) as they leave its side: a run for each line
+ * named there, and one that its other lines share as a comb. */
+function sideRuns(lines: LaneLine[]): Map<string, LaneLine[][]> {
+  const own = ownEnds(lines);
+  const named = new Map<string, LaneLine[][]>();
+  for (const k of lines) {
+    const end = own.get(k.id) as string;
+    if (k.label) named.set(end, [...(named.get(end) ?? []), [k]]);
+  }
+  for (const [node, runs] of named) {
+    const alone = new Set(runs.map(([k]) => k.id));
+    const comb = lines.filter((k) => !alone.has(k.id) && (k.source === node || k.target === node));
+    if (comb.length > 0) runs.push(comb);
+  }
+  return named;
+}
+
+/** The height a node needs for its runs (sideRuns) to leave its side ``PORT_STEP`` apart, by id. */
+function sideHeights(lines: LaneLine[]): Map<string, number> {
+  return new Map(
+    [...sideRuns(lines)].map(([id, runs]) => [id, (runs.length - 1) * PORT_STEP + 2 * PORT_INSET]),
+  );
+}
+
+/** The ports of each of ``nodes`` that carries a name: its runs (sideRuns) leave its side one under
+ * another, centred on its middle, so that no line runs behind another's name. Runs up stand above
+ * runs down, each nearer the edge the nearer its track, so no two cross. A name's height apart, the
+ * names stand in one column; closer than that, in several (columnsOf). A node with one run has it at
+ * its middle. By node, how far below its middle each of its lines leaves it, by the line's id. */
+function sidePorts(
+  nodes: Map<string, LaneItem & { y: number }>,
+  lines: LaneLine[],
+  tracks: Map<string, number>,
+): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const [id, runs] of sideRuns(lines)) {
+    const node = nodes.get(id) as LaneItem & { y: number };
+    /** A run's place, top to bottom: under 0 going up, over 0 going down, 0 going both ways. */
+    const place = (run: LaneLine[]): number => {
+      const near = 1 / (1 + Math.min(...run.map((k) => tracks.get(k.id) as number)));
+      const ways = run.map((k) =>
+        Math.sign((nodes.get(k.source === id ? k.target : k.source)?.y as number) - node.y),
+      );
+      return ways.every((w) => w === ways[0]) ? ways[0] * near : 0;
+    };
+    const order = runs
+      .map((run) => ({ run, at: place(run) }))
+      .sort((p, q) => p.at - q.at || (p.run[0].id < q.run[0].id ? -1 : 1));
+    const step =
+      order.length === 1
+        ? 0
+        : Math.min(NAME_HEIGHT + 1, (node.h - 2 * PORT_INSET) / (order.length - 1));
+    const drop = new Map<string, number>();
+    order.forEach(({ run }, i) => {
+      for (const k of run) drop.set(k.id, (i - (order.length - 1) / 2) * step);
+    });
+    out.set(id, drop);
   }
   return out;
 }
@@ -707,42 +832,6 @@ function ownEnds(lines: LaneLine[]): Map<string, string> {
   );
 }
 
-/** How far above and below its node's middle a loop's control points stand: the loop is half as tall
- * each way, clear of a name and inside its node's row. */
-const LOOP_HALF = 24;
-
-/** REQ-2281 (amended 2026-12-23): the loops on the left of the ``beside`` lane when it is the first
- * lane, where nothing else is drawn: each line from a node to itself, by id, its reach out from the
- * node's middle. A node's loops stand one outside the other, by id, each as far out as its name
- * takes beside the ones within it. */
-export function sideLoops(items: LaneItem[], lines: LaneLine[]): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const n of items) {
-    let edge = n.w / 2 + NAME_END;
-    for (const k of lines
-      .filter((l) => l.source === n.id && l.target === n.id)
-      .sort((p, q) => (p.id < q.id ? -1 : 1))) {
-      const w = k.label ? nameWidth(k.label) : TRACK_STEP;
-      out.set(k.id, edge + w / 2);
-      edge += w + NAME_GAP;
-    }
-  }
-  return out;
-}
-
-/** Draws ``loops`` (sideLoops) to the left of their nodes, each name on its loop's far end. */
-function drawSideLoops(cy: Core, loops: Map<string, number>): void {
-  loops.forEach((reach, id) => {
-    const sweep = 2 * Math.atan2(LOOP_HALF, reach);
-    cy.getElementById(id).style({
-      "loop-direction": "-90deg",
-      "loop-sweep": `${-sweep}rad`,
-      // Cytoscape stands a loop's control points 1.4 times this distance out.
-      "control-point-step-size": Math.hypot(reach, LOOP_HALF) / 1.4,
-    });
-  });
-}
-
 /** A box drawn on the canvas. */
 export interface NameBox {
   x1: number;
@@ -752,38 +841,38 @@ export interface NameBox {
 }
 
 /** Where the name of each of ``lines`` running beside its lane on ``routes`` (besideRoutes) is
- * drawn, by id: on its own run across from a node to its track (ownEnds), level with that node,
+ * drawn, by id: on its own run across from a node to its track (ownEnds), level with that run,
  * between the node's side (``NAME_END`` clear of it, for an arrowhead) and the first track
- * (``NAME_GAP`` short of it), where no line runs down. The names of one node's runs stand end to
- * end, ``NAME_GAP`` apart, nearest track first and then by id, centred on that span; besideRoutes
- * sets the first track out far enough for them. A line with no name has no box. */
+ * (``NAME_GAP`` short of it), where no line runs down. A node's names stand in columns that keep
+ * them clear of each other (``columnsOf``), centred on that span; besideRoutes sets the first track
+ * out far enough for them. A line with no name has no box. */
 export function besideNames(routes: Map<string, At[]>, lines: LaneLine[]): Map<string, NameBox> {
   const out = new Map<string, NameBox>();
   if (routes.size === 0) return out;
   const tracked = lines.filter((k) => routes.has(k.id));
-  const h = SIZE.edgeLabel * NAME_LINE + 2 * NAME_PAD;
   const firstTrack = Math.min(...[...routes.values()].map((p) => p[1].x));
-  const byNode = new Map<string, { id: string; text: string; run: [At, At] }[]>();
-  ownEnds(tracked).forEach((end, id) => {
-    const k = tracked.find((l) => l.id === id) as LaneLine;
-    const text = k.label ?? "";
-    if (text === "") return;
-    const p = routes.get(id) as At[];
-    const run: [At, At] = end === k.source ? [p[0], p[1]] : [p[3], p[2]];
-    byNode.set(end, [...(byNode.get(end) ?? []), { id, text, run }]);
+  const byNode = sideNames(tracked, (k, end) => {
+    const p = routes.get(k.id) as At[];
+    return end === k.source ? p[0] : p[3];
   });
   byNode.forEach((names) => {
-    names.sort((p, q) => p.run[1].x - q.run[1].x || (p.id < q.id ? -1 : 1));
-    const [node] = names[0].run;
-    const widths = names.map((n) => nameWidth(n.text));
-    const total = widths.reduce((s, w) => s + w, 0) + (names.length - 1) * NAME_GAP;
-    const from = node.x + NAME_END;
+    const columns = columnsOf(names);
+    const from = names[0].at.x + NAME_END;
     const to = firstTrack - NAME_GAP;
-    let x1 = (from + to) / 2 - total / 2;
-    names.forEach((n, i) => {
-      out.set(n.id, { x1, x2: x1 + widths[i], y1: node.y - h / 2, y2: node.y + h / 2 });
-      x1 += widths[i] + NAME_GAP;
-    });
+    let x1 = (from + to) / 2 - columnsWidth(columns) / 2;
+    for (const column of columns) {
+      const width = Math.max(...column.map((n) => n.w));
+      for (const n of column) {
+        const mid = x1 + width / 2;
+        out.set(n.id, {
+          x1: mid - n.w / 2,
+          x2: mid + n.w / 2,
+          y1: n.at.y - NAME_HEIGHT / 2,
+          y2: n.at.y + NAME_HEIGHT / 2,
+        });
+      }
+      x1 += width + NAME_GAP;
+    }
   });
   return out;
 }
@@ -801,12 +890,16 @@ export function runLanes(
   // layout only gives the canvas its one run, which ends the core cleanly if it goes first.
   canvas.run(cy.layout({ name: "null" } as CyLayoutOptions), () => {
     cy.add(overlay.map((e) => edgeElement(e)) as unknown as ElementDefinition[]);
-    const items = placedItems(cy);
     const lines = drawnLines(cy);
+    if (opts.beside !== undefined) growSides(cy, opts.beside, lines);
+    const items = placedItems(cy, opts.sections);
     const gap = opts.tight ? TIGHT_LANE_GAP : LANE_GAP;
     const laid = new Set(overlay.map((e) => e.id));
     const lanes = sortLanes(
-      opts.lanes.map((l) => ({ id: l.id, items: items.filter((n) => n.lane === l.id) })),
+      opts.lanes.map((l) => {
+        const own = items.filter((n) => n.lane === l.id);
+        return { id: l.id, items: own, minWidth: titlesWidth(own, opts.sections) };
+      }),
       lines,
       opts.beside,
       gap,
@@ -815,23 +908,22 @@ export function runLanes(
     const where = placeLanes(lanes, lines, opts.beside, gap, laid);
     cy.batch(() => where.forEach((p, id) => cy.getElementById(id).position(p)));
     const routed = opts.beside === undefined ? new Set<string>() : routeBeside(cy, opts.beside);
-    const loops = loopsBeside(cy, opts);
-    drawSideLoops(cy, loops);
-    for (const id of loops.keys()) routed.add(id);
     bendLanePairs(cy as unknown as CyInstance, routed);
     boxLanes(cy, opts);
+    titleSections(cy, opts);
     fitClear(cy as unknown as CyInstance, 24);
     done();
   });
 }
 
-/** The side loops of the lanes drawn on ``cy`` (sideLoops): none unless the beside lane is first. */
-function loopsBeside(cy: Core, opts: LanesOptions): Map<string, number> {
-  if (opts.beside === undefined || opts.lanes[0].id !== opts.beside) return new Map();
-  return sideLoops(
-    placedItems(cy).filter((n) => n.lane === opts.beside),
-    drawnLines(cy),
-  );
+/** Makes each node of ``lane`` tall enough for its lines beside the lane (sideHeights). */
+function growSides(cy: Core, lane: string, lines: LaneLine[]): void {
+  const inLane = (id: string) => cy.getElementById(id).data("lane") === lane;
+  const own = lines.filter((k) => k.source !== k.target && inLane(k.source) && inLane(k.target));
+  sideHeights(own).forEach((h, id) => {
+    const n = cy.getElementById(id);
+    if ((n.data("h") as number) < h) n.data("h", h);
+  });
 }
 
 /** REQ-2277, as on every graph (pairs.ts): the lines between one pair of nodes bend apart and
@@ -854,12 +946,16 @@ function routeBeside(cy: Core, lane: string): Set<string> {
     const c1 = segmentCoords(p1, s, t);
     const c2 = segmentCoords(p2, s, t);
     const e = cy.getElementById(id);
-    const half = (end: string) => (cy.getElementById(end).data("w") as number) / 2;
+    /** ``p`` on the side of node ``end``, from its middle. */
+    const from = (end: string, p: At) => {
+      const mid = cy.getElementById(end).position();
+      return `${p.x - mid.x}px ${p.y - mid.y}px`;
+    };
     e.style({
       "curve-style": "segments",
       "edge-distances": "endpoints",
-      "source-endpoint": `${half(e.data("source") as string)}px 0px`,
-      "target-endpoint": `${half(e.data("target") as string)}px 0px`,
+      "source-endpoint": from(e.data("source") as string, s),
+      "target-endpoint": from(e.data("target") as string, t),
       "segment-weights": `${c1.weight} ${c2.weight}`,
       "segment-distances": `${c1.distance} ${c2.distance}`,
     });
@@ -875,14 +971,59 @@ function routeBeside(cy: Core, lane: string): Set<string> {
   return new Set(routes.keys());
 }
 
-/** The nodes laid out (not a lane's box): each one's lane, size and place. */
-function placedItems(cy: Core): (LaneItem & { lane: string; x: number; y: number })[] {
+type Sections = LanesOptions["sections"];
+
+/** A section's title as drawn (stylesheet: SIZE.sectionLabel, bold). */
+const sectionWidth = (title: string) => textWidth(title, SIZE.sectionLabel) * 1.08;
+
+/** The width the titles of the sections ``items`` (one lane) stand in need; none for a lane that is
+ * not in sections. */
+const titlesWidth = (items: LaneItem[], sections: Sections): number =>
+  Math.max(
+    0,
+    ...items.flatMap((n) =>
+      n.section === undefined || !sections ? [] : [sectionWidth(sections[n.section].title)],
+    ),
+  );
+
+/** Each section's title over its first node, across its lane. */
+function titleSections(cy: Core, opts: LanesOptions): void {
+  const items = placedItems(cy, opts.sections);
+  for (const lane of opts.lanes)
+    (opts.sections ?? []).forEach((s, i) => {
+      const own = items.filter((n) => n.lane === lane.id && n.section === i);
+      if (own.length === 0) return;
+      cy.add({
+        group: "nodes",
+        data: {
+          id: `section:${lane.id}:${s.id}`,
+          kind: "section",
+          title: s.title,
+          w: sectionWidth(s.title),
+          h: SECTION_TITLE,
+        },
+        position: {
+          x: own[0].x,
+          y: Math.min(...own.map((n) => n.y - n.h / 2)) - NODE_GAP / 2 - SECTION_TITLE / 2,
+        },
+      });
+    });
+}
+
+/** The nodes laid out (not a lane's box): each one's lane, section, size and place. */
+function placedItems(
+  cy: Core,
+  sections?: Sections,
+): (LaneItem & { lane: string; x: number; y: number })[] {
   const out: (LaneItem & { lane: string; x: number; y: number })[] = [];
   cy.nodes('[kind = "node"], [kind = "more"]').forEach((n) => {
     const p = n.position();
+    const named = n.data("section") as string | undefined;
+    const section = sections?.findIndex((s) => s.id === named) ?? -1;
     out.push({
       id: n.id(),
       lane: n.data("lane") as string,
+      ...(section >= 0 ? { section } : {}),
       w: n.data("w") as number,
       h: n.data("h") as number,
       x: p.x,
@@ -894,7 +1035,7 @@ function placedItems(cy: Core): (LaneItem & { lane: string; x: number; y: number
 
 /** Each lane boxed round its own nodes and the lines beside it, its title above them. */
 function boxLanes(cy: Core, opts: LanesOptions): void {
-  const items = placedItems(cy);
+  const items = placedItems(cy, opts.sections);
   const routes =
     opts.beside === undefined ? new Map<string, At[]>() : besideRoutes(cy, opts.beside);
   const names = [...besideNames(routes, drawnLines(cy)).values()];
@@ -903,26 +1044,22 @@ function boxLanes(cy: Core, opts: LanesOptions): void {
     ...[...routes.values()].map((p) => p[1].x),
     ...names.map((b) => b.x2),
   );
-  const loops = loopsBeside(cy, opts);
-  const at = new Map(items.map((n) => [n.id, n.x]));
-  const loopsLeft = drawnLines(cy)
-    .filter((k) => loops.has(k.id))
-    .map(
-      (k) =>
-        (at.get(k.source) as number) - (loops.get(k.id) as number) - nameWidth(k.label ?? "") / 2,
-    );
   for (const lane of opts.lanes) {
     const inLane = items.filter((n) => n.lane === lane.id);
     if (inLane.length === 0) continue;
-    const nodesLeft = inLane.map((n) => n.x - n.w / 2);
-    const x1 = Math.min(...nodesLeft, ...(lane.id === opts.beside ? loopsLeft : [])) - LANE_PAD;
-    const nodesRight = Math.max(...inLane.map((n) => n.x + n.w / 2));
+    // Its sections' titles are inside it, each centred on the lane.
+    const titles = titlesWidth(inLane, opts.sections);
+    const titleRoom = titles > 0 ? NODE_GAP / 2 + SECTION_TITLE : 0;
+    const nodesLeft = inLane.map((n) => n.x - Math.max(n.w, titles) / 2);
+    const x1 = Math.min(...nodesLeft) - LANE_PAD;
+    const nodesRight = Math.max(...inLane.map((n) => n.x + Math.max(n.w, titles) / 2));
     const x2 = (lane.id === opts.beside ? Math.max(nodesRight, trackRight) : nodesRight) + LANE_PAD;
     const own = lane.id === opts.beside ? names : [];
     const y1 =
       Math.min(...inLane.map((n) => n.y - n.h / 2), ...own.map((b) => b.y1)) -
       LANE_PAD -
-      LANE_TITLE;
+      LANE_TITLE -
+      titleRoom;
     const y2 = Math.max(...inLane.map((n) => n.y + n.h / 2), ...own.map((b) => b.y2)) + LANE_PAD;
     cy.add({
       group: "nodes",

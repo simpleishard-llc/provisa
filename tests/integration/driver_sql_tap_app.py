@@ -12,11 +12,13 @@
 
 ``main`` is imported first, so the app is built exactly as deployed; the tap then wraps the
 source-driver and engine terminals (``tests.driver_sql_tap``) and writes to
-``$PROVISA_TEST_DRIVER_SQL_TAP``. Nothing it wraps has run yet — the servers start in the lifespan."""
+``$PROVISA_TEST_DRIVER_SQL_TAP``. Nothing it wraps has run yet — the servers start in the lifespan.
+It is served with ``tests.settled_main``'s routes, which say when the server is done with what its
+start leaves behind."""
 
 import os
 
-from main import app  # noqa: F401  (the ASGI app uvicorn serves)
+from tests.settled_main import app  # noqa: F401  (main:app, as uvicorn serves it)
 
 from tests import driver_sql_tap
 

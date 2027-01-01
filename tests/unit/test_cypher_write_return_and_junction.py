@@ -242,7 +242,6 @@ def test_a_relationship_the_model_does_not_store_in_a_junction_is_refused_by_nam
     "query",
     [
         "MATCH (a:Person {name: 'x'}) CREATE (a)-[:KNOWS]->(b)",  # b is not matched: never created
-        "MATCH (a:Person {name: 'x'}) WHERE a.id > 1 MATCH (b:Person) CREATE (a)-[:KNOWS]->(b)",
         "MATCH (a:Person), (b:Person) CREATE (a)-[:KNOWS]-(b)",  # no direction
     ],
 )
@@ -439,3 +438,218 @@ def test_a_graph_create_outside_its_form_is_refused_by_name(query, refusal):
 def test_a_relationship_pattern_in_no_write_form_is_refused_in_the_current_rule():
     with pytest.raises(CypherWriteParseError, match="row of the junction table registered"):
         parse_cypher_write("MATCH (a:Person)-[r:KNOWS]->(b:Person) WHERE a.id = 1 SET r.since = 1")
+
+
+# --- a WHERE on the nodes a relationship CREATE matches, as a Neo4j client writes it ---------------
+
+
+def test_a_where_after_the_first_match_is_read_with_the_nodes_it_names():
+    """Formerly refused as outside the form: a WHERE on the leading MATCHes is read as a read's is."""
+    surface = _Surface(reads=[(["a.id"], [[1]]), (["b.id"], [[2]])], wrote=([], []))
+    _run(
+        "MATCH (a:Person {name: 'x'}) WHERE a.id > 1 MATCH (b:Person) CREATE (a)-[:KNOWS]->(b)",
+        {},
+        surface,
+    )
+    assert [q for q, _ in surface.read_calls] == [
+        "MATCH (a:Person) WHERE (a.name = 'x') AND (a.id > 1) RETURN a.id",
+        "MATCH (b:Person) RETURN b.id",
+    ]
+    assert surface.write_calls == [
+        ('INSERT INTO "conformance"."knows" ("from_id", "to_id") VALUES (1, 2)', [])
+    ]
+
+
+def test_each_end_is_read_with_the_conditions_on_it_alone():
+    surface = _Surface(reads=[(["a.id"], [[1]]), (["b.id"], [[2], [3]])], wrote=([], []))
+    _run(
+        "MATCH (a:Person), (b:Person) WHERE a.name = $a AND id(b) IN $b "
+        "CREATE (a)-[:KNOWS {since: 2020}]->(b)",
+        {"a": "Alice", "b": [7, 8]},
+        surface,
+    )
+    assert surface.read_calls == [
+        ("MATCH (a:Person) WHERE (a.name = $a) RETURN a.id", {"a": "Alice", "b": [7, 8]}),
+        ("MATCH (b:Person) WHERE (id(b) IN $b) RETURN b.id", {"a": "Alice", "b": [7, 8]}),
+    ]
+    assert surface.write_calls == [
+        (
+            'INSERT INTO "conformance"."knows" ("from_id", "to_id", "since") '
+            "VALUES (1, 2, 2020), (1, 3, 2020)",
+            [],
+        )
+    ]
+
+
+def test_a_condition_relating_both_ends_reads_them_together():
+    surface = _Surface(reads=[(["a.id", "b.id"], [[1, 2], [1, 3]])], wrote=([], []))
+    _run(
+        "MATCH (a:Person), (b:Person) WHERE a.name < b.name CREATE (b)<-[:KNOWS]-(a)",
+        {},
+        surface,
+    )
+    assert [q for q, _ in surface.read_calls] == [
+        "MATCH (a:Person), (b:Person) WHERE a.name < b.name RETURN a.id, b.id"
+    ]
+    assert surface.write_calls == [
+        ('INSERT INTO "conformance"."knows" ("from_id", "to_id") VALUES (1, 2), (1, 3)', [])
+    ]
+
+
+def test_a_list_variable_relates_no_two_ends():
+    """The variable of a quantifier or a comprehension is none of the MATCH's: a condition naming
+    one end and such a variable is read with that end alone."""
+    surface = _Surface(reads=[(["c.id"], [[9]]), (["p.id"], [[3]])], wrote=([], []))
+    _run(
+        "MATCH (c:Company), (p:Person) WHERE c.name = 'Acme' "
+        "AND any(c IN $names WHERE c = p.name) AND size([x IN $names WHERE x = p.name]) = 1 "
+        "CREATE (c)<-[:WORKS_FOR]-(p)",
+        {"names": ["Alice"]},
+        surface,
+    )
+    assert [q for q, _ in surface.read_calls] == [
+        "MATCH (c:Company) WHERE (c.name = 'Acme') RETURN c.id",
+        "MATCH (p:Person) WHERE (any(c IN $names WHERE c = p.name)) "
+        "AND (size([x IN $names WHERE x = p.name]) = 1) RETURN p.id",
+    ]
+    assert surface.write_calls == [
+        ('INSERT INTO "conformance"."works_for" ("from_id", "to_id") VALUES (3, 9)', [])
+    ]
+
+
+def test_a_matched_relationship_reads_its_ends_together():
+    surface = _Surface(reads=[(["b.id", "a.id"], [[2, 1]])], wrote=([], []))
+    _run(
+        "MATCH (a:Person)-[:KNOWS]->(b:Person) WHERE a.name = 'x' CREATE (b)-[:KNOWS]->(a)",
+        {},
+        surface,
+    )
+    assert [q for q, _ in surface.read_calls] == [
+        "MATCH (a:Person)-[:KNOWS]->(b:Person) WHERE a.name = 'x' RETURN b.id, a.id"
+    ]
+    assert surface.write_calls == [
+        ('INSERT INTO "conformance"."knows" ("from_id", "to_id") VALUES (2, 1)', [])
+    ]
+
+
+def test_a_node_matched_besides_the_ends_counts_its_rows():
+    surface = _Surface(
+        reads=[(["a.id"], [[1]]), (["b.id"], [[2]]), (["c._id"], [[5], [6]])], wrote=([], [])
+    )
+    _run(
+        "MATCH (a:Person), (b:Person), (c:Company) WHERE a.name = 'x' AND b.name = 'y' "
+        "CREATE (a)-[:KNOWS]->(b)",
+        {},
+        surface,
+    )
+    assert surface.write_calls == [
+        ('INSERT INTO "conformance"."knows" ("from_id", "to_id") VALUES (1, 2), (1, 2)', [])
+    ]
+
+
+@pytest.mark.parametrize(
+    ("query", "refusal"),
+    [
+        (
+            "MATCH (a), (b:Person) WHERE id(a) = 1 CREATE (a)-[:KNOWS]->(b)",
+            r"\(a\) is matched with no label",
+        ),
+        (
+            "MATCH (a:Person) OPTIONAL MATCH (b:Person) WHERE b.name = 'y' "
+            "CREATE (a)-[:KNOWS]->(b)",
+            "OPTIONAL MATCH",
+        ),
+        (
+            "MATCH (a:Person) WITH a MATCH (b:Person) WHERE b.name = 'y' CREATE (a)-[:KNOWS]->(b)",
+            "leading clauses are MATCHes",
+        ),
+    ],
+)
+def test_a_relationship_create_after_a_where_outside_its_form_is_refused_by_name(query, refusal):
+    with pytest.raises(CypherWriteParseError, match=refusal):
+        parse_cypher_write(query)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "a.id + 1 > -2",
+        "a.id * (2 - a.id) % 3 = 0",
+        "-(a.id + 1) < 0",
+        "a.id ^ 2 = 4",
+        "reduce(s = 0, x IN $ids | s + x) = a.id",
+        "a.name IN [x IN $names WHERE x <> 'y' | toLower(x)]",
+        "none(x IN $names WHERE x = a.name) AND NOT a.id IS NULL",
+    ],
+)
+def test_a_condition_on_one_end_is_read_as_written(condition):
+    surface = _Surface(reads=[(["a.id"], [[1]]), (["b.id"], [[2]])], wrote=([], []))
+    _run(
+        f"MATCH (a:Person), (b:Person) WHERE {condition} AND b.id = 2 CREATE (a)-[:KNOWS]->(b)",
+        {"ids": [1], "names": ["X"]},
+        surface,
+    )
+    first = surface.read_calls[0][0]
+    assert first.startswith("MATCH (a:Person) WHERE ") and first.endswith(" RETURN a.id")
+    # What is read is the condition as written: it reads back to the same expression.
+    from provisa.cypher.expr_parser import parse_expression
+
+    printed = first[len("MATCH (a:Person) WHERE ") : -len(" RETURN a.id")]
+    if not condition.startswith("none"):
+        assert parse_expression(printed.removeprefix("(").removesuffix(")")) == parse_expression(
+            condition
+        )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "a.name = 'x' XOR a.id = 1",
+        "$names[0] = a.name",
+        "a.name IN $names[0..1]",
+        "CASE a.name WHEN 'x' THEN true ELSE false END",
+        "any(x IN $names WHERE x STARTS WITH a.name) OR a.id IS NULL",
+        "a.id IN [x IN range(1, 3) | x * 2]",
+        "toLower(a.name) = 'x'",
+        "NOT (a.id = 1 OR a.id = 2)",
+    ],
+)
+def test_a_relationship_create_takes_any_where_a_delete_takes(condition):
+    """The WHERE of a relationship CREATE's MATCH takes what a governed DELETE's takes, its ends
+    read together or apart."""
+    WriteTranslator(_map()).statement(
+        parse_cypher_write(f"MATCH (a:Person) WHERE {condition} DELETE a")
+    )
+    for query in (
+        f"MATCH (a:Person), (b:Person) WHERE ({condition}) AND b.id = 2 CREATE (a)-[:KNOWS]->(b)",
+        f"MATCH (a:Person), (b:Person) WHERE ({condition}) AND b.id = a.id CREATE (a)-[:KNOWS]->(b)",
+    ):
+        surface = _Surface(reads=[(["a.id"], [[1]]), (["b.id"], [[2]])], wrote=([], []))
+        _run(query, {"names": ["x", "y"]}, surface)
+        assert surface.write_calls, query
+
+
+def test_a_node_besides_the_ends_needs_no_label():
+    surface = _Surface(reads=[(["a.id"], [[1], [1]]), (["b.id"], [[2]])], wrote=([], []))
+    _run(
+        "MATCH (a:Person)-[:KNOWS]->(x), (b:Person) WHERE b.name = 'y' CREATE (a)-[:KNOWS]->(b)",
+        {},
+        surface,
+    )
+    assert [q for q, _ in surface.read_calls] == [
+        "MATCH (a:Person)-[:KNOWS]->(x) RETURN a.id",
+        "MATCH (b:Person) WHERE (b.name = 'y') RETURN b.id",
+    ]
+
+
+def test_an_end_matched_with_a_choice_of_labels_is_refused_by_name():
+    with pytest.raises(CypherWriteParseError, match=r"\(a\) is matched with a choice of labels"):
+        parse_cypher_write(
+            "MATCH (a:Person|Company), (b:Person) WHERE b.id = 1 CREATE (a)-[:KNOWS]->(b)"
+        )
+
+
+def test_a_property_of_a_lists_item_is_refused_in_the_name_written():
+    ast = parse_cypher_write("MATCH (n:Person) WHERE any(m IN $rows WHERE m.id = n.id) DELETE n")
+    with pytest.raises(CypherWriteParseError, match="a property of m is not supported"):
+        WriteTranslator(_map()).statement(ast)

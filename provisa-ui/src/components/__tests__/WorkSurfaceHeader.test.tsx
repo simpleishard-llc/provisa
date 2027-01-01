@@ -8,35 +8,27 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2277 rule 15: a work surface's one header. The same head as every page (PageTitle: its icon,
-// its name and the (?) help), then the status chip, and the primary action at the right of that row.
-// No breadcrumb: the navbar shows the section.
+// REQ-2277 rule 15: a work surface's one header: the status chip where the other pages have their
+// filter and pills, and the primary action at the right. No page title (amended 2026-12-24): its
+// (?) help is at the foot of the section's list. No breadcrumb: the navbar shows the section.
 
 import { Button } from "@mantine/core";
-import { GitBranch } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "../../test-utils/render";
 import { WorkSurfaceHeader } from "../WorkSurfaceHeader";
 import { surfaceTrail } from "../surfaceTrail";
 
 const header = (action = <Button data-testid="primary">Trace</Button>) => (
-  <WorkSurfaceHeader
-    icon={GitBranch}
-    title="Data Lineage"
-    status={{ label: "Not analyzed", color: "gray" }}
-    action={action}
-  />
+  <WorkSurfaceHeader status={{ label: "Not analyzed", color: "gray" }} action={action} />
 );
 
 describe("WorkSurfaceHeader", () => {
-  it("heads the surface with the page title every page draws: icon, name and help", () => {
+  it("is the page header, with no title and no help of its own", () => {
     render(header(), { initialEntries: ["/lineage"] });
-    const head = screen.getByTestId("work-surface-header");
-    expect(head).toHaveClass("page-header");
-    const title = within(head).getByTestId("page-title");
-    expect(within(title).getByRole("heading", { level: 2, name: "Data Lineage" })).toBeTruthy();
-    expect(title.querySelector("svg.lucide-git-branch")).not.toBeNull();
-    expect(within(title).getByRole("button", { name: "About this page" })).toBeTruthy();
+    expect(screen.getByTestId("work-surface-header")).toHaveClass("page-header");
+    expect(screen.queryByTestId("page-title")).toBeNull();
+    expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("button", { name: "About this page" })).toBeNull();
   });
 
   it("draws no breadcrumb", () => {
@@ -45,12 +37,14 @@ describe("WorkSurfaceHeader", () => {
     expect(screen.queryByText("Data")).toBeNull();
   });
 
-  it("follows the title with the status chip, the primary action last at the right", () => {
+  it("draws the status chip where the filter stands, the primary action last at the right", () => {
     render(header(), { initialEntries: ["/lineage"] });
     const head = screen.getByTestId("work-surface-header");
-    const [title, status, actions] = Array.from(head.children);
-    expect(title).toBe(screen.getByTestId("page-title"));
+    expect(head.children).toHaveLength(2);
+    const [status, actions] = Array.from(head.children);
     expect(status).toBe(screen.getByTestId("work-surface-status"));
+    expect(status).toHaveStyle({ gridColumn: "2" });
+    expect(actions).toHaveStyle({ gridColumn: "3" });
     expect(status).toHaveTextContent("Not analyzed");
     expect(actions).toBe(screen.getByTestId("work-surface-action"));
     expect(within(actions as HTMLElement).getByTestId("primary")).toBeTruthy();

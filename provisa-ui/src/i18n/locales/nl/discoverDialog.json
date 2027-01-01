@@ -7,7 +7,7 @@
     "semanticsNoKey": "Semantiek: niet beschikbaar. Geen AI-leverancier heeft een sleutel. Stel er een in onder Beheer, AI-modellen.",
     "keyValues": "Overlap van sleutelwaarden",
     "threshold": "Aanvinken vanaf",
-    "thresholdHint": "Voorstellen met deze score of hoger zijn vooraf aangevinkt. Het model krijgt deze waarde te horen.",
+    "thresholdHint": "Voorstellen met deze score of hoger worden op hun gegevens gecontroleerd; wat slaagt, is vooraf aangevinkt. Het model krijgt deze waarde te horen.",
     "samplesPerColumn": "Voorbeeldwaarden per kolom",
     "samplesPerColumnHint": "De verschillende waarden van elke vergeleken kolom die het model te zien krijgt.",
     "cutoff": "Meten vanaf",

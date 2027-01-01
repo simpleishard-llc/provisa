@@ -329,7 +329,7 @@ def test_the_build_keeps_the_inputs_every_roles_row_rules_read():
     kept = kept_inputs(DEFINITION, _gov().table_map, roles_rules(state))
     # A column of a subquery in a rule is the subquery's, not the input's.
     assert kept == [("suppliers", 1, "id"), ("suppliers", 1, "region")]
-    built = with_rule_inputs(DEFINITION, kept)
+    built = with_rule_inputs(DEFINITION, kept, lambda _table_id, column: column)
     assert built == (
         'SELECT id, clean_address(raw_address), "suppliers"."id" AS "__rule_input_suppliers__id", '
         '"suppliers"."region" AS "__rule_input_suppliers__region" FROM fx.suppliers'
@@ -445,18 +445,34 @@ def _ranked_reader(*, row_rule: bool = False, masked: tuple[str, ...] = ()) -> G
 
 def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked():
     """The reader's row rule on the input the view joins filters the stored rows over the kept
-    column; the command's output is computed from every column of the table it is given, so a
-    mask on any of them masks it, while id (from the joined input) stays clear."""
+    column, and on the table the command is given through its relationship to the view; the
+    command's output is computed from every column of the table it is given, so a mask on any of
+    them masks it, while id (from the joined input) stays clear."""
     state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
+    state.relationships = [SUPPLIER_TO_VIEW]
     answered = _answered(
         RANKED_STATEMENT, state, _ranked_reader(row_rule=True, masked=("raw_address",))
     )
-    assert f"WHERE {HELD.replace('suppliers__', 's__')} = 'east'" in answered
+    assert f"{HELD.replace('suppliers__', 's__')} = 'east'" in answered
+    assert (
+        'EXISTS(SELECT 1 FROM fx.suppliers AS __rule_1 WHERE "__rule_1"."id" = '
+        '"clean_suppliers"."id" AND "__rule_1"."region" = \'east\')'
+    ) in answered
     items = _items(answered)
     # a double output keeps its type: NULL, never '***'
     assert items["score"] == "CAST(NULL AS DOUBLE PRECISION)"
     assert items["id"] == '"clean_suppliers"."id"'
     assert "rank_suppliers" not in answered  # no command is called on a read
+
+
+def test_a_row_rule_on_a_table_a_code_command_is_given_beside_its_direct_read_is_refused():
+    """The reader's row rule filters the joined input's rows, not the table the command is given:
+    its output is computed over every supplier, those the rule removes too. With no relationship
+    from the view to filter the command's rows through, the read is refused (REQ-2131, amended
+    2026-11-16: a row rule on an input with no relationship from the view is refused by name)."""
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
+    with pytest.raises(PermissionError, match="V003.*fx.suppliers"):
+        _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
 
 
 def test_the_build_of_a_code_command_view_keeps_its_joined_inputs_rule_columns():
@@ -649,6 +665,32 @@ def test_a_code_command_views_rows_are_filtered_through_its_relationship_to_the_
     assert state.federation_engine.probes == []  # no kept column is read
 
 
+def test_a_table_read_again_beside_the_command_it_is_given_to_is_refused():
+    """The relationship filters the rows the command's call returns, not a second read of the
+    table it is given: that read's rows are every supplier's, and the view is refused."""
+    definition = (
+        "SELECT r.supplier_id AS id, r.score FROM rank_suppliers('fx.suppliers') AS r "
+        "JOIN (SELECT * FROM fx.suppliers) AS p ON p.id <> r.supplier_id"
+    )
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=definition)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    with pytest.raises(PermissionError, match="V003.*fx.suppliers"):
+        _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
+
+
+def test_a_table_given_to_two_calls_of_a_command_is_refused():
+    """The relationship ties the rows of one call to the view's key: the other call's rows are
+    every supplier's, and the view is refused."""
+    definition = (
+        "SELECT r.supplier_id AS id, q.score FROM rank_suppliers('fx.suppliers') AS r "
+        "JOIN rank_suppliers('fx.suppliers') AS q ON q.supplier_id <> r.supplier_id"
+    )
+    state = _state(MVStatus.FRESH, {1: _east()}, definition=definition)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    with pytest.raises(PermissionError, match="V003.*fx.suppliers"):
+        _answered(RANKED_STATEMENT, state, _ranked_reader(row_rule=True))
+
+
 def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
     """id is the view's key to suppliers.id: a mask on another suppliers column masks score,
     which the command computed from the whole table, and leaves id in clear."""
@@ -658,6 +700,21 @@ def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
     assert items == {"id": '"clean_suppliers"."id"', "score": "CAST(NULL AS DOUBLE PRECISION)"}
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("id",))))
     assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
+
+
+def test_a_key_output_is_masked_as_what_is_read_beside_the_command():
+    """What the definition itself reads into the key's output is no part of what the command was
+    given: a mask on it holds."""
+    definition = (
+        "SELECT CASE WHEN s.region = 'east' THEN r.supplier_id END AS id, r.score "
+        "FROM rank_suppliers('fx.suppliers') AS r JOIN fx.suppliers AS s ON s.id = r.supplier_id"
+    )
+    state = _state(MVStatus.FRESH, definition=definition)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
+    assert items["id"] == "CAST(NULL AS INT)"
+    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("raw_address",))))
+    assert items["id"] == '"clean_suppliers"."id"'
 
 
 #: suppliers to suppliers through the view, keyed on the view's id at each end: a code resolver

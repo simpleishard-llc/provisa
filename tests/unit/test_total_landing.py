@@ -142,5 +142,5 @@ def test_a_replica_built_without_a_column_is_rebuilt_and_not_read():
         source, address, [tuple(c) for c in built_without], ["id"], landing_filter=None
     )
     assert wanted != old
-    assert not still_answers(built_without, whole)
-    assert still_answers([list(c) for c in whole], whole)
+    assert not still_answers(old, built_without, whole, None)
+    assert still_answers(wanted, [list(c) for c in whole], whole, None)

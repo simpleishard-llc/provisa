@@ -151,7 +151,7 @@ def surface():
 
 @pytest.fixture
 def fed(surface):
-    return fed_mod.federated(surface, "org-a", "partner")
+    return fed_mod.federated(surface, "org-a", "partner", surface.schema)
 
 
 def _read(
@@ -162,7 +162,8 @@ def _read(
     member_reads: dict | None = None,
 ):
     state = SimpleNamespace(masking_rules=masks or {}, view_sql_map={})
-    own = fed_mod.reader(state, _surface(member_reads), "partner")
+    surface = _surface(member_reads)
+    own = fed_mod.reader(state, surface, "partner", surface.schema)
     return fed_mod.federation_read(parse(query), variables, fed, own)
 
 
@@ -200,16 +201,17 @@ class TestEntityTypes:
 class TestFederatedCache:
     def test_same_surface_reuses(self):
         surface = _surface()
-        assert fed_mod.federated(surface, "o", "r") is fed_mod.federated(surface, "o", "r")
+        made = fed_mod.federated(surface, "o", "r", surface.schema)
+        assert fed_mod.federated(surface, "o", "r", surface.schema) is made
 
     def test_new_surface_rebuilds(self):
         old, new = _surface(), _surface()
-        first = fed_mod.federated(old, "o", "r")
-        assert fed_mod.federated(new, "o", "r") is not first
+        first = fed_mod.federated(old, "o", "r", old.schema)
+        assert fed_mod.federated(new, "o", "r", new.schema) is not first
 
     def test_a_surface_the_runtime_dropped_is_freed_with_its_form(self):
         surface = _surface()
-        fed_mod.federated(surface, "o", "dropped")
+        fed_mod.federated(surface, "o", "dropped", surface.schema)
         held = weakref.ref(surface)
         del surface
         gc.collect()
@@ -218,18 +220,18 @@ class TestFederatedCache:
 
     def test_dropping_the_old_surface_keeps_the_new_ones_form(self):
         old, new = _surface(), _surface()
-        fed_mod.federated(old, "o", "rebuilt")
-        form = fed_mod.federated(new, "o", "rebuilt")
+        fed_mod.federated(old, "o", "rebuilt", old.schema)
+        form = fed_mod.federated(new, "o", "rebuilt", new.schema)
         del old
         gc.collect()
-        assert fed_mod.federated(new, "o", "rebuilt") is form
+        assert fed_mod.federated(new, "o", "rebuilt", new.schema) is form
 
 
 class TestADeclaredRoleWithNoQueryFields:
     def test_is_refused_by_name(self):
         empty = RoleSurface(schema=GraphQLSchema(), context=_role_surface({}).context)
         with pytest.raises(ApiError) as exc:
-            fed_mod.federated(empty, "org-a", "bare")
+            fed_mod.federated(empty, "org-a", "bare", empty.schema)
         assert exc.value.code == "data.subgraph_role_reads_nothing"
         assert "'bare'" in exc.value.detail
 
@@ -500,6 +502,7 @@ def _routed(
     masks=None,
     publisher=None,
     views=None,
+    served=None,
 ):
     surfaces = {"publisher": publisher or _role_surface(published)} if published else {}
     block = {"enabled": enabled, "sdl_role": "publisher"}
@@ -511,11 +514,34 @@ def _routed(
         view_sql_map=views or {},
     )
     own = caller or _role_surface(_CALLER)
-    found = fed_mod.routed_read(state, own, "caller", query, variables)
+    found = fed_mod.routed_read(state, own, "caller", served or own.schema, query, variables)
     return None if found is None else found[1]
 
 
 _ENTITY_READ = "query ($r: [_Any!]!) {{ _entities(representations: $r) {{ {} }} }}"
+
+
+class TestWhatTheCallerIsServedOfItsRole:
+    """REQ-2478: a field the person is not served is none of theirs, though their role holds it."""
+
+    _SERVED = {"Customers": {"id": GraphQLInt, "name": GraphQLString}}
+
+    def test_a_root_field_it_is_not_served_is_null(self):
+        served = _role_surface(self._SERVED).schema
+        read = _routed("{ orders { id } customers { id } }", served=served)
+        assert read is not None
+        assert "orders" not in print_ast(read.document)
+
+    def test_an_entity_it_is_not_served_is_null(self):
+        served = _role_surface(self._SERVED).schema
+        query = _ENTITY_READ.format("... on Orders { region } ... on Customers { name }")
+        reps = [{"__typename": "Orders", "id": 1}, {"__typename": "Customers", "id": 1}]
+        read = _routed(query, {"r": reps}, served=served)
+        assert read is not None
+        assert "orders" not in print_ast(read.document)
+
+    def test_one_served_no_field_keeps_its_own_refusal(self):
+        assert _routed("{ orders { id } }", served=GraphQLSchema()) is None
 
 
 class TestEntitiesAsTheCaller:

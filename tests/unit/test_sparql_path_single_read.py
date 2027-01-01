@@ -178,25 +178,21 @@ def _open_as_sparql_sql(depth: int) -> str:
     return transpile_to_duckdb(sql.sql(dialect="postgres"), generated=True)
 
 
-#: The export's branches: one per type of the returned relationship, and the one where none
-#: matched. Each matches the path afresh.
-_BRANCHES = len(_REL_TYPES) + 1
-
-
 def test_each_path_step_reads_the_term_edges_once_per_direction():
     statements = {d: _open_as_sparql_sql(d) for d in range(1, 6)}
     reads = {d: s.count("_term_edges") for d, s in statements.items()}
     sizes = {d: len(s) for d, s in statements.items()}
     steps = [reads[d + 1] - reads[d] for d in range(1, 5)]
-    # Each further step is one read of the junction each way round in each branch, whatever the
-    # number of types.
-    assert steps == [2 * _BRANCHES] * 4, reads
-    # The rest: each branch's one returned link, and each of the last branch's absent ones.
-    assert reads[1] == 2 * _BRANCHES + 2 * len(_REL_TYPES), reads
+    # Each further step is one read of the junction each way round, whatever the number of types:
+    # the returned link's types are one hop, so the path is matched once, not once per type and
+    # once more where none matched.
+    assert steps == [2] * 4, reads
+    # The rest: the returned link, of any of its types.
+    assert reads[1] == 2 + 1, reads
     # The statement grows by the same amount each step.
     growth = [sizes[d + 1] - sizes[d] for d in range(1, 5)]
     assert max(growth) - min(growth) <= max(growth) // 20, sizes
-    assert sizes[5] < 120_000, sizes
+    assert sizes[5] < 20_000, sizes
 
 
 @pytest.fixture

@@ -26,6 +26,7 @@ import { isReading, type DiscoveryRun } from "../../api/admin";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { FormFooter, FormLayout } from "../form/FormLayout";
 import { discoveryResultLines } from "./discoveryResult";
+import { MdmMapping } from "./MdmMapping";
 import { ProposalsTable } from "./ProposalsTable";
 import { runFraction, runLine, runStatus } from "./runLine";
 import { waitingCount } from "./useDiscoveryRun";
@@ -81,6 +82,7 @@ function GoingLine({
           size="compact-sm"
           onClick={() => onStop(run.id)}
           disabled={run.stop_requested}
+          data-changes="true"
           data-testid={`discover-stop-${run.id}`}
         >
           {t("discoverDialog.stop")}
@@ -193,6 +195,7 @@ export function DiscoverRunView({
           {readError}
         </Alert>
       )}
+      {!running && <MdmMapping key={run.id} runId={run.id} />}
       {!running && (
         <ProposalsTable
           state={proposals}
@@ -206,10 +209,16 @@ export function DiscoverRunView({
                 label={t("discoverDialog.newRun")}
                 variant="default"
                 onClick={onNewRun}
+                data-changes="false"
                 data-testid="discover-new-run"
               />
               {onDone && (
-                <Button variant="default" onClick={onDone} data-testid="discover-done">
+                <Button
+                  data-changes="false"
+                  variant="default"
+                  onClick={onDone}
+                  data-testid="discover-done"
+                >
                   {t("discoverDialog.reviewDone")}
                 </Button>
               )}
@@ -221,7 +230,12 @@ export function DiscoverRunView({
         <FormLayout>
           <FormFooter
             action={
-              <Button variant="default" onClick={onBackground} data-testid="discover-background">
+              <Button
+                variant="default"
+                onClick={onBackground}
+                data-changes="false"
+                data-testid="discover-background"
+              >
                 {t("discoverDialog.runInBackground")}
               </Button>
             }

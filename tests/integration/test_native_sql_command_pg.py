@@ -280,7 +280,8 @@ def test_after_a_writing_call_the_held_rows_of_its_table_stop_being_served(serve
 def test_a_query_command_holding_an_insert_fails_and_leaves_no_row(server, source):
     ok, text = _sql(server, "writer", "SELECT * FROM sneaky_insert(50)")
     assert not ok, text
-    assert "read-only" in text or "read_only" in text, text
+    # PostgreSQL's refusal of the insert the function runs is told by its condition (REQ-2087).
+    assert "read only sql transaction (SQLSTATE 25006)" in text, text
     assert source() == [(1, "east"), (2, "west"), (3, "east")]
 
 

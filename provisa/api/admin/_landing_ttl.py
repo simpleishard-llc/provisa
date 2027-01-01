@@ -64,6 +64,8 @@ class TableTtl:
     row_materialize: bool
     replicate: int | None
     load_protected: bool | None
+    #: REQ-860: the table's own freshness guarantee (None = inherit).
+    freshness_gate: bool | None
 
 
 async def _as_saved(
@@ -109,6 +111,7 @@ async def _as_saved(
             registered_tables.c.row_materialize,
             registered_tables.c.replicate,
             registered_tables.c.load_protected,
+            registered_tables.c.freshness_gate,
         ).where(registered_tables.c.source_id == source_id)
     )
     tables = [TableTtl(*r) for r in res.fetchall()]
@@ -361,12 +364,15 @@ def source_lands(source_type: str, mapping: dict) -> bool:
     from types import SimpleNamespace
 
     from provisa.api.app import state
-    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES, LIVE_BY_CHOICE_TYPES
     from provisa.core.source_registry import is_live_only
     from provisa.federation.codehost_connectors import CodeHost
     from provisa.federation.replica_routing import NO_REPLICA_TYPES
     from provisa.federation.strategy import engine_attaches
 
+    if source_type in LIVE_BY_CHOICE_TYPES:
+        # REQ-2491 (4): read live only by a source that asks; its kind is a refreshed copy.
+        return kind_lands(source_type)
     engine = state.federation_engine
     fed = engine if getattr(engine, "scan_connectors", None) is not None else engine.engine
     host = fed.scan_connectors.get(source_type) if source_type in ATTACHED_CODE_TYPES else None
@@ -471,6 +477,7 @@ async def landing_ttl_refusal(
     # REQ-1934) is read where it is written and never landed, so it has no landing clock to judge.
     if source_type in NO_REPLICA_TYPES:
         return None
+    from provisa.core.replicate import resolved_freshness_gate
     from provisa.core.source_registry import is_live_only
 
     if is_live_only(source_type):
@@ -497,7 +504,7 @@ async def landing_ttl_refusal(
             source.change_signal,
             t.cache_ttl,
             source.cache_ttl,
-            gated=source.freshness_gate,
+            gated=resolved_freshness_gate(source, t),
         )
         if err is not None:
             return MutationResult(

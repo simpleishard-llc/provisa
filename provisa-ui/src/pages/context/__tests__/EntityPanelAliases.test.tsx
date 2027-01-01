@@ -70,13 +70,8 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
-// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
-// for here by what it is opened on.
-vi.mock("../../../components/graph3d/OntologyGraph", () => ({
-  EntityMap: ({ focus }: { focus: string | null }) => (
-    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
-  ),
-}));
+// REQ-2459: the ERD, drawn in the list's place, stood in for by what it is opened on.
+vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
 import { EntitiesPage } from "../EntitiesPage";
 
@@ -101,6 +96,7 @@ const EMAIL: TermGrounding = {
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  attribute: false,
   references: null,
 };
 
@@ -108,6 +104,8 @@ const PARTY: EntityDetail = {
   name: "party",
   term_id: 7,
   hub_table_id: -1007,
+  text_type: null,
+  definition_generated: false,
   kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
@@ -119,6 +117,7 @@ const PARTY: EntityDetail = {
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   domains: ["crm"],
@@ -155,13 +154,17 @@ const PARTY: EntityDetail = {
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.fetchGoldenRecords.mockResolvedValue({ views: [], hidden_count: 0, domains: [] });
+  api.fetchGoldenRecords.mockResolvedValue({
+    views: [],
+    hidden_count: 0,
+    domains: [],
+    built: true,
+  });
   localStorage.clear();
   navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({ references: {}, hidden_count: 0 });
@@ -190,7 +193,7 @@ const BOTH: EntityDetail = { ...PARTY, aliases: [TYPED, NEVER], alias_lists: [TA
 async function matchingTab(entity: EntityDetail, canCreate = false) {
   api.fetchEntities.mockResolvedValue({ can_create: canCreate, entities: [entity] });
   api.fetchEntity.mockResolvedValue(entity);
-  render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+  render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party&section=overview"] });
   const panel = await screen.findByTestId("entity-detail-party");
   await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
   return panel;
@@ -270,36 +273,6 @@ describe("EntityPanel Aliases section", () => {
   });
 });
 
-// REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the panel lists the entity's
-// cross-reference tables, read only; the edit form holds them and sends them back on save.
-const XREF = {
-  table_id: 3,
-  golden_column: "rowid_object",
-  system_column: "rowid_system",
-  source_table_column: null,
-  key_column: "pkey_src_object",
-  hidden: false as const,
-  table: "mdm.c_party_xref",
-  mappings: [
-    {
-      system: "CRM",
-      source_table: null,
-      table_id: 1,
-      separator: null,
-      columns: ["id"],
-      table: "crm.customers",
-    },
-  ],
-  // The table is served as party_links; its golden id column as golden_id; the rest have no alias.
-  shown: {
-    table: "mdm.party_links",
-    golden_column: "golden_id",
-    system_column: "rowid_system",
-    key_column: "pkey_src_object",
-    mappings: [{ system: "CRM", source_table: null, table: "crm.customers" }],
-  },
-};
-
 describe("EntityPanel names tables and columns as SQL serves them", () => {
   it("in the references, whose keys stay the registered names", async () => {
     const link = { hub_key: "k1", score: 1, rung: "name", rung_key_space: null };
@@ -316,10 +289,10 @@ describe("EntityPanel names tables and columns as SQL serves them", () => {
       names: {
         crm: {
           get_customers: {
-            eml: { alias: "customers", column_alias: "email" },
-            nm: { alias: "customers", column_alias: null },
+            eml: { table_id: 1, alias: "customers", column_alias: "email" },
+            nm: { table_id: 1, alias: "customers", column_alias: null },
           },
-          orders: { buyer: { alias: null, column_alias: null } },
+          orders: { buyer: { table_id: null, alias: null, column_alias: null } },
         },
       },
       hidden_count: 0,
@@ -363,44 +336,18 @@ describe("EntityPanel names tables and columns as SQL serves them", () => {
   });
 });
 
-describe("EntityPanel Cross-reference tables section", () => {
-  it("lists each cross-reference table with its columns and mappings, read only", async () => {
-    const panel = await matchingTab({ ...PARTY, crosswalks: [XREF] });
-    const section = within(panel).getByTestId("entity-crosswalks-section");
-    const item = within(section).getByTestId("entity-crosswalk-0");
-    expect(item.textContent).toBe(
-      "mdm.party_links golden id golden_id, system rowid_system, key pkey_src_object: CRM to crm.customers",
-    );
-    expect(within(section).queryByRole("button")).toBeNull();
-  });
-
-  it("says there are none when the entity has none", async () => {
-    const panel = await matchingTab(PARTY);
-    const section = within(panel).getByTestId("entity-crosswalks-section");
-    expect(section.textContent).toContain("No cross-reference tables.");
-  });
-
-  it("sends a held cross-reference table back as stored", async () => {
+// REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): an external MDM is mapped by a table marked
+// on the Tables page, so neither the panel nor the edit form has cross-reference tables.
+describe("EntityPanel and an external MDM", () => {
+  it("holds and sends no cross-reference tables", async () => {
     api.updateEntity.mockResolvedValue({});
-    await matchingTab({ ...PARTY, crosswalks: [XREF], can_edit: true }, true);
+    const panel = await matchingTab({ ...PARTY, can_edit: true }, true);
+    expect(within(panel).queryByText(/cross-reference/i)).toBeNull();
     await userEvent.click(screen.getByTestId("entity-edit-party"));
     const form = await screen.findByTestId("entity-edit-form");
-    expect(within(form).getByTestId("entity-edit-crosswalk-0").textContent).toContain(
-      "mdm.party_links",
-    );
+    expect(within(form).queryByText(/cross-reference/i)).toBeNull();
     await userEvent.click(screen.getByTestId("entity-edit-submit"));
     await vi.waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
-    expect(api.updateEntity.mock.calls.at(-1)?.[1].crosswalks).toEqual([
-      {
-        table_id: 3,
-        golden_column: "rowid_object",
-        system_column: "rowid_system",
-        source_table_column: null,
-        key_column: "pkey_src_object",
-        mappings: [
-          { system: "CRM", source_table: null, table_id: 1, separator: null, columns: ["id"] },
-        ],
-      },
-    ]);
+    expect(api.updateEntity.mock.calls.at(-1)?.[1]).not.toHaveProperty("crosswalks");
   });
 });

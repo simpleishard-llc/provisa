@@ -47,6 +47,10 @@ class _Backend:
         del params
         self.ran.append(sql)
 
+    def write(self, sql: str, params: dict | None = None) -> None:
+        del params
+        self._answer(sql)
+
     def _answer(self, sql: str) -> pa.Table:
         self.ran.append(sql)
         self.running.set()

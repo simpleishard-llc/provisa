@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, NamedTuple
@@ -50,19 +52,39 @@ def _definition(sql: str) -> str:
 
 
 class Definition(NamedTuple):
-    """What a materialized view's rows are built from: the view it answers, that view's SQL, and
+    """What a materialized view's rows are built from: the view it answers, that view's SQL,
     ``through``, a digest of the SQL as the model reads it down through every view and Class it
-    reads (``view_read.defined_through``). ``through`` is None until a model states it, and always
-    for a materialized view declared on its own, which answers no view."""
+    reads (``view_read.defined_through``), and ``sources``, a digest of the versions of the
+    connections of the sources it reads (:func:`sources_digest`, REQ-1914): a source pointed at
+    another place or account gives its rows another definition. ``through`` is None until a model
+    states it, and always for a materialized view declared on its own, which answers no view;
+    ``sources`` until a model states it, and for a build that reads no source."""
 
     view: str | None
     sql: str | None
     through: str | None
+    sources: str | None = None
 
     @property
     def version(self) -> str:
-        """It as one text, for the fleet's record of what a build holds."""
-        return hashlib.sha256(repr(tuple(self)).encode()).hexdigest()
+        """It as one text, for the fleet's record of what a build holds: a digest of the view, its
+        SQL and ``through``, then, where it states them, ``:`` and its ``sources``. The part before
+        is what the rows' columns are of: a bitemporal view's log is of it whatever the versions of
+        its sources (``coordination.log_since``). One that states no ``sources`` has the version it
+        had before they were stated."""
+        own = hashlib.sha256(repr(tuple(self)[:3]).encode()).hexdigest()
+        return own if self.sources is None else f"{own}:{self.sources}"
+
+
+def sources_digest(read: frozenset[str], versions: Mapping[str, int]) -> str | None:
+    """A digest of the version of each of the sources ``read`` (``core.source_version``: it moves
+    with the source's place and the credential it is read with) as ``versions`` gives them
+    (``OrgRuntime.source_versions_now``: a source that has never changed is not in it, version 0).
+    None for a build that reads no source."""
+    if not read:
+        return None
+    said = [[source, versions.get(source, 0)] for source in sorted(read)]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()
 
 
 class MVStatus(str, Enum):  # REQ-160, REQ-199, REQ-235
@@ -312,6 +334,11 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # This view's definition down through every view it reads, as the last model build gives it
     # (app_rebuild.lower_view_sql): part of :attr:`definition`.
     through: str | None = None
+    # REQ-1914: the sources it reads, by id, and the digest of their versions (``sources_digest``),
+    # as the last model build gives them (app_rebuild._restate_definitions): part of
+    # :attr:`definition`.
+    read_sources: frozenset[str] = frozenset()
+    sources_at: str | None = None
     # The definition its stored rows were built from; None when this process has not built them.
     built: Definition | None = None
     # The version of the definition its stored rows were built from as its region's record gives it
@@ -374,7 +401,7 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     def definition(self) -> Definition:
         """The view's definition as it is now: what rows built from it are fresh for."""
         sql = None if self.semantic_sql is None else _definition(self.semantic_sql)
-        return Definition(self.view, sql, self.through)
+        return Definition(self.view, sql, self.through, self.sources_at)
 
     @property
     def built_for_another(self) -> bool:

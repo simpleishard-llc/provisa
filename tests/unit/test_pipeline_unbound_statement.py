@@ -43,7 +43,7 @@ async def test_a_kept_statement_naming_no_parameter_column_is_returned_as_it_is(
         SimpleNamespace(),
         SimpleNamespace(),
         (7,),
-        "r",
+        _no_read,
         code_table_ids=(7,),
         kept_unbound=True,
     )
@@ -54,8 +54,8 @@ async def test_a_kept_statement_naming_no_parameter_column_is_returned_as_it_is(
 async def test_any_other_statement_is_bound_with_the_code_tables_parameters_left_out(monkeypatch):
     seen: dict = {}
 
-    async def _bind(tree, params, state, ctx, table_ids, role_id, parameters):
-        seen.update(table_ids=table_ids, parameters=parameters)
+    async def _bind(tree, params, state, ctx, table_ids, read_keys, parameters):
+        seen.update(table_ids=table_ids, parameters=parameters, read_keys=read_keys)
         return "bound"
 
     monkeypatch.setattr(materialization, "bind_statement", _bind)
@@ -63,7 +63,18 @@ async def test_any_other_statement_is_bound_with_the_code_tables_parameters_left
     ctx = SimpleNamespace(native_filter_columns={"t": {"_nf_a": "int", "_nf_code": "text"}})
     tree = sqlglot.parse_one('SELECT * FROM "t" WHERE "_nf_a" = 1')
     bound = await _pipeline._bound_statement(
-        tree, None, SimpleNamespace(), ctx, (7, 9), "r", code_table_ids=(7,), kept_unbound=False
+        tree,
+        None,
+        SimpleNamespace(),
+        ctx,
+        (7, 9),
+        _no_read,
+        code_table_ids=(7,),
+        kept_unbound=False,
     )
     assert bound == "bound"
-    assert seen == {"table_ids": (7, 9), "parameters": {"_nf_a"}}
+    assert seen == {"table_ids": (7, 9), "parameters": {"_nf_a"}, "read_keys": _no_read}
+
+
+async def _no_read(_tree):
+    raise AssertionError("a join key was read for a statement binding none")

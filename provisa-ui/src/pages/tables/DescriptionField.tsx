@@ -103,6 +103,7 @@ export function DescriptionField({
         {onGenerate && (
           <Tip text={t("descriptionField.generateWithAi")} named>
             <ActionIcon
+              data-changes="true"
               type="button"
               variant="transparent"
               aria-label={t("descriptionField.generateWithAi")}

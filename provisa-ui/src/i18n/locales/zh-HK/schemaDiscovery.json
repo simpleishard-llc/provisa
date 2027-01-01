@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "結構描述探索：{{sourceId}}",
-    "close": "關閉",
     "collection": "集合",
     "collectionPlaceholder": "例如 users",
-    "indexPattern": "索引模式",
-    "indexPatternPlaceholder": "例如 nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "例如 analytics",
     "table": "表格",
     "tablePlaceholder": "例如 user_events",
-    "metricName": "指標名稱",
-    "metricNamePlaceholder": "例如 http_request_duration_seconds",
     "kafkaTopic": "主題",
     "kafkaTopicPlaceholder": "例如 orders",
     "kafkaSchemaRegistryUrl": "Schema Registry URL（選填）",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "Bootstrap 伺服器（選填）",
     "kafkaBootstrapServersPlaceholder": "例如 localhost:9092",
     "kafkaBootstrapServersDescription": "僅在取樣時使用（Schema Registry URL 留空）；預設為數據來源自身的 host:port",
-    "discover": "探索結構描述",
-    "discovering": "探索中...",
     "addColumn": "+ 新增欄位",
     "noColumnsDiscovered": "未探索到任何欄位。數據來源可能需要即時連線數據，您亦可手動新增欄位。",
-    "selectColumnRequired": "請至少選取一個已命名的欄位",
-    "domainTableRequired": "領域 ID 及表格名稱為必填",
     "selectAllColumns": "選取全部欄位",
+    "selectedOfAll": "已在所有頁面中選取 {{selected}}/{{total}} 個欄位",
     "selectColumn": "選取欄位 {{name}}",
     "colName": "名稱",
     "colType": "類型",
@@ -41,13 +32,7 @@
     "aliasOptional": "選填",
     "descriptionOptional": "選填",
     "removeColumn": "移除欄位 {{name}}",
-    "registerTableHeading": "註冊表格",
-    "domainId": "領域 ID",
-    "domainIdPlaceholder": "例如 analytics",
-    "schema": "結構描述",
-    "tableName": "表格名稱",
-    "tableNamePlaceholder": "例如 user_events",
-    "register": "註冊表格",
-    "registering": "註冊中..."
+    "rowColumns": "每行亦包含:{{columns}}。",
+    "readColumns": "讀取欄"
   }
 }

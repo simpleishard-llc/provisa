@@ -246,6 +246,20 @@ def test_the_matcher_finds_what_re_finds(pattern):
         ), (pattern, text)
 
 
+@pytest.mark.parametrize("pattern", [*_PATTERNS, r"cat|cats", r"a|ab|.*\.com"])
+def test_a_whole_any_case_match_is_the_one_re_finds(pattern):
+    alphabet = "abAB xyEMP-019\n.comCOMcatdogsS$"
+    rnd = random.Random(pattern)
+    bounded = compile_bounded(pattern, any_case=True, whole=True)
+    compiled = re.compile(pattern, re.IGNORECASE)
+    for text in ["cat", "CATS", "cats\n", "ab", "x.COM", *_short_texts(rnd, alphabet)]:
+        assert bounded.search(text) == (compiled.fullmatch(text) is not None), (pattern, text)
+
+
+def _short_texts(rnd: random.Random, alphabet: str) -> list[str]:
+    return ["".join(rnd.choice(alphabet) for _ in range(rnd.randint(0, 6))) for _ in range(200)]
+
+
 def test_a_pattern_the_matcher_cannot_run_is_refused_by_the_matcher():
     with pytest.raises(PatternRefused):
         compile_bounded(r"(?P<x>a)(?P=x)")
@@ -289,7 +303,7 @@ def test_the_save_path_refuses_a_held_orgs_env_reference(monkeypatch):
     from provisa.api.admin import redaction_router
     from provisa.api.errors import ApiError
 
-    monkeypatch.setattr(redaction_router, "require_org_settings", lambda _r: None)
+    monkeypatch.setattr(redaction_router, "require_org_wide_settings", _admitted)
     monkeypatch.setattr(redaction_router, "require_active_org_id", lambda _r: "held-org")
     monkeypatch.setattr(redaction_router, "held", lambda org: org == "held-org")
     body = redaction_router.RulesBody(
@@ -306,7 +320,7 @@ def test_the_save_path_refuses_a_catastrophic_pattern_by_name(monkeypatch):
     from provisa.api.admin import redaction_router
     from provisa.api.errors import ApiError
 
-    monkeypatch.setattr(redaction_router, "require_org_settings", lambda _r: None)
+    monkeypatch.setattr(redaction_router, "require_org_wide_settings", _admitted)
     monkeypatch.setattr(redaction_router, "require_active_org_id", lambda _r: "org-a")
     monkeypatch.setattr(redaction_router, "held", lambda _org: False)
     body = redaction_router.RulesBody(
@@ -316,3 +330,7 @@ def test_the_save_path_refuses_a_catastrophic_pattern_by_name(monkeypatch):
         asyncio.run(redaction_router.put_org_redaction(body, SimpleNamespace()))  # type: ignore[arg-type]
     assert caught.value.code == "redaction.pattern_backtracks"
     assert caught.value.params["rule"] == "bad"
+
+
+async def _admitted(_request) -> None:
+    """require_org_wide_settings, admitting the caller."""

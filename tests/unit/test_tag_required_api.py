@@ -19,7 +19,7 @@ from __future__ import annotations
 import pytest
 
 import provisa.api.app as appmod
-from provisa.api.admin import schema_mutation, schema_query
+from provisa.api.admin import schema_mutation
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import TagInput
@@ -45,11 +45,7 @@ async def _nothing() -> None:
 async def db(control_plane, monkeypatch):
     db = control_plane.org()
 
-    async def _pool():
-        return db
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr("provisa.core.domain_policy.single_domain", lambda: False)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _nothing)
     yield db

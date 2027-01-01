@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "Aus FK",
     "fkBadgeTitle": "Aus einem Fremdschlüssel in der Quelle erstellt",
+    "generatedBadge": "Generiert",
+    "generatedBadgeTitle": "Von Provisa aus dem Modell erstellt. Sie wird hier weder bearbeitet noch gelöscht.",
     "yes": "Ja",
     "no": "Nein",
     "none": "—",
@@ -18,6 +20,7 @@
     "graphqlAliasLabel": "GQL-Alias (camelCase)",
     "domainLabel": "Domäne",
     "domainAll": "Alle",
+    "junctionColumns": "Spalten der Junction-Tabelle",
     "tableLabel": "Tabelle",
     "columnLabel": "Spalte",
     "selectPlaceholder": "Auswählen...",

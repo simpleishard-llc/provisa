@@ -39,7 +39,14 @@ export function HeldLogOffer({ sourceId, onAttached }: Props) {
     <PanelStrip>
       <Alert color="blue" data-testid="held-log-offer">
         <Text size="sm">{t("logsFields.offer", { source: offer.logs_source })}</Text>
-        <Button size="xs" mt="xs" onClick={attach} loading={loading} data-testid="held-log-attach">
+        <Button
+          data-changes="true"
+          size="xs"
+          mt="xs"
+          onClick={attach}
+          loading={loading}
+          data-testid="held-log-attach"
+        >
           {t("logsFields.attach")}
         </Button>
         {refused && (

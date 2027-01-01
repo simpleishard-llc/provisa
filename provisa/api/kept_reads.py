@@ -15,20 +15,23 @@ statement (REQ-2404; docs/arch/compiled-operations.md, section 8).
 A front (``provisa.api.http_graphql`` is the first) observes a request the Python pipeline
 answers, and keeps its read when nothing but the plan decides the next one. What it checks of the
 deployment, the org, the plan and its route is here, and holds for every front; what it checks of
-its own request is its own. A run of a MySQL, Oracle or SQL Server source is taken from the
-source's line (:class:`Lines`) by threads of Python's, and answered by the front's
-:class:`Reader`."""
+its own request is its own. A run of a MySQL, Oracle or SQL Server source, or of the DuckDB
+engine, is taken from its line (:class:`Lines`) by threads of Python's, and answered by the front's
+:class:`Reader`. A SQLite source's file is read by the adapter's own driver
+(:func:`opened_file`)."""
 
-# Requirements: REQ-2404, REQ-2403, REQ-596, REQ-1905
+# Requirements: REQ-2404, REQ-2444, REQ-2403, REQ-596, REQ-1905
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import threading
 from collections.abc import Collection
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
-from provisa._encoders import http_graphql
+from provisa._encoders import http_graphql, sqliteexec
 from provisa._encoders.plans import Epochs
 from provisa.audit.level import guaranteed
 from provisa.transpiler.router import Route
@@ -179,14 +182,20 @@ OF_THE_RUN = frozenset(
 
 
 def check_answer(
-    plan: Any, *, cached: bool, probed: bool = False, hit_planned: bool = False
+    plan: Any,
+    *,
+    cached: bool,
+    probed: bool = False,
+    hit_planned: bool = False,
+    sessions: bool = False,
 ) -> None:
     """Whether the field's answer is one statement's and nothing more, or one the response cache
     keeps (``cached``), and the role's. ``probed``: the front answers a read whose rows are measured
-    against the delivery threshold on its own source (``engine_landing``, REQ-1224) only while they
-    fit it, so ``auto_deliver`` alone does not make it Python's. ``hit_planned``: the front keeps a
+    against the delivery threshold, on its own source (``engine_landing``, REQ-1224) or on the
+    engine, only while they fit it, so ``auto_deliver`` alone does not make it Python's. ``hit_planned``: the front keeps a
     cached answer by the plan that found it before it was routed (``cache_hit``), and reads of that
-    plan which session variables decide it (``session_read``)."""
+    plan which session variables decide it (``session_read``). ``sessions``: the front binds each
+    caller's own value of a session variable the statement reads, or refuses it by name."""
     if not cached:
         if plan.replicas_by_facts is None:
             raise Pythons("more than the replica facts decides whether its replicas answer it")
@@ -198,11 +207,17 @@ def check_answer(
             continue
         if name == "cache_hit" and cached and hit_planned:
             continue
+        if name == "reads_session" and sessions:
+            continue
         if name == "replicas_read" and not cached:
             continue  # REQ-2404: judged by the replica facts on each request (judged_replicas)
         if name == "warnings" and not cached and only_old_copies(plan.warnings):
             continue  # what the adapter says itself, while it is so (core/replicas.rs)
-        if name == "auto_deliver" and probed and plan.engine_landing is not None:
+        if (
+            name == "auto_deliver"
+            and probed
+            and (plan.engine_landing is not None or plan.route == Route.ENGINE)
+        ):
             continue
         raise Pythons(f"its plan has {name}")
     # A view is read in its tables' place until its refresh time passes, which moves no epoch:
@@ -235,14 +250,21 @@ def judged_replicas(plan: Any) -> list[tuple[Any, ...]]:
     ]
 
 
-def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:
+def check_route(
+    plan: Any, libpq_columns: Any, state: Any, *, files: bool = False, asks: bool = False
+) -> None:
     """Whether ``plan`` was one statement on a PostgreSQL source, on a source whose Python driver
-    runs it for the adapter (:func:`run_by_python`), or on the PostgreSQL engine on a connection
-    its read pool lent (REQ-2404). ``libpq_columns``: how the encoder reads its columns from
-    libpq, when it reads every one."""
+    runs it for the adapter (:func:`run_by_python`), on the PostgreSQL engine on a connection
+    its read pool lent, or on an engine whose own driver runs it (``EngineRuntime.keeps``: DuckDB)
+    (REQ-2404). ``libpq_columns``: how the encoder reads its columns from libpq, when it reads
+    every one. ``files``: the front reads a SQLite source's file too (:func:`read_from_file`,
+    REQ-2444). ``asks``: Python read the engine otherwise than on such a connection, and the front
+    asks the engine how its columns are read there (:func:`lent_columns`)."""
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from provisa.federation.execution_auth import plan_authorization
     from provisa.pgwire._pipeline import wakes_engine
     from provisa.transpiler.router import CODE_SOURCES
+    from provisa.transpiler.server_functions import acts_on_its_server
 
     if plan.cache_opt_in:
         raise Pythons("its answer is kept by the response cache, which had none")
@@ -253,10 +275,22 @@ def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:
             raise Pythons("the engine is woken for each read")  # REQ-1448
         if any(state.source_types.get(s) in CODE_SOURCES for s in plan.sources or ()):
             raise Pythons("a code source's sidecar is started again for a read")  # REQ-2267
+        if acts_on_its_server(plan.physical_tree, state.federation_engine.defines):
+            # What it leaves on its session would be there for another request's read.
+            raise Pythons("it calls a function that acts on the engine's server, or may")
         # Only a read the engine lends a connection (EngineRuntime.lends) says how its columns
-        # are encoded from libpq: libpq_columns, below.
-        if libpq_columns is None:
-            raise Pythons("the encoder does not read one of its columns from libpq")
+        # are encoded from libpq: libpq_columns.
+        if (
+            libpq_columns is None
+            and not asks
+            and not state.federation_engine.keeps(plan.physical_tree)
+        ):
+            raise Pythons("the encoder reads it from no libpq, and no driver of the engine runs it")
+        # The adapter sends a lent connection the statement itself, past the engine's terminals.
+        if (libpq_columns is not None or asks) and state.federation_engine.reads_files(
+            plan.physical_tree, plan_authorization(plan)
+        ):
+            raise Pythons("the files it reads are asked of before each read")  # REQ-788
     elif plan.route != Route.DIRECT or plan.direct is None or plan.direct_explain is not None:
         raise Pythons(f"its route is {plan.route}")
     else:
@@ -264,18 +298,64 @@ def check_route(plan: Any, libpq_columns: Any, state: Any) -> None:
         if not pools.has(plan.source_id):
             raise Pythons("its source is not open")
         driver = pools.get(plan.source_id)
+        if files and read_from_file(driver):
+            return
         if type(driver) is not PostgreSQLDriver and not run_by_python(driver):
             raise Pythons(f"its source's driver, {type(driver).__name__}, runs no statement for it")
         if type(driver) is PostgreSQLDriver and libpq_columns is None:
             raise Pythons("the encoder does not read one of its columns from libpq")
 
 
+def lent_columns(plan: Any, tree: Any, state: Any) -> list[tuple[int, Any]]:
+    """How the encoders read from libpq the columns of ``tree``, ``plan``'s statement on an engine
+    that lends its reads a connection (``EngineRuntime.lends``): what a read of none of its rows
+    says of them. Python read the statement's rows another way, which says nothing of libpq
+    (REQ-2404). Waits for the engine: never called on the event loop."""
+    import sqlglot.expressions as exp
+
+    from provisa.federation.execution_auth import plan_authorization
+    from provisa.pgwire._pipeline import _mint_stamp
+    from provisa.transpiler.nested_reads import row_shapes
+
+    engine = state.federation_engine
+    if row_shapes(tree):
+        raise Pythons("one of its columns is a nested list's rows")
+    named = exp.TableAlias(this=exp.to_identifier("_kept"))
+    none = exp.select("*").from_(exp.Subquery(this=tree.copy(), alias=named)).limit(0)
+    authorization = dataclasses.replace(plan_authorization(plan), stamp=_mint_stamp())
+    try:
+        statement = engine.bound(none, plan.exec_params or [])
+        if not engine.lends(statement):
+            raise Pythons("the engine lends its reads no connection")
+        if engine.names_its_databases(statement):
+            raise Pythons("it may call what the engine's database defines")
+        stream = engine.execute_engine_lent(statement, authorization=authorization)
+        try:
+            columns = stream.libpq_columns
+        finally:
+            now(stream.close())
+    except Pythons:
+        raise
+    except Exception as failed:
+        # REQ-2404: the request is answered already, and asking fails nothing of it. An engine that
+        # does not say how the columns are read has the read stay Python's, which is why and logged.
+        raise Pythons(f"the engine did not say how its columns are read: {failed}") from failed
+    if columns is None:
+        raise Pythons("the encoder does not read one of its columns from libpq")
+    return columns
+
+
 def most_rows(plan: Any, state: Any) -> int | None:
     """The most rows ``plan``'s statement can return, when it states so; None when it does not."""
     from provisa.executor.drivers.postgresql import row_bound
 
-    if plan.route != Route.ENGINE and run_by_python(plan.handles(state).get(plan.source_id)):
-        return stated_bound(plan.direct.tree, plan.exec_params or [])
+    if plan.route == Route.ENGINE:
+        if state.federation_engine.kept_line() is not None:
+            return stated_bound(plan.physical_tree, plan.exec_params or [])
+    else:
+        driver = plan.handles(state).get(plan.source_id)
+        if run_by_python(driver) or read_from_file(driver):
+            return stated_bound(plan.direct.tree, plan.exec_params or [])
     return row_bound(bound_statement(plan, state))
 
 
@@ -348,14 +428,87 @@ def run_by_python(driver: Any) -> bool:
     """Whether a kept read of ``driver``'s source has its statement run by the driver itself, for
     the adapter. REQ-2404 (amended 2026-12-14): a direct source that is not PostgreSQL, where its
     driver's call leaves room under the budget of a request; measured for MySQL, Oracle and SQL
-    Server, the drivers named here. Any other is Python's, request and all. The MySQL family's is
-    the Rust driver (REQ-2415), whose statements Python calls as it called PyMySQL's."""
-    from provisa.executor.drivers.mysql import MySQLDriver
-    from provisa.executor.drivers.mysql_rust import MySQLRustDriver
-    from provisa.executor.drivers.oracle import OracleDriver
-    from provisa.executor.drivers.sqlserver import SQLServerDriver
+    Server, whose drivers say so (``DirectDriver.runs_kept_reads``). Any other is Python's, request
+    and all. The MySQL family's is the Rust driver (REQ-2415), whose statements Python calls as it
+    called PyMySQL's. The driver is asked, never compared with another source's: importing that one
+    costs the first request its client library (REQ-2403), which an install without that source may
+    lack (REQ-229)."""
+    from provisa.executor.drivers.base import DirectDriver
 
-    return type(driver) in (MySQLDriver, MySQLRustDriver, OracleDriver, SQLServerDriver)
+    return isinstance(driver, DirectDriver) and driver.runs_kept_reads
+
+
+def read_from_file(driver: Any) -> bool:
+    """Whether ``driver``'s source is a SQLite file, which the adapter reads with a SQLite driver
+    of its own (REQ-2444, rust/ops/sqliteexec)."""
+    from provisa.executor.drivers.base import DirectDriver
+
+    return isinstance(driver, DirectDriver) and driver.adapter_reads_file
+
+
+def opened_file(driver: Any, sql: str, values: Collection[object]) -> sqliteexec.File:
+    """The file ``driver``'s source reads, once the adapter's SQLite takes ``sql`` with ``values``
+    (``$1`` first) as Python's does: it has the functions the statement calls (REQ-2444)."""
+    for value in values:
+        # Any other is bound by a step of Python's (sqlite3's adapters, SQLAlchemy's), or refused.
+        if value is not None and type(value) not in (bool, int, float, str, bytes):
+            raise Pythons(f"SQLite holds no value of the type {type(value).__name__}")
+        if type(value) is int and not -(2**63) <= value < 2**63:
+            raise Pythons("SQLite holds no integer past 64 bits")
+    opened = driver.sqlite_file()
+    if opened is None:
+        raise Pythons("its file is in WAL mode, or being written")
+    try:
+        checked = opened.file.check(sql, len(values))
+    except sqliteexec.SQLiteRefused as refused:
+        code, said = refused.args
+        raise Pythons(f"the adapter's SQLite does not take it: {said} ({code})") from refused
+    if checked is None:
+        raise Pythons("its file is being written, or read by as many as may")
+    return opened.file
+
+
+@dataclass(frozen=True)
+class OnLine:
+    """A kept statement run by Python's threads: by a source's Python driver, or by the engine's
+    own. Its rows are Python's, and so is their writing (:class:`Reader`), which the GraphQL front
+    has, and SQL's for the engine's."""
+
+    #: What its line is made for (:meth:`Lines.line`): the source's driver, or the engine's
+    #: ``kept_line``.
+    driver: Any
+    name: str
+
+
+def run_of(plan: Any, state: Any) -> http_graphql.Run | OnLine:
+    """What runs ``plan``'s kept statement, whichever front writes its rows: one choice, for every
+    front (REQ-2404; docs/arch/bolt-adapter-design.md, section 3). :func:`check_route` says first
+    whether a front keeps the plan at all."""
+    if plan.route == Route.ENGINE:
+        engine = state.federation_engine
+        line = engine.kept_line()
+        if line is not None:
+            return OnLine(line, line.pool_name)
+        return http_graphql.Run.lent(engine.lent_pool().lender)
+    driver = plan.handles(state).get(plan.source_id)  # REQ-1914
+    if run_by_python(driver):
+        return OnLine(driver, plan.source_id)
+    if read_from_file(driver):
+        # REQ-2444: the adapter's own SQLite driver, on the statement Python's runs.
+        values = tuple(plan.exec_params or [])
+        sql, _ = plan.direct.numbered(len(values)).compiled.bind(values)
+        return http_graphql.Run.of_file(opened_file(driver, sql, values))
+    # A PostgreSQL connection the adapter drives itself, lent by the source's own pool.
+    return http_graphql.Run.lent(driver.lender)
+
+
+def rows_run_of(plan: Any, state: Any) -> http_graphql.Run:
+    """:func:`run_of`, for a front that writes the rows the adapter is given and no others: a read
+    whose rows are Python's is not kept for it."""
+    run = run_of(plan, state)
+    if isinstance(run, OnLine):
+        raise Pythons("its source's Python driver runs its statement")
+    return run
 
 
 def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Job
@@ -372,6 +525,23 @@ def untaken(job: Any, wait_s: float) -> None:  # noqa: ANN401 -- http_graphql.Jo
         job.expired()
     else:
         job.raised(str(error), error)
+
+
+def open_for(opening: Any) -> None:  # noqa: ANN401 -- http_graphql.Opening
+    """Open the connection a read of the adapter waits for, on a thread of its own. Where none can
+    be, the read raises what its source's pool raised, as Python's own does (REQ-2404), told as an
+    error of a source is (REQ-2087)."""
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from provisa.security.source_errors import source_errors
+
+    try:
+        with source_errors(of_a_role=True):
+            PostgreSQLDriver.open_for(opening.lender)
+    except Exception as exc:  # noqa: BLE001 -- the read's to raise
+        if not opening.failed(str(exc), exc):
+            log.warning(
+                "a connection a kept read no longer waits for was not opened", exc_info=True
+            )
 
 
 class Unwritten(Exception):  # noqa: N818 -- what it says, not an error's name
@@ -448,10 +618,16 @@ def run(job: Any) -> None:  # noqa: ANN401 -- http_graphql.Job
 
 
 class Line:
-    """One source's line, and the threads of Python's that run its statements: as many as its
-    pool holds connections."""
+    """One source's line, or an engine's (``EngineRuntime.kept_line``), and the threads of Python's
+    that run its statements: as many as its pool holds connections.
+
+    It is opened by the request that keeps the source's first read, and its threads are started by
+    background work that request detaches: they outlive it and run none of its work (REQ-1882). A
+    run put on the line before they start waits to be taken, as one does while they are busy."""
 
     def __init__(self, adapter: http_graphql.Adapter, driver: Any, source_id: str) -> None:
+        from provisa.core.connection_loop import spawn_background
+
         self.driver = driver
         self.source_id = source_id
         # A run waits to be taken as long as the pool has a borrower wait for a connection.
@@ -460,6 +636,9 @@ class Line:
             threading.Thread(target=self._serve, name=f"http-graphql-{source_id}-{n}", daemon=True)
             for n in range(driver.pool_max)
         ]
+        spawn_background(self._start(), name=f"http-graphql-{source_id}-start")
+
+    async def _start(self) -> None:
         for thread in self.threads:
             thread.start()
 
@@ -479,7 +658,8 @@ class Line:
 
 
 class Lines:
-    """The line of each source whose statements its Python driver runs for the adapter."""
+    """The line of each source, and of the engine, whose statements its Python driver runs for the
+    adapter."""
 
     def __init__(self, adapter: http_graphql.Adapter) -> None:
         self._adapter = adapter

@@ -40,8 +40,10 @@ import uvloop
 
 from provisa.api import http_listener
 from provisa.api.http_listener import WorkerHttpListener
+from tests.launched_server import launch_server
 from tests.python_listener import listener_env
 from provisa.core.port_lease import lease_port
+from tests.open_descriptors import in_its_own_process, open_not_files
 
 MODES = ("python", "compiled")
 REPO = Path(__file__).resolve().parents[2]
@@ -174,6 +176,7 @@ class _Served:
             self.call(self.listener.stop())
             self.loop.call_soon_threadsafe(self.loop.stop)
             self._thread.join(timeout=10)
+        self.loop.close()  # its epoll, eventfd, io_uring rings and pipes
 
 
 @pytest.fixture
@@ -187,6 +190,36 @@ def serve(monkeypatch):
     yield _serve
     for served in started:
         served.stop()
+
+
+def _left_open(mode: str, monkeypatch, count: int) -> set[tuple[int, int, int]]:
+    """What ``count`` servers started and stopped leave open, their loops still held: what a stop
+    leaves open, not what the collector would close."""
+    before = open_not_files()
+    stopped = [_Served(mode, monkeypatch) for _ in range(count)]
+    loops = [served.loop for served in stopped]
+    for served in stopped:
+        served.stop()
+    del stopped
+    left = open_not_files() - before
+    del loops
+    return left
+
+
+def _stopped_servers_leave_none_open(mode: str) -> None:
+    with pytest.MonkeyPatch.context() as patched:
+        _Served(mode, patched).stop()  # what one start opens once per process
+        four, one = _left_open(mode, patched, 4), _left_open(mode, patched, 1)
+    assert len(four) <= len(one) <= 1, f"four left {four}, one left {one}"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_stopped_server_leaves_no_descriptor_open(mode):
+    """A test process starts hundreds of these servers; one that left its loop's descriptors
+    open took the process past select()'s 1,024 (the Compiled Build lane, 2026-12-23). The
+    compiled listener's latest start keeps one descriptor until the next start, so what counts
+    is that four leave no more open than one."""
+    in_its_own_process(_stopped_servers_leave_none_open, mode)
 
 
 def _read_all(sock: socket.socket, into: bytearray | None = None) -> bytes:
@@ -806,7 +839,7 @@ class _Process:
         (folder / "served.py").write_text(textwrap.dedent(_MODULE))
         self.port = port
         self._log = folder / f"{mode}-{time.monotonic_ns()}.log"
-        self.process = subprocess.Popen(
+        self.process = launch_server(
             [sys.executable, "-m", "uvicorn", "served:app", f"--port={port}", *args],
             cwd=folder,
             env={

@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "Table Mapping: {{sourceType}}",
-    "close": "Close",
-    "tableName": "Table Name",
-    "tableNamePlaceholder": "e.g. user_sessions",
     "keyPattern": "Key Pattern",
     "keyPatternPlaceholder": "e.g. user:*",
     "keyColumn": "Key Column Name",
@@ -13,31 +9,12 @@
     "valueTypeString": "String",
     "valueTypeZset": "Sorted Set",
     "valueTypeList": "List",
-    "collection": "Collection",
-    "collectionPlaceholder": "e.g. users",
-    "autoDiscoverSchema": "Auto-discover schema",
     "indexPattern": "Index Pattern",
     "indexPatternPlaceholder": "e.g. nginx-access-*",
     "metricName": "Metric Name",
     "metricNamePlaceholder": "e.g. http_request_duration_seconds",
     "valueColumnName": "Value Column Name",
     "defaultTimeRange": "Default Time Range",
-    "defaultTimeRangePlaceholder": "e.g. 1h, 24h, 7d",
-    "labelsAsColumns": "Labels as Columns",
-    "labelPlaceholder": "e.g. method",
-    "removeLabel": "Remove label {{label}}",
-    "addLabel": "Add Label",
-    "columns": "Columns",
-    "addColumn": "Column",
-    "columnName": "Name",
-    "columnType": "Type",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "Remove column {{index}}",
-    "fieldRedis": "Redis Field",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "Dot-Path",
-    "fieldDefault": "Field"
+    "defaultTimeRangePlaceholder": "e.g. 1h, 24h, 7d"
   }
 }

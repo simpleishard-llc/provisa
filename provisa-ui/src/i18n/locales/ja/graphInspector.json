@@ -23,6 +23,7 @@
     "copyValue": "値をコピー",
     "resizePanel": "インスペクターパネルをリサイズ",
     "junctionTable": "{{table}} のプロパティ",
+    "virtual": "仮想: このクエリが作成したもので、どこにも保存されません",
     "openTable": "テーブルを開く",
     "openRelationship": "リレーションシップを開く"
   }

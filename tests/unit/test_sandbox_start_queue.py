@@ -204,19 +204,22 @@ async def test_a_request_for_a_queued_template_moves_it_ahead(tmp_path):
 
 async def test_the_ready_limit_counts_from_the_childs_start_not_its_queueing(tmp_path):
     """Each child starts within the limit; the second waits its turn first, longer than the limit
-    from its call, and is still served."""
+    from its call, and is still served. Each child's ready time is its interpreter's start plus
+    its delay: the limit leaves 2 s for that start, which on a loaded runner (the unit suite's
+    workers beside it) took over the 1 s it once had, and the child was given up."""
     recorder = _Recorder()
+    delay, limit = 3.0, 5.0
     supervisor = _supervisor(
         tmp_path,
         recorder,
         starts_at_once=1,
-        delays={S1: "1.5", S2: "1.5"},
-        ready_timeout_s=2.5,
+        delays={S1: str(delay), S2: str(delay)},
+        ready_timeout_s=limit,
     )
     try:
         called = time.monotonic()
         await asyncio.gather(supervisor.ensure(S1), supervisor.ensure(S2))
-        assert recorder.ready[recorder.order[1]] - called > 2.5
+        assert recorder.ready[recorder.order[1]] - called > limit
     finally:
         await supervisor.stop_all()
 

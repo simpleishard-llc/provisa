@@ -13,7 +13,10 @@ import { Download, FileDown, Network } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { toResultRedirect } from "../api/admin";
+import { ReturnedImage } from "./ReturnedImage";
 import type { ChatArtifact as Artifact } from "../hooks/useMcpChat";
+import { usePageOpen } from "../hooks/usePageOpen";
+import { CommandResultView } from "./CommandResultView";
 import { ResultRedirectNotice } from "./ResultRedirectNotice";
 
 /** A file's size in the reader's language: kilobytes under a megabyte, else megabytes. */
@@ -30,11 +33,14 @@ function fileSize(bytes: number, language: string): string {
 /**
  * What Polly handed over in a reply, besides its text: a graph it drew, with a download of the
  * picture and a way to run the same statement on the Graph page; a result delivered as a file,
- * with its download; or a file she made for the person to save (REQ-2114), as a download card.
+ * with its download; a file she made for the person to save (REQ-2114), as a download card; or a
+ * command's result in the command's own template (REQ-2466).
  */
 export function ChatArtifact({ artifact }: { artifact: Artifact }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const pageOpen = usePageOpen();
+  if (artifact.kind === "template") return <CommandResultView artifact={artifact} />;
   if (artifact.kind === "download") {
     return (
       <Paper withBorder radius="sm" p="xs" mt="xs" data-testid="chat-download">
@@ -65,6 +71,13 @@ export function ChatArtifact({ artifact }: { artifact: Artifact }) {
       </Paper>
     );
   }
+  if (artifact.kind === "image") {
+    return (
+      <Box mt="xs">
+        <ReturnedImage image={artifact} />
+      </Box>
+    );
+  }
   if (artifact.kind === "file") {
     return (
       <Box mt="xs">
@@ -79,7 +92,12 @@ export function ChatArtifact({ artifact }: { artifact: Artifact }) {
   });
   return (
     <Box data-testid="chat-graph" mt="xs">
-      <Image src={src} alt={caption} radius="sm" bd="1px solid var(--mantine-color-default-border)" />
+      <Image
+        src={src}
+        alt={caption}
+        radius="sm"
+        bd="1px solid var(--mantine-color-default-border)"
+      />
       <Text size="xs" c="dimmed" mt={4}>
         {caption}
       </Text>
@@ -95,15 +113,17 @@ export function ChatArtifact({ artifact }: { artifact: Artifact }) {
         >
           {t("chatPanel.downloadPng")}
         </Button>
-        <Button
-          size="compact-xs"
-          variant="light"
-          leftSection={<Network size={12} />}
-          onClick={() => navigate("/graph", { state: { query: artifact.cypher } })}
-          data-testid="chat-graph-open"
-        >
-          {t("chatPanel.openOnGraphPage")}
-        </Button>
+        {pageOpen("/graph") && (
+          <Button
+            size="compact-xs"
+            variant="light"
+            leftSection={<Network size={12} />}
+            onClick={() => navigate("/graph", { state: { query: artifact.cypher } })}
+            data-testid="chat-graph-open"
+          >
+            {t("chatPanel.openOnGraphPage")}
+          </Button>
+        )}
       </Group>
     </Box>
   );

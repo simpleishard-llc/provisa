@@ -60,6 +60,7 @@ class _FakeState:
     """Enough of AppState for the settings handlers, with the routed TTL property's real body."""
 
     def __init__(self):
+        self.multitenancy = False  # a single deployment, as the cases below say
         self.settings_overrides: dict = {}
         self.config = None  # no config file: no subgraph declared (REQ-259)
         self.deployment_cache_default_ttl = 300

@@ -141,11 +141,47 @@ def test_an_iri_subject_answers_as_its_iri_and_is_read_by_it(monkeypatch):
     assert select(s, "SELECT ?n WHERE { ex:bob ex:name ?n }") == [{"n": _s("Bob")}]
 
 
+def test_a_variable_predicate_reads_a_session_node_of_no_class_once(monkeypatch):
+    """A node of no class has no rdf:type: ``?s ?p ?o`` answers its one triple once (REQ-2135)."""
+    s = _session(monkeypatch)
+    update(s, 'INSERT DATA { ex:x ex:title "One" }')
+    rows = select(s, "SELECT ?p ?o WHERE { ex:x ?p ?o }")
+    assert [(r["p"], r["o"]) for r in rows] == [(URIRef(f"{EX}title"), _s("One"))]
+
+
+def test_an_open_pattern_reads_each_triple_of_session_nodes_of_no_class_once(monkeypatch):
+    """``?s ?p ?o`` over two nodes of no class joined by an edge: each of their three triples once,
+    beside the model's own (REQ-2135)."""
+    s = _session(monkeypatch)
+    update(s, 'INSERT DATA { ex:x ex:title "One" ; ex:next ex:y . ex:y ex:title "Two" }')
+    rows = select(s, "SELECT ?s ?p ?o WHERE { ?s ?p ?o }")
+    x, y = URIRef(f"{EX}x"), URIRef(f"{EX}y")
+    session = sorted((r["s"], r["p"], r["o"]) for r in rows if r["s"] in (x, y))
+    assert session == sorted(
+        [
+            (x, URIRef(f"{EX}next"), y),
+            (x, URIRef(f"{EX}title"), _s("One")),
+            (y, URIRef(f"{EX}title"), _s("Two")),
+        ]
+    )
+
+
 def test_an_edge_between_session_nodes_is_walked(monkeypatch):
     s = _session(monkeypatch)
     update(s, 'INSERT DATA { ex:a ex:knows ex:b . ex:b ex:name "B" }')
     assert select(s, "SELECT ?n WHERE { ex:a ex:knows ?x . ?x ex:name ?n }") == [{"n": _s("B")}]
     assert select(s, "SELECT ?x WHERE { ?x ex:knows ex:b }") == [{"x": URIRef(f"{EX}a")}]
+
+
+def test_a_filter_exists_over_a_session_edge_reads_the_session_relation(monkeypatch):
+    """FILTER EXISTS and FILTER NOT EXISTS of an edge between session nodes read the session's
+    relation inside the subquery, as the pattern outside it does (REQ-2135, REQ-2176)."""
+    s = _session(monkeypatch)
+    update(s, 'INSERT DATA { ex:a ex:knows ex:b ; ex:name "A" . ex:b ex:name "B" }')
+    kept = select(s, "SELECT ?n WHERE { ?x ex:name ?n FILTER EXISTS { ?x ex:knows ?y } }")
+    assert kept == [{"n": _s("A")}]
+    removed = select(s, "SELECT ?n WHERE { ?x ex:name ?n FILTER NOT EXISTS { ?x ex:knows ?y } }")
+    assert removed == [{"n": _s("B")}]
 
 
 def test_an_edge_to_a_model_row_reads_the_row_and_the_model_still_reads(monkeypatch):

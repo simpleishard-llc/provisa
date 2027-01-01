@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import {
   ActionIcon,
@@ -196,7 +197,7 @@ export function RedactionTab() {
   }, []);
 
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("redactionTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("redactionTab.loading")} />;
 
   return (
     <Stack gap="md" data-testid="redaction">

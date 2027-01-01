@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from provisa.codesource.manifest import Manifest
     from provisa.core.auth_models import ApiAuth
     from provisa.core.database import Connection
-    from provisa.core.models import Table
+    from provisa.core.models import Source, Table
 
 QUERY_API_TYPES = frozenset({"neo4j", "sparql"})
 
@@ -45,7 +45,9 @@ async def source_row(conn: "Connection", source_id: str) -> dict[str, Any] | Non
             sources.c.port,
             sources.c.database,
             sources.c.mapping,
-            sources.c.username,  # REQ-2138: a sparql source's credential, as held
+            sources.c.base_url,
+            sources.c.federation_hints,
+            sources.c.username,  # REQ-2138, REQ-295: the source's credential, as held
             sources.c.password_ref,
         ).where(sources.c.id == source_id)
     )
@@ -98,6 +100,67 @@ def refresh_sparql_api_source(
         password=password,
     )
     state.api_sources[source_id] = api_source
+
+
+async def follow_source_edit(conn: "Connection", source: "Source") -> None:
+    """After an edited source's row is written, in its transaction: every table registered on it is
+    read at the address just saved. A type whose tables are called through an ``api_sources`` row
+    built from its ``sources`` row; an OpenAPI source's is written by its own registration."""
+    from provisa.api_source.persist import move_api_source
+
+    kind = source.type.value
+    if kind == "neo4j":
+        from provisa.neo4j.persist import neo4j_config_from_source
+        from provisa.neo4j.source import tx_path
+
+        _, api_source = neo4j_config_from_source(
+            source_id=source.id,
+            host=source.host,
+            port=source.port,
+            database=source.database,
+            base_url=source.base_url,
+            hints=source.federation_hints,
+            username=source.username,
+            password=source.password,
+        )
+        await move_api_source(conn, source.id, api_source.base_url, tx_path(source.database))
+    elif kind == "sparql":
+        from provisa.sparql.persist import sparql_config_from_source
+        from provisa.sparql.source import endpoint_path
+
+        _, api_source = sparql_config_from_source(
+            source_id=source.id,
+            endpoint_url=source.host,
+            options=source.mapping,
+            username=source.username,
+            password=source.password,
+        )
+        await move_api_source(conn, source.id, api_source.base_url, endpoint_path(source.host))
+    elif kind == "quickbooks":
+        await _move_quickbooks(conn, source)
+
+
+async def _move_quickbooks(conn: "Connection", source: "Source") -> None:  # REQ-2197
+    """The company's address, and the app's credential, which its api source keeps a copy of."""
+    from provisa.api_source.openapi_endpoint import store_openapi_auth, stored_openapi_auth
+    from provisa.api_source.persist import move_api_source
+    from provisa.core.schema_org import api_sources
+    from provisa.quickbooks.settings import parse
+
+    held = await conn.execute_core(select(api_sources.c.id).where(api_sources.c.id == source.id))
+    if held.fetchone() is None:  # no table registered on it yet: its settings are read then
+        return
+    settings = parse(
+        source.id,
+        username=source.username,
+        password=source.password,
+        database=source.database,
+        mapping=source.mapping,
+    )
+    await move_api_source(conn, source.id, settings.base_url, None)
+    auth = settings.auth().model_dump()
+    if await stored_openapi_auth(conn, source.id) != auth:
+        await store_openapi_auth(conn, source.id, auth)
 
 
 async def is_quickbooks_source(conn: "Connection", source_id: str) -> bool:
@@ -512,7 +575,10 @@ async def persist_query_api_registration(
             host=row["host"],
             port=row["port"],
             database=row["database"],
-            base_url=None,
+            base_url=row["base_url"],
+            hints=row["federation_hints"],
+            username=row["username"],
+            password=row["password_ref"],
             table_name=model.table_name,
             query_template=model.query_template,
             columns=model.columns,

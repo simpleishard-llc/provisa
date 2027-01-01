@@ -44,7 +44,7 @@ describe("REQ-1586 junction declaration panel", () => {
     expect(screen.queryByTestId("rel-form-via-table")).toBeNull();
   });
 
-  it("shows the six fields once a steward checks the box", () => {
+  it("shows the mapping fields once a steward checks the box", () => {
     const setForm = vi.fn();
     const { rerender } = render(
       <MantineProvider theme={{ components: {} }}>
@@ -74,7 +74,6 @@ describe("REQ-1586 junction declaration panel", () => {
       "rel-form-via-target-column",
       "rel-form-via-type-column",
       "rel-form-via-type-value",
-      "rel-form-via-label-source",
     ]) {
       expect(screen.getByTestId(id)).toBeTruthy();
     }

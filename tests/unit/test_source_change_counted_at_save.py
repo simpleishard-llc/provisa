@@ -774,6 +774,55 @@ async def test_a_version_moves_with_what_a_read_reaches_and_with_nothing_else(
     assert (await _versions(db))["crm"] > moved["crm"]
 
 
+@pytest.mark.parametrize(
+    "credential",
+    [
+        {"password_ref": "${secret:account_b}"},
+        {"username": "account_b"},
+        {"mapping": {"auth": {"type": "bearer", "token": "${secret:account_b}"}}},
+    ],
+    ids=lambda changed: next(iter(changed)),
+)
+async def test_an_answer_cached_as_one_account_is_not_read_as_another(
+    control_plane, credential
+) -> None:
+    """REQ-544: the response cache's scope carries the ``model`` stamp, which a change of a
+    source's credential moves in its own transaction: an answer of the account before is under
+    another scope than any read of a model holding the new one."""
+    from types import SimpleNamespace
+
+    from provisa.cache.key import raw_sql_cache_key
+    from provisa.cache.store import RedisCacheStore
+    from provisa.cache.tenancy import cache_tenant
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    db = await _stored(control_plane)
+    await _set(
+        db,
+        username="account_a",
+        password_ref="${secret:account_a}",
+        mapping={"auth": {"type": "bearer", "token": "${secret:account_a}"}},
+    )
+
+    async def _scope() -> str:
+        async with db.acquire() as conn:
+            stored = await config_stamp.read_on(conn)
+        return cache_tenant(SimpleNamespace(model_stamp=stored[config_stamp.MODEL]))
+
+    store = RedisCacheStore(None)
+    key = raw_sql_cache_key("SELECT id FROM crm.orders", [], "analyst", wire_formats=None)
+    token = set_current_org("credential_org")
+    try:
+        before = await _scope()
+        await store.set(key, b"account-a", 300, tenant_id=before)
+        assert (held := await store.get(key, tenant_id=await _scope())) is not None
+        assert held.data == b"account-a"
+        await _set(db, **credential)
+        assert await store.get(key, tenant_id=await _scope()) is None
+    finally:
+        reset_current_org(token)
+
+
 async def test_a_source_made_again_retired_or_restored_at_an_id_has_a_newer_version(
     control_plane,
 ) -> None:

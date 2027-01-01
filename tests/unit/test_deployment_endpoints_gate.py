@@ -58,7 +58,7 @@ def caller(monkeypatch):
     caps: set[str] = set()
     monkeypatch.setattr(capmod, "_resolved_capabilities", lambda identity, state: caps)
 
-    def _as(*rights: str):
+    def _as(*rights: str, credential_env: str | None = None):
         caps.clear()
         caps.update(rights)
 
@@ -66,7 +66,11 @@ def caller(monkeypatch):
             raise AssertionError("the body was read before the caller's right was checked")
 
         return types.SimpleNamespace(
-            state=types.SimpleNamespace(identity=types.SimpleNamespace(user_id="alice", roles=[])),
+            state=types.SimpleNamespace(
+                identity=types.SimpleNamespace(
+                    user_id="alice", roles=[], credential_env=credential_env
+                )
+            ),
             json=_json,
             body=_json,
         )
@@ -93,6 +97,26 @@ async def test_a_platform_administrator_passes_the_gate(caller, endpoint):
         assert err.code != "platform.control_plane_role_required", endpoint
     except Exception:  # noqa: BLE001 - anything else is the handler's own work, past the gate
         pass
+
+
+@pytest.mark.parametrize("endpoint", DEPLOYMENT_ENDPOINTS)
+async def test_a_platform_administrators_token_acts_from_prod_alone(caller, endpoint):  # REQ-1503
+    request = caller("platform_settings", "cross_org", credential_env="dev")
+    with pytest.raises(ApiError) as err:
+        await getattr(settings_router, endpoint)(request)
+    assert (err.value.status_code, err.value.code) == (403, "orgs.token_addresses_another")
+
+
+@pytest.mark.parametrize("gate", ["require_deployment_settings", "require_platform_settings"])
+def test_the_platform_gates_keep_a_token_to_its_environment(caller, gate):  # REQ-1503
+    from provisa.api.admin import _platform_guard
+
+    ask = getattr(_platform_guard, gate)
+    with pytest.raises(ApiError) as err:
+        ask(caller("platform_settings", "cross_org", credential_env="dev"))
+    assert (err.value.status_code, err.value.code) == (403, "orgs.token_addresses_another")
+    for issued_for in ("prod", None):
+        ask(caller("platform_settings", "cross_org", credential_env=issued_for))
 
 
 def test_every_gated_handler_in_the_router_is_covered():

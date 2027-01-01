@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -19,6 +20,9 @@ import pytest
 from pydantic import ValidationError
 
 from provisa.api.rest.graph_tools_router import ImputeRequest
+from tests.unit.graph_session_double import empty_graph_sessions
+
+_IDENTITY = SimpleNamespace(user_id="ada", roles=["default"], derived_roles={})
 
 
 # ---------------------------------------------------------------------------
@@ -122,6 +126,11 @@ class TestImputeRequestModel:
 class TestImputeRelationshipsEdgeGeneration:
     """REQ-784: auto-impute generates relationship edges for visible node set."""
 
+    @pytest.fixture(autouse=True)
+    def _graph_session(self, monkeypatch):
+        """Each request runs in its principal's graph session (REQ-2176), here an empty one."""
+        empty_graph_sessions(monkeypatch)
+
     def _make_mock_state(self, pg_rows: list[dict]) -> MagicMock:
         """Build a minimal AppState mock."""
         state = MagicMock()
@@ -167,6 +176,7 @@ class TestImputeRelationshipsEdgeGeneration:
             # sees the request; the graph surfaces read it rather than picking one out of
             # state.roles.
             mock_request.state.role = "default"
+            mock_request.state.identity = _IDENTITY
             from provisa.api.rest.graph_tools_router import impute_relationships
 
             resp = await impute_relationships(mock_request, req)
@@ -239,6 +249,7 @@ class TestImputeRelationshipsEdgeGeneration:
             # sees the request; the graph surfaces read it rather than picking one out of
             # state.roles.
             mock_request.state.role = "default"
+            mock_request.state.identity = _IDENTITY
 
             body = ImputeRequest(
                 nodes=[
@@ -293,6 +304,7 @@ class TestImputeRelationshipsEdgeGeneration:
             # sees the request; the graph surfaces read it rather than picking one out of
             # state.roles.
             mock_request.state.role = "default"
+            mock_request.state.identity = _IDENTITY
 
             body = ImputeRequest(nodes=[{"label": "Person", "id": "1"}])
             import json
@@ -360,6 +372,7 @@ class TestImputeRelationshipsEdgeGeneration:
             # sees the request; the graph surfaces read it rather than picking one out of
             # state.roles.
             mock_request.state.role = "default"
+            mock_request.state.identity = _IDENTITY
 
             body = ImputeRequest(
                 nodes=[

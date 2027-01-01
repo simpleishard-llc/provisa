@@ -1,6 +1,6 @@
 {
   "mcpExplore": {
-    "intro": "Converse com um assistente de IA que explora o catálogo e executa SQL para você por meio das ferramentas MCP governadas que os agentes externos usam.",
+    "intro": "Converse com um assistente de IA que explora o catálogo e executa SQL para você por meio das ferramentas MCP governadas que os clientes de IA usam.",
     "roleNote": "Atuando como função: {{role}}",
     "noRole": "(sem função)",
     "thinking": "O assistente está trabalhando…",
@@ -14,8 +14,8 @@
     "toolErrorTooltip": "{{name}} falhou. O assistente recebeu o erro e pode tentar de novo com outros argumentos.",
     "roleNoteHelpTitle": "O papel com que esta sessão corre",
     "toolExplainTooltip": "{{name}} terminou. Clique para ver a instrução enviada e a que rodou.",
-    "explainTitle": "O que a consulta do agente executou",
-    "explainSent": "A instrução que o agente enviou",
+    "explainTitle": "O que a consulta do assistente executou",
+    "explainSent": "A instrução que o assistente enviou",
     "explainRan": "A instrução que rodou, governada para {{role}}"
   }
 }

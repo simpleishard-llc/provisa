@@ -18,10 +18,11 @@ reads it (:func:`entitlement_violations`). The mask itself is built above the co
 reads it through the methods this module calls.
 """
 
-# Requirements: REQ-2219
+# Requirements: REQ-2219, REQ-2465
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -30,6 +31,7 @@ from provisa.compiler.sql_validator import ValidationViolation
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import GovernanceContext
+    from provisa.security.rights import TagRowColumns
 
 
 def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
@@ -45,13 +47,45 @@ def narrow_governance(gov: GovernanceContext, mask: Any) -> GovernanceContext:
         narrowed[table_id] = frozenset(n for n in names if mask.has_column(table_id, n))
     gov.visible_columns = narrowed
     gov.entitlement_mask = mask
+    if gov.agent_rows:
+        covered = mask.agents_covered()
+        rules = dict(gov.rls_rules)  # shared with the role's own context
+        for table_id, (named, defined_in) in gov.agent_rows.items():
+            rules[table_id] = exp.and_(
+                rules[table_id], _agent_rows_kept(covered, named, defined_in), copy=True
+            )
+        gov.rls_rules = rules
     return gov
+
+
+def _agent_rows_kept(
+    covered: tuple[str, ...], columns: TagRowColumns, defined_in: frozenset[str]
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """The rows of a tags relation a person reads who is entitled to the agents ``covered``
+    (REQ-2465), ``columns`` naming its columns of the object: of the rows naming an agent, those of
+    these and of the domains they define agents
+    in. One the mask does not know is left out."""
+
+    def among(column: str, values: Iterable[str]) -> exp.In:
+        return exp.In(
+            this=exp.column(column), expressions=[exp.Literal.string(v) for v in sorted(values)]
+        )
+
+    kept: list[exp.Expr] = [  # pyright: ignore[reportPrivateImportUsage]
+        exp.Is(this=exp.column("object_key"), expression=exp.Null()),  # it names no object
+        exp.NEQ(this=exp.column(columns.kind), expression=exp.Literal.string("agent")),
+    ]
+    if covered:
+        kept.append(among("object_id", covered))
+    if defined_in:
+        kept.append(among(columns.domain, defined_in))
+    return exp.paren(exp.or_(*kept, copy=False), copy=False)
 
 
 def _column_violation(
     col: exp.Column, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> ValidationViolation | None:
-    from provisa.compiler.stage2 import registered_name
+    from provisa.compiler.stage2 import read_name
 
     if col.table:
         tid = alias_to_tid.get(col.table)
@@ -60,13 +94,11 @@ def _column_violation(
         holders = [
             tid
             for tid in dict.fromkeys(alias_to_tid.values())
-            if any(
-                n == registered_name(gov, tid, col.name) for n, _t in gov.all_columns.get(tid, [])
-            )
+            if any(n == read_name(gov, tid, col.name) for n, _t in gov.all_columns.get(tid, []))
         ]
     # A table outside the mask is refused as a table; its columns need not be named too.
     holders = [t for t in holders if mask.knows_table(t) and mask.has_table(t)]
-    if holders and not any(mask.has_column(t, registered_name(gov, t, col.name)) for t in holders):
+    if holders and not any(mask.has_column(t, read_name(gov, t, col.name)) for t in holders):
         return ValidationViolation(
             "E002", f"Column {col.name!r} is outside this person's entitlements"
         )
@@ -84,7 +116,7 @@ def _scope(select: exp.Select, scopes: dict[int, dict[str, int]]) -> dict[str, i
 def _join_violations(
     select: exp.Select, alias_to_tid: dict[str, int], gov: GovernanceContext, mask: Any
 ) -> list[ValidationViolation]:
-    from provisa.compiler.stage2 import registered_name
+    from provisa.compiler.stage2 import key_name
 
     out: list[ValidationViolation] = []
     conditions = [join.args.get("on") for join in select.args.get("joins") or []]
@@ -99,7 +131,7 @@ def _join_violations(
             a, b = alias_to_tid.get(left.table), alias_to_tid.get(right.table)
             if a is None or b is None:
                 continue
-            key = (a, b, registered_name(gov, a, left.name), registered_name(gov, b, right.name))
+            key = (a, b, key_name(gov, a, left.name), key_name(gov, b, right.name))
             if mask.knows_relationship(key) and not mask.has_relationship(*key):
                 out.append(
                     ValidationViolation(
@@ -109,6 +141,18 @@ def _join_violations(
                     )
                 )
     return out
+
+
+def _class_read(table: exp.Table) -> exp.Table | None:  # REQ-2515
+    """The ontology Class a GRAPH_TABLE reads ``table``'s rows as, as a statement names it; None
+    where it is read as no Class."""
+    from provisa.compiler.ontology_classes import IN_CLASS
+
+    of_class = table.meta.get(IN_CLASS)
+    if of_class is None:
+        return None
+    schema, _, name = of_class.rpartition(".")
+    return exp.table_(name, db=schema, quoted=True)
 
 
 def entitlement_violations(
@@ -127,9 +171,9 @@ def entitlement_violations(
     out: list[ValidationViolation] = []
     named: set[tuple[str, str]] = set()
     for tree in (written, expanded):
-        for node in tree.find_all(exp.Table):
-            tid = _table_id_for_node(node, gov)
-            if tid is None or not mask.knows_table(tid) or mask.has_table(tid):
+        for node in [n for t in tree.find_all(exp.Table) for n in (t, _class_read(t))]:
+            tid = None if node is None else _table_id_for_node(node, gov)
+            if node is None or tid is None or not mask.knows_table(tid) or mask.has_table(tid):
                 continue
             if (node.db, node.name) not in named:
                 named.add((node.db, node.name))

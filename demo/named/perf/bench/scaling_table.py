@@ -125,7 +125,7 @@ def measure(
                 raise RuntimeError(f"{product} {form.id} {role}: {why}")
             stack.restart(product)
             stack.settle(product)
-            took = ww.warm(stack, product, body, headers, len(answer), ww.times_for(size))
+            took = ww.warm(stack, product, body, headers, ct.data_size(answer), ww.times_for(size))
             cold.append(
                 head
                 | {
@@ -152,7 +152,7 @@ def measure(
                     body,
                     headers,
                     clients,
-                    len(answer),
+                    ct.data_size(answer),
                     args.warmup_s,
                     args.window_s,
                     read,
@@ -163,7 +163,7 @@ def measure(
                     raise RuntimeError(f"memory was not sampled: {usage['sample_errors']}")
                 steps.append(
                     head
-                    | {"role": role, "rows": size, "answer_bytes": len(answer)}
+                    | {"role": role, "rows": size, "answer_bytes": ct.data_size(answer)}
                     | step
                     | {
                         "limited_by": loadgen.limits(step, cpus),

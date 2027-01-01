@@ -43,7 +43,9 @@ def _column(name: str, **governance):
         "masks": [],
     }
     fields.update(governance)
-    return types.SimpleNamespace(name=name, description=None, scope="domain", **fields)
+    return types.SimpleNamespace(
+        name=name, description=None, scope="domain", native_filter_type=None, **fields
+    )
 
 
 # The table as stored: one granted and masked column, one open column.
@@ -82,16 +84,13 @@ def _stored(monkeypatch):
         def acquire(self):
             return _Conn()
 
-    async def _pool():
-        return _Pool()
-
     async def _stored_table(conn, model):  # noqa: ARG001
         return {"id": 7, "domain_id": "sales"} if model.table_name == "customers" else None
 
     async def _read_table(table_id):  # noqa: ARG001
         return _STORED
 
-    monkeypatch.setattr("provisa.api.admin.schema_helpers._get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool(), raising=False)
     monkeypatch.setattr(_hiding_guard, "stored_table", _stored_table)
     monkeypatch.setattr("provisa.api.mcp.table_edit.read_table", _read_table)
     monkeypatch.setattr(
@@ -182,7 +181,7 @@ async def test_update_table_refuses_a_set_after_the_hiding_rights_are_checked():
 
     from provisa.api.admin.schema_mutation import Mutation
 
-    source = inspect.getsource(Mutation.update_table)
+    source = inspect.getsource(Mutation._update_table)
     sent = source.index("governance_sets(info, input)")
     gate = source.index("require_table_save(info, input)")
     hiding = source.index("table_hiding_refusal(")

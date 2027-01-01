@@ -17,7 +17,7 @@ what it cannot see. The layout is written into the environment's tree with its t
 and a deploy of that tree gives them back their ids.
 """
 
-# Requirements: REQ-2189
+# Requirements: REQ-2189, REQ-2459
 
 from __future__ import annotations
 
@@ -36,10 +36,12 @@ from provisa.core.env_project import project
 from provisa.core.models import Column, Table
 from provisa.core.repositories import table as table_repo
 from provisa.core.repositories.erd_layout import Readable
-from provisa.core.schema_org import domains, registered_tables, sources
+from provisa.core.schema_org import domains, erd_layouts, registered_tables, sources
 
 SCHEMA = "org_default"
-EVERYTHING = Readable(table=lambda table_id: True, domain=lambda domain_id: True)
+EVERYTHING = Readable(
+    table=lambda table_id: True, domain=lambda domain_id: True, entity=lambda name: True
+)
 
 
 def _request() -> Any:
@@ -97,7 +99,7 @@ def _body(ids: dict[str, int], **moved: tuple[float, float]) -> Any:
     at = {"customers": (100.0, 40.0), "ledger": (420.0, 40.0), **moved}
     return router_mod.LayoutBody(
         options=router_mod.LayoutOptions(
-            columnDetail="all", edgeRouting="taxi", gridSnap=10, showOrphans=False
+            view="entities", columnDetail="all", edgeRouting="taxi", gridSnap=10, showOrphans=False
         ),
         domains=[
             router_mod.DomainPlace(
@@ -111,7 +113,14 @@ def _body(ids: dict[str, int], **moved: tuple[float, float]) -> Any:
             router_mod.TablePlace(tableId=ids[name], selected=name == "customers", x=x, y=y)
             for name, (x, y) in at.items()
         ],
+        entities=[_entity("customer", expanded=True, w=300.0, h=180.0), _entity("invoice")],
     )
+
+
+def _entity(name: str, **over: Any) -> Any:
+    """REQ-2459: an entity's box in the Entities view."""
+    place = {"selected": False, "expanded": False, "x": 10.0, "y": 20.0, "w": None, "h": None}
+    return router_mod.EntityPlace(name=name, **{**place, **over})
 
 
 def _places(answer: dict) -> dict[int, tuple[float, float]]:
@@ -126,6 +135,7 @@ async def test_a_saved_layout_reloads_with_every_place_and_option(control_plane,
         )
         answer = await router_mod.get_layout(cast(Any, _request()), "Sales overview")
         assert answer["options"] == {
+            "view": "entities",
             "columnDetail": "all",
             "edgeRouting": "taxi",
             "gridSnap": 10,
@@ -134,6 +144,10 @@ async def test_a_saved_layout_reloads_with_every_place_and_option(control_plane,
         assert _places(answer) == {ids["customers"]: (160.0, 80.0), ids["ledger"]: (420.0, 40.0)}
         finance = next(d for d in answer["domains"] if d["domainId"] == "finance")
         assert (finance["collapsed"], finance["w"], finance["h"]) == (True, 130.0, 90.0)
+        assert [(e["name"], e["expanded"], e["w"]) for e in answer["entities"]] == [
+            ("customer", True, 300.0),
+            ("invoice", False, None),
+        ]
         assert answer["updatedBy"] == "sam"
         listed = await router_mod.list_layouts(cast(Any, _request()))
         assert [r["name"] for r in listed["layouts"]] == ["Sales overview"]
@@ -183,33 +197,69 @@ async def test_a_reader_sees_only_what_it_reads_and_keeps_the_rest_on_save(
         reads[0] = Readable(
             table=lambda table_id: table_id == ids["customers"],
             domain=lambda domain_id: domain_id == "sales",
+            entity=lambda name: name == "customer",
         )
         answer = await router_mod.get_layout(cast(Any, _request()), "L")
         assert list(_places(answer)) == [ids["customers"]]
         assert [d["domainId"] for d in answer["domains"]] == ["sales"]
+        assert [e["name"] for e in answer["entities"]] == ["customer"]
         narrowed = router_mod.LayoutBody(
             options=_body(ids).options,
             domains=[d for d in _body(ids).domains if d.domainId == "sales"],
             tables=[router_mod.TablePlace(tableId=ids["customers"], selected=True, x=5.0, y=6.0)],
+            entities=[_entity("customer", x=7.0)],
         )
         await router_mod.save_layout(cast(Any, _request()), "L", narrowed)
         reads[0] = EVERYTHING
         answer = await router_mod.get_layout(cast(Any, _request()), "L")
         assert _places(answer) == {ids["customers"]: (5.0, 6.0), ids["ledger"]: (420.0, 40.0)}
         assert sorted(d["domainId"] for d in answer["domains"]) == ["finance", "sales"]
+        assert [(e["name"], e["x"]) for e in answer["entities"]] == [
+            ("customer", 7.0),
+            ("invoice", 10.0),
+        ]
 
 
 @pytest.mark.asyncio
 async def test_a_save_placing_what_the_caller_cannot_read_is_refused(control_plane, monkeypatch):
     async with _model(control_plane, monkeypatch) as (_db, ids, reads):
         reads[0] = Readable(
-            table=lambda table_id: table_id == ids["customers"], domain=lambda domain_id: True
+            table=lambda table_id: table_id == ids["customers"],
+            domain=lambda domain_id: True,
+            entity=lambda name: True,
         )
         with pytest.raises(ApiError) as refused:
             await router_mod.save_layout(cast(Any, _request()), "L", _body(ids))
         assert refused.value.status_code == 403
         assert refused.value.code == "erd.layout_place_unreadable"
         assert (await router_mod.list_layouts(cast(Any, _request())))["layouts"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_save_placing_an_entity_the_caller_cannot_read_is_refused(
+    control_plane, monkeypatch
+):
+    async with _model(control_plane, monkeypatch) as (_db, ids, reads):
+        reads[0] = Readable(
+            table=lambda table_id: True,
+            domain=lambda domain_id: True,
+            entity=lambda name: name == "customer",
+        )
+        with pytest.raises(ApiError) as refused:
+            await router_mod.save_layout(cast(Any, _request()), "L", _body(ids))
+        assert refused.value.code == "erd.layout_place_unreadable"
+
+
+@pytest.mark.asyncio
+async def test_a_layout_saved_before_the_entities_view_is_one_of_tables(control_plane, monkeypatch):
+    async with _model(control_plane, monkeypatch) as (db, ids, _reads):
+        await router_mod.save_layout(cast(Any, _request()), "L", _body(ids))
+        before = {"columnDetail": "key", "edgeRouting": "taxi", "gridSnap": 0, "showOrphans": True}
+        async with db.acquire() as conn:
+            await conn.execute_core(update(erd_layouts).values(options=before))
+        answer = await router_mod.get_layout(cast(Any, _request()), "L")
+        assert answer["options"] == {"view": "tables", **before}
+        assert answer["entities"] == []
 
 
 @pytest.mark.asyncio

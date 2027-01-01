@@ -35,8 +35,13 @@ _NAMES = {
     "get_inventory": {
         "columns": [{"name": "status", "type": "text"}, {"name": "count", "type": "bigint"}],
         "parameters": [],
+        "relation": None,
     },
-    "getxinventory": {"columns": [{"name": "status", "type": "text"}], "parameters": []},
+    "getxinventory": {
+        "columns": [{"name": "status", "type": "text"}],
+        "parameters": [],
+        "relation": None,
+    },
 }
 
 #: pgjdbc's DatabaseMetaData.getTables, as Trino's postgresql connector calls it for one table.

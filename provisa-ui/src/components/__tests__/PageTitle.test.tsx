@@ -52,15 +52,14 @@ describe("PageTitle", () => {
   );
 });
 
-// Each top-level page (and the Glossary admin tab) heads itself through PageTitle with an icon.
-// The Data and Context management pages draw none (contextDataPagesNoTitle.test.tsx).
+// Each top-level page heads itself through PageTitle with an icon.
+// The Data and Context pages draw none (contextDataPagesNoTitle.test.tsx).
 const PAGES: [string, string][] = [
   ["../../pages/DataProductsPage.tsx", "Package"],
   ["../../pages/SecurityPage.tsx", "Shield"],
   ["../../pages/AdminPage.tsx", "Settings"],
   ["../../pages/RequestsPage.tsx", "ListOrdered"],
   ["../../pages/TeamPage.tsx", "Users"],
-  ["../admin/GlossaryTab.tsx", "BookOpen"],
 ];
 
 describe("page headings use PageTitle", () => {

@@ -68,7 +68,7 @@ vi.mock("../context/pollyState", async (importOriginal) => ({
   }),
 }));
 // The viewer's rights; a test drops one mid-tour, as a role step does.
-const ALL_RIGHTS = ["source_registration", "create_relationship", "query_development"];
+const ALL_RIGHTS = ["chat", "source_registration", "create_relationship", "query_development"];
 const rights = vi.hoisted(() => ({ current: null as unknown as string[] }));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ loading: false, capabilities: rights.current }),

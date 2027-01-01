@@ -426,7 +426,8 @@ def _preflight(target: str, failing: tuple[str, ...]) -> subprocess.CompletedPro
                 [
                     "set -euo pipefail",
                     f"TARGET={target}",
-                    "NODE=coordinator SANDBOX_NODE=sandbox",
+                    # The schema check is given the checkout's schema.sql.
+                    "NODE=coordinator SANDBOX_NODE=sandbox REPO=/checkout",
                     "sandbox_on_own_vm() { return 0; }",
                     *stubs,
                     _function("preflight_release"),
@@ -697,15 +698,22 @@ def _schema_check(tmp_path: Path, answer: str) -> subprocess.CompletedProcess:
                     f"REPO={repo} STAGE={stage} NODE=coordinator",
                     'run_sql() { cp "$1" "$STAGE/sent.sql"; printf "%s\\n" "$ANSWER"; }',
                     _assignment("SCHEMA_MISMATCH_PREFIX"),
+                    _assignment("SCHEMA_CHECK_PREFIX"),
                     _function("preflight_schema_types"),
-                    "preflight_schema_types",
+                    f"preflight_schema_types {repo}/provisa/core/schema.sql",
                 ]
             ),
         ],
         capture_output=True,
         text=True,
-        timeout=120,
-        env={"PATH": "/usr/bin:/bin", "ANSWER": answer, "PYTHONPATH": str(_REPO)},
+        timeout=300,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "ANSWER": answer,
+            "PYTHONPATH": str(_REPO),
+            # The script lays schema.sql out on a throwaway embedded PostgreSQL of this account's.
+            "HOME": os.environ["HOME"],
+        },
     )
 
 
@@ -729,12 +737,38 @@ def test_org_schemas_of_schema_sqls_types_pass(tmp_path):
     done = _schema_check(tmp_path, "")
     assert done.returncode == 0, done.stderr
     assert "every org schema's columns have schema.sql's types" in done.stdout
+    assert "every org schema's and public's CHECK constraints are schema.sql's" in done.stdout
+    # The checks are compared in the same read-only script: 521's citer_kind check among them.
+    sent = (tmp_path / "stage" / "sent.sql").read_text()
+    assert "'reference_citations_citer_kind_check'" in sent
+    assert sent.index("BEGIN TRANSACTION READ ONLY;") < sent.index("check mismatch: ")
+    assert sent.rstrip().endswith("COMMIT;")
+
+
+def test_each_check_not_schema_sqls_is_named_with_the_statement_that_brings_it_there(tmp_path):
+    # 521: the live control DB's citer_kind check had no 'term'.
+    row = (
+        "check mismatch: org_default.reference_citations: reference_citations_citer_kind_check is"
+        " CHECK ((citer_kind = ANY (ARRAY['tag'::text]))), schema.sql has"
+        " CHECK ((citer_kind = ANY (ARRAY['tag'::text, 'term'::text]))); to bring it to"
+        " schema.sql: ALTER TABLE org_default.reference_citations DROP CONSTRAINT"
+        " reference_citations_citer_kind_check, ADD CONSTRAINT reference_citations_citer_kind_check"
+        " CHECK ((citer_kind = ANY (ARRAY['tag'::text, 'term'::text])));"
+    )
+    done = _schema_check(tmp_path, row)
+    assert done.returncode == 1
+    assert row in done.stderr
+    assert "1 CHECK constraint(s) above are not schema.sql's" in done.stderr
+    assert "The deploy alters no database: run each statement named" in done.stderr
+    # The columns passed: only the checks refuse.
+    assert "every org schema's columns have schema.sql's types" in done.stdout
 
 
 def test_the_bash_prefix_is_the_scripts():
-    from scripts.deploy_schema_types import MISMATCH_PREFIX
+    from scripts.deploy_schema_types import CHECK_PREFIX, MISMATCH_PREFIX
 
     assert _assignment("SCHEMA_MISMATCH_PREFIX") == f'SCHEMA_MISMATCH_PREFIX="{MISMATCH_PREFIX}"'
+    assert _assignment("SCHEMA_CHECK_PREFIX") == f'SCHEMA_CHECK_PREFIX="{CHECK_PREFIX}"'
 
 
 # ---- transient remote errors ----
@@ -902,6 +936,7 @@ def test_a_describe_that_fails_otherwise_ends_the_deploy_by_name(tmp_path):
 # ---- a release resumed at configured ----
 
 _RELEASE_STAND_INS = (
+    "convert_control_db",
     "wait_for_startup",
     "preflight_plugin",
     "push_engine_env",
@@ -914,6 +949,7 @@ _RELEASE_STAND_INS = (
     "verify_engine",
     "verify_org_base",
     "verify_commerce",
+    "release_start_demo_stores",
     "release_reset_demo_tier",
     "verify_sandbox_demos",
     "push_site_env",

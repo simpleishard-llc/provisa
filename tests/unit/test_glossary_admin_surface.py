@@ -160,7 +160,6 @@ async def test_curation_mutations_notify_the_exporter(control_plane, monkeypatch
             {
                 "term_id": created["id"],
                 "rel_type": "KIND_OF",
-                "alias": None,  # REQ-2281 rule 3
                 "status": "confirmed",  # REQ-2281 rule 2: a person stated it
                 "name": "party",
                 "domains": ["d"],
@@ -262,7 +261,6 @@ async def test_edge_type_is_correctable_in_place(control_plane, monkeypatch):
             {
                 "term_id": party,
                 "rel_type": "KIND_OF",
-                "alias": None,  # REQ-2281 rule 3
                 "status": "confirmed",  # REQ-2281 rule 2: a person stated it
                 "name": "party",
                 "domains": ["d"],

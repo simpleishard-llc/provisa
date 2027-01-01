@@ -63,7 +63,10 @@ WHAT IS ACTUALLY CACHED, and why each piece is safe:
     are the caller's WHERE/LIMIT/ORDER clauses (verified by reading `expand_metric_query`: it
     `.copy()`s `tree`'s `limit`/`order` nodes directly, and rebuilds WHERE from a `.copy()` of the
     caller's own condition tree with only column table-qualifiers stripped, never literals
-    touched). A later call of the SAME shape has the SAME WHERE/LIMIT/ORDER structure by
+    touched). (REQ-2462) The one other thing in that WHERE is a metric's own condition, added
+    from the metric's definition (`compiler.metric_where`) under a trusted mark: its literals are
+    the schema's, the same for every call of the shape, and are never spliced. A later call of
+    the SAME shape has the SAME WHERE/LIMIT/ORDER structure by
     definition (shape-identical means literal-blanked-identical) with only literal values
     differing, in the SAME left-to-right occurrence order — confirmed by direct test: expanding a
     metric query and diffing its WHERE/LIMIT literal nodes against the pre-expansion tree's,
@@ -125,6 +128,8 @@ from sqlglot import expressions as exp
 
 from provisa.compiler.definitions import refuse_definition
 from provisa.compiler.governed_relation import reserved_names_written
+from provisa.compiler.metric_where import in_metric_condition
+from provisa.compiler.served_statements import refuse_unserved
 
 # Bounded so a pathological caller issuing endless distinct one-off SQL shapes cannot grow this
 # without limit — an ordinary LRU-by-insertion-order eviction (not a strict LRU-by-access) is
@@ -150,7 +155,8 @@ _cache: dict[str, tuple[tuple[str, int], _CacheMode, Any]] = {}  # Any: template
 # The clauses `expand_metric_query` passes through from the caller's own tree essentially
 # unchanged (a `.copy()`, or a rebuild-from-`.copy()` for WHERE) — the ONLY places a metric-expanded
 # output can carry a call-specific literal. Never the SELECT list: that's built purely from
-# schema-configured metric/dimension definitions (see module docstring).
+# schema-configured metric/dimension definitions (see module docstring), as is the metric's own
+# condition a WHERE may also carry (REQ-2462, skipped by `_clause_literals`).
 _TEMPLATE_LITERAL_ARGS = ("where", "limit", "order")
 
 
@@ -175,12 +181,6 @@ class PreparedFrontEnd:
     localized: bool = False
 
 
-def _blank_literal(node: Any) -> Any:
-    if isinstance(node, exp.Literal):
-        return exp.Placeholder()
-    return node
-
-
 def _shape_digest_from_tree(tree: Any) -> str:
     """SHA-256 of `tree` with every literal blanked, computed straight from an already-parsed
     tree. Same algorithm as `compiled_query_cache.sql_shape_digest` (parse, blank every
@@ -188,10 +188,29 @@ def _shape_digest_from_tree(tree: Any) -> str:
     has a tree in hand already (it must parse `raw_sql` regardless, to learn this call's own
     literal values — see module docstring), so hashing from it avoids a second, redundant parse of
     the same caller-authored SQL purely to compute a shape key."""
+    kinds: list[str] = []
+
+    def blank(node: Any) -> Any:
+        # A PIVOT's values name the columns it makes, and a kept template takes only its WHERE,
+        # LIMIT and ORDER literals from the statement it answers: they are part of the shape.
+        if isinstance(node, exp.Literal) and not node.find_ancestor(exp.Pivot):
+            kinds.append("text" if node.is_string else "number")
+            return exp.Placeholder()
+        return node
+
     # The one copy keeps the caller's tree unchanged; the copy is this call's own, blanked in
     # place and written without the generator's copy, then dropped.
-    blanked = tree.copy().transform(_blank_literal, copy=False)
-    return hashlib.sha256(blanked.sql(dialect="postgres", copy=False).encode()).hexdigest()
+    blanked = tree.copy().transform(blank, copy=False)
+    # REQ-1660: a number answered as a value is routed otherwise than text, so each literal's kind
+    # is part of the shape; its value is not.
+    return hashlib.sha256("\x00".join([shape_text(blanked), *kinds]).encode()).hexdigest()
+
+
+def shape_text(tree: Any) -> str:
+    """What a shape digest hashes of ``tree``: its text in the semantic dialect, and its structure.
+    A writer leaves out what its dialect has no form of; the structure holds every node, so two
+    statements told apart only by such a form are two shapes. ``tree`` is not copied."""
+    return f"{tree.sql(dialect='postgres', copy=False)}\x00{tree!r}"
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:
@@ -199,10 +218,12 @@ def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> 
 
 
 def _clause_literals(node: Any) -> list[exp.Literal]:
-    """Literal nodes within one WHERE/LIMIT/ORDER clause, in document order."""
+    """Literal nodes within one WHERE/LIMIT/ORDER clause, in document order: the caller's own,
+    never those of a metric's condition added to the WHERE (REQ-2462), which the metric's
+    definition gives, not the caller."""
     if node is None:
         return []
-    return list(node.find_all(exp.Literal))
+    return [lit for lit in node.find_all(exp.Literal) if not in_metric_condition(lit)]
 
 
 def _template_literals(tree: Any) -> list[exp.Literal]:
@@ -251,15 +272,31 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
 
 
 def metric_tables_from_state(state: object) -> Mapping[str, Any]:
-    """The table registry a metric expands against (expand_metric_query): each registered
-    table's name -> its id and column names."""
-    return {
-        t["table_name"]: {
-            "id": t["id"],
-            "columns": [c["column_name"] for c in t.get("columns", [])],
+    """The table registry a metric expands against (expand_metric_query): every name a metric may
+    give a registered table -> its id, its column names and, by every name a metric may give one,
+    what each of its columns whose type at its source has changed is refused with (REQ-2320)."""
+    from provisa.compiler.drifted_columns import drifted
+    from provisa.compiler.metric_dimensions import (
+        columns_by_name,
+        metric_table_entries,
+        tables_by_name,
+    )
+
+    named = tables_by_name(getattr(state, "tables", []))
+    entries = metric_table_entries(named)
+    for name, table in named.items():
+        refused = {
+            c["column_name"]: found
+            for c in table.get("columns", [])
+            if (found := drifted(table["table_name"], c)) is not None
         }
-        for t in getattr(state, "tables", [])
-    }
+        if refused:
+            entries[name]["drifted"] = {
+                said: refused[column]
+                for said, column in columns_by_name(table).items()
+                if column in refused
+            }
+    return entries
 
 
 def clear() -> None:
@@ -277,8 +314,10 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
     if not metric_registry:
         return parsed_input, None
 
-    from provisa.compiler.metric_expand import expand_metric_query
+    from provisa.compiler.metric_expand import expand_metric_query, reads_metric
 
+    if not reads_metric(parsed_input):
+        return parsed_input, None
     metric_tables = metric_tables_from_state(state)
     expanded = expand_metric_query(
         parsed_input, metric_registry, metric_tables, getattr(state, "relationships", [])
@@ -322,6 +361,7 @@ async def prepare_front_end(
     localize_inline_commands: Callable[[Any, str, object], Awaitable[bool]],
     *,
     parsed: Callable[[], Any] | None = None,
+    judge_calls: Callable[[Any], Awaitable[None]] | None = None,
 ) -> PreparedFrontEnd:
     """Parse + localize-check + metric-expand `raw_sql` for `role_id`, using the cache when the
     same SQL SHAPE for the same role has already gone through this stage under the current schema
@@ -344,6 +384,11 @@ async def prepare_front_end(
     statement the pipeline keeps governed is never read: it answers the caller's own copy of the
     tree, taken in place of this call's parse, so the statement is parsed once; None where it holds
     no tree of `raw_sql`, which is parsed here. The caller hands it only with the text it reads.
+
+    ``judge_calls`` (REQ-870, REQ-1156): refuses a statement that calls a function its role may not
+    (``called_functions.refused_calls``). It is given the tree as its caller wrote it, on a cache
+    hit as on a miss, before a command runs or any of the model's own SQL is put in the tree. None
+    where the statement is the model's or the product's, whose calls are not a caller's.
     """
     generation = (
         getattr(state, "schema_boot_id", ""),
@@ -361,6 +406,10 @@ async def prepare_front_end(
     # that creates, alters or drops a relation is refused here, as soon as its kind is known and
     # before any of the pipeline's work on it.
     refuse_definition(parsed_input)
+    # Nor does any other statement than a query or a data write pass (served_statements.py).
+    refuse_unserved(parsed_input)
+    if judge_calls is not None:
+        await judge_calls(parsed_input)
     # REQ-2168: each SQL expression function the role may use is its template from here on, so
     # the shape cached, the statement governed and the SQL routed are the expanded one.
     from provisa.compiler.sql_expression_expand import expand

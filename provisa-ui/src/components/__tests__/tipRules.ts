@@ -45,21 +45,31 @@ const CONTROLS = new Set([
   "ThemeIcon",
 ]);
 
+/** The elements a node may draw: itself, or each one a condition in it chooses between. */
+function elementsDrawn(n: ts.Node): (ts.JsxElement | ts.JsxSelfClosingElement)[] {
+  if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n)) return [n];
+  if (ts.isJsxExpression(n)) return n.expression ? elementsDrawn(n.expression) : [];
+  if (ts.isParenthesizedExpression(n)) return elementsDrawn(n.expression);
+  if (ts.isConditionalExpression(n))
+    return [...elementsDrawn(n.whenTrue), ...elementsDrawn(n.whenFalse)];
+  if (ts.isBinaryExpression(n)) return [...elementsDrawn(n.left), ...elementsDrawn(n.right)];
+  return [];
+}
+
 /**
  * A hint whose target is also a trigger: the element directly inside a menu's, popover's or hover
  * card's `.Target`. The trigger hands its click handler, ref and aria state to that element, so
  * what sits there must pass them on. Tip and TipSurface do (Tip.test.tsx holds it); HelpBubble does
- * not. Returns the tag of each such child and its line.
+ * not. Returns the tag of each such child and its line, one for each a condition chooses between.
  */
 export function tipsInsideTriggers(file: string, source: string): { tag: string; line: number }[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: { tag: string; line: number }[] = [];
   const visit = (n: ts.Node): void => {
     if (ts.isJsxElement(n) && /\.Target$/.test(n.openingElement.tagName.getText())) {
-      const child = n.children.find((c) => ts.isJsxElement(c) || ts.isJsxSelfClosingElement(c));
-      if (child) {
+      for (const child of n.children.flatMap(elementsDrawn)) {
         const opening = ts.isJsxElement(child) ? child.openingElement : child;
-        const tag = (opening as ts.JsxOpeningLikeElement).tagName.getText();
+        const tag = opening.tagName.getText();
         // CanvasButton (provisa-graph/CanvasControls.tsx) is a Tip round a canvas control.
         if (tag === "Tip" || tag === "TipSurface" || tag === "HelpBubble" || tag === "CanvasButton")
           out.push({ tag, line: sf.getLineAndCharacterOfPosition(child.getStart()).line + 1 });

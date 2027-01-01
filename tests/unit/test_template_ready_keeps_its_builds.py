@@ -37,7 +37,7 @@ from provisa.core.db import init_schema
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.core.schema_org import metadata, mv_build_state
 from provisa.entities import views
-from provisa.entities.served import VIEW_SCHEMA
+from provisa.entities.served import VIEW_SCHEMA, stored_view_of
 from provisa.federation.query_residency import note_stored_views
 from provisa.core.view_builds import view_build_id
 from provisa.mv.coordination import built_at, ensure_mv_row, record_build
@@ -102,7 +102,12 @@ async def _runtime_built(plane) -> list[str]:
         await demo_templates.rebuild_template(_DEMO, seed, conn, None)
     async with plane.acquire() as conn, conn.transaction():
         await views.sync(conn)
-        return [view_build_id(VIEW_SCHEMA, name) for name in await views.registered(conn)]
+        # A golden record is a plain view, which no build stores (REQ-2281, amended 2026-12-25).
+        return [
+            view_build_id(VIEW_SCHEMA, name)
+            for name, row in (await views.registered(conn)).items()
+            if stored_view_of(row) is not None
+        ]
 
 
 def _view(mv_id: str) -> MVDefinition:

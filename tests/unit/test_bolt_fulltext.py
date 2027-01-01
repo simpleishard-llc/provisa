@@ -629,6 +629,8 @@ class TestListing:
             "owningConstraint",
             "lastRead",
             "readCount",
+            "table",
+            "builtIn",
         ]
         shown = [dict(zip(cols, r)) for r in rows]
         assert [(s["name"], s["type"], s["entityType"]) for s in shown] == [
@@ -742,22 +744,122 @@ class TestBindings:
             check_names([own])
 
 
+TEXT_INDEXES = ["CITES_rel_fulltext", "Sales_Memos_fulltext", "Sales_Notes_fulltext"]
+
+
+async def _session_of(state, *statements: str):
+    """A graph session in which ``statements`` were run, its tables described and not stored."""
+    from provisa.compiler.temp_tables import TempSession
+    from provisa.ephemeral.indexes import index_statement
+
+    session = TempSession()
+    for statement in statements:
+        await index_statement(statement, _graph(), session, state)
+    return session
+
+
+def _hold_nodes(session) -> None:
+    """The session holds an anchor table for its label T, as a CREATE leaves it."""
+    from provisa.compiler.temp_tables import TempTable
+    from provisa.ephemeral import store
+
+    table = store.anchor_table("T")
+    session.tables[table] = TempTable(table, [("node_id", "text"), ("a", "bigint")])
+    store.graph(session).anchors["T"] = table
+    store.graph(session).labels.add("T")
+
+
+OWN = "CREATE INDEX ix FOR (n:T) ON (n.a)"
+
+
+@pytest.fixture
+def no_store(monkeypatch):
+    """A store landing its tables whole: a session index is held and listed, not built."""
+    from provisa.pgwire import temp_exec
+
+    monkeypatch.setattr(temp_exec, "in_place", lambda _state: None)
+
+
+@pytest.mark.usefixtures("no_store")
 class TestGraphSession:
-    async def test_an_empty_graph_session_lists_the_text_indexes(self, state):
+    """REQ-2176 and REQ-2167: one listing of every index the principal can use."""
+
+    async def _shown(self, state, statement: str, role: str, session) -> list[dict]:
         from provisa.bolt.fulltext import listing
 
-        cols, rows = await listing("SHOW INDEXES YIELD name", state, "analyst", session_held=False)
-        assert [r[0] for r in rows] == [
-            "CITES_rel_fulltext",
-            "Sales_Memos_fulltext",
-            "Sales_Notes_fulltext",
+        cols, rows = await listing(statement, state, role, session=session)
+        return [dict(zip(cols, r)) for r in rows]
+
+    async def test_a_session_with_none_of_its_own_lists_the_text_indexes(self, state):
+        session = await _session_of(state)
+        shown = await self._shown(state, "SHOW INDEXES YIELD name", "analyst", session)
+        assert [r["name"] for r in shown] == TEXT_INDEXES
+
+    @pytest.mark.parametrize("statement", ["SHOW INDEXES", "SHOW ALL INDEXES", "CALL db.indexes()"])
+    async def test_a_session_with_its_own_index_lists_both_kinds(self, state, statement):
+        # No node is held yet: the index alone is the session's own.
+        session = await _session_of(state, OWN)
+        shown = await self._shown(state, statement, "analyst", session)
+        assert [r["name"] for r in shown] == ["ix", *TEXT_INDEXES]
+        own = shown[0]
+        assert (own["type"], own["entityType"]) == ("RANGE", "NODE")
+        assert (own["labelsOrTypes"], own["properties"]) == (["T"], ["a"])
+        assert own["state"] == "ONLINE"
+        assert {r["type"] for r in shown[1:]} == {"FULLTEXT"}
+
+    async def test_the_built_in_indexes_are_marked_so(self, state):
+        from provisa.ephemeral import store
+
+        session = await _session_of(state, OWN)
+        _hold_nodes(session)
+        shown = await self._shown(
+            state, "SHOW INDEXES YIELD name, table, builtIn", "analyst", session
+        )
+        table = store.anchor_table("T")
+        assert [(r["name"], r["table"], r["builtIn"]) for r in shown] == [
+            ("ix", table, False),
+            (f"key__{table}__node_id", table, True),
+            *[(name, None, False) for name in TEXT_INDEXES],
         ]
 
-    async def test_a_session_holding_its_own_objects_lists_its_own_on_show_indexes(self, state):
-        from provisa.bolt.fulltext import listing
+    async def test_db_indexes_says_a_built_in_key_is_unique(self, state):
+        session = await _session_of(state, OWN)
+        _hold_nodes(session)
+        shown = await self._shown(state, "CALL db.indexes()", "analyst", session)
+        assert [r["uniqueness"] for r in shown] == ["NONUNIQUE", "UNIQUE", *["NONUNIQUE"] * 3]
 
-        assert await listing("SHOW INDEXES", state, "analyst", session_held=True) is None
-        _, rows = await listing(
-            "SHOW FULLTEXT INDEXES YIELD name", state, "analyst", session_held=True
-        )
-        assert len(rows) == 3
+    async def test_a_kind_asked_for_lists_only_that_kind(self, state):
+        session = await _session_of(state, OWN)
+        for statement, names in (
+            ("SHOW RANGE INDEXES", ["ix"]),
+            ("SHOW BTREE INDEXES", ["ix"]),
+            ("SHOW FULLTEXT INDEXES", TEXT_INDEXES),
+            ("SHOW VECTOR INDEXES", []),
+        ):
+            shown = await self._shown(state, statement, "analyst", session)
+            assert [r["name"] for r in shown] == names, statement
+
+    @pytest.mark.parametrize("statement", ["SHOW INDEXES", "CALL db.indexes()"])
+    async def test_a_masked_column_is_not_listed_beside_the_session_s_own(self, state, statement):
+        session = await _session_of(state, OWN)
+        shown = await self._shown(state, statement, "clerk", session)
+        assert [r["name"] for r in shown] == ["ix", "CITES_rel_fulltext", "Sales_Memos_fulltext"]
+
+    async def test_bolt_lists_the_bound_session_s_indexes_and_the_text_ones(
+        self, state, monkeypatch
+    ):
+        from provisa.api.app import state as app_state
+        from provisa.bolt.session import _execute_cypher
+        from provisa.compiler import temp_tables
+
+        for name in ("contexts", "model_db", "roles", "tables"):
+            monkeypatch.setattr(app_state, name, getattr(state, name))
+        token = temp_tables.bind(await _session_of(state, OWN))
+        try:
+            cols, rows, landed = await _execute_cypher(
+                "SHOW INDEXES", {}, "analyst", include_ops=False
+            )
+        finally:
+            temp_tables.unbind(token)
+        assert landed is None
+        assert [dict(zip(cols, r))["name"] for r in rows] == ["ix", *TEXT_INDEXES]

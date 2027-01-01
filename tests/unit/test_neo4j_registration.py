@@ -24,7 +24,17 @@ from provisa.api.admin import _neo4j_registration as reg
 from provisa.api.admin import _query_api_registration as qa
 from provisa.core.models import Column, Table
 
-_SRC = {"id": "graph", "type": "neo4j", "host": "h", "port": 7474, "database": "neo4j"}
+_SRC = {
+    "id": "graph",
+    "type": "neo4j",
+    "host": "h",
+    "port": 7474,
+    "database": "neo4j",
+    "username": "",
+    "password_ref": "",
+    "base_url": None,
+    "federation_hints": {},
+}
 
 
 class _Conn:

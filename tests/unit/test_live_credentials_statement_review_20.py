@@ -16,13 +16,14 @@ contains a credential word, the literal read as the dialect reads it)."""
 
 from __future__ import annotations
 
-import gc
-import time
+from types import SimpleNamespace
 
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
+from tests import frozen_heap
+from tests.redaction_costs import assert_cost_in_proportion
 
 DIGITS = "73914826"
 VALUE = "Zq7plainVal9"
@@ -119,27 +120,6 @@ def test_a_prose_value_in_another_clause_stays():
     assert "3 times" in redaction.redact("password for bob is expired; retried 3 times", "acme")
 
 
-def _timed(texts: list[str]) -> list[float]:
-    """The CPU time this thread spends hiding each text: the work done, not the wall clock, which
-    counts the time other workers and processes on a loaded runner take from it (review 15's
-    doubling check failed in Unit run 50422645674 on a load spike). A first, short text compiles
-    the patterns, so the first measured text pays no setup."""
-    took = []
-    redaction.redact_statement(texts[0][:1_000], "acme", "sql")
-    redaction.redact(texts[0][:1_000], "acme")
-    gc.collect()
-    gc.freeze()
-    try:
-        for text in texts:
-            start = time.thread_time()
-            redaction.redact_statement(text, "acme", "sql")
-            redaction.redact(text, "acme")
-            took.append(time.thread_time() - start)
-    finally:
-        gc.unfreeze()
-    return took
-
-
 @pytest.mark.parametrize(
     "build",
     [
@@ -150,6 +130,39 @@ def _timed(texts: list[str]) -> list[float]:
     ],
     ids=["calls", "one_long_name", "continued_literals", "prose_clause"],
 )
-def test_credential_calls_continued_literals_and_prose_cost_time_in_proportion(build):
-    took = _timed([build(10_000), build(20_000)])
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
+def test_credential_calls_continued_literals_and_prose_cost_time_in_proportion(monkeypatch, build):
+    def hide(n: int) -> None:
+        text = build(n)
+        redaction.redact_statement(text, "acme", "sql")
+        redaction.redact(text, "acme")
+
+    assert_cost_in_proportion(monkeypatch, hide, 10_000)
+
+
+def _costing(monkeypatch, seconds):
+    """A text of ``n`` units whose hiding takes ``seconds(n)`` of this thread's CPU, every time."""
+    spent = 0.0
+
+    def hide(n: int) -> None:
+        nonlocal spent
+        spent += seconds(n)
+
+    monkeypatch.setattr(frozen_heap, "time", SimpleNamespace(thread_time=lambda: spent))
+    return hide
+
+
+def test_a_runner_slowed_throughout_is_no_cost_of_the_text(monkeypatch):
+    """Unit run 52246959014: the least of three readings of 10 000 and 20 000 continued literals
+    was 0.556 and 1.976 s, where the calls redaction makes, and its time on an idle core, double
+    exactly. The runner's other cores were busy throughout, so every reading of the longer text
+    took 1.78 times its work."""
+    hide = _costing(monkeypatch, lambda n: n * 0.0000556 * (1.78 if n == 20_000 else 1))
+    assert_cost_in_proportion(monkeypatch, hide, 10_000)
+
+
+def test_a_square_of_twice_the_proportional_cost_is_over_the_bound(monkeypatch):
+    """What the bound catches: a part that grows with the square of the text, once it costs over
+    twice what the rest does."""
+    hide = _costing(monkeypatch, lambda n: n / 20_000 + 2.1 * (n / 20_000) ** 2)
+    with pytest.raises(AssertionError):
+        assert_cost_in_proportion(monkeypatch, hide, 10_000)

@@ -122,11 +122,12 @@ def _values_read(rule: str | None) -> list[tuple]:
 
 
 def test_probe_found_names_of_a_text_entity_with_no_scanned_text_are_withheld():
-    # A built-in text entity's names found in text persist (text_entity_names) after every scanned
-    # column is untagged; its hub still holds them (display_source 'text:found'). With no scanned
-    # text their source cannot be told, so no role reads it whole -- yet no rule is given.
-    ids = {(HUB, "text_person"): 9401, (VALUES, "text_person"): 9402}
-    inputs = held_inputs([], [], [{"name": "text_person"}], [], ids, _tables(), {})
+    # The names found in text of an entity of them alone persist (text_entity_names) after every
+    # scanned column is untagged; its hub still holds them (display_source 'text:found'). With no
+    # text recorded their source cannot be told, so no role reads it whole -- yet no rule is given.
+    ids = {(HUB, "person"): 9401, (VALUES, "person"): 9402}
+    person = {"name": "person", "alias_lists": [], "value_sources": []}
+    inputs = held_inputs([person], [], ids, _tables(), {})
     # Amended 2026-12-23: the rows are served, without their names.
     assert _names_read(inputs, _tables(), "a", 9401) == [
         ("h1", None), ("h2", None), ("h3", None), ("h4", None),
@@ -138,7 +139,7 @@ def test_probe_a_row_of_a_source_the_rules_do_not_know_is_withheld_from_a_whole_
     # a row naming any other source (one recorded by a build after that schema build, a row of a
     # build before sources were recorded) is shown to it, though its source cannot be told.
     rules = with_held_rules(
-        [], _tables(), held_inputs([_entity()], [_NAME, _EMAIL], [], [], _IDS, _tables(), {}),
+        [], _tables(), held_inputs([_entity()], [_NAME, _EMAIL], _IDS, _tables(), {}),
         _roles("a"), {},
     )  # fmt: skip
     assert ("stranger",) not in _values_read(_rule(rules, "a", _VALUES))
@@ -149,7 +150,7 @@ def test_probe_a_role_reading_no_source_is_served_every_hub_row_and_no_name():
     # Role b is served no column the entity reads (accounts.email only). Amended 2026-12-23: a hub
     # row is not withheld from it: its key stays, so joins and counts work, and its name does not.
     tables = _tables(email_readers=("a",))
-    inputs = held_inputs([_entity()], [_EMAIL], [], [], _IDS, tables, {})
+    inputs = held_inputs([_entity()], [_EMAIL], _IDS, tables, {})
     assert _names_read(inputs, tables, "b", _HUB) == [
         ("h1", None), ("h2", None), ("h3", None), ("h4", None),
     ]  # fmt: skip
@@ -159,7 +160,7 @@ def test_probe_a_broader_row_of_a_withheld_hub_row_is_withheld():
     # The values row mapping h2 to its broader entity's hub row is held whatever its source, so a
     # role withheld h2's every value still reads h2's key and its broader hub key.
     tables = _tables(email_readers=("a",))
-    inputs = held_inputs([_entity()], [_EMAIL], [], [], _IDS, tables, {})
+    inputs = held_inputs([_entity()], [_EMAIL], _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("b"), {})
     assert ("h9",) not in _values_read(_rule(rules, "b", _VALUES))
 
@@ -169,7 +170,7 @@ def test_probe_a_broader_row_of_a_withheld_hub_row_is_withheld():
 
 def test_probe_a_role_not_served_a_source_reads_none_of_its_values():
     tables = _tables(email_readers=("a",))
-    inputs = held_inputs([_entity()], [_NAME, _EMAIL], [], [], _IDS, tables, {})
+    inputs = held_inputs([_entity()], [_NAME, _EMAIL], _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     assert ("a@x.com",) not in _values_read(_rule(rules, "b", _VALUES))
     assert ("acme",) in _values_read(_rule(rules, "b", _VALUES))

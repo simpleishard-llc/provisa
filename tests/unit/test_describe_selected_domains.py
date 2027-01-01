@@ -78,7 +78,7 @@ async def ids(control_plane, monkeypatch) -> dict[str, str]:
             c.execute(insert(domains).values(id=d, description=""))
         c.execute(insert(sources).values(id="pg", type="postgresql"))
     db = control_plane.org()
-    monkeypatch.setattr(schema_query, "_get_pool", AsyncMock(return_value=db))
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     async with db.acquire() as conn:
         return {
             "orders": str(await table_repo.upsert(conn, _tbl("sales", "orders", ["id", "salary"]))),

@@ -58,7 +58,6 @@ const NOT_YET_CONVERTED: Readonly<Record<string, number>> = {
   "pages/tables/ProfileClassificationsModal.tsx": 2,
   "pages/tables/ProfileConstraintsModal.tsx": 2,
   "pages/tables/TableAccessPanel.tsx": 1,
-  "pages/tables/TableSuggestions.tsx": 1,
   "pages/tables/modeling/ModelReview.tsx": 1,
 };
 
@@ -110,6 +109,16 @@ describe("the status badge rules fail what they are meant to fail", () => {
       `<Badge onClick={() => go(a > b)} color="blue">{n}</Badge>` +
       `<Badge color="red">{t("x.status_failed")}</Badge>`;
     expect(rawStatusBadges(src)).toHaveLength(1);
+  });
+
+  it("ends a badge at its own tag, past an apostrophe in a comment between its props", () => {
+    const chip = (comment: string) =>
+      `<Badge rightSection={<X ${comment}\n onClick={go} />}>{f}</Badge>;\nconst s = state.edits;`;
+    expect(rawStatusBadges(chip("// this list's own"))).toEqual([]);
+    expect(rawStatusBadges(chip("/* this list's own */"))).toEqual([]);
+    expect(
+      rawStatusBadges(`<Badge\n// the row's own\ncolor="red">{t("x.status_failed")}</Badge>`),
+    ).toHaveLength(1);
   });
 
   it("a component declared as StatusBadge", () => {

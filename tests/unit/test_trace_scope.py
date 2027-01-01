@@ -301,3 +301,26 @@ async def test_a_process_with_no_control_plane_has_no_window_and_permits_no_hint
     assert await ts.request_is_debug(state, "analyst", hint=False) is False
     with pytest.raises(ts.DebugTraceHintNotPermitted):
         await ts.request_is_debug(state, "analyst", hint=True)
+
+
+async def test_a_request_served_while_the_windows_are_read_again_is_kept_by_what_served_it(
+    monkeypatch,
+):
+    """Unit run 52223412804: past the TTL, a request answered while another thread (the adapter's
+    tending) read the windows again was served the snapshot held, which ``held_windows`` called
+    unread, so no read of it was kept (REQ-2404). What served the request is what is held."""
+    db, other = object(), object()
+    held = _snapshot(_window("org", "acme"))
+    clock = [1000.0]
+    monkeypatch.setattr(ts, "_monotonic", lambda: clock[0])
+    monkeypatch.setattr(ts, "_held", (db, clock[0], held))
+    clock[0] += ts.SNAPSHOT_TTL_SECONDS + 0.1
+    assert ts._refreshing.acquire(blocking=False)  # another thread reads the windows again
+    try:
+        assert await ts.current_snapshot(db) is held
+        assert ts.held_windows(db) == held.windows
+        assert ts.held_windows(other) is None
+    finally:
+        ts._refreshing.release()
+    # With no read of them under way, windows past the TTL are unread.
+    assert ts.held_windows(db) is None

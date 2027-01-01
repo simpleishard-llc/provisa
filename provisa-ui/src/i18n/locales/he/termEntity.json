@@ -11,7 +11,6 @@
     "tabTerm": "מונח",
     "tabEntity": "ישות",
     "kind_resolved": "ישות מזוהה",
-    "kind_keyed": "ישות מפתח",
-    "openMap": "פתיחת מפת הישויות"
+    "kind_keyed": "ישות מפתח"
   }
 }

@@ -21,10 +21,6 @@ reasons:
   psycopg-errors-featurenotsupported-create-table:
     defect: 'psycopg.errors.FeatureNotSupported: CREATE TABLE is not available here: create it in the
       model (admin pages, admin API o'
-  psycopg-errors-invalidparametervalue-invalid-val:
-    defect: 'psycopg.errors.InvalidParameterValue: invalid value for parameter ''…'': ''…'''
-  assert-n-n-n-n-n-n-n-n-n-n-n-n:
-    defect: assert [N, N, N, N, N, N, ...] == [N, N, N, N, N, N, ...]
   psycopg-errors-insufficientprivilege-v006-table:
     defect: 'psycopg.errors.InsufficientPrivilege: [V006] Table function ''…'' is not a governed relation'
   assertionerror-assert-2:
@@ -37,8 +33,6 @@ reasons:
     defect: assert N == N
   assertionerror-assert-n-execstatus-copy-in-n:
     defect: 'AssertionError: assert N == <ExecStatus.COPY_IN: N>'
-  assertionerror-assert-memory-at-n-b:
-    defect: 'AssertionError: assert <memory at N> == b''…'''
   assertionerror-assert-b-b:
     defect: 'AssertionError: assert b''…'' == b''…'''
   assert-in:
@@ -119,26 +113,13 @@ reasons:
     defect: 'Failed: DID NOT RAISE ProgrammingError'
   psycopg-errors-invalidtextrepresentation-convers:
     defect: 'psycopg.errors.InvalidTextRepresentation: Conversion Error: Type VARCHAR with value ''{#x01,#x02,#x03,#x04,#x05,#x06,#x07'
-  psycopg-programmingerror-cannot-load-sequence-of:
-    defect: 'psycopg.ProgrammingError: cannot load sequence of N items: N loaders registered'
-  assertionerror-assert-memory-at-n-b-xff-xff:
-    defect: 'AssertionError: assert [<memory at N>] == [b''…''\xff\xff'']'
-  typeerror-object-of-type-has-no-len:
-    defect: 'TypeError: object of type ''…'' has no len()'
   psycopg-dataerror-malformed-array-no-after-dimen:
     defect: 'psycopg.DataError: malformed array: no ''…'' after dimension information'
-  struct-error-unpack-from-requires-a-buffer-of-at:
-    defect: 'struct.error: unpack_from requires a buffer of at least N bytes for unpacking N bytes at
-      offset N (actual buffer size is'
-  assertionerror-assert-n-n-n-n-one:
-    defect: 'AssertionError: assert [(N, N, ''…'')] == [(N, N...one, ''…'')]'
   psycopg-errors-internalerror-not-implemented-err:
     defect: 'psycopg.errors.InternalError_: Not implemented Error: Prepared parameters are only supported
       for the last statement, ple'
   failed-did-not-raise-unicodeencodeerror:
     defect: 'Failed: DID NOT RAISE UnicodeEncodeError'
-  failed-did-not-raise-databaseerror:
-    defect: 'Failed: DID NOT RAISE DatabaseError'
   psycopg-errors-undefinedcolumn-binder-error-no-f:
     defect: 'psycopg.errors.UndefinedColumn: Binder Error: No function matches the given name and argument
       types ''…''. You might need '
@@ -164,6 +145,8 @@ reasons:
   failed-on-setup-with-assertionerror-b-error-drop:
     defect: 'failed on setup with "AssertionError: b''ERROR: DROP TABLE is not available here: create
       it in the model (admin pages, ad'
+  assert-n-n-n-n-n-n-n-n-n-n-n-n:
+    defect: assert [N, N, N, N, N, N, ...] == [N, N, N, N, N, N, ...]
   failed-did-not-raise-any-of-syntaxerror-invalidp:
     defect: 'Failed: DID NOT RAISE any of (SyntaxError, InvalidPreparedStatementDefinition)'
   psycopg-errors-featurenotsupported-create-type-i:
@@ -253,20 +236,20 @@ reasons:
     defect: 'AssertionError: assert {''…'': None} == (None,)'
   psycopg-errors-internalerror-invalid-isoformat-s:
     defect: 'psycopg.errors.InternalError_: Invalid isoformat string: ''…'''
-  psycopg-errors-internalerror-year-is-out-of-rang:
-    defect: 'psycopg.errors.InternalError_: year is out of range'
   failed-did-not-raise-dataerror:
     defect: 'Failed: DID NOT RAISE DataError'
   assertionerror-timestamp:
     defect: 'AssertionError: timestamp'
   assertionerror-timestamptz:
     defect: 'AssertionError: timestamptz'
+  psycopg-errors-invalidparametervalue-invalid-val:
+    defect: 'psycopg.errors.InvalidParameterValue: invalid value for parameter ''…'': ''…'''
+  psycopg-errors-internalerror-year-is-out-of-rang:
+    defect: 'psycopg.errors.InternalError_: year is out of range'
   psycopg-dataerror-timestamp-too-small-before-yea:
     defect: 'psycopg.DataError: timestamp too small (before year N): ''…'''
   psycopg-dataerror-timestamp-too-large-after-year:
     defect: 'psycopg.DataError: timestamp too large (after year 10K): ''…'''
-  assert-false-is-true:
-    defect: assert False is True
   psycopg-errors-invalidtextrepresentation-convers-5:
     defect: 'psycopg.errors.InvalidTextRepresentation: Conversion Error: Could not convert string ''…''
       to INTERVAL'
@@ -274,6 +257,8 @@ reasons:
     defect: 'AssertionError: time'
   assertionerror-timetz:
     defect: 'AssertionError: timetz'
+  assert-false-is-true:
+    defect: assert False is True
   psycopg-errors-internalerror-jsonb-out-has-no-fo:
     defect: 'psycopg.errors.InternalError_: jsonb_out() has no form on duckdb'
   assert-4:
@@ -290,20 +275,6 @@ reasons:
     defect: 'AssertionError: assert [''…''] == [True]'
   assert-n-3:
     defect: 'assert [''…''] == [{''…'': N}]'
-  psycopg-dataerror-unknown-jsonb-binary-format-n:
-    defect: 'psycopg.DataError: unknown jsonb binary format: N'
-  psycopg-errors-undefinedtable-catalog-error-type-2:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name DATEMULTIRANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-3:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name INT4MULTIRANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-4:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name INT8MULTIRANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-5:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name NUMMULTIRANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-6:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name TSMULTIRANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-7:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name TSTZMULTIRANGE does not exist!'
   psycopg-errors-internalerror-a-str-value-cannot:
     defect: 'psycopg.errors.InternalError_: a str value cannot be written as a postgres literal: it holds
       a NUL character'
@@ -344,18 +315,6 @@ reasons:
     defect: 'AssertionError: assert N == ''…'''
   assertionerror-assert-n-56e-n:
     defect: 'AssertionError: assert N.56e-N == ''…'''
-  psycopg-errors-undefinedtable-catalog-error-type-8:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name DATERANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-9:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name INT4RANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-10:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name INT8RANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-11:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name NUMRANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-12:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name TSRANGE does not exist!'
-  psycopg-errors-undefinedtable-catalog-error-type-13:
-    defect: 'psycopg.errors.UndefinedTable: Catalog Error: Type with name TSTZRANGE does not exist!'
   assertionerror-assert-range-empty-none:
     defect: 'AssertionError: assert [''…'', ''…''] == [Range(empty=..., None, ''…'')]'
   psycopg-errors-invalidtextrepresentation-convers-9:
@@ -372,13 +331,6 @@ reasons:
     defect: assert ['…', '…'\x06'…'\x01'…'\x0..., '…', ...]
   assert-x06-x01-b:
     defect: assert ['…', '…'\x06'…'\x01'…'\... b'…', ...]
-  psycopg-errors-invalidtextrepresentation-convers-11:
-    defect: 'psycopg.errors.InvalidTextRepresentation: Conversion Error: Unimplemented type for cast (VARCHAR[]
-      -> UUID)'
-  valueerror-bytes-is-not-a-n-char-string:
-    defect: 'ValueError: bytes is not a N-char string'
-  exceptiongroup-multiple-unraisable-exception-warnings:
-    defect: 'ExceptionGroup: multiple unraisable exception warnings (N sub-exceptions)'
 expected:
   tests.crdb.test_no_crdb::test_tpc_on_pg_connection: failed-on-setup-with
   tests.pool.test_pool::test_configure: assertionerror-assert
@@ -422,7 +374,6 @@ expected:
   tests.pq.test_copy::test_copy_out: assertionerror-assert-n-execstatus-copy-in-n
   tests.pq.test_copy::test_copy_out_err: assertionerror-assert-n-execstatus-copy-in-n
   tests.pq.test_copy::test_copy_out_error_end: assertionerror-assert-n-execstatus-copy-in-n
-  tests.pq.test_copy::test_copy_out_read[1]: assertionerror-assert-memory-at-n-b
   tests.pq.test_escaping::test_escape_noconn: assertionerror-assert-n-execstatus-tuples-ok-n
   tests.pq.test_escaping::test_escape_string_1char[off]: assertionerror-assert-b-b
   tests.pq.test_exec::test_describe_portal: assertionerror-b-error-portal-does-not-exist
@@ -440,7 +391,6 @@ expected:
   tests.pq.test_pgconn::test_reset: assertionerror-assert-n-connstatus-bad-n
   tests.pq.test_pgconn::test_reset_async: assertionerror-assert-n-connstatus-bad-n
   tests.pq.test_pgconn::test_trace: assert-query-i-f-n
-  tests.pq.test_pgconn::test_weakref: exceptiongroup-multiple-unraisable-exception-warnings
   tests.pq.test_pgresult::test_fsize: assert-n-n-2
   tests.pq.test_pgresult::test_ftable_and_col: assertionerror-b-error-drop-table-is-not-availab
   tests.pq.test_pipeline::test_pipeline_abort: assertionerror-assert-n-execstatus-command-ok-n
@@ -620,12 +570,6 @@ expected:
   tests.test_copy::test_copy_in_text_pinned: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_out_allchars[0]: psycopg-errors-invalidtextrepresentation-convers
   tests.test_copy::test_copy_out_allchars[1]: psycopg-errors-invalidtextrepresentation-convers
-  tests.test_copy::test_copy_out_error_with_copy_finished: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_copy_out_error_with_copy_not_finished: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_copy_out_iter[dict_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy::test_copy_out_iter[namedtuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy::test_copy_out_iter[tuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy::test_copy_out_read[1]: assertionerror-assert-memory-at-n-b
   tests.test_copy::test_copy_rowcount: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_table_across[binary]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_table_across[block]: psycopg-errors-featurenotsupported-drop-table-is
@@ -642,20 +586,12 @@ expected:
   tests.test_copy::test_copy_to_leaks[rows-0-False]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_to_leaks[rows-0-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_copy_to_leaks[rows-1-True]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy::test_description: typeerror-object-of-type-has-no-len
-  tests.test_copy::test_read_row_notypes[0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_read_row_notypes[1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy::test_read_rows[names-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy::test_read_rows[names-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy::test_read_rows[oids-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy::test_read_rows[oids-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy::test_rowlen_mismatch[False-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_rowlen_mismatch[False-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_rowlen_mismatch[True-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_rowlen_mismatch[True-1]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy::test_rows[1]: assertionerror-assert-n-n-n-n-one
-  tests.test_copy::test_rows_notypes[0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy::test_rows_notypes[1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy::test_set_types[0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_set_types[1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy::test_subclass_adapter[0]: psycopg-errors-featurenotsupported-drop-table-is
@@ -705,12 +641,6 @@ expected:
   tests.test_copy_async::test_copy_in_text_pinned[asyncio]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_out_allchars[asyncio-0]: psycopg-errors-invalidtextrepresentation-convers
   tests.test_copy_async::test_copy_out_allchars[asyncio-1]: psycopg-errors-invalidtextrepresentation-convers
-  tests.test_copy_async::test_copy_out_error_with_copy_finished[asyncio]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_copy_out_error_with_copy_not_finished[asyncio]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_copy_out_iter[asyncio-dict_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy_async::test_copy_out_iter[asyncio-namedtuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy_async::test_copy_out_iter[asyncio-tuple_row-1]: assertionerror-assert-memory-at-n-b-xff-xff
-  tests.test_copy_async::test_copy_out_read[asyncio-1]: assertionerror-assert-memory-at-n-b
   tests.test_copy_async::test_copy_rowcount[asyncio]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_table_across[asyncio-binary]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_table_across[asyncio-block]: psycopg-errors-featurenotsupported-drop-table-is
@@ -727,20 +657,12 @@ expected:
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-0-False]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-0-True]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_copy_to_leaks[asyncio-rows-1-True]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy_async::test_description[asyncio]: typeerror-object-of-type-has-no-len
-  tests.test_copy_async::test_read_row_notypes[asyncio-0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_read_row_notypes[asyncio-1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy_async::test_read_rows[asyncio-names-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy_async::test_read_rows[asyncio-names-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy_async::test_read_rows[asyncio-oids-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.test_copy_async::test_read_rows[asyncio-oids-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.test_copy_async::test_rowlen_mismatch[asyncio-False-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_rowlen_mismatch[asyncio-False-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_rowlen_mismatch[asyncio-True-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_rowlen_mismatch[asyncio-True-1]: psycopg-errors-featurenotsupported-drop-table-is
-  tests.test_copy_async::test_rows[asyncio-1]: assertionerror-assert-n-n-n-n-one
-  tests.test_copy_async::test_rows_notypes[asyncio-0]: psycopg-programmingerror-cannot-load-sequence-of
-  tests.test_copy_async::test_rows_notypes[asyncio-1]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_copy_async::test_set_types[asyncio-0]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_set_types[asyncio-1]: psycopg-errors-featurenotsupported-drop-table-is
   tests.test_copy_async::test_subclass_adapter[asyncio-0]: psycopg-errors-featurenotsupported-drop-table-is
@@ -937,9 +859,6 @@ expected:
   tests.test_cursor_common::test_executemany[asyncio-ClientCursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany[asyncio-Cursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany[asyncio-RawCursor]: failed-on-setup-with
-  tests.test_cursor_common::test_executemany_badquery[asyncio-ClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common::test_executemany_badquery[asyncio-Cursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common::test_executemany_badquery[asyncio-RawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common::test_executemany_name[asyncio-ClientCursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-Cursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-RawCursor]: failed-on-setup-with
@@ -1019,9 +938,6 @@ expected:
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncClientCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany[asyncio-AsyncRawCursor]: failed-on-setup-with
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncRawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncClientCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncRawCursor]: failed-on-setup-with
@@ -1787,9 +1703,7 @@ expected:
   tests.test_transaction_async::test_str[asyncio-pipeline=off]: failed-on-setup-with
   tests.test_transaction_async::test_str[asyncio-pipeline=on]: failed-on-setup-with
   tests.test_transaction_async::test_transaction_status[asyncio]: failed-on-setup-with
-  tests.test_tstring::test_copy: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_tstring::test_server_cursor: psycopg-errors-syntaxerror-invalid-input-error-v
-  tests.test_tstring_async::test_copy[asyncio]: psycopg-programmingerror-cannot-load-sequence-of
   tests.test_tstring_async::test_server_cursor[asyncio]: psycopg-errors-syntaxerror-invalid-input-error-v
   tests.test_typeinfo::test_fetch[latin1-IDLE-name1]: attributeerror-object-has-no-attribute
   tests.test_typeinfo::test_fetch[latin1-INTRANS-name1]: attributeerror-object-has-no-attribute
@@ -1886,9 +1800,7 @@ expected:
   tests.types.test_array::test_load_after_close['2020-01-01 00:00Z'::timestamptz-want3-1]: psycopg-errors-invalidtextrepresentation-convers-4
   tests.types.test_array::test_load_array_no_comma_separator: assertionerror-assert-n-n-n-n-n-n-n-n-n
   tests.types.test_array::test_load_list_int[want0-{10,20,-30}-0]: psycopg-dataerror-malformed-array-no-after-dimen
-  tests.types.test_array::test_load_list_int[want0-{10,20,-30}-1]: struct-error-unpack-from-requires-a-buffer-of-at
   tests.types.test_array::test_load_list_int[want1-{10,null,30}-0]: psycopg-errors-invalidtextrepresentation-convers-3
-  tests.types.test_array::test_load_list_int[want1-{10,null,30}-1]: psycopg-errors-invalidtextrepresentation-convers-3
   tests.types.test_array::test_load_list_int[want2-{{10,20},{30,40}}-0]: psycopg-errors-invalidtextrepresentation-convers-3
   tests.types.test_array::test_load_list_int[want2-{{10,20},{30,40}}-1]: psycopg-errors-invalidtextrepresentation-convers-3
   tests.types.test_array::test_load_list_str[want0-{{{{{{a}}}}}}-0]: assertionerror-assert-6
@@ -2111,7 +2023,6 @@ expected:
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[s-max~-12-23:59:59.999999-12:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[s-min~+12-00:00+12:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[s-min~-10-00:00-10:00]: psycopg-errors-invalidparametervalue-invalid-val
-  tests.types.test_datetime.TestTimeTz::test_dump_timetz[t-10,20,30,40~0-10:20:30.000040Z]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[t-min~+12-00:00+12:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_dump_timetz[t-min~-10-00:00-10:00]: psycopg-errors-invalidparametervalue-invalid-val
   tests.types.test_datetime.TestTimeTz::test_load_timetz[0-3,4,5,6~7:8-03:04:05.000006--07:08]: psycopg-errors-invalidparametervalue-invalid-val
@@ -2425,14 +2336,6 @@ expected:
   tests.types.test_json::test_load_array[1-jsonb-null]: assertionerror-assert-none-6
   tests.types.test_json::test_load_array[1-jsonb-true]: assertionerror-assert-true
   'tests.types.test_json::test_load_array[1-jsonb-{"a": 100}]': assert-n-3
-  tests.types.test_json::test_load_copy[1-jsonb-"\\u00e0\\u20ac"]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-"te'xt"]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-123.45]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-123]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-["a", 100]]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-null]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  tests.types.test_json::test_load_copy[1-jsonb-true]: psycopg-dataerror-unknown-jsonb-binary-format-n
-  'tests.types.test_json::test_load_copy[1-jsonb-{"a": 100}]': psycopg-dataerror-unknown-jsonb-binary-format-n
   tests.types.test_json::test_wrapper_regtype[b-Json]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_json::test_wrapper_regtype[b-Jsonb]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_json::test_wrapper_regtype[s-Json]: assert-false-is-true
@@ -2485,18 +2388,6 @@ expected:
   tests.types.test_multirange::test_dump_builtin_array[t-nummultirange]: assert-false-is-true
   tests.types.test_multirange::test_dump_builtin_array[t-tsmultirange]: assert-false-is-true
   tests.types.test_multirange::test_dump_builtin_array[t-tstzmultirange]: assert-false-is-true
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[s-datemultirange]: psycopg-errors-undefinedtable-catalog-error-type-2
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[s-int4multirange]: psycopg-errors-undefinedtable-catalog-error-type-3
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[s-int8multirange]: psycopg-errors-undefinedtable-catalog-error-type-4
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[s-nummultirange]: psycopg-errors-undefinedtable-catalog-error-type-5
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[s-tsmultirange]: psycopg-errors-undefinedtable-catalog-error-type-6
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[s-tstzmultirange]: psycopg-errors-undefinedtable-catalog-error-type-7
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[t-datemultirange]: psycopg-errors-undefinedtable-catalog-error-type-2
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[t-int4multirange]: psycopg-errors-undefinedtable-catalog-error-type-3
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[t-int8multirange]: psycopg-errors-undefinedtable-catalog-error-type-4
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[t-nummultirange]: psycopg-errors-undefinedtable-catalog-error-type-5
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[t-tsmultirange]: psycopg-errors-undefinedtable-catalog-error-type-6
-  tests.types.test_multirange::test_dump_builtin_array_with_cast[t-tstzmultirange]: psycopg-errors-undefinedtable-catalog-error-type-7
   tests.types.test_multirange::test_dump_builtin_array_wrapper[b-DateMultirange]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_multirange::test_dump_builtin_array_wrapper[b-Int4Multirange]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_multirange::test_dump_builtin_array_wrapper[b-Int8Multirange]: psycopg-errors-internalerror-unsupported-binary
@@ -2906,18 +2797,6 @@ expected:
   tests.types.test_range::test_dump_builtin_array[t-numrange]: assert-false-is-true
   tests.types.test_range::test_dump_builtin_array[t-tsrange]: assert-false-is-true
   tests.types.test_range::test_dump_builtin_array[t-tstzrange]: assert-false-is-true
-  tests.types.test_range::test_dump_builtin_array_with_cast[s-daterange]: psycopg-errors-undefinedtable-catalog-error-type-8
-  tests.types.test_range::test_dump_builtin_array_with_cast[s-int4range]: psycopg-errors-undefinedtable-catalog-error-type-9
-  tests.types.test_range::test_dump_builtin_array_with_cast[s-int8range]: psycopg-errors-undefinedtable-catalog-error-type-10
-  tests.types.test_range::test_dump_builtin_array_with_cast[s-numrange]: psycopg-errors-undefinedtable-catalog-error-type-11
-  tests.types.test_range::test_dump_builtin_array_with_cast[s-tsrange]: psycopg-errors-undefinedtable-catalog-error-type-12
-  tests.types.test_range::test_dump_builtin_array_with_cast[s-tstzrange]: psycopg-errors-undefinedtable-catalog-error-type-13
-  tests.types.test_range::test_dump_builtin_array_with_cast[t-daterange]: psycopg-errors-undefinedtable-catalog-error-type-8
-  tests.types.test_range::test_dump_builtin_array_with_cast[t-int4range]: psycopg-errors-undefinedtable-catalog-error-type-9
-  tests.types.test_range::test_dump_builtin_array_with_cast[t-int8range]: psycopg-errors-undefinedtable-catalog-error-type-10
-  tests.types.test_range::test_dump_builtin_array_with_cast[t-numrange]: psycopg-errors-undefinedtable-catalog-error-type-11
-  tests.types.test_range::test_dump_builtin_array_with_cast[t-tsrange]: psycopg-errors-undefinedtable-catalog-error-type-12
-  tests.types.test_range::test_dump_builtin_array_with_cast[t-tstzrange]: psycopg-errors-undefinedtable-catalog-error-type-13
   tests.types.test_range::test_dump_builtin_array_wrapper[b-DateRange]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_range::test_dump_builtin_array_wrapper[b-Int4Range]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_range::test_dump_builtin_array_wrapper[b-Int8Range]: psycopg-errors-internalerror-unsupported-binary
@@ -3071,8 +2950,3 @@ expected:
   tests.types.test_string::test_text_array_ascii[1-b]: psycopg-errors-internalerror-unsupported-binary
   tests.types.test_string::test_text_array_ascii[1-s]: assert-x06-x01-b
   tests.types.test_string::test_text_array_ascii[1-t]: assert-x06-x01-b
-  tests.types.test_uuid::test_uuid_load[01234567-89ab-cdef-0123-456789abcdef-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[0123456789abcdef0123456789abcdef-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[12345678-1234-5678-1234-567812345679-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[12345678123456781234567812345679-1]: valueerror-bytes-is-not-a-n-char-string
-  tests.types.test_uuid::test_uuid_load[{a0eebc99-9c0b4ef8-bb6d6bb9-bd380a11}-1]: psycopg-errors-invalidtextrepresentation-convers-11

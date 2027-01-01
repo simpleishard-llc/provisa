@@ -41,6 +41,7 @@ OTHER_SERVICES = {
     "/v1/balance": "Stripe",
     "/v1/users/loggedInUser": "OpenMetadata",
     "/openapi/v3/entity/corpuser": "DataHub",
+    "/api/4.0/user": "Looker",
     "/v2/customers": "an OpenAPI source's operation, the example of a source address",
 }
 

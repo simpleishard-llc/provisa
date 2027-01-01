@@ -11,7 +11,8 @@
 import { useEffect, useState } from "react";
 
 /** The ERD's collapsed domains and its link: `?collapsed=` is taken when it changes, and the
- * reader's clicks stand after that; what is collapsed is reported to the page. */
+ * reader's clicks stand after that; what is collapsed is reported to the page. REQ-2459: its
+ * expanded entities and `?expanded=` the same way. */
 export function useErdCollapseLink(
   collapsed: string | null,
   onCollapsed: ((collapsed: string[] | "all") => void) | undefined,

@@ -50,6 +50,7 @@ import { SPARK, sparkFields } from "./spark";
 import { WEBSOCKET, websocketFromHints, type WebsocketSeed } from "./websocket";
 import { RSS, rssFromHints, type RssSeed } from "./rss";
 import { sparqlGraphFields } from "./sparqlGraph";
+import { NEO4J, neo4jFields } from "./neo4j";
 import {
   SHAREPOINT,
   sharepointFromMapping,
@@ -129,9 +130,9 @@ function parsed<T>(json: string): T | null {
 }
 
 /** The warehouses whose settings beside host, port, database and credentials are their
- * federation hints: each one's hints, and its password field as held, into the form. */
+ * federation hints: each one's hints, and its sign-in as held, into the form. */
 const WAREHOUSE_SEEDS: Record<string, (hints: Record<string, string>, s: Source) => AuthSeed> = {
-  [SNOWFLAKE]: (hints, s) => snowflakeSeed(hints, s.passwordRef),
+  [SNOWFLAKE]: (hints, s) => snowflakeSeed(hints, s.username, s.passwordRef),
   [DATABRICKS]: (hints, s) => databricksSeed(hints, s.passwordRef),
   [BIGQUERY]: (hints) => bigquerySeed(hints),
   [EXASOL]: (hints) => exasolSeed(hints),
@@ -188,6 +189,9 @@ export function seedSource(s: Source, govdataCatalog: GovdataSubjectCatalog | nu
   // REQ-2272: a Spark source's own cluster is its `cluster` hint.
   if (s.type === SPARK) {
     authFields = sparkFields(hints);
+  }
+  if (s.type === NEO4J) {
+    authFields = neo4jFields(hints); // REQ-295: whether it is reached over HTTPS
   }
   if (s.type === "data_profiler" && s.mappingJson) {
     // REQ-1934: the profiler's schedule and run default live in its mapping.

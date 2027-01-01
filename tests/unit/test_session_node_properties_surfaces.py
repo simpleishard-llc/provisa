@@ -73,6 +73,7 @@ def served(dbs, monkeypatch):
     state = page._state(dbs, h)
     state.multitenancy = False
     state.user_attributes = {}
+    state.settings_overrides, state.config = {}, None  # the org declares no derived role
     h.state.model_db = state.model_db  # where a model node's number is registered
     monkeypatch.setattr(appmod, "state", state)
     return h

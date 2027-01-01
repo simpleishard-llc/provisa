@@ -79,7 +79,10 @@ def pipe(monkeypatch, bind_org):
     state.source_catalogs = {"pg": "pg"}
     state.source_pools = handed(
         SimpleNamespace(
-            source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+            source_ids=["pg"],
+            bind_style=lambda _sid: DOLLAR,
+            has=lambda sid: sid == "pg",
+            supports_stream=lambda _sid: False,  # a driver with no cursor: read whole
         )
     )
     state.response_cache_store = _CountingStore()

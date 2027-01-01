@@ -15,6 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Link } from "react-router-dom";
 import { render, screen, fireEvent, waitFor } from "../test-utils/render";
 
 // REQ-2013: the org has every object the product tour's steps show.
@@ -193,6 +194,65 @@ describe("where the offer is made", () => {
   it("offers the tour on a product page", async () => {
     renderAt("/query");
     expect(await screen.findByText("Take the guided tour?")).toBeTruthy();
+  });
+
+  // REQ-1570 (amended 2026-12-24): a help link opens the documentation to be read; the tour offered
+  // over it covers the page it opened.
+  describe("on the documentation page", () => {
+    /** The app's shape: one TourAutoStart that stays mounted while the pages under it change. */
+    function renderApp(path: string, demoMode = false) {
+      return render(
+        <TourProvider>
+          <TourAutoStart demoMode={demoMode} />
+          <Compass />
+          <Link to="/query">to query</Link>
+          <Link to="/docs?page=sources">to docs</Link>
+        </TourProvider>,
+        { initialEntries: [path] },
+      );
+    }
+    const offer = () => screen.queryByText("Take the guided tour?");
+    // The open modal hides the page behind it from the accessibility tree, so links go by text.
+    const go = (link: string) => fireEvent.click(screen.getByText(link));
+
+    it.each([false, true])(
+      "does not offer the tour in a new tab opened on it (demo server: %s)",
+      (demoMode) => {
+        renderApp("/docs?page=sources", demoMode);
+        expect(offer()).toBeNull();
+        expect(sessionStorage.getItem(TOUR_OFFERED_KEY)).toBeNull();
+      },
+    );
+
+    it("makes the offer on the first other page", async () => {
+      renderApp("/docs");
+      expect(offer()).toBeNull();
+      go("to query");
+      expect(await screen.findByText("Take the guided tour?")).toBeTruthy();
+    });
+
+    it("takes an unanswered offer off the screen", async () => {
+      renderApp("/query");
+      expect(await screen.findByText("Take the guided tour?")).toBeTruthy();
+      go("to docs");
+      await waitFor(() => expect(offer()).toBeNull());
+    });
+
+    it("does not start the tour by its address", () => {
+      renderApp("/docs?tour=1");
+      expect(offer()).toBeNull();
+      expect(screen.getByTestId("status")).toHaveTextContent("idle");
+    });
+
+    it("starts from the compass, and is not offered over the tour it started", async () => {
+      renderApp("/docs");
+      expect(offer()).toBeNull();
+      go("launch");
+      await waitFor(() => expect(screen.getByTestId("status")).not.toHaveTextContent("idle"));
+      go("to query");
+      expect(offer()).toBeNull();
+      expect(sessionStorage.getItem(TOUR_OFFERED_KEY)).toBeNull();
+    });
   });
 
   // A multi-tenant deployment's Platform org holds no data: the tour would show empty pages.

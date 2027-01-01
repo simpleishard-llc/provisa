@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { domainNames } from "../entityName";
 import { DestructiveConfirmButton } from "../form/DestructiveConfirmButton";
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -350,7 +351,7 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
                               data-testid={`assignment-${a.role_id}-${a.domain_id}`}
                             >
                               <Table.Td ff="monospace">{a.role_id}</Table.Td>
-                              <Table.Td ff="monospace">{a.domain_id}</Table.Td>
+                              <Table.Td ff="monospace">{domainNames([a.domain_id])}</Table.Td>
                               <Table.Td>
                                 {a.expires_at ? day(a.expires_at) : t("localUsers.noExpiry")}
                               </Table.Td>
@@ -359,6 +360,7 @@ export function LocalUsersTab({ allRoles, allDomains }: LocalUsersTabProps) {
                               </Table.Td>
                               <Table.Td>
                                 <ActionIcon
+                                  data-changes="true"
                                   variant="subtle"
                                   size="sm"
                                   color="red"

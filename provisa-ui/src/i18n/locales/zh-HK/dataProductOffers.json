@@ -94,7 +94,7 @@
     "consumerKind_person": "個人",
     "consumerKind_team": "團隊",
     "consumerKind_data_product": "其他數據產品",
-    "consumerKind_agent": "智能體",
+    "consumerKind_agent": "AI 用戶端",
     "bidPurpose": "目的",
     "bidPurposeHint": "以方案中說明的用途為起點；請說明此申請的用途。",
     "agreeToTerms": "我同意此方案的使用條款",

@@ -802,6 +802,9 @@ async def test_the_adapter_is_asked_for_a_schemas_columns_in_one_statement(monke
         pr, "listening_endpoint", lambda source: pr.PortPair(5440, "127.0.0.1", 5540)
     )
     monkeypatch.setattr(pr, "_pg_connect", _connect)
+    # What the source's running server says of its tables: none is reached through a link out.
+    running = SimpleNamespace(tables_inside=lambda names: names)
+    monkeypatch.setattr(pr, "_served_by", lambda _source_id: running)
     columns = await pr.schema_columns(SimpleNamespace(id="test", type="files"), "sec")
 
     assert columns == {"filings": ["cik", "form"], "financial_facts": ["cik"]}
@@ -841,7 +844,7 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
     the attach seam and fetches no column per table."""
     from types import SimpleNamespace
 
-    from provisa.api.admin import introspect, schema, schema_query, table_search_router
+    from provisa.api.admin import introspect, schema_query, table_search_router
     from provisa.discovery import catalog_cache
 
     class _Pool:
@@ -854,9 +857,6 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
         async def __aexit__(self, *exc):
             return False
 
-    async def _pool():
-        return _Pool()
-
     async def _no_native(*args):
         return None
 
@@ -866,7 +866,7 @@ async def test_a_search_before_the_index_lists_an_attached_source_through_the_se
     async def _source(source_id):
         return SimpleNamespace(id=source_id)
 
-    monkeypatch.setattr(schema, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     monkeypatch.setattr(introspect, "native_tables", _no_native)
     monkeypatch.setattr(introspect, "native_columns", _boom)
     monkeypatch.setattr(introspect, "require_live_attach", _boom)
@@ -1021,9 +1021,6 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
         def acquire(self):
             return _Unbound()
 
-    async def _pool():
-        return _Pool()
-
     async def _no_native(*args):
         return None
 
@@ -1035,6 +1032,7 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
 
     state = SimpleNamespace(
         tenant_db=tenant_db,
+        model_db=_Pool(),
         source_types={"test": "govdata"},
         source_pools=handed(SimpleNamespace(has=lambda _source_id: False)),
         federation_engine=SimpleNamespace(
@@ -1046,7 +1044,6 @@ async def test_selecting_a_table_fetches_its_columns_live_with_the_cache_empty(s
     monkeypatch.setattr(schema_query, "_engine_reaches_live", lambda state, source_type: True)
     monkeypatch.setattr(schema_query, "_unattached_source", _none)
     monkeypatch.setattr(schema_query, "_ensure_openapi_spec", _none)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
     monkeypatch.setattr(schema_query, "_require_live_attach", _none)
     monkeypatch.setattr(schema_query, "_source_for_introspection", _source)
     monkeypatch.setattr(schema_query, "_bound_to_request_org", _Unbound)
@@ -1207,19 +1204,16 @@ def _fetch_state(monkeypatch, *, pool, engine=None, native_store=None, attached=
     """What fetch_schema_columns reads of the running product."""
     from types import SimpleNamespace
 
-    from provisa.api.admin import introspect, schema
+    from provisa.api.admin import introspect
 
     class _Model:
         def acquire(self):
             return _no_binding()
 
-    async def _get_pool():
-        return _Model()
-
     async def _unattached(state, source_id):
         return None if attached else object()
 
-    monkeypatch.setattr(schema, "_get_pool", _get_pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Model())
     monkeypatch.setattr(introspect, "unattached_source", _unattached)
     engine = engine if engine is not None else SimpleNamespace()
     engine.engine = SimpleNamespace(native_store=native_store)
@@ -1592,16 +1586,13 @@ async def test_the_index_of_an_openapi_source_carries_its_operations_fields(stor
 async def test_a_search_before_the_index_reads_an_openapi_sources_fields_from_its_document(
     monkeypatch,
 ):
-    from provisa.api.admin import schema, table_search_router
+    from provisa.api.admin import table_search_router
 
     class _Model:
         def acquire(self):
             return _no_binding()
 
-    async def _get_pool():
-        return _Model()
-
-    monkeypatch.setattr(schema, "_get_pool", _get_pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Model())
     state = _openapi_state()
     state.source_types = {"petstore": "openapi"}
     state.source_pools = handed(types.SimpleNamespace(has=lambda _source_id: False))
@@ -1742,9 +1733,14 @@ async def test_stopping_a_walk_inside_an_adapter_read_does_not_wait_for_the_read
     reading, answer = threading.Event(), threading.Event()
     events: list[str] = []
 
+    def _adapter_read() -> None:
+        # Announced from inside the read: between two to_thread calls there is an await, where a
+        # cancellation ends the walk before its read starts.
+        reading.set()
+        answer.wait(10)
+
     async def _walk() -> None:
-        await asyncio.to_thread(reading.set)
-        await asyncio.to_thread(answer.wait, 10)  # the adapter read, inline on its loop
+        await asyncio.to_thread(_adapter_read)  # inline on its loop
         events.append("read answered")
         await asyncio.sleep(0)
         events.append("walk went on")

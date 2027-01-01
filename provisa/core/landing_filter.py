@@ -82,6 +82,12 @@ def predicate(table: Any) -> exp.Expr | None:
     return None if written is None else _parsed(table.table_name, written)
 
 
+def normal(written: str) -> str:
+    """The landing filter ``written`` in one spelling: two that differ only in how they are laid out
+    keep the same rows."""
+    return sqlglot.parse_one(written, read="postgres").sql(dialect="postgres")
+
+
 def where(table: Any, dialect_of: Callable[[], str | None]) -> str:
     """The ``" WHERE ..."`` that applies ``table``'s landing filter in the dialect ``dialect_of``
     gives, or ``""`` when it has none (the dialect is then not asked for)."""

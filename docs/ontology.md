@@ -4,7 +4,7 @@ The ontology is a living vocabulary over your data model. Every physical column 
 
 It is a graph of concepts, their definitions and the relationships between them. Provisa maps it to the tables and columns that hold the values, which is what lets it answer questions about your data. A term is a draft until a steward approves it, and whether it reaches data is worked out from the graph. The ontology is separate from the metrics. A term says what a concept is, and a metric says how a number is computed.
 
-That shared vocabulary connects business language to physical data. An AI agent that knows "customer" names every column carrying a customer identifier doesn't have to guess which of `cust_id`, `customerId` and `CUSTOMER_KEY` is the right one. They all resolve to the same term, and the term carries the definition.
+That shared vocabulary connects business language to physical data. An AI client that knows "customer" names every column carrying a customer identifier doesn't have to guess which of `cust_id`, `customerId` and `CUSTOMER_KEY` is the right one. They all resolve to the same term, and the term carries the definition.
 
 ## Classes, properties and concepts
 
@@ -46,11 +46,13 @@ Remove the identifier tag and the column leaves the Class. A Property can then h
 
 Instances from different tables are distinct by default. Provisa derives same entity automatically for any relationship that is one-to-one, direct, identity kind, grounded on the same Class at both ends, and joined on a key of each table. You confirm the kind; the same-entity fact follows.
 
-The Relationships detail shows same entity as a read-only derived property. It names the condition that is not met when a one-to-one relationship does not qualify — a different Class on one end, or a kind other than identity.
+The Relationships detail shows same entity as a read-only derived property. It names the condition that is not met when a one-to-one relationship does not qualify, such as a different Class on one end or a kind other than identity.
 
 A Class grounded in several tables where same-entity relationships don't connect them all is flagged under **To review** as *unlinked tables*.
 
 ### Closed entities and canonical sources
+
+[Entity Resolution and Master Data](entity-resolution.md) explains what an entity is, the tables Provisa builds for it, how records match and how an external MDM fits in. The sections from here to [Golden records](#golden-records) are the reference for its settings.
 
 An entity's hub row gathers the rows that describe one thing across its tables. A canonical source is a name or identifier grounding that you rank. The first ranked grounding linked to a hub row gives the row its display name and reference identifiers. With none ranked, the display name follows the entity's survivorship rule.
 
@@ -58,11 +60,11 @@ A role is shown a hub row's name only when it reads the source the name came fro
 
 An entity is **open** by default: any source's rows can mint a hub row. Switch on **Closed** and only the canonical sources mint hub rows. Every other source's rows link to a hub row from a canonical source, or are listed as unmatched.
 
-[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity.
+[GLEIF and Wikidata](entities-gleif-wikidata.md) shows both registers set up as canonical sources of a company entity. An MDM's master table is set up [the same way](entity-resolution.md#use-the-mdms-names), and its crosswalk is translated into the [canonical MDM crosswalk table](entity-resolution.md#the-canonical-mdm-crosswalk-table).
 
 ### Identifier kinds and foreign keys
 
-A grounding takes a role: name, identifier, surrogate or attribute. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.
+A grounding takes a role: name, identifier, alias or authoritative key. Any other column of a table the entity's Class grounds is an **Attribute**: its value is kept in the golden record and nothing is matched by it. **Leave out** does neither. Choosing Attribute again brings back a column that was left out. An identifier grounding also takes a kind, such as `lei` or `email_address`. Values of one kind match exactly across sources. Pick a known kind, or type a new one to create it. An integer column takes only a numeric code kind.
 
 A column that is a foreign key to the entity's own hub row takes no role. The entity page lists it as a reference, through the relationship that carries the key.
 
@@ -72,6 +74,8 @@ An alias grounding holds other names of the name in the same row. Each alias is 
 
 - A column of text arrays is read as a list: each element is one alias.
 - A text column takes an optional separator. Each value is split on that exact text, each piece is trimmed, and empty pieces are dropped. With no separator, each value is one alias.
+
+When a separate table pairs each alias with the name it stands for, use **Add alias list** in the entity's edit form instead. Pick the canonical column and the alias column, and optionally a score column with a cutoff. Its rows give aliases only and are never records of the entity.
 
 ### Alias suggestions
 
@@ -89,7 +93,7 @@ The stewards of the Entities domain decide the suggestions. A name seen only in 
 
 ### Entity settings
 
-An entity is not a separate object. It is a Class term marked as an entity.
+An entity is not a separate object. It is a term marked as an entity. Any term can be one, whether a Class, a Property or a Concept.
 
 The term's entity settings hold the entity's kind, grounding roles, authoritative source, aliases and negative aliases, normalization rules, thresholds, and closed setting. They are stored and versioned with the term, exported with it, and carried with it into environment branches and demo bundles. In `config.yaml` they sit under the term's `entity:` key. Retiring or deleting a term takes its entity settings with it.
 
@@ -97,24 +101,31 @@ The term's entity settings hold the entity's kind, grounding roles, authoritativ
 
 A term becomes an entity once it has at least one name or identifier grounding. That is a **resolved** entity: Provisa matches records across sources on those values, one hub row per distinct real-world thing.
 
-A **keyed** entity has no identifier. The steward names one source authoritative; its primary key becomes the entity's identity, one hub row per authoritative-source row, with no matching step across sources. Another source joins a keyed entity only through a relationship to the authoritative table or through a name that matches one of its rows. Keyed entities get entity edges from term edges like any resolved entity.
+A **keyed** entity has no identifier. The steward names one source authoritative; its primary key becomes the entity's identity, one hub row per authoritative-source row, with no matching step across sources. Another source joins a keyed entity only through an identity relationship to the authoritative table, or through a name or identifier equal to one of its rows'. Keyed entities get entity edges from table relationships like any resolved entity.
 
 Context Health counts keyed entities separately and never flags them as unresolved or suspicious.
 
 ### Golden records
 
+Each entity has a golden record, `<entity>__golden`, in the Entities domain. It is a view of the hub and the values table, so it stores nothing and always shows their current rows. An attribute added to the entity becomes a column at the next refresh. If two of an entity's values would take the same column name, the entity gets no golden record until one of them is renamed, and the server log names the entity and the column.
+
+Each source table of the entity has a relationship to the golden record through its domain's link table, and the hub has one on `hub_key`. Each is named for the view, such as `IS_COMPANY_GOLDEN`, and has a reverse. [Relationships to the golden record](entity-resolution.md#relationships-to-the-golden-record) shows them in a query.
+
 A domain adopts an entity's records as golden records by materializing them as a view it owns. Open the entity, choose **Adopt as golden records** under **Golden records**, and give the adopting domain, the view's name and its refresh interval in seconds. Star schemas, products and reports in that domain use the view. Nothing is written back to the sources.
 
-The view has one row per entity record in service. Excluded and retired records are left out. Its columns are:
+Both views have one row per entity record in service. Excluded and retired records are left out. Their columns are:
 
 - `hub_key`, the record's key and the view's primary key;
 - `display_name`;
 - `aliases`, the normalized names its sources carry, joined by `; `;
+- `sources`, the tables with a row matched to it, joined by `, `;
 - one column per identifier kind, such as `lei`;
 - one column per attribute, holding its surviving value;
 - `authoritative_key`, for a keyed entity.
 
-Every column is text. The columns are fixed when the view is made, so an attribute added to the entity later is added to the view by editing it.
+Every column is text. The columns of an adopted view are fixed when it is made, so an attribute added to the entity later is added to the view by editing it.
+
+Adopting also relates the view to the entity's source tables and hub, both ways. The relationships are named for the view, with the domain's name in front when an entity or its golden record already uses the name. The entity's page lists the ones you can read.
 
 The view records the choice: the entity it was made from, who made it and when, beside its refresh interval. The entity's page lists every view made from it and counts those in domains you cannot read. Editing the view keeps this record for as long as it stays materialized. In `config.yaml` it is the table's `golden_record:` key.
 
@@ -155,21 +166,53 @@ Each type has a handling.
 
 | Handling | What happens to a name the model finds |
 | --- | --- |
-| **Add** | It becomes a row of the type's text entity, approved, marked as found by the model. Its mention links to that row with the model's confidence. |
-| **Review** | It goes to the review list. Once you approve it, it is a row, and the next scan links its mentions. |
+| **Add** | It is added at once, marked as found by the model, and its mention links with the model's confidence. A name that could be one of several of your entities waits on the **Found names** tab instead. |
+| **Review** | It waits on the **Found names** tab of the Entities page, with the expected choice suggested. |
 | **Ignore** | No mention is kept. |
+
+The handling applies to a name that matches nothing. A name that matches a row or an alias links to it without review.
 
 Organization, person, place and product start on Add. Nationality or group, event, work of art, law and language start on Ignore. Dates, amounts and other numbers are never offered. A tag narrowed to some entities uses only the types whose text entity, or resolve-against entity, it names.
 
 #### Resolve against
 
-A type can also resolve against one of your table-based entities. Organization against `company` is the usual case. A mention that matches one of that entity's values or aliases links to its row. The remaining names stay rows of the text entity, or go to review, as the handling says. A type set to Ignore has nothing to resolve.
+A type can also resolve against your table-based entities, listed in order. Organization against `company` is the usual case. A name that matches a value or alias of a listed entity links to its row. One name can be a row of several entities, such as a vet who is also a customer, and it links to each.
+
+What happens to a name that matches none depends on the list:
+
+| The list | Add | Review |
+| --- | --- | --- |
+| One entity, open | The name becomes a row of that entity | Waits, with that entity suggested |
+| Several entities, at least one open | Waits, with no suggestion | Waits, with no suggestion |
+| Empty, or every entity closed | The name becomes a row of the text entity | Waits, with the text entity suggested |
+
+The order decides which entity is offered first in review. A type set to Ignore has nothing to resolve.
+
+When you change a type to **Add**, or change its list, the next scan applies this table to the names no steward has decided, both those waiting and those added earlier. A change to **Review** sends back only the names that were added to the text entity and are now expected in another, or could be in several. A name a steward decided stays as decided.
+
+#### Found names
+
+The **Found names** tab lists every name found, those waiting first. A steward of the Entities domain selects names and chooses one of these:
+
+| Choice | What the name becomes |
+| --- | --- |
+| **Accept suggestions** | What the **Resolves to** column suggests |
+| **Add to…** | A row of each open entity you pick |
+| **Alias of…** | Another name of an existing row, in a listed entity, open or closed, or in the text entity itself |
+| **Keep as its type** | A row of the text entity |
+| **Reject** | Nothing. It is not added again |
+
+The decision holds for later documents: the next scan links the name's mentions, and so does every scan after it. A name already decided can be decided again. Making names of the text entity aliases of one another collapses the spellings of one person into one row.
+
+A name added to an entity is shown only to readers who can read the text columns it came from.
 
 #### Mentions
 
-When the rows of a scanned table are themselves records of an entity, such as documents, each mention found in a row's text links the two records. The link is an entity edge of type `MENTIONS`, from the document to the record it names. It is served like the other entity edges: in SQL and GraphQL, in Cypher, and in the records graph. It carries where in the text the name is (`span`), how it is written there (`spelling`) and the `score` of the match.
+A row whose text was scanned is related to every entity record the text names. The row does not have to be an entity record itself: an inquiry whose message names a pet reaches that pet. The relationship goes through the domain's entity links table and appears on the Relationships page, marked generated. In Cypher it is `MENTIONS` from the row to the record, and `MENTIONED_IN` from the record back to every row that names it. When a domain has adopted the entity's golden records, the row reaches the adopted record the same way, so the domain sees its mentions without the Entities domain. The `score` of the match is a property of it.
 
-`MENTIONS` is reserved. It comes from no term edge, no term edge can take it as its alias, and a mention never proposes a term edge.
+When the rows are themselves records of an entity, such as documents, each mention also links the two records. That link is an entity edge of type `MENTIONS`, from the document to the record it names. It is served like the other entity edges: in SQL and GraphQL, in Cypher, and in the records graph. It carries where in the text the name is (`span`), how it is written there (`spelling`) and the `score` of the match.
+
+`MENTIONS` is reserved. It comes from no table relationship and no term edge, and a mention never proposes a term edge.
 
 #### Placement and budget
 
@@ -189,31 +232,41 @@ Every registered relationship has a kind. Provisa suggests one from the relation
 | --- | --- | --- |
 | **Identity** | The referencing column names the same thing as the referenced column. A crosswalk, an is-equal mapping, or a foreign key where the referencing row _is_ that entity. | Equivalence — symmetric and transitive. A chain of identity relationships names one thing. Query planning and natural language treat the join as one subject. |
 | **Lookup** | Many-to-one onto the referenced table's key; the referenced row describes a value of the referencing row. A status-code table, a country reference table. | The referenced row's columns become attributes of the referencing entity; the join never multiplies rows. |
-| **Hierarchical** | The one side is the parent and the many side is the child, whichever way the foreign key is declared. Many-to-many hierarchies are junction-backed. Every hierarchy is transitive and acyclic; many-to-one hierarchies are also single-parent. | Ancestors and descendants at any depth. A one-to-one relationship cannot be hierarchical and is refused by name. |
+| **Hierarchical** | The one side is the parent and the many side is the child, whichever way the foreign key is declared. Many-to-many hierarchies are junction-backed. Every hierarchy is transitive and acyclic; many-to-one hierarchies are also single-parent. | Ancestors and descendants at any depth. A one-to-one relationship cannot be hierarchical and is refused. |
 | **Related** | Two different things, with no structural implication beyond the edge. | Nothing beyond the join itself. |
 
-Cardinality tells Provisa which kind to suggest. A one-to-one referencing column proposes identity — the rows describe the same thing in two places. A many-to-one column, a self-join, and every junction or shared-dimension proposal suggest related or hierarchical. Discovery always proposes a kind; every existing relationship without one is given its suggested kind at startup, unconfirmed.
+Cardinality tells Provisa which kind to suggest. A one-to-one referencing column proposes identity, since the rows describe the same thing in two places. A many-to-one column, a self-join, and every junction or shared-dimension proposal suggest related or hierarchical. Discovery always proposes a kind; every existing relationship without one is given its suggested kind at startup, unconfirmed.
 
 The kind checks run when you open Context Health and on a schedule. They look for relationships whose kind conflicts with the data: a lookup key that repeats or is missing, a hierarchy with cycles or a child with two parents in a many-to-one hierarchy, and table relationships named identically that disagree on kind. Each finding names the relationship.
 
 #### Term edges proposed from relationship kinds
 
-A table relationship between two grounded tables proposes a glossary edge between their terms. The kind decides the type:
+A hierarchical or lookup table relationship between two grounded tables proposes a glossary edge between their terms. The kind decides the type:
 
 | Kind | Proposed edge |
 | --- | --- |
 | Hierarchical | `PART_OF` — the one-side term is the whole |
-| Related | `RELATED_TO` |
 | Lookup | `VALID_VALUE_OF` |
+| Related | None. The term's page lists the relationship itself |
 | Identity | None — it resolves to one subject |
 
-However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship — the kind does it.
+However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship. The kind does that.
+
+`RELATED_TO` is for a person to state, or for an import to bring in. No table relationship proposes it.
+
+#### Table relationships on a term's page
+
+A term's **Relationships** section also lists the relationships its tables take part in, marked **From the data**. Each one shows its own name and the table or junction it comes from: `pet TREATED_BY vet, from pet_visits`. There is nothing to approve. You see a relationship when you may read every table behind it, the junction included.
 
 #### Entity map
 
-The Entities page leads with a map of the terms marked as entities, joined by the `PART_OF` and `RELATED_TO` edges between them. Each edge shows its alias when one is set. Expanding an entity drills into its grounded terms, then their columns and tables.
+The entity map is the ERD in its **Entities** view. **View ERD** on the Entities page opens it, narrowed to an entity if one is open. The ERD on Tables, Relationships and Schema has the same **Tables** and **Entities** switch, and each page remembers its own choice.
 
-The map is the entity schema. Entity records open from a hub row’s panel or a Cypher query under the `Entity` label.
+Each entity is one box for all the tables whose rows are that entity, whatever source or domain they come from. The button on the box expands it to its tables and collapses it again. A table that only refers to an entity, such as an order holding a customer's key, stays a table, outlined and joined to the box by a dashed line. A table that belongs to no entity is drawn as usual.
+
+Lines are the table relationships, drawn from the box and named as the relationship is. Several of one name between the same two boxes are one line with a count. A junction table is folded into its line, and choosing the line shows the junction and its columns. A term edge alone draws no line. You see only the tables you may read.
+
+The map is the entity schema. To see one record, choose an entity and use **Find a record** in its panel, as [Find and check a record](entity-resolution.md#find-and-check-a-record) describes.
 
 ## How terms are derived
 
@@ -239,7 +292,7 @@ The generic set covers attribute nouns (`name`, `date`, `status`, `type`, `amoun
 
 A derived term follows the column's **business name**: its alias when the modeler set one, and its physical name otherwise. When `usr_nm` is aliased to `user name`, the derived term is `user name`, where expanding `usr_nm` might have given `user number`.
 
-Aliasing a column is the stronger correction. An alias travels to every surface that reads the column (SQL, GraphQL, AI agents, the catalog), so the model describes itself correctly everywhere. Renaming the term fixes one catalog entry and leaves the column reading `usr_nm` for the next reader. The Draft banner in the UI says so: alias the column first, and rename the term only when the column name is right and the vocabulary isn't.
+Aliasing a column is the stronger correction. An alias travels to every surface that reads the column (SQL, GraphQL, AI clients, the catalog), so the model describes itself correctly everywhere. Renaming the term fixes one catalog entry and leaves the column reading `usr_nm` for the next reader. Alias the column first, and rename the term only when the column name is right and the vocabulary isn't.
 
 Re-aliasing a column re-derives its draft term, so the ontology follows the model and never asks for the same correction twice. Once a curator has added a definition, a relationship, an expert or a tag to a term, an alias edit leaves the column where it is, because that work is the curator's and it stays.
 
@@ -251,9 +304,9 @@ Without the cut, `user_by_name` would propose a Class `user name` that collides 
 
 ## Why approval and grounding matter
 
-Agents and other automation find the data they operate on through the ontology, and they cite it. An agent starts from a term a person approved. It follows a route down to data whose trust it can see, grounded or still waiting on an approval. It arrives at tables and columns it reads under its role's grants, row rules and masks. Every step of that route has a name an agent can put in a citation.
+AI and other automation find the data they operate on through the ontology, and they cite it. AI starts from a term a person approved. It follows a route down to data whose trust it can see, grounded or still waiting on an approval. It arrives at tables and columns it reads under its role's grants, row rules and masks. Every step of that route has a name AI can put in a citation.
 
-So two facts about a term decide what an agent can do with it. People set its **status**. Provisa computes its **grounding**. The page shows them as two separate chips, and you filter on each.
+So two facts about a term decide what AI can do with it. People set its **status**. Provisa computes its **grounding**. The page shows them as two separate chips, and you filter on each.
 
 ## Status
 
@@ -277,10 +330,10 @@ A term's grounding looks down its own paths to data. A path runs from the term, 
 | Grounding | Mark | Meaning |
 | --- | --- | --- |
 | **Grounded** | green ⏚ icon | Some path down has no draft term between the term and the data end. |
-| **Grounded · path pending approval** | muted ⏚ icon | Every path down has a draft term in between. Hover the icon: it reads "Reaches data, but only through terms not yet approved". |
+| **Grounded · via a draft** | muted ⏚ icon | Every path down has a draft term in between. Hover the icon: it reads "Reaches data, but only through terms not yet approved". |
 | **Not grounded** | none | No path reaches data. |
 
-The icon is the electrical-ground symbol. It sits in the term list beside the column count, on the term's page, before the term's name in the graphs, and in the graph legend. A grounded term's hover text says how far it reaches, for example "Grounded: reaches data in 3 columns"; a screen reader reads the same words.
+The icon is the electrical-ground symbol. It sits beside **Grounding** in a term's panel, before the term's name in the graphs, and in the graph legend. While a term is open, the narrowed term list shows it after each Concept's name. A Class or Property holds data of its own, so the list leaves the icon off those. With no term open, the list's **Grounded to** column says it in words. A grounded term's hover text says how far it reaches, for example "Grounded: reaches data in 3 columns"; a screen reader reads the same words.
 
 Some cases follow directly from the rule:
 
@@ -290,17 +343,17 @@ Some cases follow directly from the rule:
 - A second path that is clean is enough. A draft beside it changes nothing.
 - Deprecated and retired terms break the chain. A term whose only path ran through one stops being grounded, and its chips and filters say so.
 
-## What an agent sees
+## What AI sees {: #what-an-agent-sees }
 
-The MCP term search, SPARQL's vocabulary and every other agent-facing surface show an agent the same slice of the ontology:
+The MCP term search, SPARQL's vocabulary and every other surface for AI show it the same slice of the ontology:
 
 - an approved term on a path to data;
 - a defined draft term on a path to data that holds at least one approved term, marked draft;
 - an undefined term on such a path only as an anonymous hop, with no name or definition. Each hop stays distinct, so the shape of the route is unchanged.
 
-Nothing else reaches an agent. A chain with no approved term on it stays hidden, and so do terms that reach no data and deprecated or retired terms. People see every term on the Ontology page, with its status and its grounding.
+Nothing else reaches AI. A chain with no approved term on it stays hidden, and so do terms that reach no data and deprecated or retired terms. People see every term on the Ontology page, with its status and its grounding.
 
-Each search result carries the term's status and grounding, its columns and tables, its experts and its paths down to data. Every step on a path is a named term or an anonymous hop, and the data end lists what it is bound to. That route is what an agent follows and cites.
+Each search result carries the term's status and grounding, its columns and tables, its experts and its paths down to data. Every step on a path is a named term or an anonymous hop, and the data end lists what it is bound to. That route is what AI follows and cites.
 
 ### Deprecating a term
 
@@ -367,17 +420,9 @@ Relationships are directional. The UI shows both outgoing edges (this term → a
 
 The edges live in an associative table declared as a junction relationship. Its relationship-type column is the discriminator, so each type above is a separate Cypher relationship type between two term nodes. Nothing about it is ontology-specific: it is declared the way you would declare a junction over your own tables, and the same code reads it.
 
-### Term edge alias
-
-A term edge can carry an optional alias: a Cypher-convention name read from its from-term to its to-term. For example, a `RELATED_TO` edge from `company` to `person` might carry the alias `EMPLOYS`. Entity edges between hub rows of those two terms are then served under `EMPLOYS` rather than `RELATED_TO`.
-
-The meaning and inference come from the edge's type alone. `PART_OF` is hierarchical whether its alias says `SUBSIDIARY_OF` or anything else. The alias is a name you show to query authors; it changes nothing about how Provisa walks the graph.
-
-A steward adds an alias from the term's edit form. The entity map shows each edge by its alias when one is set.
-
 ## Building a glossary that grounds
 
-A term helps an agent only when it is grounded, meaning some path of relationships leads from it to a column or a table. Agents see only the terms on such paths, as [What an agent sees](#what-an-agent-sees) describes. A grounded term tells you where its data lives. An ungrounded one names an idea and leaves you to find the data yourself.
+A term helps AI only when it is grounded, meaning some path of relationships leads from it to a column or a table. AI sees only the terms on such paths, as [What AI sees](#what-an-agent-sees) describes. A grounded term tells you where its data lives. An ungrounded one names an idea and leaves you to find the data yourself.
 
 The relationship types you choose decide whether that path exists. Grounding runs from a broader term down to a narrower one. `revenue` reaches data because `order amount` is part of it and `order amount` holds a column. It never runs the other way, so `order amount` gains nothing from being part of `revenue`.
 
@@ -403,7 +448,7 @@ When you add or retype a relationship, the type picker lists Kind of, Part of an
 
 Related to is the last resort. Since it doesn't ground, a term whose only links are Related to reaches no data, however many of them it has. Treat each one as a placeholder for a pair you haven't resolved yet.
 
-To work through the placeholders, tick **Related to** above the term list, beside **Deprecated** and **To review**. The list narrows to terms with at least one Related to link, at either end. The book icon beside the box opens this section.
+To work through the placeholders, tick **Related to** above the term list, beside **Grounding** and **Visible to AI**. The list narrows to terms with at least one Related to link, at either end. The book icon beside the box opens this section.
 
 A term that reaches no data and has only Related to links shows a note on its page. The note says the pair may lack a term in between and names the shapes that would resolve it. It is guidance only. Nothing about the term is blocked.
 
@@ -425,7 +470,7 @@ Sometimes the term in between already exists, and you only need to retype the li
 
 ### Prefer the tightest shape
 
-The broader the new term, the less its grounding tells a reader. Party connects cake and candles as surely as cake decoration does. But a hub that broad also sits above the guest list, the venue and the music, so its grounding no longer says which data answers a question about candles. Cake decoration gives an agent a short path to the right columns. Party gives it a long path to many.
+The broader the new term, the less its grounding tells a reader. Party connects cake and candles as surely as cake decoration does. But a hub that broad also sits above the guest list, the venue and the music, so its grounding no longer says which data answers a question about candles. Cake decoration gives AI a short path to the right columns. Party gives it a long path to many.
 
 Start with component type and move down the list only when a tighter shape doesn't fit. Use a common genus or a common enumeration when the pair shares nothing narrower.
 
@@ -452,7 +497,7 @@ The assistant links terms that already exist, and it never adds a term. For ever
 The **Ontology quality** report measures the glossary from the model, by domain and by steward. Open it in the [Reports viewer](admin.md#reports-viewer). It reports:
 
 - the share of in-service terms that are grounded, with fully grounded terms and those pending approval counted apart;
-- the share that are approved and grounded, which are the terms an agent may use;
+- the share that are approved and grounded, which are the terms AI may use;
 - unresolved placeholders, meaning Related to links and the terms whose only links are Related to;
 - grounding precision, as the hops from each term to data and the number of paths that pass through a broad hub term;
 - terms grounded only through drafts, each with the term whose approval would ground it fully;
@@ -467,7 +512,7 @@ Drift is shown below the report and is computed from the model's version history
 
 A Concept has no columns or tables of its own. Use one for a business idea that spans several concrete terms, then wire it to the terms that do hold data. `revenue`, for example, might be a Concept, with `PART_OF` edges from `order amount`, `adjustment amount` and `refund amount`.
 
-A Concept that can't reach any column or table through the relationship graph names no data. It doesn't appear in agent term search or in metadata export, and **To review** lists it as *no data*. Domains apply to a Concept only. Every other term takes its domains from the tables it grounds or the columns it holds.
+A Concept that can't reach any column or table through the relationship graph names no data. It doesn't appear in AI term search or in metadata export, and **To review** lists it as *no data*. Domains apply to a Concept only. Every other term takes its domains from the tables it grounds or the columns it holds.
 
 ## PII on meanings
 
@@ -498,7 +543,7 @@ A column that keeps the tag through its own mark needs no confirmation. Moves th
 
 ## To review
 
-The ontology reports what needs your attention as findings. A term with any finding is **To review**, and the term list filters on it. A plain draft isn't a finding; drafts are the ontology's ordinary state. A term that reaches data only through drafts is one, because one approval would put it in front of agents.
+The ontology reports what needs your attention as findings. A term with any finding is **To review**, and the term list filters on it. A plain draft isn't a finding; drafts are the ontology's ordinary state. A term that reaches data only through drafts is one, because one approval would put it in front of AI.
 
 | Finding | What it means | The fix |
 | --- | --- | --- |
@@ -507,7 +552,7 @@ The ontology reports what needs your attention as findings. A term with any find
 | Tag on wrong kind | A term that isn't a Property carries a tag only a Property passes to columns. | Unmark the tag. |
 | Retirement blocked | A deprecated term is past its planned retirement but still holds columns or tables. | Retire it with a successor. |
 | No data | A draft Concept reaches no data. | Relate it to a term that holds data. |
-| Approved, not grounded | An approved term reaches no data, so no agent sees it. | Relate it to a term that holds data. |
+| Approved, not grounded | An approved term reaches no data, so AI does not see it. | Relate it to a term that holds data. |
 | Grounded · path pending approval | Every path down to data runs through a draft. The finding names the draft whose approval grounds the term. | Open that term and approve it. |
 
 Findings report; they change nothing until you act.
@@ -528,22 +573,47 @@ What counts is whether the business uses the word. An ETL batch identifier has a
 
 ## Working with the ontology
 
-Open **Context** in the navigation bar, then **Ontology**. The left panel lists every term with its role, its status unless it is approved, and its grounding chip. The **Status** and **Grounding** filters narrow the list by each, the **Deprecated** box shows or hides deprecated terms, **To review** narrows it to terms with findings, and **Related to** narrows it to terms with a Related to link. Click a term to open its panel.
+Open **Context** in the navigation bar, then **Ontology**. With no term open, the term list takes the full width of the page:
 
-The panel shows the term's role, its status and its grounding side by side, and for a Property its PII mark with the number of columns it covers. A muted ⏚ term names the drafts whose approval would ground it. A deprecated or retired term shows who changed its status and why. A term with findings opens with a **To review** section: click a finding to see what was found and the action that fixes it.
+| Column | What it shows |
+| --- | --- |
+| **Term** | The icon of the term's role and its name, with an eye icon when the term is To review. |
+| **Definition** | The first line of the definition. |
+| **Status** | Draft, Approved, Deprecated or Retired. |
+| **Grounded to** | The table or column the term is grounded to, as a link, and how many more there are, for example `+2`. A term with no table or column of its own shows its grounding instead: Grounded, Grounded · via a draft or Not grounded. |
+| **Relationships** | How many relationships the term has. |
+
+When the page is too narrow for every column, **Definition** is hidden first, then **Relationships**.
+
+These controls narrow the list, and they combine:
+
+- **Search** matches any text a row shows, and the whole definition.
+- The status pills beside the search box count the terms in each status. Click one to list only that status.
+- The **To review** pill, after the status pills, narrows the list to terms with findings. It appears only when there are some, or while it is on.
+- **Grounding** narrows the list to one grounding.
+- **Visible to AI** narrows it to the terms AI can see.
+- **Related to** narrows it to terms with a Related to link.
+
+Click a term to open its panel on the right. The list narrows to the names, and a deprecated or retired term keeps its status beside its name. Click another name to switch terms. Close the panel, or click the open term again, and the full list comes back with the same page, sort and filters.
+
+Click a related term in the panel to open it there. **Back to** and the previous term's name, at the top of the panel, returns you to the term you came from. The page address always names the open term, so you can copy it as a link. If you have unsaved edits, Provisa asks before leaving the term.
+
+The panel shows the term's role, its status and its grounding. For a Property, the PII button at the top of the panel shows whether the term is marked, and its tooltip gives the number of columns the mark covers. A muted ⏚ term names the drafts whose approval would ground it. A deprecated or retired term shows who changed its status and why. A term with findings opens with a **To review** section: click a finding to see what was found and the action that fixes it.
 
 ### Stewardship summary
 
-With no term open, the panel shows the stewardship summary. It lists the terms agents can see, the muted ⏚ terms each waiting on one approval with the term to approve, and the approved terms that reach no data. **Approve defined, grounded drafts** lists every draft that has a definition and is grounded; untick any whose definition isn't right, and approve the rest together. The clipboard button in the header brings the summary back.
+The stewardship summary is at the top of **Context**, then **Context Health**. It has three lists: the terms AI can see, the muted ⏚ terms each waiting on one approval with the term to approve, and the approved terms that reach no data. Each list has its own filter, and each term links to its panel on the Ontology page.
+
+**Approve defined, grounded drafts** lists every draft that has a definition and is grounded; untick any whose definition isn't right, and approve the rest together. You need the `glossary_rw` capability to see the button.
 
 ### Seeing the impact first
 
-Approving, retiring and binding a term each change what reaches data. Before any of them, the page shows what the action would change: how many terms become grounded, muted ⏚ or not grounded, and how many tables agents gain or lose a path to. For example, "Approving region makes 3 terms grounded and gives agents a path to 2 more tables". **Approve** opens the preview with its confirm button, **Retire** shows it under the successor you pick, and grounding a table in the edit form shows it under the table before you save.
+Approving, retiring and binding a term each change what reaches data. Before any of them, the page shows what the action would change: how many terms become grounded, muted ⏚ or not grounded, and how many tables AI gains or loses a path to. For example, "Approving region makes 3 terms grounded and gives AI a path to 2 more tables". **Approve** opens the preview with its confirm button, **Retire** shows it under the successor you pick, and grounding a table in the edit form shows it under the table before you save.
 
 **Edit** opens the whole term as one form. Save applies every change together.
 
 - **Rename** the term to change its wording without moving its columns. A term's name must be unique within each of its domains; creating or renaming a term is refused only when another term with the same name already belongs to one of its domains. Two terms may carry the same name when they belong to different domains.
-- **Add a definition** by typing one, or click the AI draft button to generate a starting point. The assistant is given each bound column's description and type, its table's name and description, and a few sample values read as you through the governed path—masks and redaction applied, none for a sensitive column. It is also given the definitions of related terms that have one. The draft defines the business concept, not the column, and it isn't saved until you save the form. Where a bound column's table cannot be read for samples—its source is unreachable, or your role cannot read it—the assistant drafts without that table's samples and names the tables that gave none.
+- **Add a definition** by typing one, or click the AI draft button to generate a starting point. The assistant is given each bound column's description and type, its table's name and description, and a few sample values read as you through the governed path, with masks and redaction applied and none for a sensitive column. It is also given the definitions of related terms that have one. The draft defines the business concept, not the column, and it isn't saved until you save the form. Where a bound column's table cannot be read for samples—its source is unreachable, or your role cannot read it—the assistant drafts without that table's samples and names the tables that gave none.
 - **Claim columns** to move columns from other terms onto this one, or pick **Move to term** beside one of its own columns. Each column belongs to one term. Key columns follow their Class and can't be moved. A Class claims identifier-tagged columns instead, under **Claim identifier columns**, as [Identifier columns a Class claims](#identifier-columns-a-class-claims) describes.
 - **Ground tables** on a Class, or remove them.
 - **Mark PII** on a Property.
@@ -554,7 +624,7 @@ Beside Edit, the panel offers the status actions the term allows: **Approve** a 
 
 From the ✨ menu, **Definitions** fills every blank definition in one pass and never overwrites a person's text. **Relationships** adds typed edges across the term list; proposals naming unknown terms, the same term twice or an unrecognized type are dropped. Each Related to it adds is listed for review, as [How the relationship assistant chooses](#how-the-relationship-assistant-chooses) describes. Both assistants work within the domains currently selected in the domain filter: what they read, propose and write is limited to those domains.
 
-The **Draft** banner on a term tells you whether it still needs a definition (alias the column or add one) or only your approval. A separate banner says when a term reaches no data. Relate it to a term that has data.
+Hover the **Draft** status in a term's panel to see whether the term still needs a definition (alias the column or add one) or only your approval. When a draft or approved term reaches no data, a note under **Grounding** says so. Relate the term to one that has data.
 
 ### Finding terms in documents and tables
 
@@ -594,7 +664,7 @@ The ontology is a schema you can query, named `ontology`, beside the `meta` sche
 |---|---|
 | `_terms` | Term, with its status, its grounding, its definition and whether it is a Class, a Property or both |
 | `_term_refs` | Binding of a Property to a column, with the column's table and domain |
-| `_term_edges` | Relationship between two terms, with its alias when one is set |
+| `_term_edges` | Relationship between two terms, with its type |
 | `_domains` | Domain a term belongs to |
 | `_experts` | Expert or author assigned to a term |
 | `_axioms` | Statement of the ontology in RDFS, OWL and SKOS |
@@ -647,14 +717,15 @@ The same statements are rows of `ontology._axioms` in SQL, and the kind-of pairs
 
 The domain filter, in the top bar of every query surface, selects the domains a session works in. It has two distinct effects depending on how you reference objects.
 
-A wildcard — a Cypher node or relationship pattern with no label or type, a variable-length path (`[*]` or `[*1..n]`), a SPARQL triple with an unbound predicate or class, a search, or a schema or catalog listing — reaches only the objects in your selected domains (system domains included). Whatever your role may read in other domains stays out of scope.
+A wildcard reaches only the objects in your selected domains (system domains included). Whatever your role may read in other domains stays out of scope. Wildcards are a Cypher node or relationship pattern with no label or type, a variable-length path (`[*]` or `[*1..n]`), a SPARQL triple with an unbound predicate or class, a search, and a schema or catalog listing.
 
-An explicit reference — a named label, relationship type, table, column, class or predicate — reaches whatever your role may read, regardless of which domains are selected. The filter never widens access; it only narrows what wildcards reach.
+An explicit reference (a named label, relationship type, table, column, class or predicate) reaches whatever your role may read, regardless of which domains are selected. The filter never widens access; it only narrows what wildcards reach.
 
 A query the product generates contains no wildcards. When you open a view as a query, or when Polly or the natural-language surface writes one, every label, relationship type, table and predicate is expanded from the view or the filter at generation time. The query returns the same result for anyone whose role can read those names, whatever their domain filter is set to.
 
 ## See also
 
+- [Entity Resolution and Master Data](entity-resolution.md) covers entities, golden records and external MDM systems.
 - [Metadata Export](metadata-export.md) covers how terms and relationships publish to external data catalogs.
 - [Column-Level Lineage](lineage.md) covers the lineage explorer and how a physical column reports the terms bound to it.
 
@@ -672,7 +743,7 @@ Five views expose the glossary's contents:
 | --- | --- |
 | `_terms` | Every term: its name, role (Class, Property, Concept), definition, status and grounding. |
 | `_term_refs` | Every term-to-column binding: the term name, the source, the table, and the column. |
-| `_term_edges` | Every relationship edge: source term, edge type, target term, and alias when one is set. |
+| `_term_edges` | Every relationship edge: source term, edge type and target term. |
 | `_domains` | Domain membership: the term name and each domain it belongs to. |
 | `_experts` | Expert assignments: the term name, user ID, and role (`expert` or `author`). |
 

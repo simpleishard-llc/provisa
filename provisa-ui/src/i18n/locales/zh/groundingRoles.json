@@ -5,9 +5,11 @@
       "identifier": "标识符",
       "attribute": "属性",
       "alias": "别名",
-      "key": "权威键"
+      "key": "权威键",
+      "locator": "同一性关系"
     },
-    "none": "不是来源",
+    "none": "排除",
+    "keepAttribute": "属性（保留值，不匹配）",
     "undecided": "未决定",
     "columnOf": "锚定 {{term}} · {{type}} · 建议：{{suggested}}",
     "typeUnknown": "类型未知",

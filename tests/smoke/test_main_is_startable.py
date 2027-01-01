@@ -58,7 +58,9 @@ from typing import Any
 import httpx
 import pytest
 
+from tests.embedded_pg import end_with_this_process
 from tests.integration.mcp_pin import principal_env, seat_principal
+from tests.launched_server import launch_server
 from provisa.core.port_lease import lease_ports
 from tests.smoke.installed_config import (
     installed_files_dir,
@@ -88,6 +90,12 @@ PET_SPECIES = ["cat", "cat", "dog", "lion", "lion", "lion", "rabbit"]
 # The smoke-pg source's own database and login on its embedded server (smoke.yaml): never the
 # control plane's database and login, which a configuration may not name as a source (REQ-2387).
 SOURCE_LOGIN = "smoke_source"
+
+# The smoke-pg source's table (_seed_source_pg), read through every front door as the pets are.
+ACCOUNT_SQL = "SELECT id, owner FROM public.smoke_accounts ORDER BY id"
+ACCOUNT_CYPHER = "MATCH (n:SmokeAccounts) RETURN n.owner AS owner ORDER BY owner"
+ACCOUNT_OWNERS = ["Ada", "Grace", "Linus"]
+ACCOUNTS = list(enumerate(ACCOUNT_OWNERS, start=1))
 
 
 def _seed_source_pg(password: str) -> str:
@@ -149,19 +157,20 @@ def _python(args: list[str], env: dict[str, str] | None = None) -> str:
 
 def _embedded_pg(datadir: Path) -> dict[str, str]:
     out = _python(["-m", "provisa.core.control_plane_pg", "start", str(datadir)])
+    # The server outlives the command that started it, and is this process's to end.
+    end_with_this_process(datadir)
     fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     return {k: fields[k] for k in ("PG_HOST", "PG_PORT", "PG_PASSWORD")}
 
 
 def _spawn(name: str, args: list[str], log_dir: Path, env: dict[str, str]) -> subprocess.Popen:
     log = (log_dir / f"{name}.log").open("wb")
-    return subprocess.Popen(
+    return launch_server(
         [sys.executable, *args],
         cwd=REPO,
         env=env,
         stdout=log,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
 
 
@@ -697,11 +706,7 @@ def test_the_app_loads_and_explore_runs_a_query(instance: Instance):
 # --- one known query through each front door --------------------------------------------------------
 
 
-def test_sql_over_http(instance: Instance):
-    assert [(r["id"], r["name"]) for r in _sql_rows(instance, PET_SQL)] == PETS
-
-
-def test_sql_over_pgwire(instance: Instance):
+def _pgwire_rows(instance: Instance, sql: str) -> list[tuple]:
     import psycopg
 
     with psycopg.connect(
@@ -713,54 +718,49 @@ def test_sql_over_pgwire(instance: Instance):
         autocommit=True,
         connect_timeout=30,
     ) as conn:
-        assert conn.execute(PET_SQL).fetchall() == PETS
+        return conn.execute(sql).fetchall()
 
 
-def test_graphql(instance: Instance):
+def _graphql_rows(instance: Instance, field: str, columns: str) -> list[dict[str, Any]]:
     resp = httpx.post(
         f"{instance.url}/data/graphql",
-        json={"query": "{ ps__pets { id name } }"},
+        json={"query": f"{{ {field} {{ {columns} }} }}"},
         headers=_headers(),
         timeout=_REQUEST_SECONDS,
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert "errors" not in body, body
-    assert [(p["id"], p["name"]) for p in body["data"]["ps__pets"]] == PETS
+    return body["data"][field]
 
 
-def test_cypher_over_http(instance: Instance):
+def _cypher_http_rows(instance: Instance, query: str) -> list[dict[str, Any]]:
     resp = httpx.post(
         f"{instance.url}/data/cypher",
-        json={"query": PET_CYPHER},
+        json={"query": query},
         headers=_headers(),
         timeout=_REQUEST_SECONDS,
     )
     assert resp.status_code == 200, resp.text
-    assert [r["name"] for r in resp.json()["rows"]] == PET_NAMES
+    return resp.json()["rows"]
 
 
-def test_cypher_over_bolt(instance: Instance):
+def _bolt_rows(instance: Instance, query: str) -> list[Any]:
     from neo4j import GraphDatabase
 
     driver = GraphDatabase.driver(f"bolt://127.0.0.1:{instance.bolt}", auth=(ADMIN, ""))
     try:
         with driver.session() as session:
-            assert [r["name"] for r in session.run(PET_CYPHER)] == PET_NAMES
+            return list(session.run(query))
     finally:
         driver.close()
 
 
-def test_sparql(instance: Instance):
-    # Known issue of 518 (lead/release-518-known-issues.md): SPARQL cannot read a column grounded
-    # as an entity's name. pets.name is the pet entity's name (config/provisa-install.yaml,
-    # REQ-2281), and REQ-2163 publishes it under /vocab/term/pet, which answers '1' for each name on
-    # 518; the fix goes to main. This check reads pets.species instead: a column no term or entity
-    # grounds, so SPARQL publishes it under the table's own predicate, #species, with the demo's
-    # known values.
+def _sparql_values(instance: Instance, table: str, column: str) -> list[str]:
+    """The values of one table predicate (``/vocab/pet-store/<table>#<column>``), in order."""
     query = (
-        f"SELECT ?species WHERE {{ ?p <http://localhost:{instance.api}/vocab/pet-store/pets#species> "
-        "?species } ORDER BY ?species"
+        f"SELECT ?v WHERE {{ ?s <http://localhost:{instance.api}/vocab/pet-store/{table}#{column}> "
+        "?v } ORDER BY ?v"
     )
     resp = httpx.post(
         f"{instance.url}/data/sparql",
@@ -773,10 +773,10 @@ def test_sparql(instance: Instance):
         timeout=_REQUEST_SECONDS,
     )
     assert resp.status_code == 200, resp.text
-    assert [b["species"]["value"] for b in resp.json()["results"]["bindings"]] == PET_SPECIES
+    return [b["v"]["value"] for b in resp.json()["results"]["bindings"]]
 
 
-def test_grpc(instance: Instance):
+def _grpc_rows(instance: Instance, method_name: str) -> list[Any]:
     """A streamed Query RPC, its messages from server reflection. The published .proto is not used:
     on this demo it does not compile (SAssignmentsByBreedParams has breed_name beside breedName,
     which protoc refuses as a JSON name conflict), a defect of its own."""
@@ -801,7 +801,7 @@ def test_grpc(instance: Instance):
         for raw in reversed(described.file_descriptor_response.file_descriptor_proto):
             pool.Add(descriptor_pb2.FileDescriptorProto.FromString(raw))
         service = pool.FindServiceByName(SERVICE_NAME)
-        method = next(m for m in service.methods if m.name == "QueryPsPets")
+        method = next(m for m in service.methods if m.name == method_name)
         request_class = GetMessageClass(method.input_type)
         row_class = GetMessageClass(method.output_type)
         rpc = channel.unary_stream(
@@ -809,13 +809,12 @@ def test_grpc(instance: Instance):
             request_serializer=request_class.SerializeToString,
             response_deserializer=row_class.FromString,
         )
-        rows = list(rpc(request_class(), metadata=metadata, timeout=_REQUEST_SECONDS))
+        return list(rpc(request_class(), metadata=metadata, timeout=_REQUEST_SECONDS))
     finally:
         channel.close()
-    assert sorted((r.id, r.name) for r in rows) == PETS  # pyright: ignore[reportAttributeAccessIssue]
 
 
-def test_flight_sql(instance: Instance):
+def _flight_sql_rows(instance: Instance, sql: str) -> list[tuple]:
     import adbc_driver_flightsql.dbapi as flight_sql
 
     with (
@@ -825,19 +824,19 @@ def test_flight_sql(instance: Instance):
         ) as conn,
         conn.cursor() as cursor,
     ):
-        cursor.execute(PET_SQL)
-        assert cursor.fetchall() == PETS
+        cursor.execute(sql)
+        return cursor.fetchall()
 
 
-def test_rest(instance: Instance):
+def _rest_rows(instance: Instance, table: str) -> list[dict[str, Any]]:
     resp = httpx.get(
-        f"{instance.url}/data/rest/pet-store/pets", headers=_headers(), timeout=_REQUEST_SECONDS
+        f"{instance.url}/data/rest/pet-store/{table}", headers=_headers(), timeout=_REQUEST_SECONDS
     )
     assert resp.status_code == 200, resp.text
-    assert sorted((p["id"], p["name"]) for p in resp.json()["data"]) == PETS
+    return resp.json()["data"]
 
 
-def test_mcp(instance: Instance):
+def _mcp_rows(instance: Instance, sql: str) -> list[dict[str, Any]]:
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
@@ -846,13 +845,103 @@ def test_mcp(instance: Instance):
         async with streamable_http_client(url) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
-                result = await session.call_tool("run_sql", {"sql": PET_SQL, "role": ADMIN})
+                result = await session.call_tool("run_sql", {"sql": sql, "role": ADMIN})
                 text = "".join(getattr(c, "text", "") for c in result.content)
                 assert not result.isError, text
                 return json.loads(text)
 
-    answer = asyncio.run(call())
-    assert [(r["id"], r["name"]) for r in answer["rows"]] == PETS
+    return asyncio.run(call())["rows"]
+
+
+def test_sql_over_http(instance: Instance):
+    assert [(r["id"], r["name"]) for r in _sql_rows(instance, PET_SQL)] == PETS
+
+
+def test_sql_over_pgwire(instance: Instance):
+    assert _pgwire_rows(instance, PET_SQL) == PETS
+
+
+def test_graphql(instance: Instance):
+    assert [(p["id"], p["name"]) for p in _graphql_rows(instance, "ps__pets", "id name")] == PETS
+
+
+def test_cypher_over_http(instance: Instance):
+    assert [r["name"] for r in _cypher_http_rows(instance, PET_CYPHER)] == PET_NAMES
+
+
+def test_cypher_over_bolt(instance: Instance):
+    assert [r["name"] for r in _bolt_rows(instance, PET_CYPHER)] == PET_NAMES
+
+
+def test_sparql(instance: Instance):
+    # Known issue of 518 (lead/release-518-known-issues.md): SPARQL cannot read a column grounded
+    # as an entity's name. pets.name is the pet entity's name (config/provisa-install.yaml,
+    # REQ-2281), and REQ-2163 publishes it under /vocab/term/pet, which answers '1' for each name on
+    # 518; the fix goes to main. This check reads pets.species instead: a column no term or entity
+    # grounds, so SPARQL publishes it under the table's own predicate, #species, with the demo's
+    # known values.
+    assert _sparql_values(instance, "pets", "species") == PET_SPECIES
+
+
+def test_grpc(instance: Instance):
+    rows = _grpc_rows(instance, "QueryPsPets")
+    assert sorted((r.id, r.name) for r in rows) == PETS
+
+
+def test_flight_sql(instance: Instance):
+    assert _flight_sql_rows(instance, PET_SQL) == PETS
+
+
+def test_rest(instance: Instance):
+    assert sorted((p["id"], p["name"]) for p in _rest_rows(instance, "pets")) == PETS
+
+
+def test_mcp(instance: Instance):
+    assert [(r["id"], r["name"]) for r in _mcp_rows(instance, PET_SQL)] == PETS
+
+
+# --- the same read of the direct PostgreSQL source through each front door --------------------------
+# The pets above are SQLite's. A direct PostgreSQL source takes other paths: on 518 to 521 GraphQL
+# over HTTP failed on it on an installed host (report install-host-missing-module), unseen because
+# only SQL over HTTP read it here.
+
+
+def test_sql_over_pgwire_reads_postgresql(instance: Instance):
+    assert _pgwire_rows(instance, ACCOUNT_SQL) == ACCOUNTS
+
+
+def test_graphql_reads_postgresql(instance: Instance):
+    rows = _graphql_rows(instance, "ps__smokeAccounts", "id owner")
+    assert [(r["id"], r["owner"]) for r in rows] == ACCOUNTS
+
+
+def test_cypher_over_http_reads_postgresql(instance: Instance):
+    assert [r["owner"] for r in _cypher_http_rows(instance, ACCOUNT_CYPHER)] == ACCOUNT_OWNERS
+
+
+def test_cypher_over_bolt_reads_postgresql(instance: Instance):
+    assert [r["owner"] for r in _bolt_rows(instance, ACCOUNT_CYPHER)] == ACCOUNT_OWNERS
+
+
+def test_sparql_reads_postgresql(instance: Instance):
+    assert _sparql_values(instance, "smoke_accounts", "owner") == ACCOUNT_OWNERS
+
+
+def test_grpc_reads_postgresql(instance: Instance):
+    rows = _grpc_rows(instance, "QueryPsSmokeAccounts")
+    assert sorted((r.id, r.owner) for r in rows) == ACCOUNTS
+
+
+def test_flight_sql_reads_postgresql(instance: Instance):
+    assert _flight_sql_rows(instance, ACCOUNT_SQL) == ACCOUNTS
+
+
+def test_rest_reads_postgresql(instance: Instance):
+    assert sorted((r["id"], r["owner"]) for r in _rest_rows(instance, "smoke_accounts")) == ACCOUNTS
+
+
+def test_mcp_reads_postgresql(instance: Instance):
+    assert [(r["id"], r["owner"]) for r in _mcp_rows(instance, ACCOUNT_SQL)] == ACCOUNTS
 
 
 # --- a read from each source ------------------------------------------------------------------------
@@ -903,12 +992,7 @@ def test_source_parquet(instance: Instance):
 
 
 def test_source_embedded_postgresql(instance: Instance):
-    rows = _sql_rows(instance, "SELECT id, owner FROM public.smoke_accounts ORDER BY id")
-    assert rows == [
-        {"id": 1, "owner": "Ada"},
-        {"id": 2, "owner": "Grace"},
-        {"id": 3, "owner": "Linus"},
-    ]
+    assert [(r["id"], r["owner"]) for r in _sql_rows(instance, ACCOUNT_SQL)] == ACCOUNTS
 
 
 # --- governance -------------------------------------------------------------------------------------

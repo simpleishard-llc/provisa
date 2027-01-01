@@ -13,6 +13,7 @@
 // Metrics page and the Context group's read-only one. Editing it needs the edit right in every
 // one of its domains.
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "../../test-utils/render";
 import userEvent from "@testing-library/user-event";
@@ -32,6 +33,7 @@ function metric(name: string, domains: string[], isPublic = false): Metric {
     domains,
     owners: [],
     public: isPublic,
+    ...noMetricLinks("SUM(orders.amount)"),
   };
 }
 
@@ -42,7 +44,11 @@ const METRICS: Metric[] = [
   metric("headcount", ["hr"], true),
 ];
 
-const auth = vi.hoisted(() => ({ role: { id: "analyst" }, domainAccess: ["*"] as string[] }));
+const auth = vi.hoisted(() => ({
+  role: { id: "analyst" },
+  domainAccess: ["*"] as string[],
+  capabilities: [] as string[],
+}));
 vi.mock("../../context/AuthContext", () => ({ useAuth: () => auth }));
 
 // The navbar's selection: sales checked of sales, finance and hr.

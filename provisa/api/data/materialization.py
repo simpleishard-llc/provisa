@@ -21,11 +21,12 @@ read, never leaving the statement rewritten to a cache table that was not writte
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ from provisa.core import identity_caches
 from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import SourceUnavailable
 from provisa.federation.model_answers import answers_in_force
+from provisa.security.source_errors import source_errors
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -66,10 +68,14 @@ class _StatementHot:
     """The hot tier as one statement sees it (REQ-230, REQ-236): the hot rows of the tables it
     reads — the ids the pipeline resolved for it — each under its table's id, and rows it fetched
     held under the reading table's id for the next statement. A name the tables do not carry
-    exactly once is not held: the rows are substituted into this statement only."""
+    exactly once is not held: the rows are substituted into this statement only. Nor are rows
+    fetched with no ``reading`` (``HotTableManager.reading``) taken before the fetch."""
 
-    def __init__(self, hot_mgr: Any, state: Any, table_ids: Iterable[int]) -> None:
+    def __init__(
+        self, hot_mgr: Any, state: Any, table_ids: Iterable[int], reading: Any = None
+    ) -> None:
         self.manager = hot_mgr
+        self.reading = reading
         read = set(table_ids)
         index = _table_index(state)
         names: dict[str, set[int]] = {}
@@ -86,7 +92,7 @@ class _StatementHot:
 
     def holds(self, tn: str) -> bool:
         """Whether rows fetched for ``tn`` are held for the next statement."""
-        return self.manager is not None and tn in self._ids
+        return self.reading is not None and tn in self._ids
 
     def hold(
         self,
@@ -121,7 +127,7 @@ class _StatementHot:
             column_types=column_types,
             is_api=True,
         )
-        self.manager.hold(entry)
+        self.manager.hold(entry, self.reading)
         return entry
 
 
@@ -499,21 +505,23 @@ def _semantic_table(meta: Any, alias: str | None = None) -> exp.Table:
     )
 
 
-async def _join_keys(join, ctx, role_id: str) -> list:
+async def _join_keys(join, ctx, read: Callable[[exp.Expr], Awaitable[list]]) -> list:
     """The values a join or an ``IN (SELECT ...)`` gives a parameter (REQ-1986): ``join.query``,
-    the read the binder derived from the statement, sent through the one pipeline as ``role_id``
-    -- each governed relation in it read again as the registered table it is -- so the role's
-    row rules choose the rows and its masks the values the source is asked for."""
-    from provisa.compiler.governed_relation import relations
-    from provisa.core.request_context import current_session_vars
-    from provisa.pgwire._pipeline import _execute_plan
-    from provisa.pgwire.own_statement import govern_own_statement
+    the read the binder derived from the governed statement, read by ``read`` as a step of that
+    statement -- each governed relation in it as governance put it, over the registered table it
+    reads -- so the role's row rules choose the rows and its masks the values the source is asked
+    for. It is never governed again: a view a rule reads stands in it as its definition, which
+    names its tables as their source does (``view_read.expand_rule_views``, REQ-1893)."""
+    from provisa.compiler.governed_relation import reads_now, relations
 
     # The binder's tree (REQ-913), copied: ``join`` keys the values handed back, so its own tree
     # is never rewritten.
     tree = join.query.copy()
     for relation in relations(tree):
         table = relation.table
+        if reads_now(table):
+            # A rule's own relation, as governance put it: of a table the role need not be served.
+            continue
         metas = [
             m
             for m in ctx.tables.values()
@@ -525,11 +533,9 @@ async def _join_keys(join, ctx, role_id: str) -> list:
             raise LookupError(
                 f"{table.name!r}, read for a parameter's values, is not in the role's model"
             )
-        relation.relation.replace(_semantic_table(metas[0], relation.alias))
-    # A view's own rules stay in it, under governance's names: Provisa's own (REQ-266).
-    plan = await govern_own_statement(tree, role_id, session_vars=current_session_vars.get())
-    result = await _execute_plan(plan)
-    return [row[0] for row in result.rows]
+        # The governed statement's own name for it, which the step is lowered from.
+        table.replace(_semantic_table(metas[0], table.alias or None))
+    return await read(tree)
 
 
 def fed_join_parameters(state, table_ids: Iterable[int], tree: exp.Expr) -> set[str]:
@@ -584,14 +590,15 @@ async def bind_statement(
     state,
     ctx,
     table_ids: Iterable[int],
-    role_id: str,
+    read_keys: Callable[[exp.Expr], Awaitable[list]],
     parameters: set[str],
 ):
     """REQ-1986: the one step that binds the parameters of the tables a governed statement reads
     (``nf_extractor.bind_parameters``), for every surface: what each read is asked for, with a
     join's distinct values read first and the calls capped by the operator's setting. Returns
     ``nf_extractor.Bound``, whose statement is ``tree`` bound in place (REQ-913).
-    ``parameters``: the parameter columns that bind here."""
+    ``parameters``: the parameter columns that bind here. ``read_keys``: the rows' first values
+    of a read cut out of the governed statement, routed as a step of it (:func:`_join_keys`)."""
     from provisa.compiler.nf_extractor import bind_parameters
     from provisa.core import settings_registry
     from provisa.core.parameter_binding import CALLS_SETTING
@@ -614,7 +621,7 @@ async def bind_statement(
         real=_real_parameters(state, table_ids),
         cap=settings_registry.value(CALLS_SETTING),
     )
-    keys = {join: await _join_keys(join, ctx, role_id) for join in binding.joins}
+    keys = {join: await _join_keys(join, ctx, read_keys) for join in binding.joins}
     return binding.bound(keys)
 
 
@@ -671,7 +678,12 @@ def landing_ttl(table: dict, state, endpoint_ttl: int | None = None) -> int:  # 
     its source or the organisation says, unless the table itself sets a TTL; then the rows each
     set of arguments answers are reused for it. Any other table's is the first one set of its own,
     its source's, the response cache's default and, for an API endpoint, the endpoint's. A TTL of
-    0 is set: the rows are never kept."""
+    0 is set: the rows are never kept. A read live (``core.read_live``, REQ-2471) keeps and
+    reuses none: 0."""
+    from provisa.core.read_live import live
+
+    if live():
+        return 0
     own = table.get("cache_ttl")
     if own is not None:
         return int(own)
@@ -965,14 +977,17 @@ async def _answer_live(
     a column keeps its ``registered`` type (:func:`_registered_value_types`) where the table
     registers it: the landing type of an API column is a projection of it (a jsonb column lands as text)."""
     from provisa.api_source.engine_cache import ensure_cache_schema
+    from provisa.codesource.landed import CodeRead
     from provisa.executor.redirect import RedirectConfig
 
     read = await answer()
-    if len(read.rows) <= RedirectConfig.from_env().threshold:
+    code_read = isinstance(read, CodeRead)
+    count = read.num_rows if code_read else len(read.rows)
+    if count <= RedirectConfig.from_env().threshold:
         names = [name for name, _ in read.columns]
         types = {name: registered.get(name, landed) for name, landed in read.columns}
         values_cte_entries[tn] = InlineRows(read.rows, names, column_types=types)
-        log.warning("[MAT] live %s: %d rows inline", tn, len(read.rows))
+        log.warning("[MAT] live %s: %d rows inline", tn, count)
         return
     scratch = _STATEMENT_SCRATCH.get()
     if scratch is None:
@@ -981,12 +996,24 @@ async def _answer_live(
     scratch_tbl = f"scratch__{secrets.token_hex(12)}"
     with engine.isolated_sync() as _c:
         ensure_cache_schema(_c, cache_loc)
+    # REQ-2194: a code table's rows are the worker's Arrow, appended as it is to the table this
+    # statement alone reads where the engine's store takes Arrow.
+    as_arrow = code_read and engine.takes_arrow
     await engine.land_source_table(
-        schema=cache_loc.schema, table=scratch_tbl, columns=read.columns, rows=read.rows
+        schema=cache_loc.schema,
+        table=scratch_tbl,
+        columns=read.columns,
+        rows=[] if as_arrow else read.rows,
     )
     scratch.append((cache_loc, scratch_tbl))
+    if as_arrow:
+        with source_errors(of_a_role=True):  # REQ-2087: no rule of the role has read the rows
+            batch = await asyncio.to_thread(read.arrow)
+        await engine.append_arrow(
+            schema=cache_loc.schema, table=scratch_tbl, columns=read.columns, batch=batch
+        )
     cache_rewrites[tn] = (cache_loc, scratch_tbl)
-    log.warning("[MAT] live %s: %d rows → scratch %s", tn, len(read.rows), scratch_tbl)
+    log.warning("[MAT] live %s: %d rows → scratch %s", tn, count, scratch_tbl)
 
 
 async def drop_scratch(scratch, state) -> None:  # REQ-1986
@@ -2322,7 +2349,10 @@ async def _materialize_api_to_engine_cache(
     values_cte_entries: dict = {}
     dropped_tables: dict[str, str] = {}
     table_ids = tuple(table_ids)
-    hot_mgr = getattr(state, "hot_manager", None)
+    from provisa.core.read_live import live
+
+    # REQ-2471: a read live answers from no rows held hot, and holds none it fetches.
+    hot_mgr = None if live() else getattr(state, "hot_manager", None)
     reads = [r for r in statement_reads(state, exec_tree, table_ids, read_args) if r.row]
     if not reads:
         return cache_rewrites, values_cte_entries, dropped_tables
@@ -2350,6 +2380,42 @@ async def _materialize_api_to_engine_cache(
         await stage.materialize(read, given[read.key], landed, inline)
         _put_in_for(read, landed, inline, cache_rewrites, values_cte_entries)
     return cache_rewrites, values_cte_entries, dropped_tables
+
+
+def promote_on_read(state, tree: exp.Expr, table_ids: Iterable[int], *, by_engine: bool) -> None:
+    """REQ-236: the statement ``tree``, as it was routed, reads tables of ``table_ids``. When the
+    engine runs it (``by_engine``), each small candidate for the hot tier it reads is loaded whole
+    into it for the next one, in the background. One sent straight to its source promotes only the
+    tables declared ``hot: true``. A write promotes nothing: rows read beside it may be those
+    before it. Nor does a read not made of the source in place (the operator's floor, REQ-030, or
+    an engine that reaches the source only by replicating it): the tier loads from the source."""
+    from provisa.compiler.write_admission import the_write
+    from provisa.federation.strategy import engine_attaches
+
+    manager = getattr(state, "hot_manager", None)
+    if manager is None:
+        return
+    promotable = manager.promotable_of(table_ids, by_engine=by_engine)
+    if not promotable:
+        return
+    engine = state.federation_engine
+    index = _table_index(state)
+    wanted = [
+        i
+        for i in promotable
+        if i not in state.replica_routes.floored
+        and not index.row(i).get("row_materialize")
+        and engine_attaches(engine, state.source_types[index.row(i)["source_id"]])
+    ]
+    if not wanted or the_write(tree) is not None:  # pyright: ignore[reportArgumentType]  # sqlglot stub types Expr apart from Expression
+        return
+    unlanded = _unlanded_code_tables(state, wanted, tree)  # REQ-2100: its rows are its arguments'
+    # A table a materialized view or rows put in stand for is not read.
+    read = {r.row["id"] for r in statement_reads(state, tree, wanted) if r.row is not None}
+    for table_id in wanted:
+        if table_id in unlanded or table_id not in read:
+            continue
+        spawn_background(manager.promote_on_read(engine, table_id), name="hot-table-promote")
 
 
 @dataclass(frozen=True)
@@ -2529,7 +2595,7 @@ class _ApiStage:
                 gql_reg,
                 gql_tbl,
                 self.state,
-                self._held(table),
+                await self._held(table, whole=not resolved),
                 self.hot_threshold,
                 landed,
                 inline,
@@ -2546,7 +2612,7 @@ class _ApiStage:
                 grpc_reg,
                 grpc_query,
                 self.state,
-                self._held(table),
+                await self._held(table, whole=not nf_args),
                 self.hot_threshold,
                 landed,
                 inline,
@@ -2554,10 +2620,13 @@ class _ApiStage:
                 registration=table,
             )
 
-    def _held(self, table: dict) -> _StatementHot:
-        """The hot tier for rows fetched for ``table``: held under its own id, whatever other table
-        of its name the statement reads."""
-        return _StatementHot(self.hot.manager, self.state, (table["id"],))
+    async def _held(self, table: dict, *, whole: bool) -> _StatementHot:
+        """The hot tier for rows fetched for ``table`` after this: held under its own id, whatever
+        other table of its name the statement reads. Not held unless ``whole``: rows fetched under
+        arguments are not the table's."""
+        manager = self.hot.manager
+        reading = await manager.reading(table["id"]) if manager is not None and whole else None
+        return _StatementHot(manager, self.state, (table["id"],), reading)
 
     async def _endpoint_rows(
         self,
@@ -2575,7 +2644,7 @@ class _ApiStage:
             read.name,
             endpoint,
             self.state,
-            self._held(table),
+            await self._held(table, whole=not any(c.param_type for c in endpoint.columns)),
             self.hot_threshold,
             {"_params_hash", "_cached_at"},
             landed,

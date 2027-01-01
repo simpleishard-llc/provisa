@@ -68,7 +68,8 @@ def refused_zone(engine: str, zone: StatementZone) -> PostgresError:
 #: its text, or the clock. The cost of matching one that does not depend on it is a refusal.
 _ZONE_MATTERS = re.compile(
     r"::|\b(?:TRY_)?CAST\b|\bEXTRACT\b|\bDATE\w*|\bTO_\w+|\bSTRFTIME\b|\bFORMAT\w*|\bTIME\w*"
-    r"|\bNOW\b|\bCURRENT_\w+|\bLOCALTIME\w*|\bAGE\b|\bMAKE_\w+|\bAT\s+TIME\s+ZONE\b",
+    r"|\bNOW\b|\b(?:GET_)?CURRENT_\w+|\bLOCALTIME\w*|\bAGE\b|\bMAKE_\w+|\bAT\s+TIME\s+ZONE\b"
+    r"|\bTRANSACTION_TIMESTAMP\b",
     re.IGNORECASE,
 )
 

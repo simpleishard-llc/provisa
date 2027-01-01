@@ -6,7 +6,7 @@ Commands are one of the ways to write business logic in Provisa. See [Business L
 
 A command is a **governed RPC**. Its inputs and outputs are declared, typed, validated, traced and wired into lineage. An ad-hoc ETL step, an ungoverned curl call or a subprocess has none of that.
 
-Every command returns a dataset — a list of typed rows. A mutation is no different: its return rows describe what changed. A command declared with no output columns returns an empty dataset, not an error.
+Every command returns a dataset, which is a list of typed rows. A mutation's rows describe what changed. A command declared with no output columns returns an empty dataset.
 
 ## Implementation kinds
 
@@ -84,7 +84,7 @@ one `result_set` argument (a pet relation) plus optional scalar args, and return
 
 Pass a SQL literal where a command expects a scalar. Provisa reads it like PostgreSQL reads
 an unknown-typed literal: by the declared parameter's own input function. `random_python_set('10')`
-reads `'10'` as an integer — the same conversion `SELECT '10'::integer` performs. The literal
+reads `'10'` as an integer, the conversion `SELECT '10'::integer` performs. The literal
 `'5.5'` passed to a `double` parameter becomes the float `5.5`.
 
 ```sql
@@ -101,15 +101,15 @@ A literal that cannot be converted raises with PostgreSQL's error code:
 | `22003` | Value out of range for the type | `random_python_set('99999999999')` → too large for `integer` |
 | `22008` | Date/time field value out of range | a date command called with `'2026-13-01'` |
 
-Non-literal values — a Cypher string or a SQL `TRUE` — are checked as-is against the declared type, not re-read by the input function.
+Non-literal values, such as a Cypher string or a SQL `TRUE`, are checked against the declared type as they are.
 
 ### 2. One dataset argument
 
 A `result_set` argument accepts three forms, all of which read only the argument's declared columns and apply the calling role's row-level security and column masks.
 
-Provisa reads the relation whole, up to the caller's hard row cap. For roles with a `max_rows` limit that cap applies; for roles without one the server's default limit applies. A relation that exceeds the cap is refused by name before the command runs.
+Provisa reads the relation whole, up to the caller's hard row cap. For roles with a `max_rows` limit that cap applies; for roles without one the server's default limit applies. A relation that exceeds the cap is refused before the command runs.
 
-**Logical served name.** The name must be `schema.table` — the name SQL reads it by in the
+**Logical served name.** The name must be `schema.table`, the name SQL reads it by in the
 served model. Physical three-part names (`source.schema.table`) are refused.
 
 ```sql
@@ -135,7 +135,7 @@ SELECT * FROM label_pets(
 );
 ```
 
-The same three forms work on every surface — GraphQL, pgwire, REST, gRPC, Bolt, Arrow Flight and MCP — by passing the value as a string under the argument's name.
+The same three forms work over GraphQL, pgwire, REST, gRPC, Bolt, Arrow Flight and MCP. Pass the value as a string under the argument's name.
 
 A `table_ref` argument works differently: it accepts only a `schema.table` name. Provisa passes that name (plus a minted token and connection details) to the callable, which fetches the data itself. Passing a query string or a JSON array to a `table_ref` argument fails with `functions.table_ref_not_a_table`.
 
@@ -372,6 +372,31 @@ and a `binding` with `target` and `method` keys instead of `callable`:
       - {name: embedding, type: text}
       - {name: geo, type: text}
 ```
+
+### What a command says about itself {: #command-hints }
+
+A caller often wants to know what a command is like before calling it, especially when the caller is an AI model. You can declare four things, each `true` or `false`:
+
+| Hint | Meaning when true |
+|---|---|
+| `deterministic` | The same input gives the same answer |
+| `idempotent` | Calling it twice does no more than calling it once |
+| `reversible` | What it changes can be undone |
+| `reaches_outside` | It calls a service Provisa does not run |
+
+```yaml
+functions:
+  - name: label_pets
+    hints:
+      deterministic: true
+      reaches_outside: false
+```
+
+A hint you leave out reads as not declared. Hints only inform the caller. No right or approval depends on one. MCP clients receive `idempotent`, `reversible` and `reaches_outside` as tool annotations. In SQL all four are columns of `meta.tracked_functions` and `meta.tracked_webhooks`.
+
+An [agent](define-an-agent.md) called as a command never declares `deterministic`. Provisa works it out from the agent's steps.
+
+Provisa adds what it can see for itself. It knows whether the command writes and whether a model was used in it, and past calls give the usual time and cost. You see both kinds together on the Commands page.
 
 ### Admin UI
 
@@ -619,7 +644,7 @@ it is off:
 - calling an existing command of either kind is refused, with HTTP 403 and the code
   `functions.host_code_refused`.
 
-The setting belongs to the operator, never to an organization. It is on the Deployment settings page
+Only the operator can set it. It is on the Deployment settings page
 under Security, and can also be set in the config file or the environment:
 
 ```yaml
@@ -742,13 +767,50 @@ SELECT ?step ?label ?key ?relationship WHERE {
 } ORDER BY ?step
 ```
 
-Each triple gives one argument a literal value, and an argument with a default may be left out. Each output column the command declares binds the variable of its name, and a null leaves that variable unbound. A command that changes data, or that declares no output columns, is refused by name, and so is any other service.
+Each triple gives one argument a literal value, and an argument with a default may be left out. Each output column the command declares binds the variable of its name, and a null leaves that variable unbound. A command that changes data, or that declares no output columns, is refused, and so is any other service.
 
 SQL is the one language you cannot exclude. Every other surface compiles to SQL, so a command targeted only to Cypher still has a SQL binding.
 
 A variant that returns a different result shape is its own command. When APOC's `apoc.text.join` returns a plain string but your general `text_join` command returns a row set, those are two commands with two implementations. Producing results in the shape the caller expects is the command developer's responsibility. A command binding is a name. Arguments, governance and grants are declared once on the command, and every binding shares them.
 
 One term to keep separate: a term binding attaches an ontology term to a column, visible on the column's **Bound columns** tab. That is a different mechanism. Always write "command binding" in full.
+
+### A template for the result
+
+The MCP command binding can name a template: one HTML file the command's result is shown in, with the output columns it needs. Set it on the command's Bindings tab, or in the config file:
+
+```yaml
+functions:
+  - name: change_map
+    # ...
+    output_columns:
+      - {name: initiative, type: text}
+      - {name: group, type: text}
+      - {name: severity, type: integer}
+    language_bindings:
+      mcp:
+        template:
+          name: change_map.html
+          columns: [initiative, group, severity]
+          html: |
+            <ul id="map"></ul>
+            <script>
+              window.addEventListener("message", (event) => {
+                if (event.data.method !== "ui/notifications/tool-result") return;
+                for (const row of event.data.params.structuredContent.rows) {
+                  const item = document.createElement("li");
+                  item.textContent = `${row.initiative}: ${row.severity}`;
+                  document.getElementById("map").append(item);
+                }
+              });
+            </script>
+```
+
+Saving is refused, naming the column, when the command does not return one the template needs. A column with an alias is needed by its alias, the name the rows carry.
+
+A client that supports MCP Apps opens the template with the rows the caller may read, and so does Provisa's chat. Every client also gets those rows as a table in the tool's answer. A command with a template is listed as a tool in the short tool list as well as the full one.
+
+The template shows what the command returned. Its scripts and styles must be inside the file: the page is served with a content policy that blocks every outside address, and a request it makes to the client is refused.
 
 ### How much work is it?
 
@@ -783,7 +845,7 @@ functions:
         name: apoc.text.join
 ```
 
-The transpiler rewrites `{list}` and `{sep}` to each engine's dialect when the function is saved. A broken template fails at save, not at call time.
+The transpiler rewrites `{list}` and `{sep}` to each engine's dialect when the function is saved. A broken template fails when you save it.
 
 **Python library.** Suppose you want `langdetect` accessible as a governed function. Point a `python` command at a callable in your codebase:
 
@@ -861,6 +923,8 @@ Cypher tools and agent frameworks call APOC before they write Cypher. LangChain'
 | Introspection | `apoc.meta.data`, `apoc.meta.schema`, `apoc.schema.nodes` | A `builtin` command, answered from the acting role's label map |
 | Functions | `apoc.text.join`, `capitalize`, `decapitalize`, `lpad`, `rpad`, `indexOf`; `apoc.coll.sum`, `max`, `min`, `contains`, `toSet`, `union`, `flatten`; `apoc.map.fromLists`; `apoc.date.currentTimestamp`; `apoc.convert.toString`, `toInteger`, `toFloat`, `toBoolean`, `toJson` | A `sql_expression` function, pushed down with the query |
 | Traversal | `apoc.path.expand`, `apoc.path.subgraphNodes` | Compiled to the variable-length pattern they walk, the same recursive SQL |
+| Paths | `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | A `builtin` command, which reads the relationships one step at a time as the acting role |
+| Virtual nodes and relationships | `apoc.create.vNode`, `apoc.create.vNodes`, `apoc.create.vRelationship`, `apoc.create.virtual.fromNode`, `apoc.path.elements` | Part of the Cypher language, compiled into the statement's SQL |
 
 A `builtin` command runs code that ships with Provisa, named in its binding:
 
@@ -911,4 +975,23 @@ YIELD node
 RETURN DISTINCT node.name
 ```
 
-A namespaced function no function is bound to, such as `apoc.util.sleep`, is refused by name. The procedures that act outside the model, such as `apoc.create.*`, `apoc.periodic.iterate` and `apoc.load.*`, are listed on the Cypher Conformance page with their workarounds.
+A virtual node or relationship exists only in the answer of the statement that makes it. Use one to draw a path as a single edge:
+
+```cypher
+MATCH (p:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()-[:ASSIGNMENT_EMPLOYEE]->(e:Employees)
+RETURN p, e, apoc.create.vRelationship(p, 'CARED_FOR_BY', {}, e) AS r
+```
+
+Nothing is written, in the model or in the graph session, so the statement needs no write right. The properties you give are the values your role reads, with masks applied. The ends may be nodes of the model, nodes of your graph session, or other virtual nodes. The Graph page draws a virtual element as it draws any other, and its detail says that it is virtual.
+
+| Name | Arguments | Forms |
+| --- | --- | --- |
+| `apoc.create.vNode` | `labels`, `props` | Function, and procedure that yields `node` |
+| `apoc.create.vNodes` | `labels`, a list of `props` | Procedure that yields one `node` for each map |
+| `apoc.create.vRelationship` | `from`, `relType`, `props`, `to` | Function, and procedure that yields `rel` |
+| `apoc.create.virtual.fromNode` | `node`, `propertyNames` | Function: a virtual copy of a node with the properties you name |
+| `apoc.path.elements` | `path` | Function: the path's nodes and relationships in one list, in order |
+
+Each virtual element has an id of its own, a negative number that no stored node or relationship has. Two with the same type, ends and properties are the same element. In Neo4j each call makes a new one, and `apoc.create.virtual.fromNode` keeps the id of the node it copies.
+
+A namespaced function no function is bound to, such as `apoc.util.sleep`, is refused. The procedures that act outside the model are listed on the Cypher Conformance page with their workarounds. They are the rest of `apoc.create.*`, which sets labels and stores nodes, `apoc.periodic.iterate` and `apoc.load.*`.

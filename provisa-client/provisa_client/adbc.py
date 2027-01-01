@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import urlparse
 
 import httpx
 import pyarrow as pa
 import pyarrow.flight as fl
 
+from provisa_client.client import flight_location
 from provisa_client.encryption import ClientEncryptionService, build_client_encryption
 
 
@@ -83,11 +83,7 @@ def adbc_connect(
             user if user else None
         )  # design: username is role for unauthed access (REQ-AK5)
 
-    parsed = urlparse(base_url)
-    host = parsed.hostname or "localhost"
-    use_tls = parsed.scheme == "https" if flight_tls is None else flight_tls
-    scheme = "grpc+tls" if use_tls else "grpc"
-    flight_client = fl.connect(f"{scheme}://{host}:{port}")  # pyright: ignore[reportPrivateImportUsage]
+    flight_client = fl.connect(flight_location(base_url, port, flight_tls))  # pyright: ignore[reportPrivateImportUsage]
 
     return AdbcConnection(
         flight_client=flight_client,

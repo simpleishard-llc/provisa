@@ -44,11 +44,12 @@ import { OnboardGate } from "./components/OnboardGate";
 import { ServerUnavailableModal } from "./components/ServerUnavailableModal";
 import { OrgSelectionPrompt } from "./components/OrgSelectionPrompt";
 import { EngineWakingBanner } from "./components/EngineWakingBanner";
+import { ServerStartingBanner } from "./components/ServerStartingBanner";
 import { TitleTooltips } from "./components/TitleTooltips";
 import { PlatformAdminWelcomeModal } from "./components/PlatformAdminWelcomeModal";
 import { MaintenanceBanner } from "./components/MaintenanceBanner"; // REQ-1466
-import { LicenseBadge } from "./components/LicenseBadge";
 import { ChatPanel } from "./components/ChatPanel";
+import { InlinePollyStatus } from "./components/InlinePolly";
 import { TraceDetailsHost } from "./components/telemetry/TraceDetailsHost";
 import { fetchSetupStatus } from "./api/setup";
 import { PollyProvider } from "./context/PollyContext";
@@ -153,7 +154,6 @@ const TeamPage = lazyPage(() => import("./pages/TeamPage").then((m) => ({ defaul
 const SchemaExplorer = lazyPage(() =>
   import("./pages/SchemaExplorer").then((m) => ({ default: m.SchemaExplorer })),
 );
-const NlPage = lazyPage(() => import("./pages/NlPage").then((m) => ({ default: m.NlPage })));
 const GrpcPage = lazyPage(() => import("./pages/GrpcPage").then((m) => ({ default: m.GrpcPage })));
 const JsonApiPage = lazyPage(() =>
   import("./pages/JsonApiPage").then((m) => ({ default: m.JsonApiPage })),
@@ -166,6 +166,12 @@ const OpenApiPage = lazyPage(() =>
 );
 const DataScienceHost = lazyPage(() =>
   import("./pages/DataSciencePage").then((m) => ({ default: m.DataScienceHost })),
+);
+const AgentsPage = lazyPage(() =>
+  import("./pages/AgentsPage").then((m) => ({ default: m.AgentsPage })),
+);
+const AgentPage = lazyPage(() =>
+  import("./pages/AgentPage").then((m) => ({ default: m.AgentPage })),
 );
 const McpExplorePage = lazyPage(() =>
   import("./pages/McpExplorePage").then((m) => ({ default: m.McpExplorePage })),
@@ -308,6 +314,7 @@ function App() {
           {/* REQ-1514: outside every gate below — a server that is not answering is what breaks
             setup, sign-in and the app alike, and the notice must not depend on any of them. */}
           <ServerUnavailableModal />
+          <ServerStartingBanner />
           <DemoOpenRoute>
             {/* REQ-1291: authVersion also reaches AuthProvider, so a sign-in refetches /auth/me.
             Without it the identity resolved at mount (unauthenticated) stood forever, and
@@ -518,16 +525,10 @@ function App() {
                                             </CapabilityGate>
                                           }
                                         />
+                                        {/* REQ-2465: Ask your data is an agent; its old address leads to it. */}
                                         <Route
                                           path="/nl"
-                                          element={
-                                            <CapabilityGate
-                                              capability="query_development"
-                                              fallback={<NotAuthorized />}
-                                            >
-                                              <NlPage />
-                                            </CapabilityGate>
-                                          }
+                                          element={<Navigate to="/agents/ask_your_data" replace />}
                                         />
                                         <Route
                                           path="/grpc"
@@ -594,11 +595,24 @@ function App() {
                                           path="/science"
                                           element={<Navigate to="/python" replace />}
                                         />
+                                        {/* REQ-2465: every member's page; an agent's chat asks for the chat right. */}
+                                        <Route path="/agents" element={<AgentsPage />} />
+                                        <Route
+                                          path="/agents/:name"
+                                          element={
+                                            <CapabilityGate
+                                              capability="chat"
+                                              fallback={<NotAuthorized />}
+                                            >
+                                              <AgentPage />
+                                            </CapabilityGate>
+                                          }
+                                        />
                                         <Route
                                           path="/explore"
                                           element={
                                             <CapabilityGate
-                                              capability="query_development"
+                                              capability="chat"
                                               fallback={<NotAuthorized />}
                                             >
                                               <McpExplorePage />
@@ -767,6 +781,7 @@ function App() {
                                             <CapabilityGate
                                               capability="table_registration"
                                               orCapability="command_execution"
+                                              anyOf={["agent_rw"]}
                                               fallback={<NotAuthorized />}
                                             >
                                               <CommandsPage />
@@ -914,10 +929,10 @@ function App() {
                                             </CapabilityGate>
                                           }
                                         />
-                                        {/* REQ-1327: an import writes objects of several layers, so any one of
+                                        {/* REQ-1327: a migration writes objects of several layers, so any one of
                                     their rights opens the page; applying checks each one's own. */}
                                         <Route
-                                          path="/admin/import"
+                                          path="/admin/migrations"
                                           element={
                                             <CapabilityGate
                                               {...IMPORT_SURFACE}
@@ -980,13 +995,14 @@ function App() {
                                     <DataScienceHost />
                                   </Suspense>
                                 </main>
-                                <ChatPanel />
+                                {/* REQ-2469: Polly's panel, for who holds the chat right. */}
+                                <CapabilityGate capability="chat">
+                                  <ChatPanel />
+                                </CapabilityGate>
+                                {/* REQ-2436: inline Polly, offered to a holder of chat on a configured model. */}
+                                <InlinePollyStatus />
                               </div>
                               <TraceDetailsHost />
-                              {/* Persistent "Unregistered" indicator, distinct from REQ-1137's post-trial
-                    nag: visible from day one whenever unlicensed, never gates anything. A row of
-                    the shell below the page, so no page's content can sit under it. */}
-                              <LicenseBadge />
                             </TourProvider>
                           </PollyProvider>
                         </RouteDomainFilterProvider>

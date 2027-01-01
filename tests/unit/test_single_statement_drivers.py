@@ -29,6 +29,7 @@ import asyncio
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -180,7 +181,13 @@ def _hive():
 def _exasol():
     import pyexasol
 
-    lib = _Library(pyexasol.ExaCommunicationError(None, "connection lost"))
+    # pyexasol raises each of its errors with the connection, which the error's own text names.
+    raised_on = SimpleNamespace(
+        options={"verbose_error": True, "dsn": "h:1", "user": "u"},
+        current_schema=lambda: "",
+        session_id=lambda: "1",
+    )
+    lib = _Library(pyexasol.ExaCommunicationError(raised_on, "connection lost"))
     return lib, ExasolDriver(), patch("pyexasol.connect", lib.connect)
 
 

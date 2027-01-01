@@ -75,8 +75,34 @@ KNOWN_LIMITS: dict[str, dict[str, tuple[int, int]]] = {
         "claude-haiku-4-5": (200_000, 64_000),  # snapshot claude-haiku-4-5-20251001
     },
     # Source: OpenAI's model pages, developers.openai.com/api/docs/models/<id>, read 2026-11-15:
-    # "context window" and "max output tokens" as printed there.
+    # "context window" and "max output tokens" as printed there. The models from gpt-5.1 on were
+    # read 2026-12-28, each on its own page: gpt-5.5's is developers.openai.com/api/docs/models/gpt-5.5.
+    # Where a page also prints "max input tokens" (922,000 of a 1,050,000 window), that is the input.
     "openai": {
+        "gpt-6.3-astra": (922_000, 128_000),
+        "gpt-6.2-astra": (922_000, 128_000),
+        "gpt-6.2-sol": (922_000, 128_000),
+        "gpt-6.2-cyber": (922_000, 128_000),
+        "gpt-6.1-sol": (1_050_000, 128_000),
+        "gpt-6.1-terra": (1_050_000, 128_000),
+        "gpt-6-astra": (1_050_000, 128_000),
+        "gpt-6-sol": (1_050_000, 128_000),
+        "gpt-6-luna": (1_050_000, 128_000),
+        "gpt-6-cyber": (1_050_000, 128_000),
+        "gpt-5.6-sol": (1_050_000, 128_000),
+        "gpt-5.6-terra": (1_050_000, 128_000),
+        "gpt-5.6-luna": (1_050_000, 128_000),
+        "gpt-5.6-cyber": (400_000, 128_000),
+        "gpt-5.5": (1_050_000, 128_000),  # snapshot gpt-5.5-2026-04-23
+        "gpt-5.5-pro": (1_050_000, 128_000),  # snapshot gpt-5.5-pro-2026-04-23
+        "gpt-5.4": (1_050_000, 128_000),  # snapshot gpt-5.4-2026-03-05
+        "gpt-5.4-pro": (1_050_000, 128_000),  # snapshot gpt-5.4-pro-2026-03-05
+        "gpt-5.4-mini": (400_000, 128_000),  # snapshot gpt-5.4-mini-2026-03-17
+        "gpt-5.4-nano": (400_000, 128_000),  # snapshot gpt-5.4-nano-2026-03-17
+        "gpt-5.3-codex": (400_000, 128_000),
+        "gpt-5.2": (400_000, 128_000),  # snapshot gpt-5.2-2025-12-11
+        "gpt-5.2-pro": (400_000, 128_000),  # snapshot gpt-5.2-pro-2025-12-11
+        "gpt-5.1": (400_000, 128_000),  # snapshot gpt-5.1-2025-11-13
         "gpt-5": (400_000, 128_000),  # snapshot gpt-5-2025-08-07
         "gpt-5-mini": (400_000, 128_000),  # snapshot gpt-5-mini-2025-08-07
         "gpt-4.1": (1_047_576, 32_768),  # snapshot gpt-4.1-2025-04-14

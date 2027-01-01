@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Checkbox, NumberInput, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
@@ -31,7 +32,8 @@ export function FederationEngineTab() {
   const { t } = useTranslation();
   const regions = useRegionEngines();
   if (regions.status === "error") return <Alert color="red">{regions.text}</Alert>;
-  if (regions.status === "loading") return <Text>{t("federationEngineTab.loading")}</Text>;
+  if (regions.status === "loading")
+    return <PageLoading message={t("federationEngineTab.loading")} />;
   if (regions.status === "none") return <DeploymentEngineForm />;
   return (
     <Stack gap="md">
@@ -125,7 +127,7 @@ function DeploymentEngineForm() {
 
   if (forbidden) return <PlatformRequired />;
   if (error && !state) return <Alert color="red">{error}</Alert>;
-  if (!state) return <Text>{t("federationEngineTab.loading")}</Text>;
+  if (!state) return <PageLoading message={t("federationEngineTab.loading")} />;
 
   const fields = currentEngine?.config_fields ?? [];
   const engineOptions = state.engines.map((e) => ({

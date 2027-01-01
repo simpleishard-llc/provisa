@@ -127,6 +127,7 @@
     },
     "reachHeading": "पहुँच",
     "restrictedColumns": "प्रतिबंधित कॉलम",
+    "restrictedColumnsCount": "प्रतिबंधित कॉलम ({{count}})",
     "reachError": "भूमिका के कॉलम प्रतिबंध पढ़े नहीं जा सके: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, <role>{{role}}</role> तक सीमित"
   }

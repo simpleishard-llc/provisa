@@ -32,13 +32,13 @@ from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import hub_table
-from provisa.entities.text.builtin import TYPES
 from provisa.federation.clickhouse_quoting import ch_ident
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.engine import MaterializeStoreUnconfigured, build_clickhouse_engine
 from provisa.federation.runtime import EngineRuntime
 from provisa.mv.registry import MVRegistry
 from tests.bound_statements import ch_authored  # noqa: E402
+from tests.helpers import KEYRING
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +63,7 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb_runtime)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb_runtime)
     # The org serves no view: an engine read answers each view it names first (REQ-135).
-    state = SimpleNamespace(view_sql_map={}, active_org_id="acme")
+    state = SimpleNamespace(view_sql_map={}, active_org_id="acme", source_types={})
     state.federation_engine = EngineRuntime(engine, state)
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     return state
@@ -72,21 +72,15 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
 @pytest.fixture
 def model(monkeypatch):
     """The org's model, as the entity reads see it: no entities, groundings, scanned text columns
-    or stated relationships; ``names`` holds each built-in entity's approved names."""
-    names: dict[str, list[tuple[str, str]]] = {}
+    or stated relationships."""
 
     async def _none(conn, *args):
         return []
-
-    async def _approved(conn, entity):
-        return names.get(entity, [])
 
     monkeypatch.setattr("provisa.entities.store.list_entities", _none)
     monkeypatch.setattr("provisa.entities.groundings.entity_sources", _none)
     monkeypatch.setattr("provisa.entities.text.scope.load_targets", _none)
     monkeypatch.setattr("provisa.entities.edge_derivation.stating_relationships", _none)
-    monkeypatch.setattr("provisa.entities.plans.approved_values", _approved)
-    return names
 
 
 def _first_builds(state) -> list[str]:
@@ -130,10 +124,8 @@ def test_a_landed_table_is_answered_from_the_engines_own_tables(clickhouse, chdb
         chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(db)}"))
 
 
-def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_runtime, model):
-    builtin = TYPES[0]
-    model[builtin.entity] = [("acme", "Acme")]
-    hub = hub_table(builtin.entity)
+def test_an_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_runtime, model):
+    hub = hub_table("organization")
     assert _stands(clickhouse, hub) is False
 
     # Stored where its materialized view's build targets it: the derived source's replica
@@ -153,15 +145,17 @@ def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_ru
         chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}"))
 
 
-def test_an_entity_refresh_on_clickhouse_runs_to_the_veto_pins(clickhouse, chdb_runtime):
+def test_an_entity_refresh_on_clickhouse_builds_its_hub(clickhouse, chdb_runtime):
     """Creating an entity on ClickHouse writes into the engine's own tables (no store DSN asked)
     and its build runs its first pass: the name weights divide by the logarithm of a double
     (GitHub #381), and each statement names the qualified columns it selects, so a stage table's
-    columns are the names the next statement reads. The second pass's pins stop it (#384)."""
+    columns are the names the next statement reads. Its second pass's veto pins are an ordered
+    STRING_AGG (GitHub #384), and the hub and the links are served."""
     from provisa.entities.build import Grounding
     from provisa.entities.model import Entity
     from provisa.entities.plans import EntityPlan, GroundedColumn
     from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
+    from provisa.entities.served import link_table
 
     db = "r516_b3_src"
     chdb_runtime.run_sync(ch_authored(f"CREATE DATABASE IF NOT EXISTS {ch_ident(db)}"))
@@ -197,15 +191,28 @@ def test_an_entity_refresh_on_clickhouse_runs_to_the_veto_pins(clickhouse, chdb_
         return None
 
     try:
-        # GitHub #384: the lowering writes the veto pins' ordered STRING_AGG as
-        # groupConcat(sep)(x ORDER BY ...), which ClickHouse rejects; this asserts the build as
-        # far as that, and becomes the hub's assertion when #384 is fixed.
-        with pytest.raises(RuntimeError, match=r"Syntax error: failed at position \d+ \(ORDER\)"):
-            asyncio.run(
-                refresh_plan(plan, store, book=book, now="2026-12-02 10:00:00", signals=_no_signal)
+        asyncio.run(
+            refresh_plan(
+                plan,
+                store,
+                book=book,
+                now="2026-12-02 10:00:00",
+                signals=_no_signal,
+                keys=KEYRING,
             )
+        )
         status = book.status("party")
-        assert status.state == "failed" and "(ORDER)" in (status.error or "")
+        assert (status.state, status.error) == ("built", None)
+
+        def rows(columns: str, table) -> list[tuple]:
+            stored = store.node(table).sql("clickhouse")
+            return chdb_runtime._backend.query(f"SELECT {columns} FROM {stored}")[0]
+
+        ((hub_key, reason),) = rows("hub_key, display_reason", hub_table("party"))
+        assert reason == "no_name"
+        assert rows("entity, raw_value, hub_key", link_table("crm")) == [
+            ("party", "Bob@X.com", hub_key)
+        ]
     finally:
         chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(db)}"))
         address = clickhouse.federation_engine.replica_address(

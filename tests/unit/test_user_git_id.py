@@ -40,6 +40,8 @@ async def api(control_plane, monkeypatch):
     state.admin_db = control_plane.platform
     state.roles["member_admin"] = _role([Capability.USER_MANAGEMENT.value])
     state.role_chains["member_admin"] = ["member_admin"]
+    # A deployment of one organization: its own store and roles are the deployment's.
+    state.platform_model_db, state.platform_roles = state.model_db, state.roles
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     caller: dict = {"identity": _identity("admin", "member_admin")}
     async with state.admin_db.acquire() as conn:

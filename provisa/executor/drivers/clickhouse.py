@@ -47,7 +47,7 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool
 from provisa.transpiler.bind_style import CLICKHOUSE_CONNECT, BindStyle, BoundStatement
 from provisa.executor.drivers.arrow_result import arrow_table_rows, source_arrow_result
-from provisa.federation import clickhouse_condition_cache
+from provisa.federation import clickhouse_condition_cache, clickhouse_outer_joins
 from provisa.executor.drivers.base import DirectDriver
 from provisa.federation.clickhouse_condition_cache import ClickHouseConditionCacheForced
 from provisa.executor.drivers.clickhouse_arrow import (
@@ -110,9 +110,15 @@ def _is_broken(exc: BaseException) -> bool:
     return isinstance(exc, (OperationalError, InterfaceError))
 
 
-def described_types(client: Any, sql: str, parameters: dict[str, Any] | None) -> list[CHType]:  # noqa: ANN401 — a clickhouse-connect client
+def described_types(
+    client: Any,  # noqa: ANN401 — a clickhouse-connect client
+    sql: str,
+    parameters: dict[str, Any] | None,
+    settings: dict[str, str],
+) -> list[CHType]:
     """The result columns' ClickHouse types, from ClickHouse's own ``DESCRIBE (query)``, as
     clickhouse-connect's registry parses them (the ``CHType`` ``clickhouse_arrow`` converts by).
+    ``settings`` are those of the read that the types depend on (``clickhouse_outer_joins``).
 
     The description is read as Arrow, a read whose output format is named: clickhouse-connect's
     row read (``client.query``) takes any text holding "INSERT INTO" -- a string literal, a value
@@ -120,7 +126,9 @@ def described_types(client: Any, sql: str, parameters: dict[str, Any] | None) ->
     such a text was answered in one the client could not read."""
     from clickhouse_connect.datatypes.registry import get_from_name
 
-    described = client.query_arrow(f"DESCRIBE ({sql})", parameters=parameters, use_strings=True)
+    described = client.query_arrow(
+        f"DESCRIBE ({sql})", parameters=parameters, use_strings=True, settings=settings
+    )
     return [get_from_name(name) for name in described.column("type").to_pylist()]
 
 
@@ -162,7 +170,9 @@ def _read_arrow(
     )
     if not needs_types(table.schema):
         return table, None, None
-    types = described_types(client, sql, parameters)
+    # The query's id is its own read's.
+    of_types = {name: value for name, value in settings.items() if name != "query_id"}
+    types = described_types(client, sql, parameters, of_types)
     query = client.create_query_context(query=sql, parameters=parameters, query_tz=zone)
     return table, types, query.active_tz
 
@@ -296,6 +306,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
     async def execute(self, statement: BoundStatement) -> QueryResult:
         exec_sql, ch_params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
+        joins = clickhouse_outer_joins.settings_of(statement)
         with self._require_pool().connection(is_broken=_is_broken) as client:
             with request_deadline.cancel_on_deadline(lambda: self._kill_query(query_id)):
                 # REQ-913: what the statement is comes from its tree, never from
@@ -303,7 +314,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
                 # "INSERT INTO" (a string literal, a bound value) for an INSERT.
                 if statement.writes:
                     answered = client.command(
-                        exec_sql, parameters=ch_params, settings={"query_id": query_id}
+                        exec_sql, parameters=ch_params, settings={"query_id": query_id, **joins}
                     )
                     if isinstance(statement.lowered, exp.Insert):
                         # REQ-586: an INSERT answers no columns.
@@ -311,7 +322,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
                     return _command_answer(answered)
                 # The result as Arrow (REQ-2194), its values those the row read gives.
                 table, types, zone_of = _read_arrow(
-                    client, exec_sql, ch_params, {"query_id": query_id}
+                    client, exec_sql, ch_params, {"query_id": query_id, **joins}
                 )
         converted = _converted(table, types, zone_of)
         if types is None:
@@ -332,6 +343,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
 
         exec_sql, ch_params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
+        joins = clickhouse_outer_joins.settings_of(statement)
         # The stream's one cursor: its rows are built with the types it resolved as it opened.
         opened: list[_ArrowStreamCursor] = []
 
@@ -343,7 +355,7 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         stream = PooledArrowCursorStream(
             self._require_pool(),
             open_cursor=open_cursor,
-            execute=lambda cur: cur.execute(exec_sql, ch_params, query_id),
+            execute=lambda cur: cur.execute(exec_sql, ch_params, query_id, joins),
             columns=lambda cur: list(cur.schema.names),
             cancel=lambda _client, _cur: self._kill_query(query_id),
             to_rows=arrow_table_rows,
@@ -361,9 +373,12 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         ClickHouse."""
         sql, params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
+        joins = clickhouse_outer_joins.settings_of(statement)
         with self._require_pool().connection(is_broken=_is_broken) as client:
             with request_deadline.cancel_on_deadline(lambda: self._kill_query(query_id)):
-                table, types, zone_of = _read_arrow(client, sql, params, {"query_id": query_id})
+                table, types, zone_of = _read_arrow(
+                    client, sql, params, {"query_id": query_id, **joins}
+                )
         return _converted(table, types, zone_of)
 
     def iter_arrow_batches(self, statement: BoundStatement) -> Iterator[Any]:
@@ -373,10 +388,11 @@ class ClickHouseDriver(DirectDriver):  # REQ-986
         the life of the iteration and returned when it ends or is closed."""
         sql, params = _client_args(statement, self.bind_style)
         query_id = uuid.uuid4().hex
+        joins = clickhouse_outer_joins.settings_of(statement)
         with self._require_pool().connection(is_broken=_is_broken) as client:
             cursor = _ArrowStreamCursor(client)
             try:
-                cursor.execute(sql, params, query_id)
+                cursor.execute(sql, params, query_id, joins)
                 while (batch := cursor.fetch_batch()) is not None:
                     yield batch
             finally:
@@ -426,12 +442,18 @@ class _ArrowStreamCursor:
         self.schema: Any = None
         self.description: list[tuple[str]] | None = None
 
-    def execute(self, sql: str, parameters: dict[str, Any] | None, query_id: str) -> None:
+    def execute(
+        self,
+        sql: str,
+        parameters: dict[str, Any] | None,
+        query_id: str,
+        settings: dict[str, str],
+    ) -> None:
         self._context = self._client.query_arrow_stream(
             sql,
             parameters=parameters,
             use_strings=True,
-            settings={"query_id": query_id, **ARROW_SETTINGS},
+            settings={"query_id": query_id, **settings, **ARROW_SETTINGS},
         )
         stream = self._context.__enter__()
         # clickhouse-connect's Arrow stream is pyarrow's stream reader over the response
@@ -440,7 +462,7 @@ class _ArrowStreamCursor:
         if needs_types(schema):
             # The client names no server session (see the module note), so DESCRIBE runs beside
             # the open stream.
-            self._types = described_types(self._client, sql, parameters)
+            self._types = described_types(self._client, sql, parameters, settings)
             query = self._client.create_query_context(query=sql, parameters=parameters)
             self._zone_of = query.active_tz
             schema = row_values_schema(schema, self._types, self._zone_of)

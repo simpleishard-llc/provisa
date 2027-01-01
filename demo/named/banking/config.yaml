@@ -68,12 +68,12 @@ roles:
 - id: banking_analyst
   parents: [analyst]
   description: "The bank's reporting analysts: the end-of-day totals, as reported at each close and as restated since, and the five ledger columns they are built from; never an account, a counterparty or a holder."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access: [banking]
 - id: ops_analyst
   parents: [analyst]
   description: "Operations: drills from a total into its postings, under the ledger's row rules and masks."
-  capabilities: [data_product_read, glossary_read, query_development]
+  capabilities: [data_product_read, glossary_read, chat, query_development]
   domain_access: [banking]
 server:
   limits:
@@ -147,6 +147,8 @@ tables:
   - {name: updated_at, data_type: timestamp, description: When this version was entered (UTC), visible_to: [data_steward, ops_analyst]}
 rls_rules:
 - {description: "Operations reads no posting to a staff account.", table_id: transactions, role_id: ops_analyst, filter: "product <> 'staff'"}
+# The totals are a materialized view, governed by its own rules and not the ledger's.
+- {description: "Operations reads no total of the staff accounts.", table_id: view_eod_totals, role_id: ops_analyst, filter: "product <> 'staff'"}
 views:
 # The end-of-day totals, built in the warehouse at each business day's close. One GROUP BY over
 # the ledger's one table: the build runs whole at the ledger and only the grouped rows land.

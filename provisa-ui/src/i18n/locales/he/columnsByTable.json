@@ -1,0 +1,16 @@
+{
+  "columnsByTable": {
+    "search": "חיפוש טבלאות ועמודות",
+    "searchWithRole": "חיפוש טבלאות, עמודות ותפקידים",
+    "noMatch": "אין עמודה תואמת.",
+    "open": "הצגת העמודות של {{table}}",
+    "close": "הסתרת העמודות של {{table}}",
+    "restrictedTo": "מוגבלות ל-<roles></roles>",
+    "count_one": "עמודה {{count}}",
+    "count_two": "{{count}} עמודות",
+    "count_other": "{{count}} עמודות",
+    "countFound_one": "{{found}} מתוך עמודה {{count}}",
+    "countFound_two": "{{found}} מתוך {{count}} עמודות",
+    "countFound_other": "{{found}} מתוך {{count}} עמודות"
+  }
+}

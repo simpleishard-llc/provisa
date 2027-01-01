@@ -8,11 +8,14 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { Fragment } from "react";
 import { Checkbox, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { TextColumnProposal } from "../../api/admin";
 import { FormChecks, FormField, LabelWithHelp } from "../../components/form/FormLayout";
 import { MultiSelect } from "../../components/MultiSelect";
+import { EmbeddingEstimateLine } from "./EmbeddingEstimateLine";
+import { useEstimateReads, type EstimateWhere } from "./useEstimateReads";
 import {
   isProse,
   isTimestamp,
@@ -37,6 +40,20 @@ interface ProseColumnsFieldProps {
   reading?: boolean;
   /** One table's own form: its columns are not named with it. */
   single?: boolean;
+  /** Where the tables are read from, to estimate what embedding them takes; none: no estimate (a
+   * table over several files is not counted file by file). */
+  where?: EstimateWhere;
+}
+
+/** REQ-2282 (ESTIMATE): the columns of a table the person may tick, and those ticked now that
+ * would be embedded (a table with no key embeds nothing). */
+function embedded(table: TextTable): { candidates: string[]; ticked: string[] } {
+  const listed = listedColumns(table.proposal).filter((c) => c.reason !== "sensitive");
+  const ticked = lacksKey(table.columns, table.proposal)
+    ? []
+    : table.columns.filter(isProse).map((c) => c.name);
+  const names = [...listed.map((c) => c.name), ...pickedColumns(table).map((c) => c.name)];
+  return { candidates: [...new Set([...names, ...ticked])].sort(), ticked };
 }
 
 /** REQ-1923, REQ-2282 (amended 2026-12-12): the columns the registration tags natural_language. A
@@ -48,9 +65,11 @@ export function ProseColumnsField({
   onChange,
   reading = false,
   single = false,
+  where,
 }: ProseColumnsFieldProps) {
   const { t } = useTranslation();
   const shown = tables.filter(showsText);
+  const read = useEstimateReads(where);
   const picked = shown.flatMap((table) =>
     pickedColumns(table).map((c) => ({
       table: table.table,
@@ -61,6 +80,20 @@ export function ProseColumnsField({
     })),
   );
   const value = picked.filter((p) => p.prose).map((p) => p.id);
+  // REQ-2282 (ESTIMATE): under each table's columns, once its sample is in and a column is ticked.
+  const estimateOf = (x: TextTable) => {
+    const columns = embedded(x);
+    if (read === undefined || x.proposal === null || columns.ticked.length === 0) return null;
+    return (
+      <EmbeddingEstimateLine
+        key={`estimate-${x.table}`}
+        read={read}
+        table={x.table}
+        named={!single}
+        {...columns}
+      />
+    );
+  };
   const unread = shown.filter((x) => x.proposal?.status === "not_read").map((x) => x.table);
   const pick = (kept: string[]) => {
     for (const { table } of shown) {
@@ -113,8 +146,12 @@ export function ProseColumnsField({
       {shown
         .filter((x) => listedColumns(x.proposal).length > 0)
         .map((x) => (
-          <SampledColumns key={x.table} {...x} onChange={(change) => onChange(x.table, change)} />
+          <Fragment key={x.table}>
+            <SampledColumns {...x} onChange={(change) => onChange(x.table, change)} />
+            {estimateOf(x)}
+          </Fragment>
         ))}
+      {shown.filter((x) => listedColumns(x.proposal).length === 0).map(estimateOf)}
     </>
   );
 }

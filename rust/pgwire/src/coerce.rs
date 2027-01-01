@@ -184,10 +184,7 @@ pub fn apply(c: &Coercer, v: PyVal) -> R<PyVal> {
             other => other,
         },
         Coercer::NullAlone => {
-            return Err(EncErr::Type(format!(
-                "a value of no type the statement says: {}",
-                repr(&v)
-            )))
+            return Err(EncErr::Type(format!("a value of no type the statement says: a {}", v.type_name())))
         }
         Coercer::DuckdbInet => match v {
             PyVal::Dict(_) => duckdb_inet(&v)?,
@@ -213,7 +210,7 @@ pub fn apply(c: &Coercer, v: PyVal) -> R<PyVal> {
         Coercer::IntervalText => match v {
             PyVal::Str(s) => {
                 let (months, days, micros) = interval_fields(&s)
-                    .ok_or_else(|| EncErr::Value(format!("invalid input syntax for type interval: \"{s}\"")))?;
+                    .ok_or_else(|| EncErr::Value("invalid input syntax for type interval".into()))?;
                 pyval::interval_value(months, days, micros)
             }
             other => other,
@@ -225,7 +222,7 @@ pub fn apply(c: &Coercer, v: PyVal) -> R<PyVal> {
         Coercer::ClockText => match v {
             PyVal::Str(s) => PyVal::Time(
                 clock_of_text(&s)
-                    .ok_or_else(|| EncErr::Value(format!("invalid input syntax for type time: \"{s}\"")))?,
+                    .ok_or_else(|| EncErr::Value("invalid input syntax for type time".into()))?,
             ),
             other => other,
         },
@@ -313,12 +310,6 @@ fn clock_micros(word: &str) -> Option<i128> {
     Some(sign * total)
 }
 
-fn repr(v: &PyVal) -> String {
-    let mut s = String::new();
-    pyval::py_repr(v, &mut s);
-    s
-}
-
 /// DuckDB's INET (ip_type, address, mask) as the address it is. Its address reaches Arrow as a
 /// decimal128(38, 0) (a HUGEINT), an IPv6 one with its top bit flipped; the product's
 /// _duckdb_inet takes only an int there, and raises on the Arrow value.
@@ -340,7 +331,7 @@ fn duckdb_inet(v: &PyVal) -> R<PyVal> {
         (true, address.wrapping_add(i128::MIN), 128)
     };
     if !(0..=max).contains(&mask) || (!v6 && !(0..=u32::MAX as i128).contains(&addr)) {
-        return Err(EncErr::Value(format!("not an address: {}", repr(v))));
+        return Err(EncErr::Value("not an address".into()));
     }
     Ok(PyVal::Inet(Inet {
         v6,
@@ -512,16 +503,15 @@ pub fn xml_out(value: &str) -> String {
 
 // --- json.loads and jsonb_out ---
 
-struct JsonParser<'a> {
+struct JsonParser {
     c: Vec<char>,
     p: usize,
-    text: &'a str,
     decimals: bool,
 }
 
-impl JsonParser<'_> {
+impl JsonParser {
     fn err(&self) -> EncErr {
-        EncErr::Value(format!("JSONDecodeError at {} in {:?}", self.p, self.text))
+        EncErr::Value(format!("JSONDecodeError at {}", self.p))
     }
     fn ws(&mut self) {
         while self.p < self.c.len() && matches!(self.c[self.p], ' ' | '\t' | '\n' | '\r') {
@@ -728,7 +718,6 @@ pub fn json_loads(text: &str, decimals: bool) -> R<PyVal> {
     let mut p = JsonParser {
         c: text.chars().collect(),
         p: 0,
-        text,
         decimals,
     };
     let v = p.value()?;

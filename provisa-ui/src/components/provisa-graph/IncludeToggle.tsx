@@ -9,47 +9,45 @@
 // permission from the copyright holder.
 
 // REQ-2174 (amended 2026-12-05 and 2026-12-17): a graph's Include checkbox -- parameterized
-// tables, views -- and how many it left out, so nothing is silently missing.
+// tables, views -- its label ending in how many it left out, "(2)", so nothing is silently missing.
+// (Amended 2026-12-24, AN OPTION WITH NOTHING TO SHOW IS NOT DRAWN:) with none of its kind in the
+// graph, no checkbox.
 
-import { Checkbox, Group, Text } from "@mantine/core";
+import { Checkbox, Group } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 
 export function IncludeToggle({
   testId,
   what,
   label,
-  hiddenLabel,
+  held,
   include,
   onChange,
   hidden,
 }: {
   testId: string;
-  /** What it includes, in its test ids: ``<testId>-include-<what>``, ``<testId>-<what>-hidden``. */
+  /** What it includes, in its test id: ``<testId>-include-<what>``. */
   what: string;
   /** The checkbox's label key. */
   label: string;
-  /** The key saying how many were left out, given ``n``. */
-  hiddenLabel: string;
+  /** Whether the graph has any of them, drawn or left out: the same with the box on or off. */
+  held: boolean;
   include: boolean;
   onChange: (include: boolean) => void;
   /** How many the graph left out. */
   hidden: number;
 }) {
   const { t } = useTranslation();
+  if (!held) return null;
   return (
-    <Group gap="xs" h={30} align="center" wrap="nowrap">
+    <Group h={30} wrap="nowrap">
       <Checkbox
         size="xs"
-        label={t(label)}
+        label={!include && hidden > 0 ? `${t(label)} (${hidden})` : t(label)}
         checked={include}
         onChange={(e) => onChange(e.currentTarget.checked)}
         data-testid={`${testId}-include-${what}`}
       />
-      {!include && hidden > 0 && (
-        <Text size="xs" c="dimmed" data-testid={`${testId}-${what}-hidden`}>
-          {t(hiddenLabel, { n: hidden })}
-        </Text>
-      )}
     </Group>
   );
 }

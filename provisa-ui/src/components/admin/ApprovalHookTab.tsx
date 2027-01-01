@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Checkbox, NumberInput, Stack, Text } from "@mantine/core";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { fetchApprovalHook, setApprovalHook, type ApprovalHookState } from "../../api/approvalHook";
 import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
@@ -61,7 +62,7 @@ export function ApprovalHookTab() {
   };
 
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("approvalHookTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("approvalHookTab.loading")} />;
   if (!s.configured)
     return (
       <Text c="dimmed" data-testid="approval-hook-not-configured">

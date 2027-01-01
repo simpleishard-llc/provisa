@@ -31,6 +31,11 @@ def is_odata_path(path: str) -> bool:
     return path == SERVICE_ROOT or path.startswith(f"{SERVICE_ROOT}/")
 
 
+def odata_headers(path: str) -> list[tuple[bytes, bytes]]:
+    """What a response to ``path`` carries of the protocol's, whatever its status."""
+    return [(b"odata-version", b"4.0")] if is_odata_path(path) else []
+
+
 class ODataResponseHeaders:
     def __init__(self, app: Any) -> None:  # noqa: ANN401 — the ASGI app it wraps
         self.app = app
@@ -43,7 +48,8 @@ class ODataResponseHeaders:
         async def _send(message: Any) -> None:  # noqa: ANN401 — an ASGI message
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                headers["OData-Version"] = "4.0"
+                for name, value in odata_headers(scope["path"]):
+                    headers[name.decode()] = value.decode()
                 if message["status"] == 401:
                     # Replace any www-authenticate headers the auth middleware added (they may be
                     # in the wrong order or use a non-OData realm) with exactly the OData challenges

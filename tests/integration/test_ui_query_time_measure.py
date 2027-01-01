@@ -39,10 +39,12 @@ import httpx
 import pytest
 
 from demo.named.perf.bench import ui_query_time as bench
+from tests.launched_server import launch_server
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import REPO, UI, Instance
 
-pytestmark = [pytest.mark.integration, pytest.mark.isolated]
+# measure: about five minutes and an npm ci, so it runs only when named (scripts/ci/run_lane.py).
+pytestmark = [pytest.mark.integration, pytest.mark.measure]
 
 CONFIG = "demo/named/perf/bench/ui_query_time.yaml"
 SERVER = ("ui_query_time_server:app", "--app-dir", "demo/named/perf/bench")
@@ -99,13 +101,12 @@ def _vite(instance: Instance) -> Iterator[str]:
         "PROVISA_API_PORT": str(instance.api),
         "PROVISA_UI_PORT": str(instance.ui),
     }
-    vite = subprocess.Popen(
+    vite = launch_server(
         [str(UI / "node_modules" / ".bin" / "vite"), "--strictPort", "--host", "127.0.0.1"],
         cwd=UI,
         env=env,
         stdout=log,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
     url = f"http://127.0.0.1:{instance.ui}"
     try:

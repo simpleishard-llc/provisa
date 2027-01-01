@@ -1,0 +1,90 @@
+/* REQ-2427, REQ-2465: the question box of an agent's page, an answer's chart and how it was reached,
+ * and its queries. */
+/* The question and its controls are one box: the box, not the field inside it, shows the focus. */
+.nl-ask {
+  padding: 0.5rem 0.75rem 0.625rem 1rem;
+}
+.nl-ask:has(textarea:focus-visible) {
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow: 0 0 0 3px var(--mantine-primary-color-light);
+}
+.nl-ask textarea:focus-visible {
+  outline: none;
+}
+.nl-ask__send {
+  margin-inline-start: auto;
+}
+
+.nl-how__fact {
+  overflow-wrap: anywhere;
+}
+.nl-how__rule {
+  white-space: pre-wrap;
+}
+
+.nl-chart {
+  list-style: none;
+}
+.nl-chart__row {
+  display: grid;
+  grid-template-columns: minmax(5rem, 11rem) minmax(0, 1fr) minmax(3rem, max-content);
+  align-items: center;
+  gap: 0.75rem;
+}
+.nl-chart__track {
+  position: relative;
+  height: 1.125rem;
+}
+.nl-chart__bar {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 4px;
+  background: var(--mantine-primary-color-filled);
+}
+.nl-chart__value {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.nl-queries {
+  overflow: hidden;
+}
+/* On a page that scrolls the panel and its body are as tall as what they hold. */
+.nl-queries > .result-panel,
+.nl-queries .result-panel__body {
+  flex: none;
+}
+.nl-queries > .result-panel {
+  background: transparent;
+}
+.nl-queries .result-panel__strip {
+  flex-wrap: wrap;
+}
+.nl-queries .result-panel__views {
+  min-width: 0;
+  overflow-x: auto;
+}
+.nl-tab-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+}
+.nl-query {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--editor-font-mono);
+}
+.nl-scroll {
+  max-height: 28rem;
+  overflow: auto;
+}
+/* An answer's table: its header is one line, as tall as the commands that float over it. */
+.nl-table thead th {
+  height: var(--hover-bar-line);
+  vertical-align: middle;
+}
+.nl-table .sql-results-table .th-label {
+  padding-block: 0;
+}

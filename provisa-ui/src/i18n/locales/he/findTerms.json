@@ -71,13 +71,13 @@
     "failed": "הסריקה נעצרה: {{error}}",
     "summary": "נקראו {{passages}} קטעים, {{mentions}} אזכורים, {{candidates}} מונחים מועמדים.",
     "leftOut": "הושמטו: {{count}} שאינם מושגי אונטולוגיה (כמו אנשים או חברות בשמם), {{misquoted}} שלא צוטטו מהקטע שלהם, {{unresolved}} שלא שויכו למונח.",
+    "leftOutEveryday": "מילים יומיומיות שנעשה בהן שימוש אך לא הוסברו: {{n}}.",
     "filterToReview": "לבדיקה",
     "filterAll": "הכול",
     "selectAll": "בחירת כל הטיוטות לבדיקה",
     "acceptSelected": "אישור הנבחרות",
     "acceptSelectedHint": "כל טיוטה נבחרת מוחלטת כפי שהיא מציעה: מונח חדש נוסף, והתאמה ממוזגת לתוך המונח שהיא תואמת.",
     "bulkDone_one": "הוחלטה {{count}} טיוטה.",
-    "bulkDone_two": "הוחלטו {{count}} טיוטות.",
     "bulkDone_other": "הוחלטו {{count}} טיוטות.",
     "bulkRefused": "{{name}}: {{message}}",
     "proposeRelationships": "הצעת קשרים",
@@ -113,7 +113,6 @@
     "variantReference": "הפניה",
     "noSynonyms": "לא נמצאו.",
     "passages_one": "{{count}} קטע מקור",
-    "passages_two": "{{count}} קטעי מקור",
     "passages_other": "{{count}} קטעי מקור",
     "passageWhere": "{{document}}, {{where}}",
     "section": "סעיף {{section}}",
@@ -135,6 +134,8 @@
     "name": "שם",
     "acceptDone": "{{name}} נוסף לאונטולוגיה.",
     "mergeDone": "{{name}} מוזג.",
-    "rejectDone": "{{name}} נדחה."
+    "rejectDone": "{{name}} נדחה.",
+    "bulkDone_two": "הוחלטו {{count}} טיוטות.",
+    "passages_two": "{{count}} קטעי מקור"
   }
 }

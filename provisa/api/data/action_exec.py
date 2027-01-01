@@ -19,19 +19,23 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import httpx
 
+from provisa.agents.as_command import AGENT, as_itself, is_agent, refuse_unnamed, withheld
+from provisa.core.command_hints import declared as declared_hints, metered, used_model
 from provisa.api.data.action_governance import ActionEnforcement, govern_action_rows
 from provisa.api.data.argument_literals import UnknownLiteral, read_literal
 from provisa.api.errors import ApiError
 from provisa.core import identity_caches
+from provisa.core.builtin_commands import is_system
 from provisa.core.pg_error import PostgresError
 from provisa.core.secrets import resolve_secrets
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.security import sandbox_egress  # REQ-2006
 from provisa.security.rights import require_role
+from provisa.security.selected_domains import refuse_object
 from provisa.security.mutation_authz import (
     CommandNotFound,
     MutationNotPermitted,
@@ -66,7 +70,14 @@ def admit_command(command: dict, state, role_id: str | None, name: str) -> dict:
             field_name=exc.field_name,
             reason=exc.reason,
         ) from exc
-    assert role is not None  # admit_command refuses a call without one
+    assert role is not None and role_id is not None  # admit_command refuses a call without one
+    if withheld(state, role_id, command):  # REQ-2478: an agent takes the person's entitlement too
+        raise unknown_command(name)
+    refuse_unnamed(command)  # REQ-2478: an agent's turn calls only what the agent names
+    # REQ-2253, REQ-2465: an AI-assisted call runs no command of a domain outside its own; one
+    # Provisa ships reads the domains itself.
+    if not is_system(command):
+        refuse_object(f"Command {name!r}", {command.get("domain_id") or ""})
     return role
 
 
@@ -215,6 +226,8 @@ async def _run_recorded(fn: dict, args: dict, state, role_id: str) -> list[dict]
     finally:
         facts = RUN_FACTS.get()
         RUN_FACTS.reset(token)
+        if facts is not None and facts["embed"]:
+            used_model(None)  # REQ-2478
         ended = _pending(facts["embed"] if facts is not None else [])
         if ended is not None and opened is not None:
             ended.start = opened.start
@@ -243,7 +256,7 @@ def _recorded(value):
 # never edits them (core/identity_caches, REQ-2149), so the objects a role's commands were read
 # from are the version the answer is for; each entry holds them, so no id is reused while it
 # answers. REQ-2403: the SQL surfaces ask on every statement (function_call.standalone_call).
-_USABLE: dict[int, tuple[Any, dict[tuple[Any, ...], tuple[Any, Any, dict[str, dict]]]]] = (
+_USABLE: dict[int, tuple[Any, dict[tuple[Any, ...], tuple[Any, Any, "_Usable"]]]] = (
     identity_caches.registered({})
 )
 _MAX_REGISTRIES = 64
@@ -258,12 +271,28 @@ def usable_commands(
     recognizes a command by its name in the statement (SQL, Cypher) recognizes only these, so a
     command the role may not use reads exactly like a name that was never registered.
 
-    Worked out once per role and model (REQ-2403) and shared: a caller reads it, never changes it."""
+    Worked out once per role and model (REQ-2403) and shared: a caller reads it, never changes it.
+    An agent (REQ-2478) is among them for a person entitled to it, which is asked on every call."""
+    usable = _usable_by_role(state, role_id, webhooks, language)
+    hidden = {n for n in usable.agents if withheld(state, role_id, usable.commands[n])}
+    if not hidden:
+        return usable.commands
+    return {n: c for n, c in usable.commands.items() if n not in hidden}
+
+
+class _Usable(NamedTuple):
+    """The commands a role may call, and the names among them that are agents."""
+
+    commands: dict[str, dict]
+    agents: tuple[str, ...]
+
+
+def _usable_by_role(state, role_id: str, webhooks: bool, language: str) -> _Usable:
     from provisa.core import domain_policy
 
     role = (getattr(state, "roles", None) or {}).get(role_id)
     if role is None:
-        return {}
+        return _Usable({}, ())
     # The model's own objects, by identity: an empty list read as ``or {}`` would be a new one on
     # every call.
     functions = getattr(state, "tracked_functions", None)
@@ -275,6 +304,7 @@ def usable_commands(
         if kept is not None and kept[0] is role and kept[1] is hooks:
             return kept[2]
     commands = _usable_commands(role, functions, hooks, language)
+    usable = _Usable(commands, tuple(n for n, c in commands.items() if is_agent(c)))
     if held is None or held[0] is not functions:
         if len(_USABLE) >= _MAX_REGISTRIES:
             _USABLE.pop(next(iter(_USABLE)), None)
@@ -282,8 +312,8 @@ def usable_commands(
         identity_caches.keep(_USABLE, functions, held)
     if len(held[1]) >= _MAX_PER_REGISTRY:
         held[1].pop(next(iter(held[1])), None)
-    held[1][key] = (role, hooks, commands)
-    return commands
+    held[1][key] = (role, hooks, usable)
+    return usable
 
 
 def _usable_commands(
@@ -353,7 +383,12 @@ def list_visible_commands(state, role_id: str | None, language: str) -> list[dic
         name = fn.get("name")
         if not name or name in seen:
             continue
-        if role_id is not None and not command_reachable(fn, require_role(state.roles, role_id)):
+        if role_id is None:
+            if is_agent(fn):  # REQ-2478: it is offered to a person, and no role names none
+                continue
+        elif not command_reachable(fn, require_role(state.roles, role_id)) or withheld(
+            state, role_id, fn
+        ):
             continue
         seen.add(name)
         # REQ-2168: listed by its command binding in the surface's language; one excluded from
@@ -384,6 +419,9 @@ def list_visible_commands(state, role_id: str | None, language: str) -> list[dic
                     if a.get("name")
                 ],
                 "description": fn.get("description", "") or "",
+                # REQ-2478: what it is, and what its author declared of it.
+                "type": AGENT if is_agent(fn) else "function",
+                "hints": declared_hints(fn),
             }
         )
     return sorted(out, key=lambda c: (c["domain"], c["name"]))
@@ -570,6 +608,7 @@ async def run_cypher_call(call, state, role_id: str | None) -> tuple[list[str], 
     admitted, a YIELD of a VOID one refused naming VOID (REQ-2001), its arguments bound, run,
     and its rows shaped by the call's YIELD and RETURN. A refusal of the call as written is a
     ``CommandCallRefused``."""
+    from provisa.core.builtin_commands import path_outputs
     from provisa.core.void_command import is_void
     from provisa.cypher.command_call import check_yields, project
 
@@ -577,24 +616,36 @@ async def run_cypher_call(call, state, role_id: str | None) -> tuple[list[str], 
     check_yields(call, is_void(_admitted(name, state, role_id)))
     args = bind_command_args(name, call.values, state, role_id)
     rows = await invoke_tracked_function(name, args, state, role_id)
-    return project(call, rows)
+    cols, shaped = project(call, rows)
+    if path_outputs(call.name):
+        # REQ-2448: a path's nodes and relationships by their numbers, as a statement's are.
+        from provisa.compiler import temp_tables
+        from provisa.ephemeral import seam
+        from provisa.graph_analytics.projection import caller_graph
+
+        assert role_id is not None  # the command was admitted for it
+        graph = caller_graph(state, role_id)
+        shaped = await seam.identified(shaped, state, temp_tables.current(), graph)
+    return cols, shaped
 
 
-async def invoke_tracked_function(name: str, args: dict, state, role_id: str | None) -> list[dict]:
+async def invoke_tracked_function(
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
+) -> list[dict]:
     """The one path every surface routes through to invoke a registered function.
 
     Every surface (GraphQL, SQL, pgwire, Cypher, Bolt, gRPC, MCP, REST): the one command
     admission (:func:`admit_command`), approval where declared, the call recorded, then dispatch
     by implementation kind (REQ-885) with a mandatory invocation trace (REQ-886); the after-write
     step when it declares ``writes_table``; the returned rows as the role may see them. ``args``
-    is an ordered dict of argument values.
+    is an ordered dict of argument values. ``capped``: as :func:`govern_action_rows` reads it.
     """
-    rows, _enforcement = await invoke_command(name, args, state, role_id)
+    rows, _enforcement = await invoke_command(name, args, state, role_id, capped=capped)
     return rows
 
 
 async def invoke_command(
-    name: str, args: dict, state, role_id: str | None
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     """:func:`invoke_tracked_function`, also answering what governance applied to the rows
     (``None`` when the command declares no column contract). The admin test call reports it."""
@@ -603,21 +654,27 @@ async def invoke_command(
         args = await _approved(name, fn, args, state, role_id)
         assert role_id is not None
         if fn.get("impl_kind") == "statement":
-            rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
-            return await _answered(rows, fn, role_id, state)
-        with _recorded_call(name, args, state, role_id):
-            rows = await dispatch_function(fn, args, state, role_id)
+            async with metered(name, state):  # REQ-2478
+                with as_itself():
+                    rows = await _run_recorded(fn, args, state, role_id)  # REQ-2001
+            return await _answered(rows, fn, role_id, state, capped=capped)
+        async with metered(name, state):  # REQ-2478
+            with _recorded_call(name, args, state, role_id), as_itself():
+                rows = await dispatch_function(fn, args, state, role_id)
         # A statement command's write passed the pipeline's own write terminal, which already
         # did what follows a write to its table (REQ-2001).
         if fn.get("writes_table") and fn.get("impl_kind") != "statement":
             await _table_was_written(fn, state)
-        return await _answered(rows, fn, role_id, state)
+        return await _answered(rows, fn, role_id, state, capped=capped)
     # A webhook is a governed command too (REQ-872): every surface routes here, so a webhook is
     # invocable beyond GraphQL. Kept a distinct path because a webhook is a scalar-argument HTTP
     # POST — the function dispatcher rejects scalar-only external calls (they can't batch).
     webhook = (getattr(state, "tracked_webhooks", None) or {}).get(name)
     if webhook is not None:
-        return await _invoke_webhook(name, _with_defaults(webhook, args), state, role_id)
+        async with metered(name, state):  # REQ-2478
+            return await _invoke_webhook(
+                name, _with_defaults(webhook, args), state, role_id, capped=capped
+            )
     reason = state.undefined_commands.get(name)
     if reason is not None:
         # REQ-1942: a command of a source bound to a synthetic store is not defined in a Test (synthetic)
@@ -670,7 +727,7 @@ async def answered_rows(rows: list[dict], fn: dict, role_id: str, state) -> list
 
 
 async def _answered(
-    rows: list[dict], fn: dict, role_id: str, state
+    rows: list[dict], fn: dict, role_id: str, state, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     """What a call answers: a VOID command (REQ-2001), having run, an empty result with no
     columns, whatever its implementation gave back; any other, its rows as the role may see them."""
@@ -678,7 +735,7 @@ async def _answered(
 
     if is_void(fn):
         return [], None
-    return await govern_action_rows(rows, fn, role_id, state)
+    return await govern_action_rows(rows, fn, role_id, state, capped=capped)
 
 
 def _with_defaults(command: dict, args: dict) -> dict:
@@ -705,18 +762,20 @@ def _webhook_body(wh: dict, args: dict) -> dict:
     return dict(args)
 
 
-async def invoke_tracked_webhook(name: str, args: dict, state, role_id: str | None) -> list[dict]:
+async def invoke_tracked_webhook(
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
+) -> list[dict]:
     """Invoke a registered webhook (a governed HTTP-POST mutation) — the one shared webhook path.
 
     The same admission and record as a function, then POSTs the argument body to the webhook's
     URL and normalizes the response to a list of row dicts; the rows as the role may see them.
     """
-    rows, _enforcement = await _invoke_webhook(name, args, state, role_id)
+    rows, _enforcement = await _invoke_webhook(name, args, state, role_id, capped=capped)
     return rows
 
 
 async def _invoke_webhook(
-    name: str, args: dict, state, role_id: str | None
+    name: str, args: dict, state, role_id: str | None, *, capped: bool = True
 ) -> tuple[list[dict], ActionEnforcement | None]:
     wh = (getattr(state, "tracked_webhooks", None) or {}).get(name)
     if not wh:
@@ -735,9 +794,19 @@ async def _invoke_webhook(
             # The URL is kept as written; an environment or secret reference in it is resolved here.
             url = resolve_secrets(wh["url"])
             resp = await client.request(wh["method"].upper(), url, json=_webhook_body(wh, args))
+        if not resp.is_success:
+            # The status alone: httpx's own text of it, and the answer, may hold the URL's secret.
+            answered = f"its webhook answered HTTP {resp.status_code}"
+            raise ApiError(
+                502,
+                "functions.statement_failed",
+                f"Command {name!r} failed: {answered}",
+                name=name,
+                error=answered,
+            )
     body = resp.json()
     rows = body if isinstance(body, list) else [body]
-    return await govern_action_rows(rows, wh, role_id, state)
+    return await govern_action_rows(rows, wh, role_id, state, capped=capped)
 
 
 async def _table_was_written(fn: dict, state) -> None:

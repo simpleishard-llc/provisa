@@ -65,7 +65,12 @@ def _checkout(tmp_path: Path, *, build_fails: bool = False) -> Path:
     build.write_text(
         "#!/bin/bash\n"
         f'echo built >> "{tmp_path}/builds"\n'
-        + ("exit 3\n" if build_fails else f'echo module > "{root}/provisa/_encoders.so"\n')
+        + (
+            "exit 3\n"
+            if build_fails
+            else "for built in _encoders.so provisa-connectors; do "
+            f'echo module > "{root}/provisa/$built"; done\n'
+        )
     )
     build.chmod(0o755)
     for name in (
@@ -74,6 +79,7 @@ def _checkout(tmp_path: Path, *, build_fails: bool = False) -> Path:
         "rust/encoders/src/lib.rs",
         "rust/pgwire/third_party/ryu-pg/Cargo.toml",
         "rust/encoders/target/release/lib_encoders.dylib",
+        "rust/encoders/target/release/provisa-connectors",
     ):
         (root / name).write_text("x\n")
         os.utime(root / name, (1_000_000, 1_000_000))
@@ -111,7 +117,18 @@ def _module(root: Path, mtime: int, suffix: str = ".so") -> Path:
     so = root / "provisa" / f"_encoders{suffix}"
     so.write_text("module\n")
     os.utime(so, (mtime, mtime))
+    _worker(root, mtime)
     return so
+
+
+def _worker(root: Path, mtime: int) -> Path:
+    """The connectors' worker a build leaves beside the module, no older than one already there."""
+    program = root / "provisa" / "provisa-connectors"
+    if program.exists():
+        mtime = max(mtime, int(program.stat().st_mtime))
+    program.write_text("program\n")
+    os.utime(program, (mtime, mtime))
+    return program
 
 
 def test_a_missing_module_is_built(tmp_path: Path) -> None:
@@ -144,6 +161,25 @@ def test_a_module_older_than_a_source_file_is_rebuilt(tmp_path: Path) -> None:
         code, out, builds = _run(case, root)
         assert (code, builds) == (0, 1), (source, out)
         assert f"older than {root / source}" in out
+
+
+def test_a_missing_or_older_connectors_worker_is_built_beside_a_fresh_module(
+    tmp_path: Path,
+) -> None:
+    """REQ-2267: rust/build-local.sh builds the two together."""
+    for case, said in (("missing", "is missing"), ("older", "is older than")):
+        (tmp_path / case).mkdir()
+        root = _checkout(tmp_path / case)
+        module = _module(root, 2_000_000)
+        program = root / "provisa" / "provisa-connectors"
+        if case == "missing":
+            program.unlink()
+        else:
+            os.utime(program, (500_000, 500_000))
+        code, out, builds = _run(tmp_path / case, root)
+        assert (code, builds) == (0, 1), out
+        assert f"{program} {said}" in out
+        assert module.exists() and program.exists()
 
 
 def test_cargo_output_newer_than_the_module_does_not_rebuild_it(tmp_path: Path) -> None:
@@ -335,4 +371,5 @@ def test_build_local_puts_each_build_in_a_new_file(tmp_path: Path) -> None:
         assert module.read_text() == build
         inodes.append(module.stat().st_ino)
     assert inodes[0] != inodes[1]
-    assert sorted(p.name for p in module.parent.iterdir()) == ["_encoders.so"]
+    assert sorted(p.name for p in module.parent.iterdir()) == ["_encoders.so", "provisa-connectors"]
+    assert os.access(module.parent / "provisa-connectors", os.X_OK)

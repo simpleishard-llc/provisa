@@ -23,6 +23,7 @@ from sqlalchemy import delete, insert, select, update
 
 from provisa.core.models import DERIVED_SOURCE_ID, TagAssignment
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories import table as table_repo
 from provisa.core.repositories import tag as tag_repo
 from provisa.core.schema_org import (
     domains,
@@ -141,8 +142,13 @@ async def _technical(conn, table_ids) -> set[tuple[int, str]]:
     return {(r.table_id, r.column_name) for r in rows.fetchall()}
 
 
-def _columns(registered: dict[int, served.ServedTable]) -> set[tuple[int, str]]:
-    return {(tid, name) for tid, view in registered.items() for name, _ in view.columns}
+async def _columns(conn, registered: dict[int, served.ServedTable]) -> set[tuple[int, str]]:
+    """Each view's columns: a golden record's are its entity's, so its registration names them."""
+    out = {(tid, name) for tid, view in registered.items() for name, _ in view.columns}
+    for tid, view in registered.items():
+        if view.kind == served.GOLDEN:
+            out |= {(tid, c["column_name"]) for c in await table_repo.load_columns(conn, tid)}
+    return out
 
 
 async def test_the_entity_views_columns_are_technical_and_derive_no_term(
@@ -163,7 +169,7 @@ async def test_the_entity_views_columns_are_technical_and_derive_no_term(
         assert applied_after and not any(applied_after)
         registered = await _views(conn)
         assert {v.kind for v in registered.values()} >= {served.HUB, served.LINKS, served.VALUES}
-        assert await _technical(conn, registered) == _columns(registered)
+        assert await _technical(conn, registered) == await _columns(conn, registered)
         assert await _refs_on(conn, registered) == []
         assert await _machinery_terms(conn) == set()
         # The entity, and the source column it reads, keep their term.
@@ -199,7 +205,7 @@ async def test_a_draft_derived_before_is_removed(control_plane, monkeypatch):
         monkeypatch.undo()
 
         await views.sync(conn)
-        assert await _technical(conn, registered) == _columns(registered)
+        assert await _technical(conn, registered) == await _columns(conn, registered)
         assert await _refs_on(conn, registered) == []
         assert await _machinery_terms(conn) == set()
 
@@ -217,4 +223,6 @@ async def test_a_stewards_removal_of_the_tag_sticks(control_plane):
 
         await views.sync(conn)
         assert (hub, "display_name") not in await _technical(conn, registered)
-        assert await _technical(conn, registered) == _columns(registered) - {(hub, "display_name")}
+        assert await _technical(conn, registered) == await _columns(conn, registered) - {
+            (hub, "display_name")
+        }

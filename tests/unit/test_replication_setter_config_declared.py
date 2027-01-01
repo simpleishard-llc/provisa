@@ -39,6 +39,7 @@ _STORED = SimpleNamespace(
     schema_name="public",
     table_name="customers",
     alias=None,
+    view_sql=None,  # a table, not a view: no agent page draws it by a name to move
     change_signal="kafka",
     cache_ttl=None,
     materialize=False,
@@ -86,6 +87,7 @@ def admin(monkeypatch):
     pool = _Pool()
     rebuild = AsyncMock()
     state = SimpleNamespace(
+        model_db=pool,
         org_registry={},
         config=SimpleNamespace(sources=[SimpleNamespace(id="from-config")]),
         tables=[
@@ -94,7 +96,6 @@ def admin(monkeypatch):
         ],
     )
     monkeypatch.setattr(app_mod, "state", state, raising=False)
-    monkeypatch.setattr(schema_mutation, "_get_pool", AsyncMock(return_value=pool))
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", rebuild)
     # The save-time refusals (REQ-1907, REQ-826) are tested against a real control plane in
     # test_landing_ttl_admin.py; here every save is one they allow.

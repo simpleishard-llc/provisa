@@ -547,7 +547,7 @@ relationships:
   via_target_column: product_id
   via_label_source: fixed
 roles:
-- capabilities: [data_product_read, glossary_read, query_development, usage]
+- capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - pet-store
   - shelter
@@ -557,7 +557,7 @@ roles:
 - id: org_admin_unguarded
   parents: [org_admin, modeler]
   description: "The organization administrator's rights without the relationship guard, for the benchmark's unguarded joins."
-  capabilities: [access_config, approve_relationship, approve_view, catalog_read, column_grant, create_relationship, create_view, data_product_read, data_product_rw, environment_management, environment_switch, full_results, glossary_read, glossary_rw, ignore_relationships, masking_config, observability, org_glossary_rw, org_settings, query_development, source_registration, table_registration, usage, user_management, view_governance, write]
+  capabilities: [access_config, approve_relationship, approve_view, catalog_read, column_grant, create_relationship, create_view, data_product_read, data_product_rw, environment_management, environment_switch, full_results, glossary_read, glossary_rw, ignore_relationships, masking_config, observability, org_glossary_rw, org_settings, chat, query_development, source_registration, table_registration, usage, user_management, view_governance, write]
   domain_access:
   - '*'
 server:
@@ -980,10 +980,6 @@ tables:
       visible_to:
       - data_steward
       - pet_analyst
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
     visible_to:
     - data_steward
     - pet_analyst
@@ -1018,6 +1014,11 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: Contact details and department for a single staff member — use to route assignment requests
     or resolve scheduling conflicts
   domain_id: shelter
@@ -1040,10 +1041,6 @@ tables:
       visible_to:
       - data_steward
       - pet_analyst
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
     visible_to:
     - data_steward
     - pet_analyst
@@ -1078,6 +1075,11 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: All staff eligible for breed assignments — use to identify who can be assigned or scheduled
   domain_id: shelter
   schema: graphql
@@ -1448,6 +1450,7 @@ tables:
     - pet_analyst
   - description: Unique identifier for the pet record
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -1811,6 +1814,7 @@ tables:
     - data_steward
   - description: Identifier of the customer
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -2664,8 +2668,24 @@ tag_assignments:
   column_name: contact
 - tag_id: pii
   object_type: column
+  table_ref: graphql-demo.graphql.employee
+  column_name: ssn
+- tag_id: identifier
+  object_type: column
+  table_ref: graphql-demo.graphql.employee
+  column_name: ssn
+- tag_id: pii
+  object_type: column
   table_ref: graphql-demo.graphql.employees
   column_name: contact
+- tag_id: pii
+  object_type: column
+  table_ref: graphql-demo.graphql.employees
+  column_name: ssn
+- tag_id: identifier
+  object_type: column
+  table_ref: graphql-demo.graphql.employees
+  column_name: ssn
 - tag_id: pii
   object_type: column
   table_ref: petstore-api.default.get_user_by_name

@@ -172,6 +172,21 @@ def _check_batch_settings(vm: dict) -> None:  # REQ-2282
             )
 
 
+def _check_price(vm: dict) -> None:  # REQ-2282
+    """A ``vector_models`` entry's price, where it names one: a number of USD at or above zero a
+    million input tokens, or null (no price is set)."""
+    value = vm.get("price_per_million_tokens")
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ApiError(
+            400,
+            "ai_models.vector_model_price_invalid",
+            f"vector model {vm['id']}: price_per_million_tokens must be a number at or above zero",
+            model=vm["id"],
+        )
+
+
 async def _run_model_listing(vendor: str, fetch) -> list[str]:
     """Run a list-models fetch, turning transport failures into the admin surface's own errors."""
     import httpx
@@ -203,6 +218,11 @@ async def get_vendor_models(
     the org's custom ``ai_endpoints`` (REQ-1790), listed the same way against its own base_url.
     """
     require_org_settings(request)
+    return {"vendor": vendor, "models": await models_of(vendor)}
+
+
+async def models_of(vendor: str) -> list[str]:
+    """The model names ``vendor``, or the acting org's custom endpoint of that id, serves now."""
     from provisa.api.app import state
     from provisa.core.org_secrets import (
         endpoint_address,
@@ -222,8 +242,7 @@ async def get_vendor_models(
         # The key the vendor's calls are made with, so the picker lists exactly the models the
         # org's queries would reach; refused when there is none (REQ-1395, REQ-1398).
         api_key = await org_ai_key(state.model_db, vendor)
-        models = await _run_model_listing(vendor, lambda: fetch_vendor_models(vendor, api_key))
-        return {"vendor": vendor, "models": models}
+        return await _run_model_listing(vendor, lambda: fetch_vendor_models(vendor, api_key))
 
     cfg = await _effective_config()
     endpoints = {ep["id"]: ep for ep in (cfg.get("ai_endpoints", []) or [])}
@@ -238,10 +257,29 @@ async def get_vendor_models(
     # The key and address the endpoint's calls are made with (REQ-1395, REQ-1557, REQ-1790).
     api_key = await endpoint_key(await read_org_api_keys(state.model_db), endpoint)
     style, base_url = endpoint["style"], endpoint_address(endpoint)
-    models = await _run_model_listing(
-        vendor, lambda: fetch_endpoint_models(style, base_url, api_key)
+    return await _run_model_listing(vendor, lambda: fetch_endpoint_models(style, base_url, api_key))
+
+
+async def providers_set_up() -> list[str]:
+    """The providers the acting org can call a model of now (REQ-2479): the named vendors it has a
+    key for, its enabled custom endpoints, and those its own model assignments name, each checked
+    as the chat checks the one it calls."""
+    from provisa.api.app import state
+    from provisa.api.mcp.chat import vendor_usable
+    from provisa.core.org_secrets import LLM_VENDORS, ai_key_or_none, read_org_api_keys
+    from provisa.llm.limits import assignment
+
+    assert state.model_db is not None
+    cfg = await _effective_config()
+    stored = await read_org_api_keys(state.model_db)
+    ai = cfg.get("ai_models", {}) or {}
+    chosen = [assignment(ai.get(k, _model_default(k))) for k in _AI_MODEL_ROLES]
+    known = (
+        {v for v in LLM_VENDORS if ai_key_or_none(stored, v) is not None}
+        | {ep["id"] for ep in cfg.get("ai_endpoints", []) or [] if ep.get("enabled", True)}
+        | {named[0] for named in chosen if named is not None}
     )
-    return {"vendor": vendor, "models": models}
+    return [v for v in sorted(known) if (await vendor_usable(state, v))[0]]
 
 
 @router.put("/admin/ai-models")
@@ -306,6 +344,7 @@ async def set_ai_models(request: Request):  # REQ-464, REQ-419, REQ-500, REQ-370
                     "each vector_models entry requires id, provider, and dimensions",
                 )
             _check_batch_settings(vm)
+            _check_price(vm)
         updates["vector_models"] = vms or None
         updated.append("vector_models")
 

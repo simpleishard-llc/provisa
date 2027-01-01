@@ -22,6 +22,8 @@
     "warehouseHost": "Conta ou host",
     "warehouseUser": "Nome de usuário",
     "warehouseCredential": "Credencial",
-    "adapterUnknown": "O adaptador {{adapter}} não tem um tipo de fonte correspondente. Registre primeiro o data warehouse dele e depois adicione esta fonte."
+    "adapterUnknown": "O adaptador {{adapter}} não tem um tipo de fonte correspondente. Registre primeiro o data warehouse dele e depois adicione esta fonte.",
+    "warehousesCreated": "Fontes de warehouse criadas com {{source}}",
+    "warehousesCreatedOpen": "Abra uma para registrar suas tabelas:"
   }
 }

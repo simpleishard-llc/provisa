@@ -19,22 +19,36 @@ Pipeline:
   5. Mark job complete when all three finish
 """
 
-# Requirements: REQ-355, REQ-357, REQ-358, REQ-359
+# Requirements: REQ-355, REQ-357, REQ-358, REQ-359, REQ-2427, REQ-2473
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
 import logging
+import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.api.jsonapi.naming import physical_rel_name
 from provisa.api.role_surface import role_surface
 from provisa.compiler.naming import model_table_name
+from provisa.compiler.object_columns import is_object_column
 from provisa.cypher.named_references import named_or_refused
 from provisa.grpc.proto_gen import _to_proto_type_name
+from provisa.nl.answered import (
+    Account,
+    CountedLLM,
+    ModelInput,
+    bind_model_input,
+    note_attempts,
+    note_context,
+    note_described,
+    note_run_error,
+)
+from provisa.nl.context_terms import NO_CONTEXT, QuestionContext, read_context
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
-from provisa.nl.paths import ConnectingPath, Unconnected
+from provisa.nl.paths import ConnectingPath, Unconnected, joinable_selection
+from provisa.nl.prompt import format_context
 from provisa.nl.loop import (
     CompileResult,
     LLMClient,
@@ -45,7 +59,7 @@ from provisa.nl.loop import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Collection
 
     from provisa.executor.redirect import Delivery
     from provisa.api.app import AppState
@@ -56,6 +70,25 @@ JobStore = InMemoryJobStore | RedisJobStore
 log = logging.getLogger(__name__)
 
 _TARGETS: list[NlTarget] = ["cypher", "graphql", "sql", "grpc", "jsonapi", "openapi"]
+
+#: The languages rewritten from the GraphQL, or from the SQL where that gives no plan (REQ-1408).
+_DERIVED: frozenset[NlTarget] = frozenset({"grpc", "jsonapi", "openapi"})
+
+
+def _branches_for(
+    languages: "Collection[str] | None",
+) -> tuple[list[NlTarget], frozenset[NlTarget]]:
+    """The branches a job runs for ``languages``, in the order of ``_TARGETS``, and those of them
+    it answers: SQL and the languages named."""
+    if languages is None:
+        return list(_TARGETS), frozenset(_TARGETS)
+    unknown = sorted(set(languages) - set(_TARGETS))
+    if unknown:
+        raise ValueError(f"no query language is called {unknown[0]!r}: {', '.join(_TARGETS)}")
+    answered: frozenset[NlTarget] = frozenset(t for t in _TARGETS if t == "sql" or t in languages)
+    needed = answered | ({"graphql"} if answered & _DERIVED else set())
+    return [t for t in _TARGETS if t in needed], answered
+
 
 #: Non-strict NL's SQL opts out of the relationship guard (REQ-603): the statement's half of the one
 #: bypass rule, which takes effect only for a role whose flag allows it (relationship_guard_bypassed).
@@ -157,6 +190,9 @@ class AggregationPlan(NamedTuple):
     a column by its physical (proto) name and a relationship by its relation field (its GraphQL
     relationship field, proto-cased); ``row_fields_api`` is JSON:API's sparse fieldset of the base
     resource (physical) and ``row_include_api`` its ``include`` (physical relationship paths).
+
+    An object column is selected as a column: gRPC and REST name the fields read inside it as
+    further segments (``contact.phone``), JSON:API the column alone, an attribute of its resource.
     """
 
     meta: Any
@@ -199,6 +235,22 @@ def _aggregation_plan_from_graphql(ctx: Any, graphql_query: str) -> AggregationP
                 continue
             return _plan_for_root_field(ctx, meta, selection)
     return None
+
+
+def _object_paths(node: Any) -> list[str]:
+    """The dotted paths selected inside an object column's ``node``, by GraphQL name."""
+    from graphql import FieldNode
+
+    paths: list[str] = []
+    for sel in node.selection_set.selections:
+        if not isinstance(sel, FieldNode) or sel.name.value.startswith("__"):
+            continue
+        name = sel.name.value
+        if sel.selection_set is None:
+            paths.append(name)
+        else:
+            paths.extend(f"{name}.{below}" for below in _object_paths(sel))
+    return paths
 
 
 def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPlan:
@@ -247,8 +299,8 @@ def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPla
                 schema_path: list[str],
                 api_path: list[str],
             ) -> None:
-                # A sub-selection under nodes is a relationship field; the query is
-                # schema-validated, so ctx.joins always carries its JoinMeta. Recurse
+                # A sub-selection under nodes is an object column or a relationship field; the
+                # query is schema-validated, so ctx.joins carries the relationship's JoinMeta. Recurse
                 # through nested relation fields (e.g. assignment.employee.firstName)
                 # instead of only handling one hop (REQ-1405/REQ-1408, mirroring
                 # _insert_include_path in provisa/grpc/query_ir.py).
@@ -261,6 +313,14 @@ def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPla
                         dim_paths_api.append(".".join([*api_path, phys_col]))
                         continue
                     nested_rel = rel_sel.name.value
+                    if is_object_column(ctx, cur_type_name, cur_table_id, nested_rel):
+                        phys_col = _physical(cur_table_id, nested_rel)
+                        dim_paths.extend(
+                            ".".join([*schema_path, phys_col, below])
+                            for below in _object_paths(rel_sel)
+                        )
+                        dim_paths_api.append(".".join([*api_path, phys_col]))
+                        continue
                     nested_target = ctx.joins[(cur_type_name, nested_rel)].target
                     _walk_relation(
                         rel_sel,
@@ -277,6 +337,10 @@ def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPla
                     node_scalars.append(_physical(meta.table_id, node_sel.name.value))
                     continue
                 rel = node_sel.name.value
+                if is_object_column(ctx, meta.type_name, meta.table_id, rel):
+                    phys_col = _physical(meta.table_id, rel)
+                    node_scalars.extend(f"{phys_col}.{below}" for below in _object_paths(node_sel))
+                    continue
                 target = ctx.joins[(meta.type_name, rel)].target
                 _walk_relation(
                     node_sel, target.type_name, target.table_id, [rel], [physical_rel_name(rel)]
@@ -335,8 +399,16 @@ class _RowSelection:
                 if not api_path:
                     self.fields_api.append(physical)
                 continue
-            # The query is schema-validated, so a field with a selection is a relationship the
-            # compiler registered a join for.
+            if is_object_column(ctx, meta.type_name, meta.table_id, name):
+                physical = ctx.exposed_to_physical.get((meta.table_id, name), name)
+                for below in _object_paths(sel):
+                    self.paths.append(".".join([*gql_path, name, below]))
+                    self.paths_grpc.append(".".join([*grpc_path, physical, below]))
+                if not api_path:
+                    self.fields_api.append(physical)
+                continue
+            # The query is schema-validated, so any other field with a selection is a relationship
+            # the compiler registered a join for.
             # REQ-1929: the {Type} message's relation field is the relationship's own name.
             join = ctx.joins[(meta.type_name, name)]
             proto = proto_relation_field_name(name)
@@ -664,11 +736,15 @@ async def _generate_sql_from_nl(
     *,
     scope: "frozenset[str] | None" = None,
     paths: str = "",
+    context: QuestionContext = NO_CONTEXT,
 ) -> tuple[str | None, str | None]:
     """Generate semantic SQL via the proven endpoint_dev pipeline -- non-strict NL's SQL.
 
     ``paths`` (REQ-603, paths first): the JOINs walking the registered path that connects the
     tables the question names, given with the schema from the first attempt.
+
+    ``context`` (REQ-2473): the terms and cited passages the question is read with, given with
+    the schema.
 
     ``scope`` (REQ-2253): the domain filter's selection within the role's authority; only its
     tables are sent to the model or read. ``None`` is no selection.
@@ -723,14 +799,20 @@ async def _generate_sql_from_nl(
     schema_block, table_columns = _build_schema_block(
         all_tables, relevant_type_names, ctx, _sql_domain, multihop_lines, scope
     )
+    note_described(sum(t.type_name in relevant_type_names for t in all_tables))
     if paths:
         schema_block += f"\n\nCONNECTING PATH (registered relationships):\n{paths}"
+    # With the schema and never in the question, whose words the loop reads for the aggregate
+    # they imply (REQ-1362): a definition's are not the asker's.
+    if read_with := format_context(context, "sql", relevant_type_names):
+        schema_block += f"\n\n{read_with}"
+    note_context(context)
 
     async def _check_shown(sql: str) -> str | None:
         assert check is not None
         return await check(non_strict_sql(sql, ctx))
 
-    last_sql, _, last_error = await _run_sql_generation_loop(
+    last_sql, attempts, last_error = await _run_sql_generation_loop(
         nl_query,
         schema_block,
         ctx,
@@ -744,6 +826,7 @@ async def _generate_sql_from_nl(
         best_effort=True,
         scoped=scope is not None,
     )
+    note_attempts(attempts)
 
     if last_error:
         return None, last_error
@@ -855,6 +938,8 @@ async def _generate_graphql_sql_from_nl(
     *,
     scope: "frozenset[str] | None" = None,
     paths: str = "",
+    context: QuestionContext = NO_CONTEXT,
+    tables: "frozenset[str] | None" = None,
 ) -> tuple[str | None, str | None, str | None, str | None]:
     """Generate GraphQL, SQL, and Cypher via the GraphQL-backed pipeline ("strict" mode).
 
@@ -881,6 +966,12 @@ async def _generate_graphql_sql_from_nl(
 
     ``paths`` (REQ-603, paths first): the root that reaches every table the question names and
     the path to each, given in the first prompt.
+
+    ``context`` (REQ-2473): the terms and cited passages the question is read with.
+
+    ``tables`` (REQ-603): the type names of the tables the question names and of those on the path
+    connecting them; the SDL sent and the schema its query is validated against hold no other
+    table. ``None`` when no table was selected: every table within ``scope``.
     """
     from graphql import GraphQLSchema
     from provisa.api.admin.dev_queries import compile_query as _compile_query_governed
@@ -889,13 +980,18 @@ async def _generate_graphql_sql_from_nl(
     schema = getattr(app_state, "schemas", {}).get(role)
     if not isinstance(schema, GraphQLSchema):
         return None, None, None, f"No GraphQL schema for role: {role}"
-    if scope is not None:
+    if scope is not None or tables is not None:
         surface = role_surface(app_state, role)
         if surface is None:
             return None, None, None, f"No schema context for role: {role}"
-        from provisa.nl.scope import schema_within
+        from provisa.nl.scope import schema_of_tables, schema_within
 
-        schema = schema_within(schema, surface.context, scope)
+        # The selected tables are chosen within ``scope``, so they alone narrow the schema.
+        schema = (
+            schema_within(schema, surface.context, scope)
+            if tables is None
+            else schema_of_tables(schema, surface.context, tables)
+        )
 
     from graphql import print_schema
 
@@ -928,9 +1024,9 @@ async def _generate_graphql_sql_from_nl(
         # REQ-913: the group-by checks read the compiled semantic tree, never its rendered text.
         sql = check_sql_tree(compiled["semantic_tree"])
         if not sql.valid:
-            return CompileResult(
-                valid=False, error=f"The query compiled to invalid SQL: {sql.error}"
-            )
+            # The model wrote GraphQL and never sees this SQL: the correction names the GraphQL
+            # to change, with the SQL check's own words after it (REQ-355).
+            return CompileResult(valid=False, error=_graphql_correction(query, sql.error))
         if check is not None:
             for target, statement, own in (
                 ("graphql", query, None),
@@ -942,12 +1038,14 @@ async def _generate_graphql_sql_from_nl(
         compiled_for[query] = compiled
         return CompileResult(valid=True)
 
+    note_context(context)
     valid_query, error = await generation_loop(
         nl_query,
         "graphql",
         schema_sdl,
         _compile_through_to_sql,
-        llm,  # type: ignore[arg-type]
+        CountedLLM(llm),  # type: ignore[arg-type]
+        relevant_entities=format_context(context, "graphql", tables),
         paths=paths,
     )
     if error or valid_query is None:
@@ -955,6 +1053,64 @@ async def _generate_graphql_sql_from_nl(
 
     compiled = compiled_for[valid_query]
     return valid_query, compiled["semantic_sql"], compiled.get("compiled_cypher"), None
+
+
+def _graphql_correction(query: str, sql_error: str | None) -> str:  # REQ-355, REQ-464
+    """The correction for a GraphQL query whose compiled SQL fails its check, in GraphQL terms:
+    the root field the query wrote and what in it to change, then the SQL check's own error."""
+    from graphql import FieldNode, OperationDefinitionNode
+    from graphql import parse as gql_parse
+
+    operation = next(
+        d for d in gql_parse(query).definitions if isinstance(d, OperationDefinitionNode)
+    )
+    root = next(
+        s for s in operation.selection_set.selections if isinstance(s, FieldNode)
+    ).name.value
+    shape = (
+        " A group-by groups only by its root type's own columns, named in by: [...]; a related "
+        "type's fields go under nodes."
+        if root.endswith(("_group_by", "GroupBy"))
+        else ""
+    )
+    return (
+        f"The GraphQL root field {root} compiles to SQL this engine refuses: rewrite the GraphQL "
+        f"(no SQL is written by you).{shape} The compiled SQL failed with: {sql_error}"
+    )
+
+
+async def select_question_tables(
+    app_state: Any,
+    role: str,
+    question: str,
+    scope: "frozenset[str] | None",
+    ctx: Any,
+    label_map: "CypherLabelMap",
+    question_context: Any,
+) -> set[str]:
+    """The tables (type names) ``question`` names, as the job's one table selection chooses them
+    from the role's tables within ``scope``, read with ``question_context`` (REQ-2473); empty when
+    the reply names none. ``label_map`` is the role's narrowed to ``scope``. A table read only by
+    its argument, selected beside tables a path connects, is left out (REQ-603,
+    ``joinable_selection``). /query/nl/examples holds each example to the same selection."""
+    from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.security.rights import require_role
+
+    _, nodes, table_types, _ = _collect_nl_user_tables(
+        ctx, require_role(app_state.roles, role)["domain_access"], scope
+    )
+    config, api_keys = await _resolve_llm_org_ctx(app_state)
+    selected = await _run_table_selection(
+        nodes,
+        # A table named otherwise than the question says is chosen by its term.
+        "\n\n".join(p for p in (question, format_context(question_context, "sql")) if p),
+        lambda d: domain_to_sql_name(d) if d else "default",
+        table_types,
+        config=config,
+        api_keys=api_keys,
+    )
+    return joinable_selection(label_map, selected)
 
 
 def _question_paths(
@@ -969,7 +1125,8 @@ def _question_paths(
     ``named_types`` (the tables the question names) in the role's graph narrowed to ``scope``,
     for each language's first prompt; Unconnected naming the tables no path connects; None when
     fewer than two tables are named, including a selection that named none (no path hint). ``schema``: the role's GraphQL schema as the job narrowed it
-    (None: the role has none)."""
+    (None: the role has none). A table read only by its argument, named beside tables a path
+    connects, is left out (``joinable_selection``)."""
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.nl.paths import paths_first
     from provisa.nl.scope import label_map_within
@@ -978,7 +1135,7 @@ def _question_paths(
     return paths_first(
         label_map,
         schema,
-        sorted(named_types),
+        sorted(joinable_selection(label_map, named_types)),
         lambda domain_id: domain_to_sql_name(domain_id) if domain_id else "default",
     )
 
@@ -994,8 +1151,13 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     *,
     deliver: "Delivery | None",
     scope: "frozenset[str] | None" = None,
+    languages: "Collection[str] | None" = None,
 ) -> None:
-    """Background coroutine: runs all six generation branches, writes results.
+    """Background coroutine: runs the generation branches, writes results.
+
+    ``languages`` (REQ-2465): the languages the queries are wanted in; ``None`` is all six. SQL is
+    always written, since the answer's rows are its own, and what a wanted language is derived from
+    is made without being answered (:func:`_branches_for`).
 
     ``scope`` (REQ-2253): the domain filter's selection within the role's authority
     (``provisa.nl.scope.selected_scope``). Every branch's model input -- the table list, the
@@ -1018,6 +1180,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     before it is answered, a generator's retries are refined against that run, and a panel with no
     valid query answers ``Not available: <reason>``.
     """
+    branches, answered = _branches_for(languages)
     await job_store.set_state(job_id, "running")
     # REQ-603: a role that may not bypass the relationship guard uses strict NL only.
     strict = effective_strict(strict, role, app_state)
@@ -1096,29 +1259,36 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     # _run_branch converts a branch-local exception into that branch's error string.
     shared_selected_types: set[str] = set()
     shared_user_nodes: dict = {}
+    # REQ-2427: the tables the SDL describes, every one of the role's within ``scope``.
+    sdl_tables = 0
     table_selection_error: str | None = None
+    # REQ-2473: the terms the question means and what they cite, read once for every language.
+    question_context = NO_CONTEXT
     if ctx is not None:
-        from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
-        from provisa.compiler.naming import domain_to_sql_name
+        from provisa.nl.scope import label_map_within
+
+        scoped_label_map = label_map_within(_build_cypher_label_map(ctx, role, app_state), scope)
+        question_context = await read_context(
+            app_state,
+            role,
+            nl_query,
+            scope,
+            ctx,
+            scoped_label_map,
+            {m.name for m in _metrics},
+        )
+        from provisa.api.data.endpoint_dev import _collect_nl_user_tables
 
         from provisa.security.rights import require_role
 
-        _, _u_nodes, _tbl_to_type, _ = _collect_nl_user_tables(
+        _all_tables, _u_nodes, _, _ = _collect_nl_user_tables(
             ctx, require_role(app_state.roles, role)["domain_access"], scope
         )
+        sdl_tables = len({t.table_id for t in _all_tables})
 
-        def _sql_dom(d: str | None) -> str:
-            return domain_to_sql_name(d) if d else "default"
-
-        _shared_llm_config, _shared_llm_api_keys = await _resolve_llm_org_ctx(app_state)
         try:
-            shared_selected_types = await _run_table_selection(
-                _u_nodes,
-                nl_query,
-                _sql_dom,
-                _tbl_to_type,
-                config=_shared_llm_config,
-                api_keys=_shared_llm_api_keys,
+            shared_selected_types = await select_question_tables(
+                app_state, role, nl_query, scope, ctx, scoped_label_map, question_context
             )
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Shared table-selection LLM call has
         # an unbounded failure taxonomy (auth, rate limit, network); a failure must become each
@@ -1153,12 +1323,29 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     # that depend on another await its thread-safe future via asyncio.wrap_future.
     from provisa.core.connection_loop import run_on_own_thread
     from provisa.nl.executor import execute as _execute
-    from provisa.nl.executor import execute_own_sql
+    from provisa.nl.executor import bind_run, execute_own_sql
 
     # REQ-603: no panel shows a query with an error. Each query is run through the governed path
     # it would run on -- parse, translate, governance (V002 among it) and execution -- before it
     # is answered; a generator's loop is refined against that run, and its result is the panel's.
     checked: dict[tuple[str, str], Any] = {}
+    # REQ-2427: how long each of those runs took, and the route it was answered by.
+    runs: dict[tuple[str, str], tuple[int, str | None]] = {}
+    # REQ-2427 (5): what each of them used, and what each language's generation sent the model.
+    accounts: dict[tuple[str, str], Account | None] = {}
+    sent: dict[NlTarget, ModelInput] = {}
+
+    strict_graphql: list[str] = []  # the one query strict's three languages are of
+
+    def _how(target: NlTarget, query: str) -> dict | None:
+        """How ``target``'s answer was reached. Strict's SQL and Cypher are compiled from its
+        GraphQL, the one query the model wrote: that query's own run says what all three used."""
+        source: NlTarget = "graphql" if strict and target in ("sql", "cypher") else target
+        if source not in sent:
+            return None
+        key = (source, query if source == target else strict_graphql[0])
+        account = accounts[key]
+        return None if account is None else account.to_dict(sent[source], key[1], nl_query)
 
     async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
         """``own``: the SQL tree Provisa wrote ``query`` from (strict's compiled GraphQL), run as
@@ -1166,6 +1353,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         run as a client's text."""
         from provisa.compiler.sql_validator import GovernanceRefused
 
+        run = bind_run()
+        started = time.perf_counter()
         try:
             checked[(target, query)] = (
                 await _execute(query, target, role, app_state, deliver=deliver)
@@ -1178,7 +1367,11 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             return "\n".join([str(refused), *_relationship_hints(refused, role, app_state, scope)])
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Per-branch NL execution boundary: running a generated query against the pluggable engine has an unbounded failure surface; a failure is that query's error, which its generation loop refines against or its panel shows as the reason it has no query -- never an abort of the other branches."
         except Exception as exc:
+            note_run_error()
             return str(exc)
+        elapsed_ms = round((time.perf_counter() - started) * 1000)
+        runs[(target, query)] = (elapsed_ms, run.route())
+        accounts[(target, query)] = run.account
         return None
 
     def _run_checked(compiler: Any, target: NlTarget) -> Any:
@@ -1193,17 +1386,31 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
 
     strict_chain_fut: "concurrent.futures.Future[tuple[str | None, str | None, str | None, str | None]] | None" = None
     if strict and unconnected is None:
+        # The question's own tables and those its path goes through (REQ-603). A selection naming no
+        # table says nothing of which are needed: the generation reads every one.
+        chain_tables = (
+            frozenset(shared_selected_types).union(() if connecting is None else connecting.tables)
+            if shared_selected_types
+            else None
+        )
 
         async def _run_strict_chain() -> tuple[str | None, str | None, str | None, str | None]:
+            sent["graphql"] = bind_model_input(len(shared_user_nodes))
+            note_described(sdl_tables if chain_tables is None else len(chain_tables))
             try:
-                return await _generate_graphql_sql_from_nl(
+                chain = await _generate_graphql_sql_from_nl(
                     nl_query,
                     role,
                     app_state,
                     check=_governed,
                     scope=scope,
                     paths=_paths("graphql"),
+                    context=question_context,
+                    tables=chain_tables,
                 )
+                if chain[0] is not None:
+                    strict_graphql.append(chain[0])
+                return chain
             # complexity-gate: allow-ble=3 reason="[file ceiling 3] The strict chain runs an
             # LLM + compiler pipeline with an unbounded failure surface; a failure must become
             # the shared error surfaced to the graphql/sql/cypher branches, not crash the job."
@@ -1237,6 +1444,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 # with a wildcard (a join no relationship type resolves) is refused, by name.
                 named, refused = named_or_refused(chain_cypher)
                 return target, named, refused
+            if target in ("sql", "graphql", "cypher"):
+                sent[target] = bind_model_input(len(shared_user_nodes))
             if target == "sql":
                 # REQ-1319: a metric-shaped question resolves to the governed semantic
                 # form (metric + matched dimension columns) instead of asking the model
@@ -1254,9 +1463,10 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     check=lambda query: _governed("sql", query),
                     scope=scope,
                     paths=_paths("sql"),
+                    context=question_context,
                 )
                 return target, valid_query, error
-            if target in ("grpc", "jsonapi", "openapi"):
+            if target in _DERIVED:
                 # REQ-1359: wait for the SQL branch's compiled semantic SQL so these three
                 # protocol surfaces target the identical table/GROUP BY it resolved to,
                 # instead of independently guessing from the raw table-selection set.
@@ -1268,11 +1478,11 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 # SQL-derived plan cannot express it: a query whose GraphQL carries a nodes
                 # sub-selection compiles to SQL with a subquery in its outer FROM, so no table
                 # resolves and every surface degrades to a plain row fetch of another table.
-                _, graphql_query, graphql_error = await asyncio.wrap_future(graphql_fut)
+                _, graphql_query, graphql_error = await asyncio.wrap_future(branch_futs["graphql"])
                 if graphql_query is not None and graphql_error is None and ctx is not None:
                     plan = _aggregation_plan_from_graphql(ctx, graphql_query)
                 if plan is None:
-                    _, sql_query, sql_error = await asyncio.wrap_future(sql_fut)
+                    _, sql_query, sql_error = await asyncio.wrap_future(branch_futs["sql"])
                     if sql_query is not None and sql_error is None and ctx is not None:
                         plan = _resolve_aggregation_plan(ctx, app_state, sql_query)
                 gen_fn = {
@@ -1285,13 +1495,16 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             compiler = compilers.get(target)  # type: ignore[arg-type]
             if compiler is None:
                 return target, None, f"No GraphQL schema for role: {role}"
+            note_described(sdl_tables)
+            note_context(question_context)
+            read_with = format_context(question_context, target)
             valid_query, error = await generation_loop(
                 nl_query,
                 target,
                 schema_sdl,
                 _run_checked(compiler, target),
-                llm,
-                relevant_entities=relevant_entities,  # type: ignore[arg-type]
+                CountedLLM(llm),  # type: ignore[arg-type]
+                relevant_entities="\n\n".join(p for p in (relevant_entities, read_with) if p),
                 best_effort=True,
                 paths=_paths(target),
             )
@@ -1317,20 +1530,30 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     ) -> "concurrent.futures.Future[tuple[NlTarget, str | None, str | None]]":
         return run_on_own_thread(lambda: _run_branch(target), name=f"nl-branch-{target}")
 
-    sql_fut = _branch("sql")
-    graphql_fut = _branch("graphql")
-    branch_futs = [sql_fut, graphql_fut] + [
-        _branch(t) for t in _TARGETS if t not in ("sql", "graphql")
-    ]
-    branch_tasks = [asyncio.wrap_future(f) for f in branch_futs]
+    # SQL and GraphQL first: the derived languages wait for them by name.
+    branch_futs: dict[
+        NlTarget, concurrent.futures.Future[tuple[NlTarget, str | None, str | None]]
+    ] = {}
+    for t in sorted(branches, key=lambda t: t not in ("sql", "graphql")):
+        branch_futs[t] = _branch(t)
+    branch_tasks = [asyncio.wrap_future(f) for f in branch_futs.values()]
 
     for coro in asyncio.as_completed(branch_tasks):
         target, valid_query, error = await coro
+        if target not in answered:
+            continue
         if valid_query is None:
             # A panel with no valid query shows none: only the reason, in the user's terms.
             branch = BranchResult(error=not_available(error or "no query was produced"))
         else:
-            branch = BranchResult(query=valid_query, result=checked[(target, valid_query)])
+            elapsed_ms, route = runs[(target, valid_query)]
+            branch = BranchResult(
+                query=valid_query,
+                result=checked[(target, valid_query)],
+                elapsed_ms=elapsed_ms,
+                route=route,
+                how=_how(target, valid_query),
+            )
         await job_store.update_branch(job_id, target, branch)
         log.debug("Branch %s complete: valid=%s", target, valid_query is not None)
 

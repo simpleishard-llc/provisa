@@ -53,7 +53,7 @@ import { Inspector } from "./Inspector";
 import { TableView, JsonCopyButton } from "./TableView";
 import { HOVER_BAR_HOST } from "../HoverBar";
 import { settingKey, useLocalStorage, type GraphLanguage } from "./graph-persistence";
-import { useOverlayNavigation } from "./frame/use-overlay-navigation";
+import { useOverlayNavigation, type OverlayMap } from "./frame/use-overlay-navigation";
 import { useFrameDerivedData } from "./frame/use-frame-derived-data";
 import { frameCode, frameMetaText } from "./frame/frame-meta";
 import { useAutoImpute } from "./frame/use-auto-impute";
@@ -100,6 +100,7 @@ interface GraphFrameProps {
   onStop?: (id: string) => void;
   onTableDrop?: (frameId: string, compoundLabel: string) => void;
   onDomainDrop?: (frameId: string, domainLabel: string) => void;
+  onRelationshipDrop?: (frameId: string, type: string) => void;
   /** A vocabulary pill dropped on a SPARQL frame, on the node of its drawing it landed on, if any. */
   onSparqlDrop?: (frameId: string, drop: SparqlDrop, on: DropNode | null) => void;
   /** A node dragged onto another of a Cypher drawing: the paths between the two. */
@@ -167,6 +168,7 @@ export function GraphFrame({
   onStop,
   onTableDrop,
   onDomainDrop,
+  onRelationshipDrop,
   onSparqlDrop,
   onNodePath,
   colorOverrides,
@@ -260,9 +262,7 @@ export function GraphFrame({
     setEditQuery(frame.query);
   }, [frame.query]);
   /* eslint-enable react-hooks/set-state-in-effect */
-  const [overlayData, setOverlayData] = useState<
-    Map<string, { nodes: Map<string, GNode>; edges: Map<string, GEdge> }>
-  >(new Map());
+  const [overlayData, setOverlayData] = useState<OverlayMap>(new Map());
   useEffect(() => {
     if (typeof window !== "undefined")
       (window as unknown as Record<string, unknown>).__overlayData = overlayData;
@@ -431,6 +431,7 @@ export function GraphFrame({
     frameId: frame.id,
     onTableDrop,
     onDomainDrop,
+    onRelationshipDrop,
     onSparqlDrop,
     nodeAt: droppedOnNode,
   });
@@ -598,6 +599,7 @@ export function GraphFrame({
               className="gf-run-inline-btn"
               onClick={() => handleRerun(frame.id, editQuery.trim())}
               aria-label={t("graphFrame.run")}
+              data-changes="true"
               data-testid="graph-frame-run-btn"
             >
               <span aria-hidden="true">▶</span>
@@ -613,6 +615,7 @@ export function GraphFrame({
               named
             >
               <ActionIcon
+                data-changes="true"
                 variant="subtle"
                 className={`gf-icon-btn${isFavorited?.(editQuery.trim()) ? " gf-icon-btn--on" : ""}`}
                 aria-label={
@@ -876,7 +879,12 @@ export function GraphFrame({
               clusterLevel={clusterLevel}
               requestedView={canvasView}
               exportName={`${language}-graph`}
-              note={frame.truncated && <GraphCutNote count={frame.nodes.size} />}
+              note={
+                <GraphCutNote
+                  count={frame.truncated ? frame.nodes.size : null}
+                  cut={[...overlayData.values()].find((o) => o.cut)?.cut}
+                />
+              }
             />
             {!inspectorVisible && (
               <Tip text={t("graphFrame.showPropertiesPanel")} named>

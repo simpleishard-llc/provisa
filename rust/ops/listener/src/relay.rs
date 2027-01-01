@@ -204,12 +204,15 @@ impl<C: AsyncRead + AsyncWrite + Unpin> Client for Owed<'_, C> {
 /// Carries one request to `python` and its answer back. `held` begins with what has been read of
 /// the request, `length` bytes long in all; what the client sends after it is left there. True
 /// when both ends can carry another.
+///
+/// `told`: the request itself says its client left. Python's input is then left open until it has
+/// answered: its end, right behind the request, could end the request before Python records it.
 pub async fn exchange<C, P>(
     client: &mut C,
     python: &mut P,
     held: &mut Vec<u8>,
-    length: u64,
-    head_only: bool,
+    (length, head_only): (u64, bool),
+    told: bool,
     scratch: &Scratch,
 ) -> bool
 where
@@ -223,7 +226,7 @@ where
         ..Way::holding(std::mem::replace(held, next))
     });
     let mut down = Way { reply: Some(Reply::new(head_only)), ..Way::default() };
-    let (mut gone, mut answered) = (false, false);
+    let (mut gone, mut answered) = (told, false);
     poll_fn(|cx| {
         let mut scratch = scratch.borrow_mut();
         if let Some(way) = &mut up {
@@ -409,7 +412,7 @@ mod tests {
             let scratch = scratch();
             let mut held = b"first ".to_vec();
             let relay = async {
-                let open = exchange(&mut client_end, &mut python_end, &mut held, 12, false, &scratch).await;
+                let open = exchange(&mut client_end, &mut python_end, &mut held, (12, false), false, &scratch).await;
                 (open, held)
             };
             let python_side = async {
@@ -439,7 +442,7 @@ mod tests {
             let scratch = scratch();
             let mut held = b"ask".to_vec();
             let relay = async {
-                let open = exchange(&mut client_end, &mut python_end, &mut held, 3, false, &scratch).await;
+                let open = exchange(&mut client_end, &mut python_end, &mut held, (3, false), false, &scratch).await;
                 drop(python_end);
                 open
             };
@@ -448,6 +451,33 @@ mod tests {
                 python.read_to_end(&mut asked).await.unwrap();
                 assert_eq!(asked, b"ask");
                 drop(python);
+            };
+            drop(client);
+            let (open, ()) = tokio::join!(relay, python_side);
+            assert!(!open);
+        });
+    }
+
+    #[test]
+    fn a_request_that_says_its_client_left_is_answered_before_pythons_input_ends() {
+        run(async {
+            let (client, mut client_end) = duplex(64);
+            let (mut python, mut python_end) = duplex(64);
+            let scratch = scratch();
+            let mut held = b"ask".to_vec();
+            let relay = async {
+                let open = exchange(&mut client_end, &mut python_end, &mut held, (3, false), true, &scratch).await;
+                drop(python_end);
+                open
+            };
+            let python_side = async {
+                let mut asked = [0; 3];
+                python.read_exact(&mut asked).await.unwrap();
+                assert_eq!(&asked, b"ask");
+                let more = tokio::time::timeout(std::time::Duration::from_millis(50), python.read_u8());
+                assert!(more.await.is_err(), "Python was told again, before it answered");
+                python.write_all(b"HTTP/1.1 504 Gone\r\ncontent-length: 0\r\n\r\n").await.unwrap();
+                assert!(python.read_u8().await.is_err());
             };
             drop(client);
             let (open, ()) = tokio::join!(relay, python_side);

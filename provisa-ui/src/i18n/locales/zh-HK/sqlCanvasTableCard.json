@@ -4,7 +4,10 @@
     "toggleColumn": "切換選取欄 {{columnName}}",
     "connectColumn": "從 {{columnName}} 開始建立關係",
     "allColumns": "所有欄（{{selected}}/{{total}}）",
+    "aliasTitle": "SQL 中的別名：{{alias}}",
     "unjoined": "{{tables}} 未與其他表連接",
-    "joinsUnavailable": "無法讀取此角色可編寫的連接：{{reason}}"
+    "joinsUnavailable": "無法讀取此角色可編寫的連接：{{reason}}",
+    "notConnected": "未連接",
+    "notConnectedMeans": "在連接之前，此表的每一列都會與其他表的每一列配對。"
   }
 }

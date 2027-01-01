@@ -213,10 +213,14 @@ class StreamedDocument(StreamingResponse):  # REQ-2399
             await self._end(sent)
 
 
-def _check_role_capability(role, capability: Capability) -> None:
-    """Raise HTTPException(403) if role lacks the given capability."""
+def _check_role_capability(role: dict | None, capability: Capability) -> None:
+    """Raise HTTPException(403) if role lacks the given capability. A role with no record holds
+    none (REQ-042), so it is refused too."""
     if role is None:
-        return
+        raise HTTPException(
+            status_code=403,
+            detail=f"A role with no record lacks required capability: {capability.value}",
+        )
     try:
         check_capability(role, capability)
     except InsufficientRightsError as e:

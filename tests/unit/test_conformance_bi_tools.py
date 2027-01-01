@@ -87,29 +87,104 @@ def test_startup_params_read_user_and_application_name():
     assert proxy.startup_params(body) == {"user": "bi_psql", "application_name": "psql"}
 
 
+def _execute(portal: str, limit: int) -> bytes:
+    return portal.encode() + b"\0" + struct.pack(">i", limit)
+
+
+def _bind_with_results(statement: str, values: list[bytes], results: list[int]) -> bytes:
+    body = _bind(statement, [], values)[:-2]  # without its empty result-format list
+    return body + struct.pack(f">h{len(results)}h", len(results), *results)
+
+
 def test_session_records_a_simple_query_and_a_bind_of_its_parsed_statement():
     out = io.StringIO()
-    session = proxy.Session(out)
+    session = proxy.Session(out, 3)
     session.params = {"user": "bi_metabase", "application_name": "Metabase"}
     session.message(b"Q", b"SELECT 1\0")
     session.message(b"P", _parse("S_2", "SELECT * FROM t WHERE n = $1", [1043]))
     session.message(b"B", _bind("S_2", [], [b"conformance"]))
+    session.message(b"D", b"P\0")
+    session.message(b"E", _execute("", 0))
     lines = [json.loads(line) for line in out.getvalue().splitlines()]
     assert lines == [
         {
+            "conn": 3,
             "user": "bi_metabase",
             "application_name": "Metabase",
             "protocol": "simple",
             "sql": "SELECT 1",
         },
         {
+            "conn": 3,
             "user": "bi_metabase",
             "application_name": "Metabase",
             "protocol": "extended",
+            "statement": "S_2",
             "sql": "SELECT * FROM t WHERE n = $1",
             "params": [{"type": 1043, "value": "conformance"}],
+            "result_formats": [],
+            "limit": 0,
         },
     ]
+
+
+def test_execute_message_reads_portal_and_row_limit():
+    assert proxy.execute_message(_execute("", 50)) == ("", 50)
+    assert proxy.execute_message(_execute("C_1", 0)) == ("C_1", 0)
+
+
+def test_bind_result_formats_read_after_the_values():
+    body = _bind_with_results("S_1", [b"1"], [0, 1])
+    assert proxy.bind_result_formats(body) == [0, 1]
+    assert proxy.bind_message(body) == ("S_1", [], [b"1"])
+    assert proxy.bind_result_formats(_bind("", [], [])) == []
+
+
+def test_session_keeps_the_execute_limit_and_result_formats_of_each_run():
+    out = io.StringIO()
+    session = proxy.Session(out, 1)
+    session.params = {"user": "bi_metabase"}
+    session.message(b"P", _parse("S_1", "SELECT $1", [23]))
+    for limit in (0, 0, 10):  # the same statement run three times: three lines, each its limit
+        session.message(b"B", _bind_with_results("S_1", [b"7"], [1]))
+        session.message(b"E", _execute("", limit))
+        session.message(b"S", b"")
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [(e["statement"], e["limit"], e["result_formats"]) for e in lines] == [
+        ("S_1", 0, [1]),
+        ("S_1", 0, [1]),
+        ("S_1", 10, [1]),
+    ]
+
+
+def test_session_writes_a_statement_bound_and_never_executed_without_a_limit():
+    out = io.StringIO()
+    session = proxy.Session(out, 2)
+    session.message(b"P", _parse("", "SELECT 2", []))
+    session.message(b"B", _bind("", [], []))
+    session.message(b"S", b"")
+    session.message(b"P", _parse("", "SELECT 3", []))
+    session.message(b"B", _bind("", [], []))
+    session.close()
+    lines = [json.loads(line) for line in out.getvalue().splitlines()]
+    assert [e["sql"] for e in lines] == ["SELECT 2", "SELECT 3"]
+    assert all("limit" not in e for e in lines)
+
+
+def test_binary_dates_and_timestamps_decode_to_text():
+    assert proxy.param_entry(1082, 1, struct.pack(">i", 9498)) == {
+        "type": 1082,
+        "value": "2026-01-02",
+    }
+    micros = (9498 * 86400 + 3600) * 1_000_000
+    assert proxy.param_entry(1114, 1, struct.pack(">q", micros)) == {
+        "type": 1114,
+        "value": "2026-01-02 01:00:00",
+    }
+    assert proxy.param_entry(1184, 1, struct.pack(">q", micros)) == {
+        "type": 1184,
+        "value": "2026-01-02 01:00:00+00",
+    }
 
 
 # --- the capture -------------------------------------------------------------------------------
@@ -162,6 +237,123 @@ def test_grafana_get_schema_quotes_the_table_as_its_editor_does():
     assert "information_schema.columns" in sql
 
 
+def _line(user: str, sql: str, **extra) -> dict:
+    return {
+        "conn": 1,
+        "user": user,
+        "application_name": "",
+        "protocol": "simple",
+        "sql": sql,
+        **extra,
+    }
+
+
+def test_kept_keeps_every_statement_in_order_with_its_step():
+    lines = [
+        _line("bi_metabase", "SELECT sync"),  # before the first step: setup and sync, left out
+        _line("bi_metabase", "BEGIN"),
+        _line("bi_metabase", "SELECT * FROM t WHERE d >= '2026-01-01'"),
+        _line("bi_grafana", "SELECT other tool"),
+        _line("bi_metabase", "COMMIT"),
+        _line(
+            "bi_metabase",
+            "SELECT * FROM t WHERE d >= $1",
+            protocol="extended",
+            statement="S_1",
+            params=[{"type": 1082, "value": "2026-01-01"}],
+            result_formats=[],
+            limit=0,
+        ),
+        _line("bi_metabase", "BEGIN"),
+        _line("bi_metabase", "SELECT * FROM t WHERE d >= '2026-01-01'"),
+        _line("bi_metabase", "COMMIT"),
+    ]
+    marks = [("run 1", 1), ("run 2", 5)]
+    got = capture.kept(lines, marks, "bi_metabase", {}, {"bitools": "{{database}}"})
+    assert [(s["id"], s["step"], s["sql"]) for s in got] == [
+        (1, "run 1", "BEGIN"),
+        (2, "run 1", "SELECT * FROM t WHERE d >= '2026-01-01'"),
+        (3, "run 1", "COMMIT"),
+        (4, "run 2", "SELECT * FROM t WHERE d >= $1"),
+        (5, "run 2", "BEGIN"),
+        (6, "run 2", "SELECT * FROM t WHERE d >= '2026-01-01'"),
+        (7, "run 2", "COMMIT"),
+    ]
+    assert got[3] == {
+        "id": 4,
+        "step": "run 2",
+        "conn": 1,
+        "protocol": "extended",
+        "statement": "S_1",
+        "sql": "SELECT * FROM t WHERE d >= $1",
+        "params": [{"type": 1082, "value": "2026-01-01"}],
+        "result_formats": [],
+        "limit": 0,
+    }
+
+
+def test_kept_tokenises_oids_and_names_as_stored_does():
+    lines = [_line("bi_grafana", "SELECT 16390, 'bitools'")]
+    got = capture.kept(
+        lines, [("open", 0)], "bi_grafana", {16390: "{{oid:pg_class:conformance.t}}"},
+        {"bitools": "{{database}}"},
+    )  # fmt: skip
+    assert got[0]["sql"] == "SELECT {{oid:pg_class:conformance.t}}, '{{database}}'"
+
+
+def test_every_container_that_dials_the_proxy_reaches_the_host(monkeypatch):
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(capture, "_docker", lambda *a, check=True: calls.append(a) or "")
+    capture._run_container("x", "1:2", capture.PG_IMAGE, ["-e", "A=1"], ["psql"])
+    assert calls[-1] == (
+        "run", "--add-host", "host.docker.internal:host-gateway", "-d", "--name", "x",
+        "-p", "1:2", "-e", "A=1", capture.PG_IMAGE, "psql",
+    )  # fmt: skip
+
+
+def test_a_metabase_query_that_did_not_complete_raises():
+    with pytest.raises(SystemExit, match="failed.*no such column"):
+        capture.metabase_rows({"status": "failed", "error": "no such column"}, "q", True)
+    with pytest.raises(SystemExit, match="no rows"):
+        capture.metabase_rows({"status": "completed", "data": {"rows": []}}, "q", True)
+    assert capture.metabase_rows({"status": "completed", "data": {"rows": []}}, "q", False) == []
+    assert capture.metabase_rows({"status": "completed", "data": {"rows": [[1]]}}, "q", True) == [
+        [1]
+    ]
+
+
+def test_a_grafana_query_error_raises():
+    with pytest.raises(SystemExit, match="macro"):
+        capture.grafana_rows({"results": {"A": {"error": "macro failed"}}}, "q", False)
+    with pytest.raises(SystemExit, match="no rows"):
+        capture.grafana_rows({"results": {"A": {"frames": []}}}, "q", True)
+    answer = {"results": {"A": {"frames": [{"data": {"values": [[1, 2], ["a", "b"]]}}]}}}
+    assert capture.grafana_rows(answer, "q", True) == 2
+
+
+def test_an_http_error_names_the_response_body(monkeypatch):
+    import urllib.error
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError(
+            request.full_url, 400, "Bad Request", {}, io.BytesIO(b'{"message": "bad mbql"}')
+        )
+
+    monkeypatch.setattr(capture.urllib.request, "urlopen", refuse)
+    with pytest.raises(SystemExit, match=r"POST http://x/api/card: 400 .*bad mbql"):
+        capture._http("POST", "http://x/api/card", {})
+
+
+def test_data_captures_are_kept_apart_from_the_replayed_statements():
+    assert capture.DATA_DIR == capture.HERE / "data"
+    assert set(capture.DATA_CAPTURES) == {"metabase", "grafana"}
+
+
+def test_grafana_panels_filter_by_the_dashboard_time_range():
+    for panel in capture.GRAFANA_PANELS:
+        assert "$__timeFilter(" in panel["sql"]
+
+
 def test_block_dumper_writes_multiline_sql_as_a_block():
     text = yaml.dump({"sql": "SELECT 1\nFROM t"}, Dumper=capture.block_dumper())
     assert text == "sql: |-\n  SELECT 1\n  FROM t\n"
@@ -192,6 +384,21 @@ def test_stored_statements_are_well_formed(path):
         assert s["protocol"] in ("simple", "extended")
         for token in replay.tokens_of(s):
             replay.resolver_sql(token)  # every token is one the replay resolves
+
+
+DATA = sorted((REPO / "scripts" / "conformance" / "bi_tools" / "data").glob("*.yaml"))
+
+
+@pytest.mark.parametrize("path", DATA, ids=lambda p: p.stem)
+def test_data_captures_keep_every_statement_with_its_step(path):
+    doc = yaml.safe_load(path.read_text())
+    assert doc["tool"] == path.stem and doc["tool"] in capture.DATA_CAPTURES
+    assert doc["version"] and doc["captured"] and doc["method"] and doc["steps"]
+    statements = doc["statements"]
+    assert [s["id"] for s in statements] == list(range(1, len(statements) + 1))
+    assert {s["step"] for s in statements} <= set(doc["steps"])
+    keys = [capture.statement_key(s) for s in statements]
+    assert len(keys) > len(set(keys)), "repeats are kept: a dashboard opened again sends again"
 
 
 # --- the replay ----------------------------------------------------------------------------------

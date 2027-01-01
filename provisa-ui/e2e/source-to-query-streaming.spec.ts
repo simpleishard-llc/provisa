@@ -36,13 +36,12 @@ import { E2E_HOST_PORTS } from "./demo-source-containers";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
-  openSourceDiscovery,
+  openTableDefinition,
   openSourcesForm,
   openTablesPage,
   openListRowDetail,
   pickSchemaAndTable,
   runSqlOnPage,
-  expectRegisteredLive,
   setSourceCacheTtl,
   submitRegisterAndExpectListed,
   submitSourceAndExpectListed,
@@ -575,7 +574,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
   // REQ-1767: provisa.kafka.schema_registry.SchemaRegistryClient (REQ-116/147/150) existed with
   // zero callers anywhere in the codebase — built, never wired to any mutation or UI entry point.
   // Wired into the same discover/edit/register flow mongodb/elasticsearch/cassandra/prometheus
-  // already use (SourcesPage's "Discover" button -> SchemaDiscovery.tsx, DISCOVERABLE_TYPES),
+  // already use (Register tables, "Defined here" -> SchemaDiscovery.tsx, DISCOVERABLE_TYPES),
   // rather than inventing a new one: discovery_schema.py's kafka branch calls
   // discover_topic_columns() and returns real columns instead of a hardcoded id/value
   // placeholder. Proves the registry round-trip for real (register a schema, discover it through
@@ -603,15 +602,6 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     const stamp = Date.now();
     const sourceId = `e2e_kafka_registry_${stamp}`;
     const topic = `e2e-kafka-registry-topic-${stamp}`;
-    // MUST equal sourceId — a MATERIALIZE_ONLY "default"-schema source (kafka/websocket/rss/
-    // ingest, REQ-1745) only ever compiles a table whose name is source_id itself (the "one
-    // table per source" placeholder the picker's own AvailableTableType(name=source_id, ...)
-    // enforces in RegisterTableForm's flow — see _native_tables_kafka's "default" branch). A
-    // custom table name registers a row (confirmed live: it exists, columns are correct) but
-    // never compiles into any role's context, so dq_dataset (used to resolve the physical name
-    // everywhere in this file) stays permanently null — verified by comparing this test's row
-    // against the plain kafka test's above with a live debug dump, not guessed.
-    const tableName = sourceId;
     registerJsonSchema(topic, { id: "string", value: "string" });
 
     // 1. Sources form — same HOST_PORT_ONLY shape as the plain kafka case above.
@@ -622,9 +612,9 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_KAFKA_PORT));
     await submitSourceAndExpectListed(page, sourceId);
 
-    // 2. Sources page's own "Discover" flow (DISCOVERABLE_TYPES) — topic + registry URL hints,
+    // 2. Register tables, "Defined here" — topic + registry URL hints,
     // then the REAL discovered columns (not the id/value placeholder), then register directly.
-    await openSourceDiscovery(page, sourceId);
+    await openTableDefinition(page, sourceId, "kafka");
     await page.getByTestId("discover-kafka-topic").fill(topic);
     await page
       .getByTestId("discover-kafka-registry-url")
@@ -639,39 +629,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     // hard-requires a declared primary key, same as the plain kafka/websocket tests above.
     await page.getByTestId("discover-col-pk-id").check();
 
-    await page.getByLabel(/^Domain ID/).fill("pet-store");
-    await page.getByLabel(/^Table Name/).fill(tableName);
-    await page.getByTestId("register-table-btn").click();
-    await expect(page.getByTestId("schema-discovery")).toBeHidden({ timeout: 20000 });
-
-    // SchemaDiscovery's registerTable call, unlike submitRegisterAndExpectListed's flow, returns
-    // no physical name directly — resolve it the same way that helper does (dqDataset's last
-    // path segment). Registration rebuilds the schemas asynchronously (same reason
-    // submitRegisterAndExpectListed polls the tables list rather than querying once) — poll here
-    // too rather than assume the very next GraphQL read already sees it.
-    let registered = "";
-    const deadline = Date.now() + 60000;
-    while (Date.now() < deadline) {
-      // REQ-1921: registered through the admin, it starts as draft, and a draft table has no
-      // dataset (dqDataset stays null until it is released). Release it as soon as it is listed;
-      // registration lists it asynchronously, and a release with nothing listed yet is a no-op.
-      await expectRegisteredLive(page, { sourceId });
-      const tablesRes = await page.request.post("/admin/graphql", {
-        data: { query: "{ tables { sourceId dqDataset } }" },
-      });
-      expect(tablesRes.ok(), await tablesRes.text()).toBeTruthy();
-      const tables = (await tablesRes.json()).data.tables as {
-        sourceId: string;
-        dqDataset: string | null;
-      }[];
-      const mine = tables.find((t) => t.sourceId === sourceId);
-      if (mine?.dqDataset) {
-        registered = mine.dqDataset.split("/").pop()!;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-    expect(registered, `no dataset name ever reported for ${sourceId}`).toBeTruthy();
+    const registered = await submitRegisterAndExpectListed(page, sourceId);
 
     // 3. Prove the registry-discovered table is a real, queryable table (not just a UI display
     // artifact) — the SQL page accepts and runs a query against it, returning its real (empty,
@@ -741,7 +699,6 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     const stamp = Date.now();
     const sourceId = `e2e_kafka_sample_${stamp}`;
     const topic = `e2e-kafka-sample-topic-${stamp}`;
-    const tableName = sourceId;
 
     // No registerJsonSchema call — this topic never gets a Schema Registry subject. A real
     // message is produced BEFORE discovery so sample_topic_records (reads from the earliest
@@ -756,10 +713,10 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     await page.getByLabel(/^Port/).and(page.locator(FORM_FIELD)).fill(String(E2E_KAFKA_PORT));
     await submitSourceAndExpectListed(page, sourceId);
 
-    // 2. Discover flow — topic filled, Schema Registry URL left BLANK (the trigger for sample
+    // 2. Register tables, "Defined here" — topic filled, Schema Registry URL left BLANK (the trigger for sample
     // mode server-side) and bootstrapServers filled explicitly to prove that field is genuinely
     // reachable through the real UI, not just a backend default path.
-    await openSourceDiscovery(page, sourceId);
+    await openTableDefinition(page, sourceId, "kafka");
     await page.getByTestId("discover-kafka-topic").fill(topic);
     await page.getByTestId("discover-kafka-bootstrap-servers").fill(`localhost:${E2E_KAFKA_PORT}`);
     await expect(page.getByTestId("discover-kafka-registry-url")).toHaveValue("");
@@ -776,36 +733,7 @@ test.describe("source to query through the UI: kafka (REQ-1739/REQ-1745/REQ-1766
     expect(await nameInputs.nth(1).inputValue()).toBe("value");
 
     await page.getByTestId("discover-col-pk-id").check();
-    await page.getByLabel(/^Domain ID/).fill("pet-store");
-    await page.getByLabel(/^Table Name/).fill(tableName);
-    await page.getByTestId("register-table-btn").click();
-    await expect(page.getByTestId("schema-discovery")).toBeHidden({ timeout: 20000 });
-
-    // 3. Confirm the discovered columns match reality: resolve the registered physical name, same
-    // dqDataset-polling pattern as the registry-discovery test above.
-    let registered = "";
-    const deadline = Date.now() + 60000;
-    while (Date.now() < deadline) {
-      // REQ-1921: registered through the admin, it starts as draft, and a draft table has no
-      // dataset (dqDataset stays null until it is released). Release it as soon as it is listed;
-      // registration lists it asynchronously, and a release with nothing listed yet is a no-op.
-      await expectRegisteredLive(page, { sourceId });
-      const tablesRes = await page.request.post("/admin/graphql", {
-        data: { query: "{ tables { sourceId dqDataset } }" },
-      });
-      expect(tablesRes.ok(), await tablesRes.text()).toBeTruthy();
-      const tables = (await tablesRes.json()).data.tables as {
-        sourceId: string;
-        dqDataset: string | null;
-      }[];
-      const mine = tables.find((t) => t.sourceId === sourceId);
-      if (mine?.dqDataset) {
-        registered = mine.dqDataset.split("/").pop()!;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-    expect(registered, `no dataset name ever reported for ${sourceId}`).toBeTruthy();
+    const registered = await submitRegisterAndExpectListed(page, sourceId);
 
     // 4. Full CDC-landing round trip, same as the registry-discovery test's own step 4, to prove
     // the sample-discovered columns are real and queryable, not just a UI display artifact.

@@ -142,6 +142,7 @@ def _column(name, data_type, *, kind=None):
         "path": None,
         "native_filter_type": kind,
         "native_filter_required": False if kind else None,
+        "embedding": False,  # a registered column carries its embedding flag (REQ-421)
     }
 
 

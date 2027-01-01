@@ -146,6 +146,8 @@ async def test_a_demo_load_grounds_the_class_of_every_keyed_table(plane, monkeyp
             # config can ground is the keyed tables its ``tables:`` declares.
             views = {f"view_{v['id'].replace('-', '_')}" for v in raw.get("views", [])}
             keyed = {t: v for t, v in (await _keyed_tables(conn)).items() if t not in views}
+            # The directory passes the roster's key through: it refers to the employee (REQ-2475).
+            assert keyed.pop("employee_directory", (None, False)) == (None, False)
             names = {
                 r.id: r.name
                 for r in (

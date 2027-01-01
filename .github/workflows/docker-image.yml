@@ -57,6 +57,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The demo stores pull Docker Hub images (mongo:7 and the like): run 52038646225 lost the
+      # demo templates to Docker Hub answering "502 Bad Gateway" for mongo:7. The daemon pulls
+      # through mirror.gcr.io; the action restarts it, so it runs before any image is built or pulled.
+      - name: Docker Hub registry mirror
+        uses: ./.github/actions/dockerhub-mirror
+
       # Pyodide from this directory, not from its CDN mid-build.
       - name: Pyodide downloads
         uses: ./.github/actions/pyodide-downloads

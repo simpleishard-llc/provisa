@@ -17,6 +17,10 @@ on:
   workflow_dispatch:
   # Callable: by an orchestrator, and by the proof of the CI's own structure.
   workflow_call:
+    secrets:
+      # Pushes the zaychik image's content tag when it is absent (.github/actions/zaychik-image).
+      GHCR:
+        required: false
 
 permissions:
   contents: read
@@ -41,6 +45,7 @@ jobs:
       - uses: ./.github/actions/zaychik-image
         with:
           phase: prime
+          push-token: ${{ secrets.GHCR }}
 
   exasol:
     name: Exasol (source + pipeline e2e)

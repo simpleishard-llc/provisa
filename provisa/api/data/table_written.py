@@ -32,9 +32,14 @@ async def after_table_written(
     (REQ-084), announce the change (REQ-172), ask for a build of its whole-table replica
     (REQ-1915), and reload it when it is held hot. A table publishes its new rows to Kafka through
     a live output (live.outputs, REQ-565), not here."""
+    from provisa.cache.hot_tables import table_written
     from provisa.cache.tenancy import invalidate_tables
     from provisa.kafka.change_events import emit_change_event
 
+    # REQ-231: first, so no answer from rows held hot before the write is cached after the entries
+    # below are dropped. Reloaded here with the key and address it was hot under (a table not hot is
+    # left alone); every other worker finds the write by the table's mark.
+    await table_written(state, table_id)
     # REQ-595: the acting org's entries — the tenant they were written under.
     await invalidate_tables(state, [table_id])
     state.mv_registry.mark_stale(table_name)
@@ -48,11 +53,3 @@ async def after_table_written(
     # REQ-2054: and the commands that run when it changes run -- when its new replica lands, or
     # now for a table read live.
     await source_changed(state, table_id, source_id, replica_state.REASON_WRITE)
-    if state.hot_manager is None:
-        return
-    from provisa.cache.hot_tables import HotTableManager
-
-    hot_mgr = state.hot_manager
-    assert isinstance(hot_mgr, HotTableManager)
-    # Reloaded with the key and address it was hot under (a table not hot is left alone).
-    await hot_mgr.refresh_after_write(state.federation_engine, table_id)

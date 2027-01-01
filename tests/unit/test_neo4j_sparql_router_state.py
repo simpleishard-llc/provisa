@@ -32,11 +32,19 @@ from provisa.api.admin import neo4j_router, sparql_router
 from provisa.api.app import state
 
 
+class _Connection:
+    """A connection a route opens its transaction on."""
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield self
+
+
 class _Db:
     """A control plane whose one connection is recorded."""
 
     def __init__(self) -> None:
-        self.conn = object()
+        self.conn = _Connection()
 
     @asynccontextmanager
     async def acquire(self):
@@ -55,6 +63,11 @@ def db(monkeypatch) -> _Db:
     monkeypatch.setattr(state, "api_sources", {})
     for mod in (neo4j_router, sparql_router):
         monkeypatch.setattr(mod, "require_capability_request", lambda _r, _c: None)
+
+    async def _no_login(_conn, _source_id, auth) -> None:
+        assert auth is None  # these sources are registered with none
+
+    monkeypatch.setattr(neo4j_router, "store_openapi_auth", _no_login)
     return control_plane
 
 

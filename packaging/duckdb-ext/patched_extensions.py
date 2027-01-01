@@ -143,8 +143,8 @@ def _download(pin: Pin, name: str, dest: Path) -> str:
 
 def fetch(pin: Pin, platform: str, dest: Path) -> tuple[Path, Path]:
     """Download ``platform``'s build of ``pin`` from its release into ``dest`` and check it against
-    the release's ``.sha256``; return (the extension, the trust anchor). The CI mirror alone reads
-    the release: a checkout and an install take the build from provisa-duckdb-ext (:func:`from_wheel`)."""
+    the release's ``.sha256``; return (the extension, the trust anchor). CI alone reads the
+    release (the mirror, scripts/ci/stage_patched_extensions.py): a checkout and an install take the build from provisa-duckdb-ext (:func:`from_wheel`)."""
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest / pin.asset(platform)
     found = _download(pin, archive.name, archive)
@@ -163,13 +163,25 @@ def fetch(pin: Pin, platform: str, dest: Path) -> tuple[Path, Path]:
     return extension, anchor
 
 
+def _in_wheel(raw_version: str, platform: str) -> str:
+    """Where a provisa-duckdb-ext part keeps the ``provisa`` repository's files."""
+    return f"provisa_duckdb_ext/_ext/{raw_version}/{platform}/repositories/{REPOSITORY}/"
+
+
+def carries(name: str, wheel: Path, raw_version: str, platform: str) -> bool:
+    """Whether the part ``wheel`` holds a build of ``name``."""
+    with zipfile.ZipFile(wheel) as archive:
+        held = archive.namelist()
+    return f"{_in_wheel(raw_version, platform)}{name}.duckdb_extension" in held
+
+
 def from_wheel(
     name: str, wheel: Path, raw_version: str, platform: str, dest: Path
 ) -> tuple[Path, Path]:
     """Take ``name``'s build and the ``provisa`` repository's trust anchor for ``raw_version`` and
     ``platform`` out of the provisa-duckdb-ext part ``wheel`` into ``dest``; return (the extension,
     the trust anchor). Either one absent stops here, by name."""
-    prefix = f"provisa_duckdb_ext/_ext/{raw_version}/{platform}/repositories/{REPOSITORY}/"
+    prefix = _in_wheel(raw_version, platform)
     dest.mkdir(parents=True, exist_ok=True)
     found: list[Path] = []
     with zipfile.ZipFile(wheel) as archive:
@@ -182,6 +194,22 @@ def from_wheel(
             out.write_bytes(archive.read(member))
             found.append(out)
     return found[0], found[1]
+
+
+def _write_anchor(
+    trust: dict[str, object],  # object-ok: the anchor's JSON
+    repositories: Path,
+) -> None:
+    """Write ``trust`` as the ``provisa`` anchor of ``repositories``, keeping the keys the one there
+    holds. A machine's DuckDB versions share that directory, and each release is signed with a key
+    of its own: without the earlier key, the build staged for another DuckDB no longer loads."""
+    repositories.mkdir(parents=True, exist_ok=True)
+    path = repositories / ANCHOR
+    held = json.loads(path.read_text())["public_keys"] if path.is_file() else []
+    keys = trust["public_keys"]
+    assert isinstance(keys, list)
+    merged = {**trust, "public_keys": list(dict.fromkeys([*keys, *held]))}
+    path.write_text(json.dumps(merged, indent=1) + "\n")
 
 
 def stage_repository(
@@ -199,15 +227,14 @@ def stage_repository(
     if trust["name"] != REPOSITORY:
         raise ValueError(f"{anchor} is the anchor of {trust['name']}, not {REPOSITORY}")
     trust["url"] = root.as_posix()
-    repositories.mkdir(parents=True, exist_ok=True)
-    (repositories / ANCHOR).write_text(json.dumps(trust, indent=1) + "\n")
+    _write_anchor(trust, repositories)
     return root
 
 
 def restore_anchor(anchor: Path, repositories: Path) -> None:
     """Put the release's own trust anchor back in ``repositories`` once the extension is installed:
     the local directory :func:`stage_repository` pointed it at is gone, and a LOAD needs only the key."""
-    shutil.copy(anchor, repositories / ANCHOR)
+    _write_anchor(json.loads(anchor.read_text()), repositories)
 
 
 def install_statements(name: str) -> list[str]:
@@ -236,13 +263,10 @@ def _openssl(*args: str) -> None:
     subprocess.run(["openssl", *args], check=True, capture_output=True)
 
 
-def sign_release(pin: Pin, builds: Path, out: Path) -> list[Path]:
-    """Sign every platform's build of ``pin`` under ``builds`` (``<platform>/<name>.duckdb_extension``)
-    with one RSA key made here and never written outside a scratch directory removed on return, and
-    package each with the ``provisa`` repository's trust anchor (the key's public half) as its
-    release asset, beside the asset's ``.sha256``. Return the assets and checksums."""
-    out.mkdir(parents=True, exist_ok=True)
-    files: list[Path] = []
+def sign_builds(builds: list[Path], url: str) -> dict[str, object]:  # object-ok: the anchor's JSON
+    """Sign each extension of ``builds`` in place with one RSA key made here and never written
+    outside a scratch directory removed on return. Return the ``provisa`` repository's trust anchor
+    that holds the key's public half, its address ``url``."""
     with tempfile.TemporaryDirectory(prefix="provisa-duckdb-sign-") as scratch_dir:
         scratch = Path(scratch_dir)
         key = scratch / "key.pem"
@@ -251,36 +275,52 @@ def sign_release(pin: Pin, builds: Path, out: Path) -> list[Path]:
         )
         public = scratch / "public.der"
         _openssl("pkey", "-in", str(key), "-pubout", "-outform", "DER", "-out", str(public))
-        trust = {
-            "version": 1,
-            "name": REPOSITORY,
-            "url": f"https://github.com/{pin.release_repository}/releases/download/{pin.release_tag()}",
-            "public_keys": [base64.b64encode(public.read_bytes()).decode()],
-        }
-        builds_found = sorted(builds.glob(f"*/{pin.extension}.duckdb_extension"))
-        if not builds_found:
-            raise FileNotFoundError(
-                f"no {pin.extension}.duckdb_extension under {builds}/<platform>/"
-            )
-        for build in builds_found:
-            platform = build.parent.name
+        for build in builds:
             body = build.read_bytes()[:-SIGNATURE_BYTES]
-            digest = scratch / f"{platform}.hash"
+            digest = scratch / "hash"
             digest.write_bytes(extension_hash(body))
-            signature = scratch / f"{platform}.sig"
+            signature = scratch / "sig"
             _openssl("pkeyutl", "-sign", "-in", str(digest), "-inkey", str(key),
                      "-pkeyopt", "digest:sha256", "-out", str(signature))  # fmt: skip
             sig = signature.read_bytes()
             if len(sig) != SIGNATURE_BYTES:
-                raise ValueError(f"{platform}: a {len(sig)}-byte signature, not {SIGNATURE_BYTES}")
-            staged = scratch / platform
-            staged.mkdir()
-            (staged / build.name).write_bytes(body + sig)
-            (staged / ANCHOR).write_text(json.dumps(trust, indent=1) + "\n")
-            archive = out / pin.asset(platform)
+                raise ValueError(f"{build}: a {len(sig)}-byte signature, not {SIGNATURE_BYTES}")
+            build.write_bytes(body + sig)
+        return {
+            "version": 1,
+            "name": REPOSITORY,
+            "url": url,
+            "public_keys": [base64.b64encode(public.read_bytes()).decode()],
+        }
+
+
+def sign_release(pin: Pin, builds: Path, out: Path) -> list[Path]:
+    """Sign every platform's build of ``pin`` under ``builds`` (``<platform>/<name>.duckdb_extension``)
+    with one key made for them (:func:`sign_builds`), and package each with the ``provisa``
+    repository's trust anchor (the key's public half) as its release asset, beside the asset's
+    ``.sha256``. Return the assets and checksums."""
+    out.mkdir(parents=True, exist_ok=True)
+    files: list[Path] = []
+    with tempfile.TemporaryDirectory(prefix="provisa-duckdb-release-") as scratch_dir:
+        scratch = Path(scratch_dir)
+        staged: list[Path] = []
+        for build in sorted(builds.glob(f"*/{pin.extension}.duckdb_extension")):
+            (scratch / build.parent.name).mkdir()
+            staged.append(Path(shutil.copy(build, scratch / build.parent.name / build.name)))
+        if not staged:
+            raise FileNotFoundError(
+                f"no {pin.extension}.duckdb_extension under {builds}/<platform>/"
+            )
+        trust = sign_builds(
+            staged,
+            f"https://github.com/{pin.release_repository}/releases/download/{pin.release_tag()}",
+        )
+        for build in staged:
+            (build.parent / ANCHOR).write_text(json.dumps(trust, indent=1) + "\n")
+            archive = out / pin.asset(build.parent.name)
             with tarfile.open(archive, "w:gz") as tar:
                 for member in (build.name, ANCHOR):
-                    tar.add(staged / member, arcname=member)
+                    tar.add(build.parent / member, arcname=member)
             checksum = out / f"{archive.name}.sha256"
             checksum.write_text(f"{_sha256(archive)}  {archive.name}\n")
             files += [archive, checksum]
@@ -357,10 +397,10 @@ def install(
         con.execute(f"SET extension_directory = '{extension_directory.as_posix()}'")
         for statement in install_statements(name):
             con.execute(statement)
-        (loaded,) = con.execute(
-            "SELECT loaded FROM duckdb_extensions() WHERE extension_name = ?", [name]
-        ).fetchall()[0]
-        if not loaded:
+        # DuckDB 2.0.1 lists its own build of the name too, not loaded and first.
+        if not con.execute(
+            "SELECT 1 FROM duckdb_extensions() WHERE extension_name = ? AND loaded", [name]
+        ).fetchall():
             raise RuntimeError(f"{name} installed from {REPOSITORY} but did not load")
     finally:
         con.close()

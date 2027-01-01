@@ -8,8 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-1986: a parameterized table is obvious. Its Tables list row is marked PARAMETERIZED, or
-// NEEDS PARAMS in the warning colour when a read must give a parameter; its Identity section lists
+// REQ-1986: a parameterized table is obvious. Its Tables list row is marked by the
+// derived tag parameterized (REQ-1443), in the warning colour, when a read must give a parameter, or as
+// having optional params; its Identity section lists
 // each parameter under the query links, by the name a caller gives it.
 
 import { describe, expect, it } from "vitest";
@@ -46,36 +47,52 @@ const SINCE = column({
   nativeFilterRequired: false,
 });
 
+const LIMIT = column({
+  id: 4,
+  columnName: "_nf_limit",
+  nativeFilterType: "query_param",
+  nativeFilterRequired: false,
+});
+
 describe("the Tables list's parameterized badge", () => {
-  it("marks a table whose parameters are all optional PARAMETERIZED", () => {
-    render(<ParameterizedBadge tableName="repos" columns={[DATA, SINCE]} />);
+  const show = (columns: TableColumn[], derivedTags: string[]) =>
+    render(<ParameterizedBadge table={{ tableName: "repos", columns, derivedTags }} />);
+
+  it("marks a table whose parameters are all optional as that, not by the tag", () => {
+    show([DATA, SINCE], []);
     const badge = screen.getByTestId("tables-parameterized-repos");
-    expect(badge).toHaveTextContent("parameterized");
-    expect(badge).toHaveAttribute("title", "Parameterized: a read may give since");
+    expect(badge).toHaveTextContent("optional params");
+    expect(badge).toHaveAttribute("title", "Optional parameters: a read may give since");
     expect(screen.queryByTestId("tables-needs-params-repos")).toBeNull();
   });
 
-  it("marks a table a read must give a parameter NEEDS PARAMS, in the warning colour", () => {
-    render(<ParameterizedBadge tableName="repos" columns={[DATA, OWNER, SINCE]} />);
+  it("marks a table a read must give a parameter by its tag, in the warning colour", () => {
+    show([DATA, OWNER], ["parameterized"]);
     const badge = screen.getByTestId("tables-needs-params-repos");
-    expect(badge).toHaveTextContent("needs params");
+    expect(badge).toHaveTextContent("parameterized");
     expect(badge).toHaveAttribute("title", "Needs parameters: a read must give owner");
     expect(badge.getAttribute("style") ?? "").toContain("yellow");
     expect(screen.queryByTestId("tables-parameterized-repos")).toBeNull();
   });
 
-  it("counts a parameter a steward requires as required", () => {
-    render(
-      <ParameterizedBadge
-        tableName="repos"
-        columns={[DATA, { ...SINCE, requiredBySteward: true }]}
-      />,
+  it("names the parameters in its tooltip, the required ones first", () => {
+    show([DATA, SINCE, OWNER, LIMIT], ["parameterized"]);
+    expect(screen.getByTestId("tables-needs-params-repos")).toHaveAttribute(
+      "title",
+      "Needs parameters: a read must give owner, and may give since, limit",
     );
-    expect(screen.getByTestId("tables-needs-params-repos")).toBeInTheDocument();
+  });
+
+  it("counts a parameter a steward requires as required", () => {
+    show([DATA, { ...SINCE, requiredBySteward: true }], ["parameterized"]);
+    expect(screen.getByTestId("tables-needs-params-repos")).toHaveAttribute(
+      "title",
+      "Needs parameters: a read must give since",
+    );
   });
 
   it("marks a table without parameters with nothing", () => {
-    render(<ParameterizedBadge tableName="repos" columns={[DATA]} />);
+    show([DATA], []);
     expect(screen.queryByTestId("tables-parameterized-repos")).toBeNull();
     expect(screen.queryByTestId("tables-needs-params-repos")).toBeNull();
   });

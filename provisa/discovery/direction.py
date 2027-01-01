@@ -28,6 +28,10 @@ joining the key's. Any other rule only sets a pair's cardinality, score and note
 primary key, both sides repeating in the sample (many-to-many), neither column's values distinct,
 a pair still waiting from an earlier run.
 
+A foreign key of several columns is one pair, each end its columns listed in order as a relationship
+stores them (REQ-1586, ``key_list``). A proposal by any other kind of one of its column pairs is
+part of that key and is shown once, with it: on its own it is no relationship.
+
 Each pair left out is given back with why (:class:`LeftOut`), so a run can keep it and a reviewer
 can read it.
 """
@@ -47,8 +51,9 @@ if TYPE_CHECKING:
     from provisa.discovery.measure import Measure
 
 Kind = Literal["foreign_keys", "semantics", "key_names"]
-ColumnRef = tuple[int, str]  # (table id, column name)
+ColumnRef = tuple[int, str]  # (table id, column name, or a key's columns separated by commas)
 Edge = tuple[int, str, int, str]  # (start table, start column, end table, end column)
+
 
 #: The rules that choose a direction, in the order they are tried.
 RULES: tuple[str, ...] = (
@@ -88,6 +93,9 @@ class Proposal:
     #: and did not name, which scores zero (REQ-413, amended 2026-11-18) and whose Confidence is
     #: shown empty, never 0 (amended 2026-11-28).
     named: bool = True
+    #: A declared key of several columns: each column of ``start`` with the one of ``end`` it
+    #: references, in order. Empty: it joins one column to one.
+    key: tuple[tuple[str, str], ...] = ()
 
     @property
     def stated(self) -> float | None:
@@ -111,9 +119,33 @@ class Proposal:
     @property
     def cardinality(self) -> str:
         """The measure's cardinality where it says one, else many-to-many where both columns
-        repeated in a sample, else many-to-one as it was proposed."""
-        measured = None if self.measure is None else self.measure.cardinality()
-        return measured or ("many-to-many" if self.repeating else "many-to-one")
+        repeated in a sample, else many-to-one as it was proposed. A key of several columns is
+        declared, and a shared dimension holds one column (:mod:`provisa.discovery.dimension`):
+        one whose values repeat on both sides stays the many-to-one it is declared, and its
+        measure fails its check."""
+        found = self._measured_cardinality or ("many-to-many" if self.repeating else "many-to-one")
+        return "many-to-one" if found == "many-to-many" and self.composite else found
+
+    @property
+    def _measured_cardinality(self) -> str | None:
+        return None if self.measure is None else self.measure.cardinality()
+
+    @property
+    def repeats_on_both_sides(self) -> bool:
+        """Its measure found neither side's values distinct."""
+        return self._measured_cardinality == "many-to-many"
+
+    @property
+    def composite(self) -> bool:
+        """Whether it joins several columns together."""
+        return bool(self.key)
+
+    @property
+    def column_pairs(self) -> tuple[Edge, ...]:
+        """The column pairs it joins: its own, or a key of several columns' one by one."""
+        if not self.key:
+            return (self.edge,)
+        return tuple((self.start[0], a, self.end[0], b) for a, b in self.key)
 
     @property
     def edge(self) -> Edge:
@@ -132,10 +164,13 @@ def from_answer(
     confidence: float,
     reasoning: str,
     suggested_name: str = "",
+    key: tuple[tuple[str, str], ...] = (),
 ) -> Proposal:
     """A proposal from an element of a model's answer (or a foreign key: many-to-one)."""
     start, end = (source, target) if cardinality == "many-to-one" else (target, source)
-    return Proposal(kind, start, end, (source, target), confidence, reasoning, suggested_name)
+    return Proposal(
+        kind, start, end, (source, target), confidence, reasoning, suggested_name, key=key
+    )
 
 
 @dataclass
@@ -172,6 +207,29 @@ class Known:
     #: Keys of the tables of the run, and relationships already ending at each table: what a
     #: role is inferred from.
     relationships_ending: set[int] = field(default_factory=set)
+
+    def registered(self, p: Proposal) -> bool:
+        """Whether ``p``'s pair is registered already, in either direction: each column pair of
+        it is, whether by one relationship or by one a column (REQ-1094)."""
+        return all(_either_way(e, self.existing) for e in p.column_pairs)
+
+    def not_again(self, p: Proposal) -> bool:
+        """Whether ``p``'s pair is marked not to be recommended again, in either direction."""
+        return _either_way(p.edge, self.rejected)
+
+
+def stored_pairs(start: str, end: str) -> tuple[tuple[str, str], ...]:
+    """The column pairs two ends of a stored relationship join: a key of several columns lists as
+    many on each end (REQ-1586). Ends that list different numbers are no such key but one column
+    each, one whose own name holds a comma: registration stores a declared key's column by name."""
+    from provisa.compiler.sql_types import key_list
+
+    starts, ends = key_list(start), key_list(end)
+    return tuple(zip(starts, ends, strict=True)) if len(starts) == len(ends) else ((start, end),)
+
+
+def _either_way(edge: Edge, among: set[Edge]) -> bool:
+    return edge in among or (edge[2], edge[3], edge[0], edge[1]) in among
 
 
 def _is_pk(tables: dict[int, TableFacts], ref: ColumnRef) -> bool:
@@ -246,6 +304,11 @@ async def decide(
     if best.get(a, 0.0) != best.get(b, 0.0):
         return Decision(a if best.get(a, 0.0) > best.get(b, 0.0) else b, "confidence")
 
+    if proposals[0].composite:
+        # Two tables that each declare the same key of several columns to the other: each side is
+        # a unique key, as a foreign key requires, so no sample tells them apart.
+        return _fixed_order(tables, a, b)
+
     if tables[a[0]].reduced or tables[b[0]].reduced:
         # REQ-1986: a table that requires a parameter is never read, so no sample of either
         # column decides; the pair goes to the last rule.
@@ -292,10 +355,11 @@ def _marked(p: Proposal, tables: dict[int, TableFacts]) -> Proposal:
 
 def turned(p: Proposal) -> Proposal:
     """``p`` read the other way round: its measure turned with it, and scored that way."""
+    p = replace(p, start=p.end, end=p.start, key=tuple((b, a) for a, b in p.key))
     if p.measure is None:
-        return replace(p, start=p.end, end=p.start)
+        return p
     measure = p.measure.turned()
-    return replace(p, start=p.end, end=p.start, measure=measure, score=measure.score())
+    return replace(p, measure=measure, score=measure.score())
 
 
 def _kept(proposals: Sequence[Proposal], decision: Decision) -> tuple[Proposal, Proposal]:
@@ -361,14 +425,24 @@ async def settle(
 
     decided_by: dict[str, int] = {}
     by_pair: dict[frozenset[ColumnRef], list[Proposal]] = {}
+    # Each column pair of a declared key of several columns, to that key's pair.
+    key_of: dict[frozenset[ColumnRef], frozenset[ColumnRef]] = {
+        frozenset({(a, a_col), (b, b_col)}): p.pair
+        for p in proposals
+        if p.kind == "foreign_keys" and p.composite
+        for a, a_col, b, b_col in p.column_pairs
+    }
+    parts: dict[frozenset[ColumnRef], list[Proposal]] = {}
     for p in proposals:
         if p.start == p.end:
             leave_out(p, "same_column")
+        elif p.kind != "foreign_keys" and p.pair in key_of:
+            parts.setdefault(key_of[p.pair], []).append(p)
         else:
             by_pair.setdefault(p.pair, []).append(p)
 
     kept: list[Proposal] = []
-    for group in by_pair.values():
+    for pair, group in by_pair.items():
         if not _needs_decision(group):
             chosen = min(group, key=lambda p: (p.kind != "foreign_keys", -p.rank))
             shown_as = chosen
@@ -385,7 +459,7 @@ async def settle(
         # Two directions of one pair are one row; a semantic proposal of a foreign key's pair
         # is shown once, as the foreign key, its note joining the key's.
         if chosen.kind == "foreign_keys":
-            for p in group:
+            for p in (*group, *parts.get(pair, ())):
                 # A pair the model did not name was not proposed by it.
                 if p.kind == "semantics" and p.named:
                     shown_as = _noted(shown_as, _also_proposed(p))
@@ -393,14 +467,13 @@ async def settle(
 
     shown: list[Proposal] = []
     for p in kept:
-        reverse = (p.end[0], p.end[1], p.start[0], p.start[1])
         forward = p.start[0] in source_ids and p.end[0] in target_ids
         backward = either_way and p.end[0] in source_ids and p.start[0] in target_ids
         if not (forward or backward):
             leave_out(p, "out_of_scope")
-        elif p.edge in known.existing or reverse in known.existing:
+        elif known.registered(p):
             leave_out(p, "existing")
-        elif p.edge in known.rejected or reverse in known.rejected:
+        elif known.not_again(p):
             leave_out(p, "rejected")
         else:
             shown.append(_marked(_judged(p, tables, known), tables))
@@ -422,11 +495,14 @@ def _also_proposed(p: Proposal) -> str:
 def _judged(p: Proposal, tables: dict[int, TableFacts], known: Known) -> Proposal:
     """``p`` with the notes of the rules that once left such a pair out and now only describe
     it (REQ-413, amended 2026-11-18)."""
-    if _is_pk(tables, p.start) and _is_pk(tables, p.end):
+    if p.composite:
+        ends = [(p.start[0], {a for a, _ in p.key}), (p.end[0], {b for _, b in p.key})]
+        if all(set(tables[t].primary_key) == columns for t, columns in ends):
+            p = _noted(p, "both keys are primary keys")
+    elif _is_pk(tables, p.start) and _is_pk(tables, p.end):
         p = _noted(p, "both columns are primary keys")
-    if p.cardinality == "many-to-many" and not p.repeating:
-        p = _noted(p, "neither column's values are distinct")
-    reverse = (p.end[0], p.end[1], p.start[0], p.start[1])
-    if p.edge in known.pending or reverse in known.pending:
+    if p.repeats_on_both_sides and not p.repeating:
+        p = _noted(p, f"neither {'key' if p.composite else 'column'}'s values are distinct")
+    if _either_way(p.edge, known.pending):
         p = _noted(p, "suggested by an earlier run and not yet decided")
     return p

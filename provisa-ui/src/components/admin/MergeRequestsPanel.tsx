@@ -177,6 +177,7 @@ export function MergeRequestsPanel({ orgId, canDecide }: { orgId: string; canDec
                       {/* A stale request no longer describes the change: it can only be rejected. */}
                       {r.state === "requested" && (
                         <Button
+                          data-changes="true"
                           size="compact-sm"
                           color="green"
                           loading={busy === r.id}
@@ -187,6 +188,7 @@ export function MergeRequestsPanel({ orgId, canDecide }: { orgId: string; canDec
                         </Button>
                       )}
                       <Button
+                        data-changes="true"
                         size="compact-sm"
                         color="red"
                         variant="light"

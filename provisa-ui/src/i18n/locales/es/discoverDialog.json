@@ -7,7 +7,7 @@
     "semanticsNoKey": "Semántica: no disponible. Ningún proveedor de IA tiene una clave. Configure una en Administración, Modelos de IA.",
     "keyValues": "Coincidencia de valores clave",
     "threshold": "Marcar desde",
-    "thresholdHint": "Las sugerencias con esta puntuación o más empiezan marcadas. Se le indica al modelo.",
+    "thresholdHint": "Las sugerencias con esta puntuación o más se comprueban con sus datos, y las que la superan empiezan marcadas. Se le indica al modelo.",
     "samplesPerColumn": "Valores de muestra por columna",
     "samplesPerColumnHint": "Los valores distintos de cada columna comparada que se muestran al modelo.",
     "cutoff": "Medir desde",

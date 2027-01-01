@@ -27,7 +27,7 @@ import httpx
 import pytest
 import respx
 
-from provisa.llm.anthropic_thinking import thinking_off, thinking_on
+from provisa.llm.anthropic_thinking import binds_thinking, thinking_off, thinking_on
 from provisa.llm.client import ProvisaLLMClient
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
@@ -207,3 +207,23 @@ def test_least_effort_and_a_json_answer_share_output_config():
         "effort": "low",
         "format": {"type": "json_schema", "schema": schema},
     }
+
+
+@pytest.mark.parametrize(
+    ("model", "binds"),
+    [
+        ("claude-opus-5-6", True),
+        ("claude-opus-5-5", True),
+        ("claude-opus-5", False),
+        ("claude-sonnet-5-5", True),
+        ("claude-sonnet-4-6", False),
+        ("claude-haiku-5-5", True),
+        ("claude-haiku-4-5-20251001", False),
+        ("claude-fable-5-1", True),
+        ("claude-fable-5", False),
+        ("a-gateway-model", True),
+    ],
+)
+def test_the_models_that_tie_thinking_to_what_came_before_it(model, binds):
+    """Anthropic's list of models with preserved thinking."""
+    assert binds_thinking(model) is binds

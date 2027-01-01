@@ -384,6 +384,8 @@ def _address_commands_and_products(cfg: dict, addr: _Addresses) -> None:
         domain = product["domain_id"]
         tables = [addr.member(name, domain, context) for name in product.get("tables") or []]
         _set_ref(product, "tables", [p for p in tables if p])
+    for agent in cfg.get("agents") or []:  # REQ-2465
+        _set_ref(agent, "domain_id", addr.domains.get(agent["domain_id"]))
 
 
 def address_config(cfg: dict) -> dict:

@@ -141,6 +141,21 @@ async def test_cypher_a_later_independent_call_refused_is_the_one_denial(served,
     _assert_denied(served, refused, [_PRODUCTS])
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (o:Orders) CALL { WITH o MATCH (p:Products) RETURN p } RETURN p",
+        "CALL { MATCH (o:Orders) RETURN o.id AS a UNION MATCH (p:Products) RETURN p AS a } RETURN a",
+    ],
+    ids=["a row's body", "a later part of a UNION"],
+)
+async def test_cypher_a_calls_body_is_held_to_the_columns_the_role_sees(served, statement):
+    status, body = await _http(statement)
+    assert (status, body["code"]) == (403, "cypher.access_violations")
+    assert [v["code"] for v in body["violations"]] == ["V003"]
+    _assert_denied(served, statement, _BOTH)
+
+
 async def test_cypher_refused_again_is_recorded_again(served):
     await _http(_HIDDEN)
     await _http(_HIDDEN)

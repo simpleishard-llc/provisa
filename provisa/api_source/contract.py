@@ -34,16 +34,18 @@ class ApiEndpointContract(Lands):
     async def call(self, state: Any, plan: Plan) -> Any:
         """The endpoint's answer to the plan's arguments (``caller.ApiAnswer``)."""
         from provisa.api_source.caller import call_api
+        from provisa.federation.source_vault import calling_vault
 
         registration: EndpointCall = plan.read.registration
         source = registration.source
-        return await call_api(
-            registration.endpoint,
-            plan.arguments,
-            base_url=source.base_url,
-            auth=source.auth,
-            source_headers=source.headers,
-        )
+        async with calling_vault(source.base_url, source.auth, source.headers):  # REQ-1695
+            return await call_api(
+                registration.endpoint,
+                plan.arguments,
+                base_url=source.base_url,
+                auth=source.auth,
+                source_headers=source.headers,
+            )
 
 
 async def call_endpoint(endpoint: Any, source: Any, params: dict) -> Any:

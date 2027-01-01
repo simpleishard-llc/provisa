@@ -415,7 +415,7 @@ Responses are resource objects with `type`/`id`/`attributes`. No table is refuse
 3. A column named `id`.
 4. The resource's position in the response.
 
-A single-resource lookup (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) is offered only when the id is a real identifier—one of the first three—not when it is a position. A table identified only by position responds to list requests and includes but not to single-resource lookups.
+A single-resource lookup (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) is offered only when the id is a real identifier, one of the first three. A table identified only by position responds to list requests and includes but not to single-resource lookups.
 
 For `include`, a resource reached by a many-to-one relationship is identified by the column that relationship points at. A resource reached by a one-to-many relationship is identified by its primary key when one is declared, otherwise by its position among its parent's included resources. Every child row stays its own resource.
 
@@ -473,14 +473,20 @@ Three generation loops (Cypher, GraphQL, SQL) run in parallel, each validated th
   "job_id": "<id>",
   "state": "complete",
   "branches": {
-    "cypher":  {"query": "MATCH ...", "result": [...], "error": null},
-    "graphql": {"query": "{ ... }",   "result": {...}, "error": null},
-    "sql":     {"query": "SELECT ...", "result": [...], "error": null}
+    "cypher":  {"query": "MATCH ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "graphql": {"query": "{ ... }",   "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"},
+    "sql":     {"query": "SELECT ...", "result": {...}, "error": null, "elapsed_ms": 41, "route": "direct"}
   }
 }
 ```
 
+`elapsed_ms` is how long the query took to run, and `route` is how it was answered: `direct` (by its source), `engine` (by the federation engine) or `cache`. Both are `null` for a branch with no query; `route` is also `null` for a JSON:API or OpenAPI row read, which its own endpoint answers.
+
 A branch that runs out of iterations returns `query: null`, `result: null` and an `error` string. Every generated query runs under the consumer's rights with Stage 2 governance applied; the service never goes around governance.
+
+#### The Ask your data page
+
+**Ask your data** is an [agent](define-an-agent.md) that comes with Provisa, on the Agents page. It works within the domains and the role chosen in the question box. Enter asks, and Shift+Enter adds a line. The answer opens with a summary and the rows, drawn as a chart where they suit one and as a table otherwise. Beside them the page says how the question was answered, and below it shows the query in each language. You can ask a follow-up at the foot of the page.
 
 #### NL Group-By with Dimension Details
 
@@ -799,8 +805,9 @@ Each `vector_models` entry can say how its service is asked for embeddings:
 | `batch_texts` | The most texts one request holds | `null`, the provider's own limit |
 | `batch_tokens` | The most tokens one request holds | `null`, the provider's own limit |
 | `concurrent_requests` | How many requests run at a time | `4` |
+| `price_per_million_tokens` | What the service charges, in USD per million input tokens. The registration form prices a table's first embedding run with it | `null`, no price and no cost shown |
 
-A value that is not a whole number above zero is refused with a `400`.
+A batch or request value that is not a whole number above zero is refused with a `400`, and so is a price below zero or one that is not a number.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -888,6 +895,10 @@ Return up to N recent completed spans from the in-memory span buffer.
 
 **Response:** `{"traces": [...]}`
 
+#### `GET /admin/dashboard/usage`
+
+The query figures behind the [Admin Dashboard](admin.md#admin-dashboard), for your organization. `period` is `24h`, `7d` or `30d`. Needs the `observability` right, and answers `409` when the query log is off.
+
 #### `POST /admin/query-engine/reload-catalog`
 
 Hot-reload a named catalog in the federation engine coordinator via its REST API. Reconnects Provisa's internal connection and re-runs OTel DDL.
@@ -944,6 +955,17 @@ The caller needs the `create_relationship` capability.
 ```
 
 A run that fails answers `502` with code `discovery.run_failed`.
+
+#### MDM mappings
+
+An ended run can also propose views that translate an external MDM's crosswalk into Provisa's. [Entity resolution](entity-resolution.md) explains the review. Every route needs `create_relationship`.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/admin/discover/runs/{run_id}/mdm-mappings` | The tables that look like a crosswalk, each with its proposed view, what the view gives and the evidence. Answers `409` while the run is going |
+| `POST` | `/admin/discover/mdm-mappings/sql` | The view for the readings you chose, where a column reads more than one way |
+| `POST` | `/admin/discover/mdm-mappings/preview` | What your edited SQL gives. Body: `entity`, `sql` |
+| `POST` | `/admin/discover/mdm-mappings` | Create the view. Body: `name`, `domain_id`, `sql`. Also needs `create_view` |
 
 #### `GET /admin/discover/candidates`
 
@@ -1249,6 +1271,35 @@ Test an action (function or webhook) by name.
 
 ---
 
+### Agents
+
+[Agents](define-an-agent.md) have two sets of routes. The first is for anyone entitled to the agent:
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/admin/agents` | The agents you may use |
+| `GET` | `/admin/agents/{name}` | One of them |
+| `GET` | `/admin/agents/{name}/contract` | What a call takes and the results it returns |
+| `GET` | `/admin/agents/{name}/page` | The page's layout, and each setting with your value |
+| `PUT` | `/admin/agents/{name}/settings` | Save your own settings. One left out goes back to its default |
+| `POST` | `/admin/agents/{name}/widgets/{at}/rows` | The rows of the block at that place on the page, for the page values you send |
+
+The second needs `agent_rw` in the agent's domain:
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/admin/agent-definitions` | The full definitions in your domains |
+| `GET` | `/admin/agent-definitions/{name}` | One definition |
+| `PUT` | `/admin/agent-definitions/{name}` | Create or replace an agent |
+| `DELETE` | `/admin/agent-definitions/{name}` | Delete it. Refused while another agent uses it |
+| `POST` | `/admin/agent-definitions/{name}/page` | The page a definition would draw, without saving it |
+| `POST` | `/admin/agent-definitions/{name}/pin` | Add an answer from the conversation to the page |
+| `POST` | `/admin/agent-definitions/{name}/plan` | The steps of a conversation as a fixed plan, to read and save |
+| `GET` | `/admin/agent-widgets` | The blocks a page can hold, with their parameters |
+| `GET` | `/admin/agent-models` | The providers a step can name. Add `/{provider}` for its models |
+
+To talk to an agent over HTTP, see [the request and event format](embedded-agents.md#the-request-and-event-format).
+
 ### Roles
 
 All endpoints are under the `/admin/roles` prefix.
@@ -1278,6 +1329,10 @@ All endpoints are under the `/admin/users` prefix.
 | `POST` | `/admin/users/{user_id}/assignments` | Add a role assignment |
 | `DELETE` | `/admin/users/{user_id}/assignments/{assignment_id}` | Remove a role assignment |
 
+Anyone can change their own password. Creating, changing or deleting an account otherwise asks for `user_management` in `prod`, whichever environment serves the request. Role assignments belong to one environment, so they ask for it there.
+
+On a deployment with several organizations, an administrator sees only the accounts of their own organization's members. Any other account answers `404`. An account that also belongs to another organization, or holds a platform right the administrator lacks, can be changed only by that person or a platform administrator. Trying answers `403` with code `users.account_beyond_org`. The administrator can still remove that person from their organization.
+
 ---
 
 ### Organizations
@@ -1293,6 +1348,8 @@ All endpoints are under `/admin/orgs`.
 | `GET` | `/admin/orgs/{org_id}/members` | List members |
 | `POST` | `/admin/orgs/{org_id}/members` | Add a member |
 | `DELETE` | `/admin/orgs/{org_id}/members/{user_id}` | Remove a member |
+
+Membership and invitations ask for `user_management` in the organization's `prod`. Where a deployment has several organizations, an organization's administrator can name only people who are already members, and anyone else answers `403` with code `orgs.member_by_invitation`. New people join by [invitation](#invites). A platform administrator can add anyone.
 
 ---
 
@@ -1395,13 +1452,15 @@ Port `8815`. Native Arrow columnar transport over gRPC.
 
 Queries and catalog discovery are both available on the same connection. The full governance pipeline (RLS, masking, sampling) is applied to every query.
 
-Catalog discovery (`list_flights`, `get_flight_info`, `get_schema`, and a ticket with no `query`) lists what the caller's role is granted. With authentication on, the three ticketless calls take the credential from the `authorization: Bearer` call header and the role from `x-provisa-role`, and are refused without a credential; see [Integrations](integrations.md).
+Catalog discovery (`list_flights`, `get_flight_info`, `get_schema`, and a ticket with no `query`) lists what the caller's role is granted. With authentication on, the three ticketless calls take the credential from the `authorization: Bearer` call header and the role from `x-provisa-role`, and are refused without a credential; see [Integrations](integrations.md#arrow-flight-clients). A ticket carries the credential itself, in a `token` field.
 
 **Ticket format** (JSON):
 
 ```json
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
+
+`variables` holds a GraphQL query's variables, or a Cypher query's parameters keyed by name without the `$`. For Cypher, see [Export large Cypher results with Arrow Flight](cypher-over-flight.md#a-raw-flight-ticket).
 
 **Usage (Python):**
 
@@ -1417,7 +1476,9 @@ for batch in client.do_get(ticket):
 table = client.do_get(ticket).read_all()
 ```
 
-When the Zaychik Flight SQL proxy is available (port 8480), record batches stream end-to-end without full materialization. Falls back to materializing via the federated query layer if Zaychik is unavailable.
+Most answers stream: Provisa sends each record batch as it reads it. Some are read whole before the first batch is sent, among them an answer from the response cache, a command's result, a SPARQL `SELECT`, a GraphQL query answered straight from one source, and a read from a source whose driver can't stream.
+
+When Trino is the engine, its query results reach Provisa through the Zaychik Flight SQL proxy (`ZAYCHIK_HOST`, and `ZAYCHIK_PORT`, 8480 by default). There is no other route. If the proxy can't be reached, Provisa retries for up to `PROVISA_RETRY_BUDGET_SECS` (30 seconds by default), and then the request fails with the connection error.
 
 **Warnings.** What an answer says about itself rides the stream as the `app_metadata` of a zero-row batch: `{"provisa_warnings": [{"code", "params", "message"}]}`. Warnings known before the rows are read come in a zero-row batch ahead of them. A warning known only once the rows are read comes in a second zero-row batch, the last of the stream: `statement.rows_cut` says the answer was cut at a row limit and more rows match. Read `app_metadata` on every batch, the last included.
 
@@ -1554,7 +1615,7 @@ All endpoints are under `/admin/glossary` and need a configured org. Reading tak
 | Method | Path | Description |
 | --- | --- | --- |
 | `GET` | `/admin/glossary/terms` | List terms, each with its `status`, its `grounding`, `agent_visible` and its `findings` count. Query params: `q` (name/definition search), `include_deprecated` (default `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | Get term detail: definition, status, grounding, physical refs, typed edges, experts, tags, and for a `grounded_pending` term the drafts whose approval grounds it (`pending_on`) |
+| `GET` | `/admin/glossary/terms/{term_id}` | Get term detail: definition, status, grounding, physical refs, typed edges, experts, tags, and for a `grounded_pending` term the drafts whose approval grounds it (`pending_on`). `table_relationships` lists the relationships its tables take part in, each with its name, its two ends and the table or junction it comes from, for the tables the caller may read |
 | `POST` | `/admin/glossary/terms` | Create a Concept, a term with no columns or tables |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | Rename, set the definition, set a Concept's domains, or toggle export exclusion |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | Delete a term that holds no columns |
@@ -1566,7 +1627,7 @@ All endpoints are under `/admin/glossary` and need a configured org. Reading tak
 | `GET` | `/admin/glossary/approvable` | The defined, grounded drafts you may approve together |
 | `POST` | `/admin/glossary/approve` | Approve several such drafts together: `{"term_ids": [...]}`. One that isn't such a draft refuses the batch |
 | `GET` | `/admin/glossary/terms/{term_id}/impact` | What `action` (`approve`, `retire` with `successor`, or `bind` with `table_id` and optional `column_name`) would change, changing nothing |
-| `GET` | `/admin/glossary/stewardship` | The terms agents can see, the `grounded_pending` terms each waiting on one approval, and the approved terms that reach no data |
+| `GET` | `/admin/glossary/stewardship` | The terms AI can see, the `grounded_pending` terms each waiting on one approval, and the approved terms that reach no data |
 | `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Deprecate an approved term |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | Retire a term, moving its columns or tables to a successor |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | Clear a retirement or a curator's deprecation |
@@ -1704,7 +1765,7 @@ Response:
 search_terms(query, role=None, limit=25)
 ```
 
-Searches term names and definitions with a case-insensitive substring match, up to `limit` results, among the terms an agent may see: approved terms on a path to data, and defined drafts on a path that holds an approved term. Each result has `name`, `definition`, `status` (`approved` or `draft`), `grounding` (`grounded` or `grounded_pending`), physical refs (with `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` and `paths`. Each path runs from the term down to the first term holding a binding. A step is a named term, `{term_id, name, status}`, or an undefined term as an anonymous `{hop}`, distinct per term; the data end also lists its `bindings`.
+Searches term names and definitions with a case-insensitive substring match, up to `limit` results, among the terms AI may see: approved terms on a path to data, and defined drafts on a path that holds an approved term. Each result has `name`, `definition`, `status` (`approved` or `draft`), `grounding` (`grounded` or `grounded_pending`), physical refs (with `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` and `paths`. Each path runs from the term down to the first term holding a binding. A step is a named term, `{term_id, name, status}`, or an undefined term as an anonymous `{hop}`, distinct per term; the data end also lists its `bindings`.
 
 Use `search_terms` before writing SQL to find every physical field that represents a concept by name. For example, searching `"order date"` returns the term and all `order_dt`, `orderDate`, `ORDER_DATE` columns across every registered table.
 
@@ -1730,7 +1791,7 @@ Each tool takes a dataset defined by `sql` and runs it through the same governed
 
 The engine computes what it can over every row the role reads: `describe`'s counts, distinct counts, means, standard deviations, minimums and maximums, and each group's `n`, mean and variance for `compare`. A fitted model, `describe`'s quantiles and top values read at most `mcp.stats_max_rows` rows (Admin → Settings → Limits; 100,000 by default). Every answer that reads rows gives `rows_read`, `row_cap` and `truncated`, and a role's own row limit is reported under `warnings` as it is for `run_sql`.
 
-Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default. Access control is what limits what an agent can learn. To keep identities out of an agent's reach, grant its role only the columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals. See [Security](security.md#statistics-over-mcp).
+Stats tools return only results, so the rows behind an analysis never enter the model's context. That is data minimization by default. Access control is what limits what AI can learn. To keep identities out of its reach, grant the role it acts as only the columns that identify no one; a role that can read a column can aggregate it, and aggregates over small groups can still identify individuals. See [Security](security.md#statistics-over-mcp).
 
 ### Metadata Export
 
@@ -1745,7 +1806,7 @@ The export applies the same filters as the rest of the snapshot:
 - An approved term a curator deprecated since publishes with its `status`, `status_reason` and `retire_on`, for each catalog to map to its own deprecation marker.
 - An edge between two terms publishes only when both endpoint terms publish.
 
-Every vendor adapter publishes the term graph natively, into a glossary container that Provisa owns and creates idempotently, and never into an existing catalog glossary:
+Every vendor adapter publishes the term graph natively, into a glossary container that Provisa owns and creates idempotently. An existing catalog glossary is left alone:
 
 | Provider | Container | Terms | Relations | Deprecation |
 | --- | --- | --- | --- | --- |

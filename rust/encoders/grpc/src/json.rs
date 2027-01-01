@@ -175,7 +175,7 @@ impl Parser<'_> {
                             }
                             // A lone surrogate is text Python holds and Rust cannot.
                             out.push(char::from_u32(c).ok_or_else(|| {
-                                EncErr::Value(format!("JSON: a lone surrogate \\u{c:04x} is not text"))
+                                EncErr::Value("JSON: a lone surrogate escape is not text".into())
                             })?);
                         }
                         _ => return Err(bad("Invalid \\escape", self.i - 2)),

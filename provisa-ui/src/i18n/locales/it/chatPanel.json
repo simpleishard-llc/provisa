@@ -9,7 +9,30 @@
       "profile": "Profila la tabella orders",
       "fakes": "Dai alla tabella customers nomi fittizi per i dati di test"
     },
-    "toggleTooltip": "Polly, il tuo assistente per i dati",
+    "screenSuggestion": {
+      "filterSort": "Filtra o ordina questi risultati",
+      "explainQuery": "Spiega questa query"
+    },
+    "listSuggestion": {
+      "sources": "Quali origini richiedono attenzione?",
+      "tables": "Quali tabelle non hanno una descrizione?",
+      "relationships": "Quali tabelle non hanno relazioni?",
+      "views": "Cosa mostra ogni vista?",
+      "glossary": "Quali termini del glossario non hanno una definizione?",
+      "metrics": "Cosa misura ogni metrica?",
+      "dataProducts": "Quali prodotti dati hanno risultati da esaminare?",
+      "roles": "Cosa può vedere ogni ruolo?",
+      "commands": "Cosa fa ogni comando?",
+      "team": "Quali membri hanno quali ruoli?",
+      "rls": "Quali tabelle hanno regole RLS?",
+      "entities": "Quali entità non hanno una descrizione?",
+      "tags": "Quali tag sono i più usati?",
+      "classification": "Quali tipi di classificazione sono disattivati?",
+      "documents": "Di cosa parla ogni documento?",
+      "sync": "Quando è stato sincronizzato l'ultima volta ogni catalogo?",
+      "requests": "Quali richieste attendono una revisione?"
+    },
+    "toggleTooltip": "Polly, il tuo assistente per i dati. Trascina per spostarla.",
     "notSetUpTitle": "Polly non è ancora configurato",
     "needsVendor": "Polly ha bisogno di un fornitore LLM e di una credenziale configurati prima di poter chattare.",
     "needsVendorReason": "Polly ha bisogno di un fornitore LLM e di una credenziale configurati prima di poter chattare ({{reason}}).",
@@ -31,6 +54,8 @@
     "confirm": "Conferma",
     "confirmed": "Confermato. Procedi.",
     "cancelled": "Annullato.",
+    "refused": "Rifiutato: {{reason}}",
+    "refusedBefore": "Rifiutato l'ultima volta: {{reason}}",
     "chooseFile": "File da inviare",
     "graphCaption": "Nodi: {{nodes}} · Relazioni: {{relationships}}",
     "downloadPng": "Scarica PNG",
@@ -68,6 +93,36 @@
       "done": "Completato",
       "failed": "Non riuscito",
       "unfinished": "Non terminato"
+    },
+    "commandResult": "Risultato del comando: {{name}}",
+    "hint": {
+      "reshape": {
+        "tip": "Polly può filtrare e ordinare questi risultati per te.",
+        "request": "Filtra e ordina questi risultati per me."
+      },
+      "filterSample": {
+        "tip": "Polly può applicare questo filtro a tutti i dati, non solo alle righe caricate.",
+        "request": "Applica il mio filtro a tutti i dati, non solo alle righe caricate."
+      },
+      "askAgain": {
+        "tip": "Polly può risolvere questa domanda con te, passo dopo passo.",
+        "request": "Aiutami a ottenere una risposta a: {{question}}"
+      }
+    },
+    "retry": "Riprova",
+    "editResend": "Modifica e invia di nuovo",
+    "openInEditor": "Apri nell'editor {{language}}",
+    "openQuery": "Apri una query nel suo editor",
+    "insertAtCursor": "Inserisci al cursore",
+    "followUp": {
+      "label": "Passi successivi",
+      "chart": "Fanne un grafico",
+      "applyAll": "Applica a tutti i dati",
+      "saveView": "Salva come vista",
+      "run": "Eseguila",
+      "explain": "Spiegala",
+      "fix": "Correggilo",
+      "dismiss": "Nascondi i suggerimenti"
     }
   }
 }

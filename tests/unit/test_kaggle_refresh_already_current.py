@@ -48,7 +48,7 @@ def _setup(monkeypatch, tmp_path: Path, remote_last_updated):
 
     pool = MagicMock()
     pool.acquire = _acquire
-    monkeypatch.setattr(schema_mutation, "_get_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr("provisa.api.app.state.model_db", pool)
     monkeypatch.setattr("provisa.api.admin.capabilities.require_capability", lambda *a: None)
     monkeypatch.setattr("provisa.core.repositories.source.get", AsyncMock(return_value=row))
     monkeypatch.setattr("provisa.core.secrets.resolve_secrets", lambda value, **_marked: "token")

@@ -25,6 +25,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import competitor_stack as cs
+from loadgen import data_size
 
 TIMEOUT_S = 600.0
 MOST_CONNECTIONS = 4000
@@ -141,9 +142,9 @@ def warm(
         took = []
         for _ in range(times):
             ms, status, answer = _ask(conn, path, document, headers)
-            if status != 200 or len(answer) != expect_bytes:
+            if status != 200 or data_size(answer) != expect_bytes:
                 raise RuntimeError(
-                    f"{product}: a warm-up answer of HTTP {status}, {len(answer)} bytes, the "
+                    f"{product}: a warm-up answer of HTTP {status}, {data_size(answer)} bytes, the "
                     f"checked one was {expect_bytes}: {answer[:300]!r}"
                 )
             took.append(ms)

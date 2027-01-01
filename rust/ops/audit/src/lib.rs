@@ -13,7 +13,7 @@ mod bounded;
 #[cfg(feature = "python")]
 pub mod python;
 
-pub use bounded::Bounded;
+pub use bounded::{Bounded, Held};
 
 /// The queue's fixed bounds: writer.py's constants, which Python hands over when it starts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +56,10 @@ pub struct Event {
     pub cache_reads: Option<Box<str>>,
     /// The replicas it was answered from, in place of the constant part's; empty: it reads none.
     pub replicas: Vec<Replica>,
+    /// The text the request was sent, in place of the constant part's; None: the constant part's
+    /// is the request's own. A GraphQL read kept for one text answers each text that differs from
+    /// it only in a value written in it, and its record holds the text it was sent.
+    pub query_text: Option<Box<str>>,
 }
 
 /// One record. `C` is what the writer's side defines: the Python objects a record names (the
@@ -148,6 +152,10 @@ pub trait Queue<C: Send + Sync>: Send + Sync {
 
     /// The writer's: what `accept_or_drop` dropped since the last call.
     fn take_dropped(&self) -> Vec<Dropped<C>>;
+
+    /// How many records `accept_or_drop` dropped that `take_dropped` has not taken yet: what the
+    /// log lacks is said at once, not at the writer's next pass (REQ-2410).
+    fn dropped(&self) -> u64;
 
     /// The writer's: up to `most` records in order, and no more than `Limits::batch`, waiting `idle`
     /// for the first and then `Limits::batch_wait` for the rest. Empty when none came. A closed

@@ -13,7 +13,7 @@ import { useCallback, useState, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Settings } from "lucide-react";
-import { Card, SimpleGrid, Stack, Text, Title } from "@mantine/core";
+import { Stack } from "@mantine/core";
 import {
   useDomains,
   useTables,
@@ -28,15 +28,14 @@ import { useAuth } from "../context/AuthContext";
 import { DomainsTab } from "../components/admin/DomainsTab";
 import { EnvironmentsTab } from "../components/admin/EnvironmentsTab";
 import { CacheManager } from "../components/admin/CacheManager";
-import { SystemHealth } from "../components/admin/SystemHealth";
-import { DeploymentWarnings } from "../components/admin/DeploymentWarnings"; // REQ-2291, REQ-2410
+import { AdminDashboard } from "../components/admin/dashboard/AdminDashboard"; // REQ-2428
+import type { ModelCounts } from "../components/admin/dashboard/ModelCards";
 import { ScheduledTasks } from "../components/admin/ScheduledTasks";
 import { ObservabilityTab, PlatformObservabilityTab } from "../components/admin/ObservabilityTab";
 import { FederationEngineTab } from "../components/admin/FederationEngineTab";
 import { OrgEngineTab } from "../components/admin/OrgEngineTab";
 import { MaintenanceTab } from "../components/admin/MaintenanceTab"; // REQ-1466
 import { BillingTab } from "../components/admin/BillingTab"; // REQ-1469
-import { McpServerTab } from "../components/admin/McpServerTab";
 import { OrgsTab } from "../components/admin/OrgsTab";
 import { AiModelsTab } from "../components/admin/AiModelsTab";
 import { PackageRegistriesTab } from "../components/admin/PackageRegistriesTab";
@@ -53,7 +52,6 @@ import { OrgRegionsTab } from "../components/admin/OrgRegionsTab"; // REQ-1922
 import { PlatformRegionsTab } from "../components/admin/PlatformRegionsTab"; // REQ-1922
 import { SettingsCatalogPanel } from "../components/admin/SettingField";
 import { PageLoading } from "../components/PageLoading";
-import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 
 const ROUTE_TO_SECTION: Record<string, string> = {
   // Both routes open the merged dashboard; /admin/system-health keeps working as a deep link.
@@ -81,7 +79,7 @@ const ROUTE_TO_SECTION: Record<string, string> = {
   "/admin/package-registries": "Package Registries", // REQ-1984: what Node installs go through
   "/admin/container-registries": "Container Registries", // REQ-2098: where built images go
   "/admin/spark-cluster": "Spark Cluster", // REQ-2225: the default cluster of a Spark source
-  "/admin/import": "Import", // REQ-1483: Hasura v2 / DDN import
+  "/admin/migrations": "Migrations", // REQ-1483: another product's project, converted once
   "/admin/tags": "Tags",
   "/admin/classification-kinds": "Classification", // REQ-2147: the profiler's classification kinds
   "/admin/reports": "Reports", // REQ-1386: ops-domain management report viewer
@@ -129,7 +127,7 @@ export function AdminPage() {
   // REQ-1337: administering orgs other than the active one is the `cross_org` RIGHT. "platform_admin"
   // was never a capability — it was a role id folded in as a pseudo-right, which this rule forbids.
   const canAdministerAllOrgs = capabilities.includes("cross_org");
-  const [stats, setStats] = useState<Record<string, number>>({});
+  const [counts, setCounts] = useState<ModelCounts | null>(null);
   const [loading, setLoading] = useState(true);
   // REQ-1349: the settings this page still reads. The cards that EDIT them moved to the tabs whose
   // subject they are (settingsCards.tsx); what is left is the domain mode, which decides whether
@@ -156,15 +154,15 @@ export function AdminPage() {
     if (!loading) {
       // A view is a registered table with view_sql; materialized ones additionally have materialize.
       const viewTables = tables.filter((t) => t.viewSql != null);
-      setStats({
-        Sources: sources.length,
-        Domains: domains.length,
-        Tables: tables.length,
-        Views: viewTables.length,
-        "Materialized Views": viewTables.filter((t) => t.materialize).length,
-        Relationships: relationships.length,
-        Roles: allRoles.length,
-        "RLS Rules": rlsRules.length,
+      setCounts({
+        sources: sources.length,
+        domains: domains.length,
+        tables: tables.length,
+        views: viewTables.length,
+        materializedViews: viewTables.filter((t) => t.materialize).length,
+        relationships: relationships.length,
+        roles: allRoles.length,
+        rlsRules: rlsRules.length,
       });
     }
   }, [
@@ -211,34 +209,7 @@ export function AdminPage() {
       {/* Anchor the tour waits on: step23 highlights the navbar link, which exists before this
           page has painted, so it gates on the admin content itself. */}
       <Stack gap="lg" data-tour="admin-content">
-        {activeTab === "Dashboard" && (
-          <>
-            <DeploymentWarnings />
-            <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
-              {Object.entries(stats).map(([label, count]) => (
-                <Card key={label} withBorder padding="md" data-testid={`stat-card-${label}`}>
-                  <Text fz={28} fw={700}>
-                    {count}
-                  </Text>
-                  <Text c="dimmed" fz="sm">
-                    {label}
-                  </Text>
-                </Card>
-              ))}
-            </SimpleGrid>
-            <div>
-              <Title order={3} mb="sm">
-                {t("systemHealth.title")}
-              </Title>
-              <SystemHealth />
-            </div>
-            <Collapsibles id="admin.dashboard.mcp-server" testId="mcp-server-panel">
-              <CollapsibleItem value="mcp" defaultOpen={false} title={t("navBar.itemMcpServer")}>
-                <McpServerTab />
-              </CollapsibleItem>
-            </Collapsibles>
-          </>
-        )}
+        {activeTab === "Dashboard" && counts !== null && <AdminDashboard counts={counts} />}
 
         {activeTab === "Environments" && <EnvironmentsTab title={adminTitle} />}
 
@@ -275,7 +246,7 @@ export function AdminPage() {
         {activeTab === "Package Registries" && <PackageRegistriesTab title={adminTitle} />}
         {activeTab === "Container Registries" && <ContainerRegistriesTab title={adminTitle} />}
         {activeTab === "Spark Cluster" && <SparkClusterTab />}
-        {activeTab === "Import" && <ImportTab />}
+        {activeTab === "Migrations" && <ImportTab />}
         {activeTab === "Tags" && <TagsTab title={adminTitle} />}
         {activeTab === "Classification" && <ClassificationKindsTab title={adminTitle} />}
         {activeTab === "Reports" && <ReportsTab title={adminTitle} />}

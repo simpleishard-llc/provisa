@@ -61,7 +61,7 @@ def _written_on_duckdb(governed: str) -> tuple[list[str], list[tuple], list[tupl
         returned: list[tuple] = []
         for statement, values in writes(two, keys):
             returned.extend(con.execute(_bound(statement, values)).fetchall())
-        names, rows = answer(two, returned, None)
+        names, rows = answer(two, returned, None, keys)
         after = con.execute("SELECT * FROM sales.orders ORDER BY id").fetchall()
         return names, rows, after
     finally:

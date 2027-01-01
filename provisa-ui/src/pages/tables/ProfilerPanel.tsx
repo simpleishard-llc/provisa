@@ -134,6 +134,7 @@ export function ProfilerPanel({
               </Button>
               <Button
                 size="xs"
+                data-changes="true"
                 data-testid="profiler-run-now"
                 loading={running}
                 disabled={unsaved}

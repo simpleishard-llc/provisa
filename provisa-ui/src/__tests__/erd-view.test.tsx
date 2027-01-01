@@ -106,6 +106,8 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
@@ -127,6 +129,7 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,
@@ -149,6 +152,7 @@ function table(id: number, tableName: string, domainId: string): RegisteredTable
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
   };
 }
 
@@ -1075,7 +1079,26 @@ describe("a click in the ERD on what its page's list leaves out", () => {
     expect(within(panel).queryByTestId("relationship-detail-query-links-unavailable")).toBeNull();
     expect(within(panel).queryByTestId("relationship-detail-delete")).toBeNull();
     // Both ends' domains are named, the withdrawn one's too.
+    fireEvent.click(within(panel).getByTestId("relationship-section-join"));
     expect(within(panel).getByTestId("relationship-read-target")).toHaveTextContent("sales");
+  });
+
+  // REQ-2459: the other page's ERD opens on it and draws it, its own Show withdrawn left off.
+  it("draws a withdrawn relationship clicked on the Tables ERD on Relationships, Show withdrawn off", async () => {
+    open("/tables?view=erd");
+    fireEvent.click(await screen.findByTestId("erd-show-withdrawn"));
+    await diagramHolds("r:orders-staging");
+    tap("r:orders-staging");
+    await waitFor(() => expect(where()).toMatch(/^\/relationships\?/));
+    expect(param("relationship")).toBe("orders-staging");
+    expect(await screen.findByTestId("erd-show-withdrawn")).not.toBeChecked();
+    // The Relationships page's own diagram, the Tables page's gone with it.
+    await waitFor(() => {
+      const cy = drawn.cy as unknown as { container(): HTMLElement } | null;
+      expect(cy?.container().isConnected).toBe(true);
+      expect(drawnHas("r:orders-staging")).toBe(true);
+      expect(drawnHas("t:7")).toBe(true);
+    });
   });
 
   it("opens nothing for a reader the item's page refuses", async () => {

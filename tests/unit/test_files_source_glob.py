@@ -242,8 +242,12 @@ def test_the_read_operand_refuses_a_table_glob_past_the_source_glob():
         str(DROP / "complaints*.csv"),
         [{"name": "everything", "file_glob": "*", "source_file_column": None}],
     )
-    with pytest.raises(FileOutsideSourceGlob):
-        _files_operand(source)
+    # That table alone: the source's others are served, and it is refused by name where it is read
+    # (test_file_pattern_inside_source.py).
+    source.file_glob_tables.append(
+        {"name": "complaints", "file_glob": "complaints_*.csv", "source_file_column": None}
+    )
+    assert [t["name"] for t in _files_operand(source)["tables"]] == ["complaints"]
 
 
 def test_the_read_operand_keeps_a_table_glob_within_the_source_glob():

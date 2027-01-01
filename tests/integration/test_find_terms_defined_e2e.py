@@ -96,6 +96,8 @@ def _answer(prompt: str) -> dict:
                 "passage": passages[section],
                 "name": name,
                 "category": "business concept",
+                "everyday": False,
+                "explained": True,
                 "sense": "",
                 "quote": quote,
                 "explicit": explicit,

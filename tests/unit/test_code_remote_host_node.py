@@ -31,6 +31,7 @@ from provisa.codehost import front
 from provisa.codesource import remote
 from provisa.codesource.worker import WorkerFailed
 from provisa.node.worker import HOST
+from tests.launched_server import launch_server
 
 pytestmark = pytest.mark.unit
 
@@ -60,7 +61,7 @@ def started(tmp_path):
     names = tmp_path / "names.json"
     names.write_text("{}")
     worker = [_node(), str(HOST), "{fd}", str(tmp_path / "index.mjs")]
-    process = subprocess.Popen(  # noqa: S603 -- the machine's node and Provisa's front end
+    process = launch_server(
         [
             sys.executable,
             front.__file__,
@@ -239,7 +240,7 @@ def test_arrow_the_code_returns_or_yields_is_sent_as_it_is(tmp_path):
     names = tmp_path / "names.json"
     names.write_text("{}")
     host = [_node(), str(HOST), "{fd}", str(tmp_path / "index.mjs")]
-    process = subprocess.Popen(  # noqa: S603 -- the machine's node and Provisa's front end
+    process = launch_server(
         [
             sys.executable,
             front.__file__,
@@ -304,7 +305,7 @@ def test_a_table_is_called_with_its_inputs_object_and_its_read_context(tmp_path)
     names = tmp_path / "names.json"
     names.write_text("{}")
     host = [_node(), str(HOST), "{fd}", str(tmp_path / "index.mjs")]
-    process = subprocess.Popen(  # noqa: S603 -- the machine's node and Provisa's front end
+    process = launch_server(
         [
             sys.executable,
             front.__file__,

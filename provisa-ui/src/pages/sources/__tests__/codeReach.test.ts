@@ -11,10 +11,11 @@
 // REQ-947, REQ-2100, REQ-2267: a code source type, a built-in code type and a brand built on one
 // show the reach the engine's CodeHost attach gives them, as the server states it.
 import { describe, it, expect } from "vitest";
-import type { SourceReach } from "../../../api/admin";
+import type { SourceReach, SourceTypeReach } from "../../../api/admin";
 import { reachInfoFor, reachSuffix } from "../sourceHelpers";
 
 const CODE = ["python", "node", "go", "rust", "odata"];
+const all = (r: SourceTypeReach) => Object.fromEntries(CODE.map((t) => [t, r]));
 
 const reach = (engine: string): SourceReach => ({
   engine,
@@ -25,6 +26,7 @@ const reach = (engine: string): SourceReach => ({
       live_source_types: CODE,
       dev_live_source_types: [],
       reachable_source_types: CODE,
+      source_type_reach: all("live"),
     },
     {
       key: "clickhouse",
@@ -32,6 +34,7 @@ const reach = (engine: string): SourceReach => ({
       live_source_types: [],
       dev_live_source_types: CODE,
       reachable_source_types: CODE,
+      source_type_reach: all("live_dev"),
     },
     {
       key: "pg",
@@ -40,6 +43,7 @@ const reach = (engine: string): SourceReach => ({
       dev_live_source_types: CODE,
       identity_gated_source_types: CODE,
       reachable_source_types: CODE,
+      source_type_reach: all("live_dev_identity"),
     },
     {
       key: "snowflake",
@@ -47,6 +51,7 @@ const reach = (engine: string): SourceReach => ({
       live_source_types: [],
       dev_live_source_types: [],
       reachable_source_types: CODE,
+      source_type_reach: all("pull"),
     },
   ],
 });
@@ -79,9 +84,10 @@ describe("the reach of a code source type", () => {
     },
   );
 
-  it.each(["python", "odata", "sap"])("%s is a replica where no engine attach reaches it", (t) => {
+  it.each(["python", "odata", "sap"])("%s is pulled where no engine attach reaches it", (t) => {
     const info = reachInfoFor(t, reach("snowflake"));
-    expect(info.tag).toBe("replica");
+    expect(info.tag).toBe("pull");
+    expect(reachSuffix(info)).toBe(" · PULL");
     expect(info.liveEngines).toEqual(["DuckDB"]);
   });
 });

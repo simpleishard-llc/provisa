@@ -325,15 +325,16 @@ jobs:
   # Maven Central is asked for the pinned Trino plugin jars once per pin, here: each job that
   # mounts them needs this one and restores its cache (.github/actions/trino-plugins), so
   # parallel jobs never fetch at once (release 510: HTTP 429 mid-collection, run 44081179966).
-  # The zaychik image the core services start is built here too, once per change to zaychik/, and
+  # The zaychik image the core services start is pulled here too, by the content of zaychik/, and
   # every lane loads it (.github/actions/zaychik-image): a lane that built it asked Maven Central
-  # for its Maven plugins and the kafka lane's lookup failed (run 44379779451).
+  # for its Maven plugins and the kafka lane's lookup failed (run 44379779451). The lanes are given
+  # no token that pushes it: an absent one is built here and handed to the run.
   trino-plugins:
     name: Trino plugins
     # A targeted warehouse UI run starts no job that mounts them.
     if: inputs.ui_specs == ''
     runs-on: ubuntu-latest
-    # A miss of all three caches builds the plugin, the zaychik image and the duckdb-ext wheels.
+    # A miss of all three builds the plugin, the zaychik image and the duckdb-ext wheels.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -548,12 +549,12 @@ jobs:
       - name: Tag the zaychik image the chart deploys
         run: docker tag zaychik:latest provisa-zaychik:latest
 
-      # provisa:latest is built here, from the layer cache of earlier runs, not by the test: an
-      # uncached build overran the test's 600 s build deadline (release 516 run 46950732630, 17
-      # tests failed with TimeoutExpired). The test is told it is prebuilt and fails if it is absent.
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
+      # provisa:latest is built here, not by the test: a build by the test overran its 600 s
+      # build deadline (release 516 run 46950732630, 17 tests failed with TimeoutExpired). The test
+      # is told it is prebuilt and fails if it is absent. No layer cache (REQ-1989: no image layers
+      # in the Actions cache): the type=gha one never hit, and writing it took 689 s and 736 s
+      # (runs 51885713219, 51940760688). The daemon's own builder, not a buildx container, so its
+      # pulls go through the mirror above. Uncached, the step took 653 s (run 52037691481).
       - name: Build the provisa image
         uses: docker/build-push-action@v6
         with:
@@ -566,8 +567,6 @@ jobs:
             pyodide-downloads=${{ env.PROVISA_NOTEBOOK_DOWNLOADS }}
             duckdb-ext-wheels=${{ env.PROVISA_DUCKDB_EXT_WHEELS }}
             pgwire-bundles=${{ env.PROVISA_PGWIRE_BUNDLES }}
-          cache-from: type=gha,scope=cluster-provisa-image
-          cache-to: type=gha,scope=cluster-provisa-image,mode=max
 
       # tests/e2e/test_helm_minikube.py loads provisa:latest, starts a minikube profile of its own
       # under a kubeconfig of its own, installs the chart with auth.provider=local, and deletes the
@@ -886,8 +885,10 @@ jobs:
       working-directory: provisa-ui
       # Playwright stops itself after 50 minutes, inside the job's bound, so it still writes its
       # reports. PROVISA_UI_SPECS (inputs.ui_specs) names the specs of a targeted run, split on
-      # spaces without globbing; empty, the whole project runs.
+      # spaces without globbing; empty, the whole project runs. A file:line target no test of the
+      # project starts at fails the run (require-line-targets.sh), also beside targets that match.
       run: >-
+        bash ../scripts/ci/lanes/require-line-targets.sh "$PROVISA_UI_SPECS" --project=warehouse;
         read -ra specs <<< "$PROVISA_UI_SPECS";
         PLAYWRIGHT_JSON_OUTPUT_NAME=playwright-results.json
         npx playwright test --project=warehouse --global-timeout=3000000 --reporter=line,html,json
@@ -1335,7 +1336,9 @@ jobs:
   report:
     name: results by lane
     needs: [plan, trino-plugins, suite, cluster, warehouse, salesforce, athena, servicenow, microsoft_365, google_workspace]
-    if: always()
+    # Runs when lanes fail, not when the run is cancelled: a cancelled run uploads no lane results,
+    # so the report would fail and the cancelled run would read as red (run 52038139782).
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

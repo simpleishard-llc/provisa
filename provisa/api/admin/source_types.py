@@ -21,7 +21,8 @@ Where each part comes from:
 
 - the backend types: :class:`SourceType`; a member is offered by some entry, or is one of the
   Supabase ``wrappers`` stubs nothing reaches yet (:data:`WRAPPER_STUBS`), or a type whose one
-  source Provisa seeds (:data:`SEEDED_TYPES`);
+  source Provisa seeds (:data:`SEEDED_TYPES`), or a type whose entry is not offered yet
+  (:data:`UNRELEASED_TYPES`);
 - the brands: the GraphQL brands (provisa.graphql_remote.brands), the OpenAPI brands
   (provisa.openapi.brands) -- their labels, setup fields and credential kind -- and the Wikipedia
   and Wikidata brands (provisa.file_source.wikipedia, provisa.sparql.wikidata), and the OData
@@ -223,6 +224,7 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     # API
     ("openapi", "REST API (OpenAPI)", "API", 443, None),
     ("odata", "OData", "API", 443, None),
+    ("powerbi", "Power BI", "API", 443, None),  # REQ-2495
     ("dbt", "dbt", "API", 0, None),
     ("graphql", "GraphQL", "API", 443, None),
     ("grpc", "gRPC", "API", 50051, None),
@@ -247,6 +249,7 @@ _PICKER: tuple[tuple[str, str | None, str, int, str | None], ...] = (
     ("stripe", None, "Enterprise", 443, None),
     ("openmetadata", None, "Enterprise", 443, None),
     ("datahub", None, "Enterprise", 443, None),
+    ("looker", None, "Enterprise", 443, None),
     ("wikipedia", "Wikipedia", "File", 0, None),
     ("wikidata", "Wikidata", "Graph", 443, None),
     ("sap", None, "Enterprise", 443, None),
@@ -268,6 +271,11 @@ WRAPPER_STUBS: frozenset[str] = types_with("stub")
 #: SourceType members no entry offers because Provisa seeds their one source itself: the derived
 #: source's type (REQ-1328, REQ-2251).
 SEEDED_TYPES: frozenset[str] = types_with("seeded")
+
+#: SourceType members no entry offers yet because what makes a source of them work is not
+#: delivered: traces (REQ-2494) has no collector config rendering or compaction job, so its entry
+#: returns with its form (traces-ui-form).
+UNRELEASED_TYPES: frozenset[str] = frozenset({"traces"})
 
 # ---------------------------------------------------------------------------------------------
 # Connection-field families (moved from the UI's constants.ts).
@@ -532,6 +540,32 @@ _OWN: dict[str, tuple[Field, ...]] = {
             "is refused by name, never cut; 100 when the source is first saved",
         ),
     ),
+    # REQ-2495: Power BI's metadata, saved as a built-in code source, read as a service principal.
+    "powerbi": (
+        _in(
+            "path",
+            required=True,
+            note="the Power BI REST API root, https://api.powerbi.com/v1.0/myorg",
+        ),
+        _map(
+            "fabric_url",
+            required=True,
+            note="the Fabric REST API root, https://api.fabric.microsoft.com/v1",
+        ),
+        _map(
+            "auth",
+            required=True,
+            note="{type: oauth2_client_credentials, token_url: https://login.microsoftonline.com/"
+            "<tenant>/oauth2/v2.0/token, client_id, client_secret}: the service principal, its "
+            "client secret a ${secret:NAME} reference",
+        ),
+        _map("workspaces", required=True, note="the ids of the workspaces read"),
+        _map(
+            "activity_days",
+            required=True,
+            note="the days of the activity log read, 1 to 28 (what Power BI keeps)",
+        ),
+    ),
     "govdata": (
         _in(
             "database",
@@ -669,7 +703,15 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _in("password", secret=True, note="the API key"),
         _hint("prefer_grpc", note="'true' or 'false'"),
     ),
-    "neo4j": (_HOST, _PORT, _in("database"), _USER, _PASSWORD),
+    "neo4j": (
+        _HOST,
+        _PORT,
+        _in("database"),
+        _hint("use_https", choices=("true", "false"), note="left out, plain http"),
+        _hint("reach", note="'scan' reads it live through its built-in code; left out, a copy"),
+        _USER,
+        _PASSWORD,
+    ),
     "sparql": (
         _in("host", required=True, note="the endpoint URL"),
         _hint("default_graph_uri"),
@@ -678,6 +720,7 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _map("auth", choices=SPARQL_AUTH_KINDS, note="left out, none"),
         _in("password", secret=True, when="auth=bearer|basic", note="the token or password"),
         _in("username", when="auth=basic"),
+        _hint("reach", note="'scan' reads it live through its built-in code; left out, a copy"),
     ),
     "files": (
         _in(
@@ -880,6 +923,25 @@ _OWN: dict[str, tuple[Field, ...]] = {
         _map("classification_sample", default=500),
     ),
     "ingest": (),
+    # REQ-2494: the source's OTLP endpoint (its own gRPC and HTTP ports on the traces collector),
+    # the token a service presents to it, and the collector's push options (provisa.traces.settings).
+    # Read once its picker entry returns (UNRELEASED_TYPES).
+    "traces": (
+        _map(
+            "token",
+            required=True,
+            secret=True,
+            note="the token a service presents (Authorization: Bearer); it admits span writes "
+            "into this source only",
+        ),
+        _map("grpc_port", required=True, note="the OTLP/gRPC port of the source's receiver"),
+        _map("http_port", required=True, note="the OTLP/HTTP port of the source's receiver"),
+        _map(
+            "options",
+            note="the collector's push options: filters, sampling, attributes, "
+            "resource_detection, group_by_service, batch",
+        ),
+    ),
 }
 
 

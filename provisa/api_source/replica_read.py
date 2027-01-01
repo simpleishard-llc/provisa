@@ -50,6 +50,7 @@ from provisa.api_source.flattener import flatten_item, flatten_response
 from provisa.api_source.models import ApiEndpoint
 from provisa.core.paging import PaginationType
 from provisa.federation.replica_errors import BuildFailure
+from provisa.neo4j.refusal import login_refused, query_failed
 from provisa.core.url_redaction import shown_address  # REQ-1575
 
 #: Seconds each connect, read or write of the spooled call may take.
@@ -116,7 +117,7 @@ def _neo4j_rows(body: IO[bytes], endpoint: ApiEndpoint) -> Iterator[dict]:
 
     errors = list(json_items(body, "errors.item"))
     if errors:
-        raise ValueError(f"neo4j query failed: {errors}")
+        raise ValueError(query_failed(errors))
     results = list(json_items(body, "results.item.columns"))
     if len(results) > 1:
         raise ValueError(
@@ -200,6 +201,10 @@ def _spooled_rows(
                 status = exc.response.status_code
                 if status == _NOT_FOUND:
                     raise ApiNotFoundError(f"404 Not Found: {shown_address(sent.url)}") from exc
+                if endpoint.body_encoding == "neo4j_tx":
+                    refused = login_refused(endpoint.source_id, exc.response)
+                    if refused is not None:
+                        raise refused from exc
                 if status != _TOO_MANY and status < _SERVER_ERROR:
                     raise
                 if attempt == _MAX_RETRIES - 1:

@@ -9,7 +9,30 @@
       "profile": "צור פרופיל לטבלה orders",
       "fakes": "תן לטבלה customers שמות מדומים לנתוני בדיקה"
     },
-    "toggleTooltip": "Polly, עוזר הנתונים שלכם",
+    "screenSuggestion": {
+      "filterSort": "סנן או מיין את התוצאות האלה",
+      "explainQuery": "הסבר את השאילתה הזו"
+    },
+    "listSuggestion": {
+      "sources": "אילו מקורות דורשים תשומת לב?",
+      "tables": "לאילו טבלאות אין תיאור?",
+      "relationships": "לאילו טבלאות אין קשרים?",
+      "views": "מה מציג כל view?",
+      "glossary": "לאילו מונחים אין הגדרה?",
+      "metrics": "מה מודד כל מדד?",
+      "dataProducts": "לאילו מוצרי נתונים יש ממצאים?",
+      "roles": "מה כל תפקיד יכול לראות?",
+      "commands": "מה עושה כל פקודה?",
+      "team": "לאילו חברים יש אילו תפקידים?",
+      "rls": "לאילו טבלאות יש כללי RLS?",
+      "entities": "לאילו ישויות אין תיאור?",
+      "tags": "באילו תגיות משתמשים הכי הרבה?",
+      "classification": "אילו סוגי סיווג מושבתים?",
+      "documents": "על מה כל מסמך?",
+      "sync": "מתי כל קטלוג סונכרן לאחרונה?",
+      "requests": "אילו בקשות ממתינות לבדיקה?"
+    },
+    "toggleTooltip": "Polly, עוזר הנתונים שלכם. גררו כדי להזיז.",
     "notSetUpTitle": "Polly עדיין לא הוגדר",
     "needsVendor": "כדי ש-Polly יוכל לשוחח, יש להגדיר ספק LLM ואישורי גישה.",
     "needsVendorReason": "כדי ש-Polly יוכל לשוחח, יש להגדיר ספק LLM ואישורי גישה ({{reason}}).",
@@ -31,6 +54,8 @@
     "confirm": "אישור",
     "confirmed": "אושר. אפשר להמשיך.",
     "cancelled": "בוטל.",
+    "refused": "נדחה: {{reason}}",
+    "refusedBefore": "נדחה בפעם הקודמת: {{reason}}",
     "chooseFile": "קובץ לשליחה",
     "graphCaption": "צמתים: {{nodes}} · קשרים: {{relationships}}",
     "downloadPng": "הורדת PNG",
@@ -68,6 +93,36 @@
       "done": "הושלם",
       "failed": "נכשל",
       "unfinished": "לא הסתיים"
+    },
+    "commandResult": "תוצאת הפקודה: {{name}}",
+    "hint": {
+      "reshape": {
+        "tip": "Polly יכולה לסנן ולמיין את התוצאות האלה בשבילכם.",
+        "request": "סנני ומייני את התוצאות האלה בשבילי."
+      },
+      "filterSample": {
+        "tip": "Polly יכולה להחיל את המסנן הזה על כל הנתונים, ולא רק על השורות שנטענו.",
+        "request": "החילי את המסנן שלי על כל הנתונים, ולא רק על השורות שנטענו."
+      },
+      "askAgain": {
+        "tip": "Polly יכולה לפתור את השאלה הזו יחד איתכם, צעד אחר צעד.",
+        "request": "עזרי לי לקבל תשובה ל: {{question}}"
+      }
+    },
+    "retry": "נסה שוב",
+    "editResend": "ערוך ושלח שוב",
+    "openInEditor": "פתח בעורך {{language}}",
+    "openQuery": "פתח שאילתה בעורך שלה",
+    "insertAtCursor": "הוסף במיקום הסמן",
+    "followUp": {
+      "label": "הצעדים הבאים",
+      "chart": "הצג כתרשים",
+      "applyAll": "החל על כל הנתונים",
+      "saveView": "שמור כתצוגה",
+      "run": "הרץ",
+      "explain": "הסבר",
+      "fix": "תקן",
+      "dismiss": "הסתר הצעות"
     }
   }
 }

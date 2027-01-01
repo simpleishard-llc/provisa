@@ -126,3 +126,21 @@ def test_a_file_fdw_foreign_table_is_analyzed_on_first_attach_only() -> None:
     rt.attach_source(_source("people", "bench-csv"))
     rt.attach_source(_source("people", "bench-csv"))
     assert _analyzes(log) == ['ANALYZE "csvs__people"']
+
+
+def test_a_code_hosts_foreign_table_is_never_analyzed() -> None:
+    """A code host refuses pg_relation_size, which postgres_fdw's ANALYZE asks the remote: its
+    foreign table is attached with no ANALYZE (PgCodeHostConnector's never_analyzed)."""
+    log: list[str] = []
+    rt = _runtime(
+        {
+            "attach_ddl": ['IMPORT FOREIGN SCHEMA "default" FROM SERVER h INTO fdw_codehost'],
+            "local_schema": "fdw_codehost",
+            "server": "h",
+            "never_analyzed": True,
+        },
+        log,
+    )
+    rt.attach_source(_source("regions", "remote-trino"))
+    assert 'IMPORT FOREIGN SCHEMA "default" FROM SERVER h INTO fdw_codehost' in log
+    assert _analyzes(log) == []

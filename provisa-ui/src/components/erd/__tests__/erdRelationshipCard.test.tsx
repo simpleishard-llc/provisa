@@ -65,7 +65,7 @@ vi.mock("../../provisa-graph/ProvisaGraph", () => ({
   ProvisaGraph: (props: Parameters<typeof StubGraph>[0]) => <StubGraph {...props} />,
 }));
 
-import { ErdPanel } from "../ErdPanel";
+import { ErdPanelAt } from "../../../test-utils/ErdPanelAt";
 
 const table = (id: number, domainId: string, name: string, columns: [string, string][]) =>
   ({
@@ -117,11 +117,11 @@ const rel = (over: Partial<Relationship>) =>
 
 const opened = vi.fn();
 const tableOpened = vi.fn();
-const EVERY = { table: () => true, relationships: true };
+const EVERY = { table: () => true, relationships: true, entities: true };
 let opens: ErdOpens = EVERY;
 const open = (...relationships: Relationship[]) =>
   render(
-    <ErdPanel
+    <ErdPanelAt
       tables={TABLES}
       relationships={relationships}
       domains={[]}
@@ -195,7 +195,7 @@ describe("the ERD's card for a relationship", () => {
 
 describe("a reader who may not open an item", () => {
   it("is offered no click on it, and still reads the relationship's card", () => {
-    opens = { table: (tb) => tb.domainId === "hr", relationships: false };
+    opens = { table: (tb) => tb.domainId === "hr", relationships: false, entities: false };
     open(rel({}));
     fireEvent.click(screen.getByTestId("box-t:1"));
     fireEvent.click(screen.getByTestId("line"));

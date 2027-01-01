@@ -101,7 +101,8 @@ def records(server):
 
 @pytest.fixture(autouse=True)
 def _nothing_cached(store):
-    redis.Redis.from_url(store.url()).flushall()
+    with redis.Redis.from_url(store.url()) as client:
+        client.flushall()
 
 
 def _field(boot: Any, view: str) -> str:

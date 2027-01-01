@@ -15,6 +15,7 @@
 // copy's, with nothing pushing the page wider than the window.
 
 import { test, expect, type Route } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 import { clickHeadAction } from "./source-to-query-helpers";
 import { modelColumnName, modelTableLabel } from "../src/naming";
 
@@ -37,9 +38,12 @@ const PARTY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: 0.02,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-12-09T10:00:00Z",
   // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
@@ -60,7 +64,6 @@ const DETAIL = {
   // A typed alias opens the Aliases fold, where the alias table pickers sit.
   aliases: [{ alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null }],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
@@ -128,12 +131,16 @@ for (const width of [1280, 1900]) {
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party/golden",
-      (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [] } }),
+      (route) =>
+        route.fulfill({
+          json: { views: [], hidden_count: 0, domains: [], request_domains: [], built: true },
+        }),
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/party/references",
       (route) => route.fulfill({ json: { references: {}, hidden_count: 0 } }),
     );
+    await serveRecordsTab(page, "party");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=party");
     const panel = page.getByTestId("entity-detail-party");

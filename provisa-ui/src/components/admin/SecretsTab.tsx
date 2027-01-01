@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { missingRequired, secretPlaceholder, seedFields } from "./secretFields";
 import {
   Alert,
@@ -26,7 +27,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { Copy, KeyRound } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { PlatformRequired } from "./PlatformRequired";
 import { isForbidden } from "./isForbidden";
@@ -50,7 +51,7 @@ import {
 import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
-import { Tip } from "../Tip";
+import { CopyButton } from "../CopyButton";
 import { PageTitle } from "../PageTitle";
 import { DetailFields } from "../detail/DetailFields";
 import { PanelDelete } from "../list/PanelDelete";
@@ -134,7 +135,7 @@ export function SecretsServicePanel() {
 
   if (forbidden) return <PlatformRequired />;
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("secretsTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("secretsTab.loading")} />;
 
   return (
     <Stack gap="sm" data-testid="secrets-service">
@@ -462,16 +463,11 @@ function SecretsVault({ vault, title, header }: VaultProps) {
             value: (
               <Group gap="xs">
                 <Code>{s.reference}</Code>
-                <Tip text={t("secretsTab.copyReference")} named>
-                  <Button
-                    variant="subtle"
-                    size="compact-xs"
-                    aria-label={t("secretsTab.copyReference")}
-                    onClick={() => navigator.clipboard?.writeText(s.reference)}
-                  >
-                    <Copy size={14} />
-                  </Button>
-                </Tip>
+                <CopyButton
+                  text={s.reference}
+                  hint={t("secretsTab.copyReference")}
+                  testId={`secret-copy-${s.name}`}
+                />
               </Group>
             ),
           },

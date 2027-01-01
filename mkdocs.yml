@@ -1,5 +1,5 @@
 site_name: Provisa
-site_description: Federation, metrics, ontology and governance from a single model. 85 connectors reaching over 200 data sources; query with GraphQL, Cypher, or SQL.
+site_description: Federation, metrics, ontology and governance from a single model. Any SQL database, API or file store; query with GraphQL, Cypher, or SQL.
 site_url: https://provisa.dev/docs/
 site_dir: docs_site
 repo_url: https://github.com/simpleishard-llc/provisa
@@ -128,7 +128,9 @@ nav:
       - The Hosted Demo Sandbox: hosted-sandbox.md
   - Query & Interfaces:
       - API Reference: api-reference.md
+      - SQL: sql.md
       - Cypher: cypher.md
+      - Export Cypher with Arrow Flight: cypher-over-flight.md
       - Subscriptions: subscriptions.md
       - Integrations (JDBC, BI, Flight): integrations.md
       - pgwire: pgwire.md
@@ -148,6 +150,9 @@ nav:
       - Data Modeling (Entities & Facts): modeling.md
       - Create a Bitemporal View: bitemporal-views.md
       - Commands: commands.md
+      - Define an Agent: define-an-agent.md
+      - Embed an Agent: embedded-agents.md
+      - Connect an MCP Client to an Agent: agents-mcp.md
       - Column-Level Lineage: lineage.md
       - Environments: environments.md
       - Building Test Environments: test-data.md
@@ -155,9 +160,11 @@ nav:
   - Security & Governance:
       - Access Model: access-model.md
       - Security Model: security.md
+      - Agents Under Your Approval: agents.md
       - Regions: regions.md
       - Secrets: secrets.md
       - Ontology: ontology.md
+      - Entity Resolution: entity-resolution.md
       - "Worked Example: GLEIF and Wikidata": entities-gleif-wikidata.md
       - Metadata Export: metadata-export.md
       - Data Products: data-products.md
@@ -216,6 +223,11 @@ nav:
       - Features: features.md
       - Requirements: arch/requirements.md
   - Release Notes:
+      - v0.1.0-alpha.525: releases/v0.1.0-alpha.525.md
+      - v0.1.0-alpha.524: releases/v0.1.0-alpha.524.md
+      - v0.1.0-alpha.523: releases/v0.1.0-alpha.523.md
+      - v0.1.0-alpha.522: releases/v0.1.0-alpha.522.md
+      - v0.1.0-alpha.521: releases/v0.1.0-alpha.521.md
       - v0.1.0-alpha.520: releases/v0.1.0-alpha.520.md
       - v0.1.0-alpha.519: releases/v0.1.0-alpha.519.md
       - v0.1.0-alpha.516: releases/v0.1.0-alpha.516.md
@@ -273,7 +285,10 @@ exclude_docs: |
   arch/chonk-concerns.md
   arch/code-sources.md
   arch/compiled-operations.md
+  arch/bolt-adapter-design.md
+  arch/move-materialized-store.md
   arch/pgwire-adapter-design.md
+  arch/pg-facade.md
   arch/connector-read-tree.md
   arch/cosmosdb-nosql.md
   arch/dataset-handling-standards.md

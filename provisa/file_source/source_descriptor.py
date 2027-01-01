@@ -19,8 +19,8 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "sqlite",
         "sqlite",
-        engine_only=True,
         sqlalchemy_driver="sqlite",
+        direct_by_declared_types=True,
         adapter="provisa.file_source.source",
         adapter_fetch=True,
         materialize_only=True,

@@ -863,8 +863,8 @@
         "help": "Die maximale Anzahl Schritte, die ein Cypher-Pfad variabler Länge oder ein SPARQL-Property-Path geht, wenn die Abfrage keine eigene Grenze setzt. Ein Cypher-Pfad nutzt keine Beziehung zweimal und schlägt mit Namen fehl, wenn er weiter gehen würde; ein SPARQL-Ergebnis, das bei dieser Tiefe abgeschnitten wird, weist darauf hin. Standardmäßig sehr groß (1000)."
       },
       "union_limit": {
-        "label": "Höchstzahl der Prädikate einer Prädikatvariable",
-        "help": "Ein SPARQL-Muster, dessen Prädikat eine Variable ist, liest jedes zugeordnete Prädikat, das passen könnte, mit je einem Zweig. Eine Abfrage, die mehr Zweige braucht, wird abgelehnt und nennt die Grenze."
+        "label": "Höchstzahl der Zweige eines Graphmusters",
+        "help": "Ein SPARQL-Muster, dessen Prädikat eine Variable ist, liest jedes zugeordnete Prädikat, das passen könnte, und ein GRAPH_TABLE-Muster liest jede Kombination von Tabellen und Beziehungen, die seine Labels zulassen, mit je einem Zweig. Eine Abfrage, die mehr Zweige braucht, wird abgelehnt und nennt die Grenze."
       }
     },
     "codesource": {
@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Größenlimit für Hot-Tabellen",
-        "help": "Eine Tabelle mit höchstens so vielen Zeilen wird vollständig im Hot Cache (Redis) gehalten und von dort gelesen. Neustart erforderlich."
+        "help": "Eine Tabelle mit höchstens so vielen Zeilen wird vollständig im Arbeitsspeicher gehalten, sobald die Engine sie liest, etwa verknüpft mit einer Tabelle einer anderen Quelle; spätere Lesezugriffe der Engine werden von dort beantwortet. Eine Änderung, die außerhalb von Provisa an der Quelle vorgenommen wird, erscheint nach dem Aktualisierungsintervall für Hot Tables. Um dies für eine Tabelle abzuschalten, setzen Sie bei ihr in der Konfigurationsdatei hot: false. Neustart erforderlich."
       },
       "max_rows": {
         "label": "Zeilenobergrenze für Hot-Tabellen",
@@ -910,7 +910,7 @@
       },
       "refresh_interval": {
         "label": "Aktualisierungsintervall für Hot-Tabellen",
-        "help": "Wie oft Tabellen im Hot Cache aus ihrer Quelle neu geladen werden. Ohne Wert gilt die Standard-Lebensdauer für materialisierte Sichten. Neustart erforderlich."
+        "help": "Wie oft im Arbeitsspeicher gehaltene Tabellen aus ihrer Quelle neu geladen werden. Ein Schreibvorgang über Provisa erscheint sofort; eine Änderung, die außerhalb von Provisa an der Quelle vorgenommen wird, erscheint nach diesem Intervall. Ohne Wert gilt die Standard-Lebensdauer für materialisierte Sichten. Neustart erforderlich."
       }
     },
     "materialized_views": {

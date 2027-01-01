@@ -377,6 +377,7 @@ export function WikidataRegisterForm(props: Props) {
           cancelProps={{ "data-testid": "register-table-cancel" }}
           action={
             <Button
+              data-changes="true"
               onClick={() => void register()}
               loading={registering}
               data-testid="register-table-submit"

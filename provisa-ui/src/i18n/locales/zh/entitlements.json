@@ -8,6 +8,7 @@
       "relationships": "关系",
       "commands": "命令",
       "data_products": "数据产品",
+      "agents": "智能体",
       "sources": "数据源",
       "environments": "环境",
       "roles": "角色",

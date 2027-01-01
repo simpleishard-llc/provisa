@@ -90,6 +90,13 @@
     "deleteAria": "{{name}} を削除",
     "filterPlaceholder": "トリガーと列を絞り込む",
     "closeForm": "フォームを閉じる",
-    "noMatch": "一致するトリガーはありません"
+    "noMatch": "一致するトリガーはありません",
+    "kindAgent": "エージェント",
+    "agentLabel": "エージェント",
+    "agentPlaceholder": "エージェントを選択…",
+    "agentHint": "そのページであなたが承認した範囲で、あなたの代わりに行動します。承認がなければ何も行いません。",
+    "personLabel": "代わりに行動する相手",
+    "validationAgentRequired": "開始するエージェントを選択してください。",
+    "agentsLoadFailed": "エージェントを読み取れませんでした: {{error}}"
   }
 }

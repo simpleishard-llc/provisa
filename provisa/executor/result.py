@@ -110,10 +110,10 @@ class QueryResult:  # REQ-028
     # that writes the rows without holding the plan (/data/sql). None for a result no governed
     # plan answered.
     result_shape: Any = field(default=None, init=False, repr=False)
-    # REQ-2404: each column's type oid and its kind for the encoder's libpq reader, set by the
-    # PostgreSQL driver for a result that reader reads whole; None for any other. What the compiled
-    # adapter reads a later run of the statement with.
-    libpq_columns: list[tuple[int, int]] | None = field(default=None, init=False, repr=False)
+    # REQ-2404: each column's type oid and its kind for the encoder's libpq reader (a nested list's:
+    # its ``RowsShape``), set by the PostgreSQL driver for a result that reader reads whole; None
+    # for any other. What the compiled adapter reads a later run of the statement with.
+    libpq_columns: list[tuple[int, Any]] | None = field(default=None, init=False, repr=False)
     # REQ-1159: a command's declared output columns, as they are served to the caller (each name and
     # declared type), for a surface that types its answer by them (Flight SQL). None for a command
     # that declares none, and for a result no command answered.
@@ -167,6 +167,32 @@ class AskedAtHead:
             ask, self._ask = self._ask, None
             if ask is not None:
                 ask()
+
+    def close(self) -> None:
+        close = getattr(self._batches, "close", None)
+        if close is not None:
+            close()
+
+
+class AskedAtEnd:
+    """``batches``, with ``ask`` called once the last has been read, and before their reader is told
+    so: an error it raises is the stream's, and ends it as an engine's own would."""
+
+    __slots__ = ("_batches", "_ask")
+
+    def __init__(self, batches: Iterator[Any], ask: Callable[[], None]) -> None:
+        self._batches = batches
+        self._ask = ask
+
+    def __iter__(self) -> Iterator[Any]:
+        return self
+
+    def __next__(self) -> Any:
+        try:
+            return next(self._batches)
+        except StopIteration:
+            self._ask()
+            raise
 
     def close(self) -> None:
         close = getattr(self._batches, "close", None)
@@ -239,6 +265,11 @@ class StreamingQueryResult:  # REQ-028
         (:class:`AskedAtHead`)."""
         assert self._batches is not None  # asked of a stream just opened
         self._batches = AskedAtHead(self._batches, ask)
+
+    def read_through(self, wrap: Callable[[Iterator[Any]], Iterator[Any]]) -> None:
+        """Pull the source's batches through ``wrap`` of them (``security.source_errors``)."""
+        assert self._batches is not None  # asked of a stream just opened
+        self._batches = wrap(self._batches)
 
     def _tally(self, batch: Any) -> None:
         self.stats.row_count += len(batch)
@@ -486,6 +517,10 @@ class ArrowResult(QueryResult):  # REQ-2194
         self._rows = value
         _ = self.stats.byte_count  # counted from the table it held, before the table is dropped
         self.table = None
+
+    def rows_of(self, part: Any) -> list[tuple]:
+        """The rows of ``part``, some of the table's columns or batches, as ``rows`` holds them."""
+        return self._to_rows(part)
 
     def with_rows(self) -> ArrowResult:
         """This result with its rows built now, on the calling thread. An async terminal calls

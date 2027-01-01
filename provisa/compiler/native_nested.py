@@ -19,6 +19,9 @@ statement and kept with it -- never per request (REQ-1877).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import TypeVar
+
 import sqlglot.expressions as exp
 
 from provisa.compiler.json_paths import (
@@ -28,7 +31,6 @@ from provisa.compiler.json_paths import (
     steps_of,
 )
 from provisa.core.ir_arrays import column_array_type
-from provisa.core.json_refusal import JsonColumnDrift
 from provisa.transpiler.native_arrays import (
     COMPARED,
     COMPARED_CALLS,
@@ -53,10 +55,16 @@ MARKERS = (MARKER, ARRAY_MARKER, VALUE_MARKER)
 # its hidden attributes}, for every registered column that is natively nested at its source.
 NestedColumns = dict[tuple[str, str], dict[str, NestedColumn]]
 
+_Fact = TypeVar("_Fact")
 
-def _resolve(
-    col: exp.Column, tables: dict[str, tuple[str, str]], nested_columns: NestedColumns
-) -> NestedColumn | None:
+
+def resolve_column(
+    col: exp.Column,
+    tables: dict[str, tuple[str, str]],
+    nested_columns: Mapping[tuple[str, str], Mapping[str, _Fact]],
+) -> _Fact | None:
+    """What ``nested_columns``, keyed as :data:`NestedColumns` is, holds of the column ``col``
+    reads in a scope of ``tables``; None where it holds nothing of it."""
     name = col.name.lower()
     if col.table:
         phys = tables.get(col.table.lower())
@@ -243,7 +251,7 @@ def _derived_column(
     read = projection.this if isinstance(projection, exp.Alias) else projection
     if not isinstance(read, exp.Column):
         return None
-    nested = _resolve(read, _scope_tables(inner), nested_columns)
+    nested = resolve_column(read, _scope_tables(inner), nested_columns)
     if nested is None:
         further = _derived_column(read, inner, nested_columns)
         if further is None:
@@ -270,7 +278,7 @@ def _read_natively_through(col: exp.Column, scope: exp.Select, columns: NestedCo
     col.replace(exp.column(native, table=col.table or None, quoted=True))
 
 
-def _scope_of(col: exp.Column) -> exp.Expr | None:
+def scope_of(col: exp.Column) -> exp.Expr | None:
     """The statement whose relations ``col`` reads: the one it is written in, or the one around it
     that has the table it names (a correlated read)."""
     from provisa.compiler.sql_rewrite import _scope_tables
@@ -286,21 +294,6 @@ def _scope_of(col: exp.Column) -> exp.Expr | None:
     return written_in
 
 
-def _refuse_drifted(tree: exp.Expr, nested_columns: NestedColumns) -> None:
-    """Refuse a statement that references a column whose type at its source is no longer the one
-    every cast of it would be written from (REQ-2320)."""
-    from provisa.compiler.sql_rewrite import _scope_tables
-
-    for col in tree.find_all(exp.Column):
-        scope = _scope_of(col)
-        nested = None
-        if scope is not None and not isinstance(col.this, exp.Star):
-            nested = _resolve(col, _scope_tables(scope), nested_columns)
-        if nested is not None and nested.drift is not None:
-            table, current = nested.drift
-            raise JsonColumnDrift(table, col.name, nested.native_type, current)
-
-
 def _operations_marked(tree: exp.Expr, nested_columns: NestedColumns) -> None:
     """``tree``, in place, with each read of a natively nested column its recorded depth refuses
     refused, each standard path that is an array operation written as one, and the array
@@ -309,10 +302,10 @@ def _operations_marked(tree: exp.Expr, nested_columns: NestedColumns) -> None:
 
     for through in (False, True):
         for col in list(tree.find_all(exp.Column)):
-            scope = _scope_of(col)
+            scope = scope_of(col)
             if isinstance(col.this, exp.Star) or scope is None or _is_write_target(col, scope):
                 continue
-            nested = _resolve(col, _scope_tables(scope), nested_columns)
+            nested = resolve_column(col, _scope_tables(scope), nested_columns)
             derived = None
             if nested is None and isinstance(scope, exp.Select):
                 derived = _derived_column(col, scope, nested_columns)
@@ -334,6 +327,13 @@ def _operations_marked(tree: exp.Expr, nested_columns: NestedColumns) -> None:
                     _read_natively_through(held, scope, nested_columns)
 
 
+def reads_any(tree: exp.Expr, columns: Mapping[tuple[str, str], object]) -> bool:
+    """Whether ``tree`` names a table ``columns``, keyed as :data:`NestedColumns` is, holds."""
+    return bool(columns) and any(
+        (t.db.lower(), t.name.lower()) in columns for t in tree.find_all(exp.Table) if t.db
+    )
+
+
 def mark_native_nested_reads_tree(tree: exp.Expr, nested_columns: NestedColumns) -> bool:  # REQ-913
     """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
     read of a natively nested column wrapped in the datasource-cast marker, aliased to the column's
@@ -346,21 +346,17 @@ def mark_native_nested_reads_tree(tree: exp.Expr, nested_columns: NestedColumns)
     the value written to it marked with the column's type. Idempotent; whether it changed.
 
     Raises ``JsonPathNotScalar`` for a typed extraction short of the column's depth."""
-    if not nested_columns or not any(
-        (t.db.lower(), t.name.lower()) in nested_columns for t in tree.find_all(exp.Table) if t.db
-    ):
+    if not reads_any(tree, nested_columns):
         return False
     from provisa.compiler.sql_rewrite import _scope_tables
 
-    if any(c.drift is not None for columns in nested_columns.values() for c in columns.values()):
-        _refuse_drifted(tree, nested_columns)
     changed = _writes_marked(tree, nested_columns)
     _operations_marked(tree, nested_columns)
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     for col in list(tree.find_all(exp.Column)):
         if isinstance(col.this, exp.Star):
             continue
-        scope = _scope_of(col)
+        scope = scope_of(col)
         if scope is None or _is_write_target(col, scope):
             continue
         parent = col.parent
@@ -368,7 +364,7 @@ def mark_native_nested_reads_tree(tree: exp.Expr, nested_columns: NestedColumns)
             continue
         # A derived table's projection of the column as it is held.
         if isinstance(parent, exp.Alias) and parent.alias.endswith(NATIVE_SUFFIX):
-            nested = _resolve(
+            nested = resolve_column(
                 col, scopes.setdefault(id(scope), _scope_tables(scope)), nested_columns
             )
             if nested is not None:
@@ -376,7 +372,7 @@ def mark_native_nested_reads_tree(tree: exp.Expr, nested_columns: NestedColumns)
                 changed = True
             continue
         tables = scopes.setdefault(id(scope), _scope_tables(scope))
-        nested = _resolve(col, tables, nested_columns)
+        nested = resolve_column(col, tables, nested_columns)
         if nested is None:
             continue
         held = _read_as_held(col, nested)

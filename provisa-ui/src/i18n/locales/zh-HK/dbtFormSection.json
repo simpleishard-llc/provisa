@@ -22,6 +22,8 @@
     "warehouseHost": "帳戶或主機",
     "warehouseUser": "使用者名稱",
     "warehouseCredential": "認證",
-    "adapterUnknown": "{{adapter}} 配接器沒有相符的數據來源類型。請先註冊其數據倉庫，再新增此數據來源。"
+    "adapterUnknown": "{{adapter}} 配接器沒有相符的數據來源類型。請先註冊其數據倉庫，再新增此數據來源。",
+    "warehousesCreated": "隨 {{source}} 建立的數據倉庫數據來源",
+    "warehousesCreatedOpen": "開啟一個以註冊其資料表："
   }
 }

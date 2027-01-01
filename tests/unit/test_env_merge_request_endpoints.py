@@ -100,13 +100,17 @@ def wired(monkeypatch):
         k: [] for k in ("member", "guard", "known", "audit", "decide", "squash")
     }
 
-    async def _member(request, org_id, *rights):  # REQ-1573: rights the endpoint accepts
+    async def _member(request, org_id, *rights, env=None):  # REQ-1573: rights the endpoint accepts
         calls["member"].append(org_id)
         return "uid-reviewer"
 
-    async def _guard(request, org_id):
+    async def _guard(request, org_id, env):
         calls["guard"].append(org_id)
         return "uid-reviewer"
+
+    async def _guard_decision(request, org_id, request_id):
+        # Which environment it asks is held in test_environment_rights_by_environment.
+        return await _guard(request, org_id, "prod")
 
     async def _known(org_id, name):
         calls["known"].append((org_id, name))
@@ -124,6 +128,7 @@ def wired(monkeypatch):
 
     monkeypatch.setattr(er, "_member", _member)
     monkeypatch.setattr(er, "_guard", _guard)
+    monkeypatch.setattr(er, "_guard_decision", _guard_decision)
     monkeypatch.setattr(er, "_known", _known)
 
     async def _squash(org_id, source, target, actor, message, *, whole):
@@ -345,7 +350,7 @@ class TestMergePreview:
             def as_dict(self):
                 return {"added": 2, "changed": 1, "removed": 0}
 
-        async def plan_merge(db, org_id, source, target, *, removals, selection):
+        async def plan_merge(db, org_id, source, target, *, removals, selection, agent_right):
             seen.append((db, org_id, source, target, removals, selection))
             return _Report()
 
@@ -355,7 +360,7 @@ class TestMergePreview:
         async def is_protected(admin_db, org_id, name, members):
             return True
 
-        async def _guard_within(request, org_id, name):
+        async def _guard_within(request, org_id, name, *, token_of=None):
             wired["guard"].append(org_id)
             return "uid-dev"
 
@@ -471,17 +476,17 @@ class TestRetiringTheSourceOfAMerge:
 
         landed: list[tuple] = []
 
-        async def merge_model(db, org_id, source, target, *, removals, selection):
+        async def merge_model(db, org_id, source, target, *, removals, selection, **_rights):
             landed.append((source, target, removals, selection))
             return _Report()
 
-        async def plan_merge(db, org_id, source, target, *, removals, selection):
+        async def plan_merge(db, org_id, source, target, *, removals, selection, agent_right):
             return _Report()
 
         async def is_protected(admin_db, org_id, name, members):
             return False
 
-        async def _guard_within(request, org_id, name):
+        async def _guard_within(request, org_id, name, *, token_of=None):
             return "uid-dev"
 
         async def _member_count(org_id):

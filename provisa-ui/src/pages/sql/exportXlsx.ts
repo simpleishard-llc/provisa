@@ -21,6 +21,7 @@
 import writeXlsxFile from "write-excel-file/universal";
 import type { CellObject } from "write-excel-file/universal";
 import { parseInstant } from "./formatCell";
+import { written } from "./sortGroup";
 import { columnLabel } from "../../lib/columnKeys";
 
 /** One recorded fact about how the exported rows were produced. */
@@ -90,7 +91,7 @@ export function dataSheet(columns: string[], rows: Record<string, unknown>[]): S
           };
         }
         default:
-          return { value: String(v), type: String };
+          return { value: written(v), type: String };
       }
     }),
   );
@@ -129,7 +130,7 @@ export function provenanceSheet(
   ]);
   for (const c of columns) {
     sheet.push([
-      { value: c, type: String },
+      { value: columnLabel(c), type: String },
       { value: typeLabel[columnType(rows.map((r) => r[c]))], type: String },
     ]);
   }

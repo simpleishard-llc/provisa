@@ -6,10 +6,11 @@
     "recent": "Utilisés récemment",
     "noMatch": "Aucun type de source ne correspond.",
     "browse": "Parcourir…",
-    "reachLive": "Direct (lu sur place)",
+    "reachLive": "Direct (lu sur place, toujours à jour)",
     "reachLiveDev": "Direct en mode développement ; les sources compilées sont copiées",
     "reachLiveDevIdentity": "Direct en mode développement ; les sources compilées nécessitent le répertoire d'identité du moteur",
-    "reachReplica": "Réplique (copie rafraîchie)",
+    "reachPush": "Push (écrit par son propre processus)",
+    "reachPull": "Pull (une copie que Provisa rafraîchit)",
     "reachLiveOn": "Direct uniquement sur {{engines}}",
     "reachNone": "Inaccessible depuis ce moteur",
     "categories": {

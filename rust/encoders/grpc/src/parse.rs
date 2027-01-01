@@ -1,12 +1,13 @@
 // Text read as Python reads it into a field of another type: int(text), float(text) and
 // datetime.fromisoformat(text) (CPython 3.12). A value one of them refuses is refused here with
-// the ValueError it raises.
+// the ValueError it raises, in words that never hold the value: the message reaches the client and
+// the log (REQ-2087).
 
 use crate::pyfmt::{DAY_US, MAX_US, MIN_US};
 use crate::{EncErr, R};
 
-fn invalid<T>(what: &str, text: &str) -> R<T> {
-    Err(EncErr::Value(format!("{what}: {text:?}")))
+fn invalid<T>(what: &str) -> R<T> {
+    Err(EncErr::Value(what.into()))
 }
 
 /// The digits of `s` with Python's underscores (one, between two digits) taken out; None when an
@@ -37,17 +38,17 @@ pub fn int(text: &str) -> R<i128> {
         _ => (false, t),
     };
     if body.is_empty() || !body.as_bytes()[0].is_ascii_digit() || !body.bytes().all(|c| c.is_ascii_digit() || c == b'_') {
-        return invalid("invalid literal for int() with base 10", text);
+        return invalid("invalid literal for int() with base 10");
     }
     let Some(digits) = without_underscores(body) else {
-        return invalid("invalid literal for int() with base 10", text);
+        return invalid("invalid literal for int() with base 10");
     };
     let mut v: i128 = 0;
     for c in digits.bytes() {
         v = v
             .checked_mul(10)
             .and_then(|v| v.checked_add((c - b'0') as i128))
-            .ok_or_else(|| EncErr::Value(format!("Value out of range: {}", t)))?;
+            .ok_or_else(|| EncErr::Value("Value out of range".into()))?;
     }
     Ok(if negative { -v } else { v })
 }
@@ -67,14 +68,14 @@ pub fn float(text: &str) -> R<f64> {
     let plain = if ok { without_underscores(t) } else { None };
     match plain.and_then(|p| p.parse::<f64>().ok()) {
         Some(x) => Ok(x),
-        None => invalid("could not convert string to float", text),
+        None => invalid("could not convert string to float"),
     }
 }
 
 /// datetime.fromisoformat(text): (wall clock in microseconds from 1970-01-01T00:00, the UTC offset
 /// in seconds when it names one).
 pub fn isoformat(text: &str) -> R<(i64, Option<i32>)> {
-    parse_iso(text).ok_or_else(|| EncErr::Value(format!("Invalid isoformat string: {text:?}")))?
+    parse_iso(text).ok_or_else(|| EncErr::Value("Invalid isoformat string".into()))?
 }
 
 fn num(b: &[u8]) -> Option<i64> {

@@ -179,6 +179,7 @@ async def sql_client(monkeypatch):
     app_mod.state.roles = {}
     app_mod.state.masking_rules = {}
     app_mod.state.source_types = {}
+    app_mod.state.tables = []
     app_mod.state.source_dialects = {}
     app_mod.state.source_pools = SourcePool()
 
@@ -439,6 +440,51 @@ class TestSqlEndpointStatsAndFormat:
         assert each.status_code == 200, each.text
         assert each.json()["results"][0]["data"][0][0] == 1
         assert each.json()["results"][0]["column_types"] == expected
+
+    @pytest.mark.parametrize("engine_type, listed", [("VARCHAR", "json"), ("JSON", "JSON")])
+    async def test_a_registered_json_column_is_its_json_in_every_format(
+        self, sql_client, engine_type, listed
+    ):
+        """REQ-1867, REQ-1965: whatever the engine types it -- DuckDB types a PostgreSQL jsonb it
+        reads of its source VARCHAR -- and text that only looks like JSON stays text."""
+        import provisa.api.app as app_mod
+
+        registered = [
+            SimpleNamespace(column_name=n, data_type=t, subtype=None, native_type=None)
+            for n, t in (("id", "integer"), ("doc", "json"), ("note", "text"))
+        ]
+        app_mod.state.schema_build_cache = {"column_types": {1: registered}}
+        app_mod.state.tables[0]["columns"] += [
+            {"column_name": n, "data_type": t, "visible_to": ["org_admin"]}
+            for n, t in (("doc", "json"), ("note", "text"))
+        ]
+        text = '{"a": [1, null]}'
+        read = _make_query_result(
+            rows=[(1, text, text)],
+            column_names=["id", "doc", "note"],
+            column_types=["INTEGER", engine_type, "VARCHAR"],
+        )
+        asked = {"sql": "SELECT id, doc, note FROM orders", "role": "org_admin"}
+        with (
+            patch("provisa.executor.direct.execute_direct", new=AsyncMock(return_value=read)),
+            patch(
+                "provisa.executor.trino_flight.execute_trino_flight",
+                new=AsyncMock(return_value=read),
+            ),
+        ):
+            resp = await sql_client.post("/data/sql", json=asked)
+            each = await sql_client.post("/data/sql", json=asked | {"results": "each"})
+            lines = await sql_client.post(
+                "/data/sql", json=asked, headers={"accept": "application/x-ndjson"}
+            )
+        row = {"id": 1, "doc": {"a": [1, None]}, "note": text}
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["data"]["sql"] == [row]
+        assert resp.json()["column_types"] == ["integer", listed, "VARCHAR"]
+        assert each.status_code == 200, each.text
+        assert each.json()["results"][0]["data"] == [list(row.values())]
+        assert lines.status_code == 200, lines.text
+        assert json.loads(lines.text) == row
 
     async def test_parameter_values_are_bound_never_written_into_the_statement(self, sql_client):
         """REQ-1937: the values of $1…$n travel beside the statement to whatever runs it."""
@@ -871,10 +917,15 @@ class TestResolveRoleId:
 
 
 class TestCheckSqlCapabilities:
-    def test_no_role_noop(self):
+    def test_no_role_raises_403(self):
+        """A role with no record holds no capability (REQ-042)."""
+        from fastapi import HTTPException
+
         from provisa.api.data.endpoint_dev import _check_sql_capabilities
 
-        _check_sql_capabilities(None)  # must not raise
+        with pytest.raises(HTTPException) as exc_info:
+            _check_sql_capabilities(None)
+        assert exc_info.value.status_code == 403
 
     def test_missing_capability_raises_403(self):
         from fastapi import HTTPException

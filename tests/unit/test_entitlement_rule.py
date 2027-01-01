@@ -382,6 +382,7 @@ def _runtime_state(held=None):
         role_owner_rows={},
         entitlement_masks=MaskCache(),
         data_product_refs=(),
+        agent_refs=(),
         glossary_term_refs=(),
         judgment_basis_ids=(),
     )

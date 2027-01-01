@@ -122,6 +122,6 @@ async def test_cypher_runs_its_plan_through_the_one_pipeline_terminal(monkeypatc
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _terminal)
     monkeypatch.setattr("provisa.pgwire._pipeline.require_governed_plan", lambda _plan: None)
     plan = stand_in_plan(physical_sql="SELECT 1", exec_sql="SELECT 1")
-    assert await cypher_router._run_plan(plan, object()) == "result"  # type: ignore[arg-type]
+    assert await cypher_router._run_plan(plan, object(), sql_shown=True) == "result"  # type: ignore[arg-type]
     assert ran == [plan]
     assert not hasattr(cypher_router, "_dispatch_execution_direct")

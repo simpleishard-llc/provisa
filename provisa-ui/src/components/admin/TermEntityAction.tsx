@@ -19,9 +19,10 @@
 // requirement states (only lei and email_address have them) asks for its normalization rules, and
 // Save is blocked until they are picked: the entity declares them. Amended 2026-12-10: the dialog
 // lists only the groundings that can take a role (listedGroundings): no number, date, time,
-// timestamp or boolean column, and no foreign key.
+// timestamp or boolean column, and no foreign key. Amended 2026-12-24: + Entity on the Entities page
+// opens the same form (MakeEntityForm) in its detail panel, on the term picked there.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Text } from "@mantine/core";
@@ -29,6 +30,7 @@ import { Fingerprint, SquareArrowOutUpRight } from "lucide-react";
 import type { GlossaryTermDetail } from "../../api/glossary";
 import {
   createEntity,
+  type GroundingDecision,
   fetchTermGroundings,
   type EntityRule,
   type TermGroundings,
@@ -37,15 +39,20 @@ import { useAuth } from "../../context/AuthContext";
 import { entityLink } from "../../lib/entityHref";
 import { Tip } from "../Tip";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { PanelBody } from "../list/PanelBody";
+import { usePanelDirty } from "../list/panelLeave";
 import { detailHref } from "../list/useDetailParam";
 import { ModalLayout } from "../modal/ModalLayout";
 import { GroundingRolesFields } from "../entities/GroundingRolesFields";
 import { IdentifierRulesFields } from "../entities/IdentifierRulesFields";
 import { chosenKinds, hasStatedRules, useKindRulesRequired } from "../entities/identifierRules";
 import {
+  ATTRIBUTE,
+  ATTRIBUTE_CHOICE,
   cleanChoice,
   groundingKey,
   initialChoice,
+  isAttribute,
   kindOf,
   listedGroundings,
   roleChoice,
@@ -97,6 +104,7 @@ export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
         {making && (
           <MakeEntityForm
             termId={term.id}
+            what={t("termEntity.makeTitle", { name: term.name })}
             onCancel={() => setMaking(false)}
             onMade={(name) => {
               setMaking(false);
@@ -109,23 +117,34 @@ export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
   );
 }
 
-function MakeEntityForm({
+export function MakeEntityForm({
   termId,
+  what,
+  above,
   onCancel,
   onMade,
 }: {
   termId: number;
+  /** What is being made, for the question asked on leaving a panel with a changed form. */
+  what: string;
+  /** Given where the form is a detail panel's body, its Save and Cancel in the panel's head: what
+   * the panel holds above it. */
+  above?: ReactNode;
   onCancel: () => void;
   onMade: (name: string) => void;
 }) {
   const { t } = useTranslation();
   const [listing, setListing] = useState<TermGroundings | null>(null);
   const [choices, setChoices] = useState<Record<string, GroundingChoice>>({});
+  const [changed, setChanged] = useState(false);
+  usePanelDirty(changed, what);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // REQ-2281: the rules picked for each identifier kind the requirement states none for.
   const [kindRules, setKindRules] = useState<Record<string, string[]>>({});
-  const unstated = chosenKinds(Object.values(choices).map(roleChoice)).filter((k) => !hasStatedRules(k));
+  const unstated = chosenKinds(Object.values(choices).map(roleChoice)).filter(
+    (k) => !hasStatedRules(k),
+  );
   const required = useKindRulesRequired(unstated, kindRules);
 
   useEffect(() => {
@@ -149,12 +168,14 @@ function MakeEntityForm({
     setSaving(true);
     setProblem(null);
     try {
-      const sources = listing.groundings.flatMap((g) => {
-        // Not a source and undecided confirm no role.
-        const choice = roleChoice(choices[groundingKey(g)]);
-        return choice
-          ? [{ table_id: g.table_id, column_name: g.column_name, ...cleanChoice(choice) }]
-          : [];
+      const sources = listing.groundings.flatMap((g): GroundingDecision[] => {
+        const at = { table_id: g.table_id, column_name: g.column_name };
+        const held = choices[groundingKey(g)];
+        // An attribute is one already unless a person decided otherwise, which this undoes.
+        if (held === ATTRIBUTE) return isAttribute(g) ? [] : [{ ...at, ...ATTRIBUTE_CHOICE }];
+        // Leave out and undecided confirm no role.
+        const choice = roleChoice(held);
+        return choice ? [{ ...at, ...cleanChoice(choice) }] : [];
       });
       // REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): Not a source (null) is recorded as
       // withdrawn with the entity; undecided is left unrecorded.
@@ -163,7 +184,9 @@ function MakeEntityForm({
         .map((g) => ({ table_id: g.table_id, column_name: g.column_name }));
       // REQ-2281 (amended 2026-12-03): an authoritative key makes the entity keyed, saved with no
       // name or identifier grounding.
-      const kind = kindOf(listing.groundings.map((g) => roleChoice(choices[groundingKey(g)] ?? null)));
+      const kind = kindOf(
+        listing.groundings.map((g) => roleChoice(choices[groundingKey(g)] ?? null)),
+      );
       const { name } = await createEntity({
         term_id: termId,
         kind,
@@ -189,7 +212,7 @@ function MakeEntityForm({
     }
   };
 
-  return (
+  const form = (
     <FormLayout data-testid="term-entity-form">
       <FormField size="full">
         <Text fz="sm" c="dimmed">
@@ -206,7 +229,10 @@ function MakeEntityForm({
           groundings={listing.groundings}
           kinds={listing.kinds}
           choices={choices}
-          onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
+          onChange={(key, choice) => {
+            setChanged(true);
+            setChoices((all) => ({ ...all, [key]: choice }));
+          }}
           testPrefix="term-entity"
         />
       )}
@@ -214,7 +240,10 @@ function MakeEntityForm({
         <IdentifierRulesFields
           kinds={unstated}
           rules={kindRules}
-          onChange={(kind, rules) => setKindRules((all) => ({ ...all, [kind]: rules }))}
+          onChange={(kind, rules) => {
+            setChanged(true);
+            setKindRules((all) => ({ ...all, [kind]: rules }));
+          }}
           required={required}
           testPrefix="term-entity"
         />
@@ -227,6 +256,7 @@ function MakeEntityForm({
         </FormField>
       )}
       <FormFooter
+        panel={above !== undefined}
         onSave={save}
         saving={saving}
         onCancel={onCancel}
@@ -234,5 +264,12 @@ function MakeEntityForm({
         saveProps={{ "data-testid": "term-entity-submit", disabled: listing === null }}
       />
     </FormLayout>
+  );
+  if (above === undefined) return form;
+  return (
+    <PanelBody>
+      {above}
+      {form}
+    </PanelBody>
   );
 }

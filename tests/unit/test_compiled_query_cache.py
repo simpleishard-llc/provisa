@@ -124,20 +124,32 @@ def test_clear_drops_every_entry():
     assert cache.get(key) is None
 
 
+def _digest(sql: str) -> str:
+    return sql_shape_digest(sql, sqlglot.parse_one(sql, read="postgres"))
+
+
 def test_shape_digest_is_literal_independent():
     """The addendum's core correctness requirement: two SQL texts differing only in a literal
     value hash identically, so a repeated shape with a different bind-parameter value still hits
     the cache (pgwire inlines $1/$2 into literal SQL text before the compile stage ever runs —
     provisa/pgwire/server.py's _substitute_params — so a raw-text key would defeat the whole
     point for bind-parameter-using clients)."""
-    a = sql_shape_digest("SELECT * FROM sales.orders WHERE id = 1")
-    b = sql_shape_digest("SELECT * FROM sales.orders WHERE id = 999999")
+    a = _digest("SELECT * FROM sales.orders WHERE id = 1")
+    b = _digest("SELECT * FROM sales.orders WHERE id = 999999")
     assert a == b
 
 
+def test_shape_digest_keeps_whether_a_literal_is_text_or_a_number():
+    """REQ-1660: a SQLite file answers text as the engine does, and leaves it a number."""
+    text, other, number = (
+        _digest(f"SELECT id, {v} AS v FROM sales.orders") for v in ("'a'", "'b'", "1.5")
+    )
+    assert text == other != number
+
+
 def test_shape_digest_differs_by_structure():
-    a = sql_shape_digest("SELECT * FROM sales.orders WHERE id = 1")
-    b = sql_shape_digest("SELECT * FROM sales.customers WHERE id = 1")
+    a = _digest("SELECT * FROM sales.orders WHERE id = 1")
+    b = _digest("SELECT * FROM sales.customers WHERE id = 1")
     assert a != b
 
 
@@ -193,6 +205,8 @@ _AS = ("analyst", "u1", "boot-1", 1, False)
         # a graph walk's trail check is known by its whole text
         ("SELECT 1 FROM w JOIN s.b ON STRPOS(w.t, CONCAT('|', b.id)) = %s", "0", "1"),
         ("SELECT 1 FROM w JOIN s.b ON STRPOS(w.t, CONCAT(%s, b.id)) = 0", "'|'", "'x'"),
+        ("SELECT 1 FROM w JOIN s.b ON w.h < %s OR STRPOS(w.t, CONCAT('|', b.id)) = 0", "1", "99"),
+        ("SELECT 1 FROM w JOIN s.b ON STRPOS(w.t, b.k) = 0 OR (b.h > 1 AND w.h < %s)", "1", "99"),
         # a code command's arguments name the tables it reads
         ("SELECT * FROM (SELECT * FROM score(%s)) AS v", "'s.a'", "'s.b'"),
     ],

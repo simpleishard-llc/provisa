@@ -11,13 +11,13 @@
 """REQ-2267 (amended 2026-11-30): a built-in code source reaches Provisa's services through a
 services-only proxy.
 
-A built-in source's host runs Provisa's own Python unsandboxed. Its services calls go through the
+A built-in source's worker runs Provisa's own code unsandboxed. Its services calls go through the
 process's services-only egress proxy, named by ``PROVISA_SERVICES_PROXY``; its own API calls go
 direct (no ``HTTP_PROXY``). So a built-in OpenAPI source whose auth is a stored secret reads the
 secret at each call -- a rotated secret is sent on the next call -- and sends it to the API, which
 is reached directly: the proxy never reaches loopback, and the fixture API is on loopback.
 
-The code runs in a real Python host process; the API is a real HTTP server on an ephemeral
+The code runs in a real worker process; the API is a real HTTP server on an ephemeral
 loopback port."""
 
 # Requirements: REQ-2267
@@ -124,11 +124,24 @@ async def test_a_builtin_sources_stored_secret_is_read_through_the_services_prox
     assert vault["audited"] == [("pets-src", "credential", "read")] * 2
 
 
-def test_a_builtin_host_is_given_the_services_proxy_and_no_proxy_for_its_own_calls(tmp_path):
+def _python(directory):
     from provisa.codesource.manifest import Manifest
+
+    return builtin.host_command(directory, "source", Manifest((), {}))
+
+
+def _rust(directory):
+    from provisa.openapi.code_source import write_code
+
+    write_code(directory, source_id="pets-src", spec=SPEC, base_url="http://127.0.0.1:1")
+    return builtin.served(directory, "openapi")[1]
+
+
+@pytest.mark.parametrize("host", [_python, _rust], ids=["python", "rust"])
+def test_a_builtin_host_is_given_the_services_proxy_and_no_proxy_for_its_own_calls(tmp_path, host):
     from provisa.codesource.sandbox import egress_proxy
 
-    command = builtin.host_command(tmp_path, "source", Manifest((), {}))
+    command = host(tmp_path)
     services_only = egress_proxy(())
     assert command.env["PROVISA_SERVICES_PROXY"] == services_only.url
     assert not services_only.allow  # it admits no host: Provisa's services alone

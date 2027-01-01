@@ -4,7 +4,10 @@
     "toggleColumn": "Auswahl der Spalte {{columnName}} umschalten",
     "connectColumn": "Beziehung von {{columnName}} beginnen",
     "allColumns": "Alle Spalten ({{selected}} von {{total}})",
+    "aliasTitle": "Alias im SQL: {{alias}}",
     "unjoined": "{{tables}} ist nicht mit den anderen Tabellen verknüpft",
-    "joinsUnavailable": "Die Joins, die diese Rolle schreiben darf, konnten nicht gelesen werden: {{reason}}"
+    "joinsUnavailable": "Die Joins, die diese Rolle schreiben darf, konnten nicht gelesen werden: {{reason}}",
+    "notConnected": "Nicht verbunden",
+    "notConnectedMeans": "Jede Zeile dieser Tabelle wird mit jeder Zeile der anderen kombiniert, bis sie verknüpft ist."
   }
 }

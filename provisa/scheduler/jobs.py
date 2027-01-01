@@ -765,7 +765,21 @@ def _execute_batch_inserts(
     Iceberg commit per five spans, which is how the node accumulated 67 GiB of metadata for 30 MiB
     of trace data. Inlining takes the header out of the path, so each chunk commits exactly once.
     """
-    prefix = f"INSERT INTO otel.signals.{signal} ({', '.join(col_names)}) VALUES "
+    insert_rows_into(engine, f"otel.signals.{signal}", rows, col_names, placeholders, batch_size)
+
+
+def insert_rows_into(
+    engine,
+    target: str,
+    rows: list[tuple],  # type: ignore[type-arg]
+    col_names: list[str],
+    placeholders: list[str],
+    batch_size: int,
+) -> None:
+    """The multi-row inlined INSERTs of :func:`_execute_batch_inserts` into ``target``, a table
+    of the telemetry catalog named in full: the internal signals' tables, and each traces
+    source's own (REQ-2494, provisa.traces.compact)."""
+    prefix = f"INSERT INTO {target} ({', '.join(col_names)}) VALUES "
     values: list[str] = []
     pending = len(prefix)
     for row in rows:
@@ -965,13 +979,16 @@ def unschedule_org(scheduler: "AsyncIOScheduler | None", org_id: str) -> int:  #
 
 
 async def reap_demo_sandboxes() -> None:  # REQ-2006
-    """Delete the demo sandboxes no request has reached for ``sandbox.idle_ttl`` seconds. Run by
-    the sandbox tier, the one process that opens their files."""
+    """Delete the demo sandboxes no request has reached for ``sandbox.idle_ttl`` seconds, and the
+    visits kept long enough (demo_visits.KEPT). Run by the sandbox tier, the one process that opens
+    their files."""
     from provisa.api.demo_sandbox import reap_expired
+    from provisa.api.demo_visits import forget_old
 
     reaped = await reap_expired()
     if reaped:
         logger.info("demo sandboxes reaped: %s", ", ".join(reaped))
+    await forget_old()
 
 
 async def queue_late_demo_templates() -> None:  # REQ-2049

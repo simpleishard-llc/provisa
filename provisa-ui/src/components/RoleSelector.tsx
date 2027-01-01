@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { Badge, Button, Menu } from "@mantine/core";
+import { Badge, Button, Menu, type MantineRadius } from "@mantine/core";
 import { Check, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../context/AuthContext";
@@ -16,7 +16,14 @@ import type { Role } from "../types/auth";
 
 /** Role picker for the nav bar. Backed by Mantine Menu so it gains keyboard
  *  navigation, focus management, and correct `menuitem` roles (REQ-1013). */
-export function RoleSelector() {
+export function RoleSelector({
+  radius,
+  testId = "role-selector-trigger",
+}: {
+  radius?: MantineRadius;
+  /** The trigger's test id, for a picker drawn beside the nav bar's own. */
+  testId?: string;
+} = {}) {
   const { t } = useTranslation();
   const {
     selectedRole,
@@ -51,7 +58,8 @@ export function RoleSelector() {
           variant="default"
           size="compact-sm"
           rightSection={<ChevronDown size={14} aria-hidden />}
-          data-testid="role-selector-trigger"
+          radius={radius}
+          data-testid={testId}
         >
           {t("roleSelector.role", { role: label })}
           {devMode && (

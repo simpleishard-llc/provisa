@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import time
+from typing import Any
 
 import asyncpg
 import pytest
@@ -33,6 +34,7 @@ from tests.itest_stack import (
     release_stack_slot,
 )
 from tests.compose_pull_retry import pull_images_with_retry
+from tests.launched_server import launch_server
 from tests.otlp_receiver import start_discarding_receiver
 from provisa.core.port_lease import lease_port, lease_ports
 
@@ -181,29 +183,25 @@ def _needs_shared_stack(items) -> bool:
     """True when this session has any item that talks to the shared compose stack.
 
     ``tests/unit`` touches no external service and ``tests/mvmvp`` brings up its own isolated
-    Postgres (docker-compose.mvmvp.yml); everything else — integration, steps/BDD, features, e2e —
-    runs against the isolated core stack. This is the SAME predicate ``_wait_for_trino`` uses to
-    decide whether to block on Trino. They used to disagree: provisioning keyed on ``"integration"
+    Postgres (docker-compose.mvmvp.yml); everything else under tests/ — integration, steps/BDD,
+    features, e2e — runs against the isolated core stack. A file outside tests/ (the SDK's and the
+    client's tests, bench/) never does: this conftest is not loaded for it on its own, so it has
+    no stack to rely on, and it asks for none when it shares a run with tests/unit. This is the
+    SAME predicate ``_wait_for_trino`` uses to decide whether to block on Trino. They used to disagree: provisioning keyed on ``"integration"
     in fspath`` while the wait keyed on "outside unit/mvmvp", so a plain
     ``pytest tests/steps/steps_security.py`` never brought a stack up, then sat 360s on the Trino
     probe and errored every item at setup with connection-refused.
     """
-    if not items:
-        return False
     here = os.path.dirname(__file__)
     self_provisioned = tuple(os.path.join(here, sub) + os.sep for sub in ("unit", "mvmvp"))
-    # The Python SDK's tests (provisa-sdk/python/tests) run pyright and read files; like
-    # tests/unit they touch no service, so they may share a run with tests/unit.
-    self_provisioned += (
-        os.path.join(os.path.dirname(here), "provisa-sdk", "python", "tests") + os.sep,
-    )
     # A local_platform test runs on the local platform (tests/local_platform.py), not the stack —
     # unless the session asks for the real services (PROVISA_TEST_PLATFORM=docker: the nightly run
     # of the same tests against real Postgres and Redis, to catch divergence).
     local = os.environ.get("PROVISA_TEST_PLATFORM", "local") != "docker"
-    return not all(
-        str(item.path).startswith(self_provisioned)
-        or (local and item.get_closest_marker("local_platform"))
+    return any(
+        str(item.path).startswith(here + os.sep)
+        and not str(item.path).startswith(self_provisioned)
+        and not (local and item.get_closest_marker("local_platform"))
         for item in items
     )
 
@@ -834,6 +832,9 @@ class _DockerServiceManager:
             # this session has not given back yet.
             release_stack_slot()
 
+    # Last of the session's ends: a session stopped inside a module (tests/lane_budget.py, Ctrl-C)
+    # ends that module's fixtures in pytest's own sessionfinish, and they still use the stack.
+    @pytest.hookimpl(trylast=True)
     def pytest_sessionfinish(self, session, exitstatus):  # pyright: ignore
         if not _needs_shared_stack(session.items):
             return  # no stack was provisioned (collection_finish returned early)
@@ -1142,7 +1143,28 @@ def _the_session_is_a_launched_node():
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _audit_writer_lives_with_the_session():
+def _audit_clock_is_read_of_a_database():
+    """The writer that lives with the session reads the clock of the application's control plane on
+    its own thread, whenever it looks. A test that has a stand-in for the application's state then
+    has it ask a mock, whose answer is no time and would be kept for the tests that follow
+    (``ControlClock``). A stand-in tells no time: only a control plane's Database is read."""
+    from provisa.audit.control_clock import ControlClock
+    from provisa.core.database import Database
+
+    read = ControlClock.read
+
+    async def read_of_a_database(self, control_plane):
+        # Its type: a mock made with ``spec=Database`` passes isinstance.
+        if issubclass(type(control_plane), Database):
+            await read(self, control_plane)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(ControlClock, "read", read_of_a_database)
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _audit_writer_lives_with_the_session(_audit_clock_is_read_of_a_database):
     """The audit writer's lifetime is its application's (the lifespan starts and stops it). An app
     built in-process by a fixture runs no lifespan, so the session stands in for it: the writer
     is running before any test and is flushed and stopped at session end — which is before the
@@ -1211,18 +1233,60 @@ def _redacting_filter_ends_with_its_test():
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _grpc_client_instrumentation_ends_with_its_module():
-    """An application built in this process instruments the PROCESS's gRPC client when it sets up
-    telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's client interceptor hands a
-    server-streaming call back as a bare generator, so a later test's own client lost the call
-    object -- ``trailing_metadata()`` raised AttributeError. A module's instrumentation is undone
-    when the module is done."""
+def _client_instrumentation_ends_with_its_module():
+    """An application built in this process instruments the PROCESS's gRPC and httpx clients when it
+    sets up telemetry (provisa/api/otel_setup.py) and never undoes it. OTel's gRPC interceptor hands
+    a server-streaming call back as a bare generator, so a later test's own client lost the call
+    object -- ``trailing_metadata()`` raised AttributeError. Its httpx wrapper sends a
+    ``traceparent`` with every request, and a request that is part of a trace is one the compiled
+    adapter leaves to Python (REQ-2404), so a later test's own client never saw a read kept. A
+    module's instrumentation is undone when the module is done."""
     yield
     from opentelemetry.instrumentation.grpc import GrpcInstrumentorClient
+    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
-    client = GrpcInstrumentorClient()
-    if client.is_instrumented_by_opentelemetry:
-        client.uninstrument()
+    for client in (GrpcInstrumentorClient(), HTTPXClientInstrumentor()):
+        if client.is_instrumented_by_opentelemetry:
+            client.uninstrument()
+
+
+def _process_span_processors() -> list[tuple[Any, tuple[Any, ...]]]:
+    """Each trace provider that outlives a test (the installed one, and the one Provisa's setup
+    built when another was installed first), with the span processors it holds now."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from provisa.api import otel_setup
+
+    lasting = {id(p): p for p in (trace.get_tracer_provider(), otel_setup._tracer_provider)}
+    return [
+        (p, p._active_span_processor._span_processors)
+        for p in lasting.values()
+        if isinstance(p, TracerProvider)
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _span_processors_end_with_their_test():
+    """OTel accepts one trace provider per process and has no call that takes a span processor off
+    it, so one a test added was handed every later test's spans, and a later test that counts what
+    is done with a span counted those too. What a test added is taken off in its teardown; the two
+    a provider is built with by the first application (``otel_setup._process_tracer_provider``)
+    stay, whichever test built it."""
+    before = {id(processor) for _p, held in _process_span_processors() for processor in held}
+    yield
+    from provisa.api import otel_setup
+
+    for provider, held in _process_span_processors():
+        kept = tuple(
+            processor
+            for processor in held
+            if id(processor) in before
+            or processor is otel_setup._span_switch_processor
+            or isinstance(processor, otel_setup.OrgSpanProcessor)
+        )
+        if kept != held:
+            provider._active_span_processor._span_processors = kept
 
 
 @pytest.fixture(autouse=True)
@@ -1230,13 +1294,31 @@ def _audit_writer_settled_between_tests():
     """Every test starts with a running writer and leaves nothing queued behind it. A record a
     test pointed at a stand-in database it never made insertable cannot land; the writer holding
     it is stopped (which reports it at error) and replaced, so it does not retry through the
-    tests that follow."""
-    from provisa.audit.writer import flush_audit, shutdown_audit_writer, start_audit_writer
+    tests that follow. What a stopped writer kept of such a record (REQ-2410: a file in the data
+    folder, for a later process to enter) goes with it: the writer after it would report that file
+    in every later test's health report. A writer that looked at the folder while a test had made
+    it unusable is replaced too."""
+    from provisa.audit import gap_files
+    from provisa.audit.writer import (
+        flush_audit,
+        kept_error,
+        shutdown_audit_writer,
+        start_audit_writer,
+    )
 
     start_audit_writer()
+    folder = gap_files.folder()
     yield
-    if not flush_audit(1.0):
+    written = flush_audit(1.0)
+    if not written or kept_error() is not None or gap_files.left_in(folder) != ({}, 0):
         shutdown_audit_writer(0.0)
+        by_schema, _damaged = gap_files.left_in(folder)
+        for path in (path for paths in by_schema.values() for path in paths):
+            with gap_files.taken(path) as left:  # None: a server still running owns it
+                if left is not None:
+                    left.done = True
+        for damaged in folder.glob("*.damaged"):
+            damaged.unlink()
         start_audit_writer()
 
 
@@ -1830,7 +1912,7 @@ def provisa_server(_reserve_flight_port):
             tail = fh.read().splitlines()[-lines:]
         return "\n".join(tail) or "(no output)"
 
-    proc = subprocess.Popen(
+    proc = launch_server(
         [sys.executable, "-m", "uvicorn", "main:app", "--host", "0.0.0.0", f"--port={_port}"],
         cwd=_REPO_ROOT,
         stdout=_server_log,
@@ -1901,6 +1983,23 @@ def sdk_request_spans():
 
 
 @pytest.fixture
+def recorder_left_on():
+    """The recorder in use, as setup_otel leaves it for every later test in the process: over the
+    SDK's tracer provider (installed here when nothing has installed one yet)."""
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    from provisa import otel_compat
+
+    if not isinstance(trace.get_tracer_provider(), TracerProvider):
+        trace.set_tracer_provider(TracerProvider())
+    sample = otel_compat._recorded_sample
+    otel_compat.use_span_recorder(1.0)
+    yield
+    otel_compat._recorded_sample = sample
+
+
+@pytest.fixture
 def otel_spans(sdk_request_spans):
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -1946,3 +2045,32 @@ def rebuild_recorder():
 
     with rebuild_trace.capture() as recorded:
         yield recorded
+
+
+@pytest.fixture
+def _an_inner_run_drops_only_its_own_modules(monkeypatch: pytest.MonkeyPatch):
+    """pytester puts ``sys.modules`` back after a pytest run inside a test, and again when the test
+    ends. That dropped every module the run was the first to import, while the module's package
+    still named it: a later test in the worker that patched it by its dotted name patched the
+    dropped copy, and the code under test imported a second one. What goes is what pytester means
+    to drop, the modules of the files the test wrote for the run; any other stays the one copy."""
+    from _pytest.pytester import Pytester, SysModulesSnapshot
+
+    def _snapshot(self: Pytester) -> SysModulesSnapshot:
+        written = os.path.join(os.path.realpath(self.path), "")
+
+        def _stays(name: str) -> bool:
+            file = getattr(sys.modules[name], "__file__", None)
+            return not (isinstance(file, str) and os.path.realpath(file).startswith(written))
+
+        return SysModulesSnapshot(preserve=_stays)
+
+    # Both snapshots, the run's and the test's, are taken by this one method.
+    taker = "_Pytester__take_sys_modules_snapshot"
+    monkeypatch.setattr(Pytester, taker, _snapshot)
+
+
+@pytest.fixture
+def pytester(_an_inner_run_drops_only_its_own_modules, pytester: pytest.Pytester):
+    """pytest's own ``pytester``, with that."""
+    return pytester

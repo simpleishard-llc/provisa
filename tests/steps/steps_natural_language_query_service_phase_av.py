@@ -383,6 +383,7 @@ def results_are_returned(shared_data: dict) -> None:
             *,
             scope=None,
             paths="",
+            context=None,
         ):
             return ("SELECT id, name FROM persons LIMIT 10", None)
 

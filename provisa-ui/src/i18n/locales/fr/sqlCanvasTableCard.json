@@ -4,7 +4,10 @@
     "toggleColumn": "Basculer la sélection de la colonne {{columnName}}",
     "connectColumn": "Démarrer une relation depuis {{columnName}}",
     "allColumns": "Toutes les colonnes ({{selected}} sur {{total}})",
+    "aliasTitle": "Alias dans le SQL : {{alias}}",
     "unjoined": "{{tables}} n'est pas jointe aux autres tables",
-    "joinsUnavailable": "Les jointures que ce rôle peut écrire n'ont pas pu être lues : {{reason}}"
+    "joinsUnavailable": "Les jointures que ce rôle peut écrire n'ont pas pu être lues : {{reason}}",
+    "notConnected": "Non connectée",
+    "notConnectedMeans": "Chaque ligne de cette table est associée à chaque ligne des autres tant qu'elle n'est pas jointe."
   }
 }

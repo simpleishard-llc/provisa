@@ -48,14 +48,21 @@ def live_deadlines() -> list[Deadline]:
 def end_those_left(before: list[Deadline], within: float = ENDS_WITHIN_S) -> list[str]:
     """What each deadline live now and not in ``before`` was for, once those requests have had
     ``within`` seconds to end. Each is ended here, so it is reported once and reaches no other
-    test."""
+    test. One whose scope this thread was left in has passed or will: its raise into the thread is
+    kept out of this, which would end with it and name nothing."""
+    module = sys.modules.get("provisa.core.request_deadline")
+    if module is None:
+        return []
     until = time.monotonic() + within
-    while left := [dl for dl in live_deadlines() if dl not in before]:
-        if time.monotonic() >= until:
-            break
-        time.sleep(0.01)
-    for dl in left:
-        dl.stop()
+    shield = module.shielded()
+    with shield.lock:
+        shield.settle()
+        while left := [dl for dl in live_deadlines() if dl not in before]:
+            if time.monotonic() >= until:
+                break
+            time.sleep(0.01)
+        for dl in left:
+            dl.stop()
     return [f"{dl.transport or 'a budget'} ({dl.timeout:g}s)" for dl in left]
 
 

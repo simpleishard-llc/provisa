@@ -130,7 +130,7 @@ def model(monkeypatch):
     calls: list[str] = []
     command_rows = [{"name": "inquiries", "description": None}]
 
-    async def invoke(name, args, _state, role_id):
+    async def invoke(name, args, _state, role_id, *, capped=True):
         assert role_id == ROLE
         calls.append(f"command:{name}")
         if getattr(invoke, "refuse", False):
@@ -226,7 +226,7 @@ def test_a_refused_command_fields_error_is_told_as_a_client_is_told_it(model, mo
     assert resolve_secrets(f"${{env:{variable}}}", credential=True) == secret
     detail = f"Metric 'x' not found at {secret}"
 
-    async def refuse(name, args, _state, role_id):
+    async def refuse(name, args, _state, role_id, *, capped=True):
         raise ApiError(404, "schema.metric_not_found", detail, metric=secret)
 
     monkeypatch.setattr(mutations, "invoke_tracked_function", refuse)

@@ -24,6 +24,8 @@ export interface WithHeldLog {
 export interface OfHeldLog {
   /** Opens a source at the section that holds its log, in place of the form. */
   onOpenHolder: (sourceId: string) => void;
+  /** Starts a new source of `type`, in place of the form. */
+  onNewSource: (type: string) => void;
 }
 
 const trimmed = (value: string | undefined) => (value ?? "").trim();
@@ -47,6 +49,10 @@ export const heldInFiles = (type: string): boolean => settings(type).includes("g
 /** The formats the files may be in. */
 export const heldFormats = (type: string): string[] =>
   descriptorFields(type, "mappingJson").find((f) => f.name === `log.${KIND}.format`)?.choices ?? [];
+
+/** The type of source whose own log is files in `format`; none for a format of no such log. */
+export const typeHoldingFormat = (format: string | undefined): string | undefined =>
+  format ? [...HOLDERS].find((type) => heldFormats(type).includes(format)) : undefined;
 
 /** What a login of the log's own holds: a user name, a password, and the type's own settings. */
 export const heldLoginKeys = (type: string): string[] =>

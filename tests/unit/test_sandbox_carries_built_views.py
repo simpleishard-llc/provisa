@@ -516,9 +516,16 @@ def _template_log(data_dir) -> None:
         con.close()
 
 
-async def _record_appended(db, mv_id: str, status: str) -> None:
+async def _record_appended(
+    db,
+    mv_id: str,
+    status: str,
+    definition: str = "the template's definition",
+    error: str | None = None,
+) -> None:
     """The template's record of the build that appended to the log, as its event loop wrote it
-    (coordination.record_build): when it was refreshed, and of which definition."""
+    (coordination.record_build): when it was refreshed, and of which definition. ``error``: what a
+    refresh after it failed on."""
     async with db.acquire() as conn:
         await conn.execute_core(
             insert(mv_build_state).values(
@@ -527,7 +534,8 @@ async def _record_appended(db, mv_id: str, status: str) -> None:
                 status=status,
                 last_refresh_at=_BUILT_AT,
                 built_at=_BUILT_AT,
-                materialized_definition_version="the template's definition",
+                materialized_definition_version=definition,
+                last_error=error,
                 writer="template-node:1",
             )
         )
@@ -586,15 +594,46 @@ async def test_a_bitemporal_views_history_is_read_in_a_new_sandbox_as_its_first_
     assert row.materialized_definition_version == mv.definition.version
 
 
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [("stale", "the server cannot confirm its sources"), ("refreshing", None)],
+)
 @pytest.mark.asyncio
-async def test_a_bitemporal_views_history_the_template_holds_no_build_of_carries_no_record(
-    data_dir, states
+async def test_a_bitemporal_views_history_is_carried_whatever_its_last_refresh_said(
+    data_dir, states, status, error
 ):
-    """Rows no record names are nobody's (view_rebuild): nothing says what they are of."""
+    """The 521 cloud deploy, 2026-12-24: the template's last refresh of order_margins failed having
+    written nothing, its record still naming the finished build the log's rows are of, and every
+    sandbox was refused the view as being rebuilt. The failure is the template's: not carried."""
     from provisa.mv.view_rebuild import settle
 
     _template_log(data_dir)
-    await _record_appended(states[_TEMPLATE], "view-views.view_order_margins", "stale")
+    await _record_appended(states[_TEMPLATE], "view-views.view_order_margins", status, error=error)
+
+    await demo_replicas.copy_views_to_sandbox(_TEMPLATE, _SANDBOX, _LOG)
+
+    async with states[_SANDBOX].acquire() as conn:
+        [row] = (await conn.execute_core(select(mv_build_state))).fetchall()
+    assert (row.status, row.last_error, row.writer) == ("stale", None, None)
+    assert row.built_at is not None
+    mv = _order_margins()
+    sandbox = SimpleNamespace(tenant_db=states[_SANDBOX], mv_registry=MVRegistry())
+    assert await settle(sandbox, [mv]) == []
+    assert mv.holds_its_own
+
+
+@pytest.mark.parametrize("marked", ["unfinished:", "building:"])
+@pytest.mark.asyncio
+async def test_a_bitemporal_views_history_the_template_holds_no_build_of_carries_no_record(
+    data_dir, states, marked
+):
+    """Rows no finished build wrote are nobody's (view_rebuild): nothing says what they are of."""
+    from provisa.mv.view_rebuild import settle
+
+    _template_log(data_dir)
+    await _record_appended(
+        states[_TEMPLATE], "view-views.view_order_margins", "stale", f"{marked}a definition"
+    )
 
     await demo_replicas.copy_views_to_sandbox(_TEMPLATE, _SANDBOX, _LOG)
 

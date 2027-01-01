@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "列"
+    "section_columns": "列",
+    "template": "結果テンプレート",
+    "templateHint": "コマンドの結果を表示する 1 つの HTML ファイルです。Provisa のチャットと、MCP Apps に対応する MCP クライアントで使われます。コマンドが返した行を受け取り、どのアドレスにもアクセスできません。",
+    "templateChoose": "ファイルを選択",
+    "templateRemove": "テンプレートを削除",
+    "templateColumns": "必要な出力列",
+    "templateNeeds": "必要な列: {{columns}}"
   }
 }

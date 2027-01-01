@@ -37,9 +37,40 @@ def test_the_schema_lists_its_mutations_as_signatures_narrowed_by_a_word():
     assert "createRelationship" in by_name
     assert by_name["createRelationship"]["signature"].startswith("createRelationship(input: ")
     assert all(
-        "relationship" in f["name"].lower() or "relationship" in f["description"].lower()
+        "relationship" in f["name"].lower()
+        or "relationship" in f["description"].lower()
+        or f["takes"]
         for f in found
     )
+
+
+@pytest.mark.parametrize(
+    ("search", "operation"),
+    [
+        ("computed", "updateTable"),
+        ("computed column", "updateTable"),
+        ("computed column", "registerTable"),
+        ("create view", "registerTable"),
+        ("viewSql", "registerTable"),
+    ],
+)
+def test_what_a_table_save_can_do_is_found_by_its_name(search, operation):
+    """Polly searched for these, found nothing, and said she had no tool for them."""
+    assert operation in {f["name"] for f in admin_api.schema_fields("mutation", search)}
+
+
+def test_an_operation_is_told_by_what_its_resolver_says():
+    listed = {f["name"]: f for f in admin_api.schema_fields("mutation")}
+    assert listed["registerTable"]["description"].startswith("Register a source's table, or create")
+
+
+def test_a_search_names_the_input_that_holds_the_word():
+    found = {f["name"]: f for f in admin_api.schema_fields("mutation", "expression")}
+    assert "ComputedColumnInput.expression" in found["registerTable"]["takes"]
+
+
+def test_a_search_for_a_word_nothing_holds_finds_nothing():
+    assert admin_api.schema_fields("mutation", "zzyzx view") == []
 
 
 def test_a_named_input_type_is_given_in_full():
@@ -252,3 +283,38 @@ def test_a_question_with_no_sql_says_why_on_its_python_and_notebook_surfaces():
     surfaces = science_surfaces("q", {"query": None, "error": "no table matches"})
     assert surfaces["python"] == {"query": None, "error": "no table matches"}
     assert surfaces["notebook"] == {"cells": None, "error": "no table matches"}
+
+
+def test_the_fields_of_a_new_entity_are_shown_down_to_each_source():
+    """Polly was shown no body for this route, guessed a source's fields, and got a server error."""
+    from provisa.api.admin.entities_router import router
+
+    app = FastAPI()
+    app.include_router(router)
+    made = next(
+        r
+        for r in admin_api.rest_routes(app)
+        if (r["method"], r["path"]) == ("POST", "/admin/entities")
+    )
+    body = made["body"]["json"]
+    assert body["term_id"] == "int"
+    assert body["sources"][0].keys() == {
+        "table_id",
+        "column_name",
+        "role",
+        "key_space",
+        "separator",
+    }
+
+
+def test_a_new_entity_with_a_field_missing_is_refused_by_its_name():
+    from fastapi.testclient import TestClient
+
+    from provisa.api.admin.entities_router import router
+
+    app = FastAPI()
+    app.include_router(router)
+    sent = {"term_id": 1, "sources": [{"table_id": 2, "column": "full_name", "role": "name"}]}
+    refused = TestClient(app).post("/admin/entities", json=sent)
+    assert refused.status_code == 422
+    assert [e["loc"][-1] for e in refused.json()["detail"]] == ["column_name"]

@@ -230,9 +230,21 @@ def test_an_optional_relationship_between_held_nodes_is_null_where_it_does_not_h
     rows = _rows(
         con,
         "MATCH (s:Person) MATCH (c:Company) OPTIONAL MATCH (s)-[r:WORKS_AT]->(c) "
-        "WHERE r IS NOT NULL RETURN s.name, c.name",
+        "WITH s, c, r WHERE r IS NOT NULL RETURN s.name, c.name",
     )
     assert rows == _sql(con, PAIRS)
+
+
+def test_a_where_of_an_optional_match_between_held_nodes_removes_no_row(con):
+    # The WHERE is the OPTIONAL MATCH's own condition (REQ-345): every pair is kept.
+    rows = _rows(
+        con,
+        "MATCH (s:Person) MATCH (c:Company) OPTIONAL MATCH (s)-[r:WORKS_AT]->(c) "
+        "WHERE r IS NOT NULL RETURN s.name, c.name",
+    )
+    assert rows == _sql(
+        con, "SELECT s.name, c.name FROM pg.public.persons AS s, pg.public.companies AS c"
+    )
 
 
 # Two node or relationship variables compared (#305): by identity -- one table's keys, one

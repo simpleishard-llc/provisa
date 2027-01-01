@@ -83,9 +83,9 @@
       },
       "step3": {
         "title_one": "{{count}} type de source, {{categories}} catégories",
-        "title_many": "{{count}} de types de source, {{categories}} catégories",
         "title_other": "{{count}} types de source, {{categories}} catégories",
-        "description": "Un sélecteur liste chaque type, groupé par catégorie : <strong>Abonnements, RDBMS, Entrepôt de données cloud, Analytique, Data lake, NoSQL, Resolvers de code, Graphes, Fichiers, API, Streaming, Entreprise, Qualité des données, Autres</strong>. Cherchez par nom ou alias, ou filtrez avec les pastilles de catégorie. Chaque type affiche son logo et une icône de portée : ⚡ lu en direct sur place, ou une icône de copie lorsque Provisa lit une réplique rafraîchie.<p>Choisissez-en un, renseignez la connexion, enregistrez.</p>"
+        "description": "Un sélecteur liste chaque type, groupé par catégorie : <strong>Abonnements, RDBMS, Entrepôt de données cloud, Analytique, Data lake, NoSQL, Resolvers de code, Graphes, Fichiers, API, Streaming, Entreprise, Qualité des données, Autres</strong>. Cherchez par nom ou alias, ou filtrez avec les pastilles de catégorie. Chaque type affiche son logo et une icône de portée : ⚡ lu en direct sur place, ou une icône de copie lorsque Provisa lit une réplique rafraîchie.<p>Choisissez-en un, renseignez la connexion, enregistrez.</p>",
+        "title_many": "{{count}} de types de source, {{categories}} catégories"
       },
       "stepBuildSource": {
         "title": "Une source, formulaire rempli",
@@ -130,7 +130,7 @@
       },
       "step12": {
         "title": "MCP (7 sur 9 surfaces)",
-        "description": "🤖 La septième surface permet à un agent de <strong>raisonner avec vos données</strong>. Il pilote ces mêmes outils gouvernés (parcourir le catalogue, décrire les tables, exécuter du SQL, suivre les relations) et les <em>enchaîne</em> pour répondre à des questions qu'aucune requête isolée ne pourrait résoudre, chaque appel restant soumis à la gouvernance de <strong>votre</strong> rôle.<p>🔌 Le même <strong>serveur MCP</strong> se branche sur Claude Desktop, Claude Code ou tout client MCP, pour que les agents explorent et raisonnent sur votre modèle de façon gouvernée.</p><p>🔑 Utilise votre propre clé LLM ; cet échange est un exemple préenregistré.</p><p>Deux autres lisent les mêmes données gouvernées depuis Python. →</p>"
+        "description": "🤖 La septième surface permet à l'IA de <strong>raisonner avec vos données</strong>. Il pilote ces mêmes outils gouvernés (parcourir le catalogue, décrire les tables, exécuter du SQL, suivre les relations) et les <em>enchaîne</em> pour répondre à des questions qu'aucune requête isolée ne pourrait résoudre, chaque appel restant soumis à la gouvernance de <strong>votre</strong> rôle.<p>🔌 Le même <strong>serveur MCP</strong> se branche sur Claude Desktop, Claude Code ou tout client MCP, pour que les clients IA explorent et raisonnent sur votre modèle de façon gouvernée.</p><p>🔑 Utilise votre propre clé LLM ; cet échange est un exemple préenregistré.</p><p>Deux autres lisent les mêmes données gouvernées depuis Python. →</p>"
       },
       "stepPython": {
         "title": "Python (8 sur 9 surfaces)",
@@ -142,7 +142,7 @@
       },
       "step13": {
         "title": "La surface qui écrit vos requêtes",
-        "description": "💬 <em>« combien d'animaux par espèce »</em><p><strong>Posez votre question en langage naturel</strong> et Provisa la compile dans les sept à la fois. Chaque panneau ci-dessous est cette même phrase en SQL, GraphQL, Cypher, gRPC, JSON:API et REST.</p><p>Il ne peut pas ouvrir Python ni le Notebook directement, mais vous pouvez toujours demander à Polly de déplacer une requête dans l'un ou l'autre.</p><p>🔑 Les requêtes en langage naturel en direct utilisent votre propre clé de LLM ; celle-ci est un exemple préparé.</p><p>✅ Un modèle derrière les <strong>neuf surfaces</strong>, et le langage naturel écrit les requêtes pour vous.</p><div class='tour-tags'><span>Langage naturel</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>« combien d'animaux par espèce »</em><p><strong>Posez votre question en langage naturel</strong> et Provisa la compile dans les sept à la fois. La réponse vient d’abord, sous forme de graphique ou de tableau, et chaque onglet en dessous est cette même phrase en SQL, GraphQL, Cypher, gRPC, JSON:API et REST.</p><p>Il ne peut pas ouvrir Python ni le Notebook directement, mais vous pouvez toujours demander à Polly de déplacer une requête dans l'un ou l'autre.</p><p>🔑 Les requêtes en langage naturel en direct utilisent votre propre clé de LLM ; celle-ci est un exemple préparé.</p><p>✅ Un modèle derrière les <strong>neuf surfaces</strong>, et le langage naturel écrit les requêtes pour vous.</p><div class='tour-tags'><span>Langage naturel</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "Voilà le cœur en cinq minutes",
@@ -242,7 +242,7 @@
       },
       "step20": {
         "title": "Construisez votre pipeline de livraison",
-        "description": "🔧 Composez ici même tout votre pipeline de livraison, sans outil ETL séparé :<ul><li>👁️ <strong>Vues</strong> : sur n'importe quelle table, éphémères ou matérialisées, et vues sur des vues.</li><li>⚡ <strong>Commandes</strong> : opérations gouvernées et typées (un service HTTP, un modèle Python, une procédure stockée) qui servent d'étape dans votre pipeline <em>et</em> d'API qu'appellent les applications et agents en aval pour agir sur vos données, depuis chaque surface, gouvernées et tracées.</li><li>⭐ <strong>Entités et faits</strong> : déclarez une dimension ou un fait une fois et Provisa génère l'entrepôt de données, neutre en méthodologie : 3FN (Inmon), schéma en étoile (Kimball) ou Data Vault.</li><li>📏 <strong>Métriques</strong> : définitions d'agrégats gouvernées (&laquo;&nbsp;chiffre d'affaires net&nbsp;&raquo;) dont la granularité est liée au moment de la requête. Définissez une fois, et chaque surface (SQL, GraphQL, agents IA) calcule le même nombre, et les vues construites sur une métrique se régénèrent quand sa définition change.</li></ul>"
+        "description": "🔧 Composez ici même tout votre pipeline de livraison, sans outil ETL séparé :<ul><li>👁️ <strong>Vues</strong> : sur n'importe quelle table, éphémères ou matérialisées, et vues sur des vues.</li><li>⚡ <strong>Commandes</strong> : opérations gouvernées et typées (un service HTTP, un modèle Python, une procédure stockée) qui servent d'étape dans votre pipeline <em>et</em> d'API qu'appellent les applications en aval et les clients IA pour agir sur vos données, depuis chaque surface, gouvernées et tracées.</li><li>⭐ <strong>Entités et faits</strong> : déclarez une dimension ou un fait une fois et Provisa génère l'entrepôt de données, neutre en méthodologie : 3FN (Inmon), schéma en étoile (Kimball) ou Data Vault.</li><li>📏 <strong>Métriques</strong> : définitions d'agrégats gouvernées (&laquo;&nbsp;chiffre d'affaires net&nbsp;&raquo;) dont la granularité est liée au moment de la requête. Définissez une fois, et chaque surface (SQL, GraphQL, clients IA) calcule le même nombre, et les vues construites sur une métrique se régénèrent quand sa définition change.</li></ul>"
       },
       "step21": {
         "title": "Matérialiser en un entrepôt vivant",
@@ -305,8 +305,8 @@
         "description": "📤 <strong>Publiez-le là où votre organisation regarde déjà.</strong> Les entrées de catalogue (tables, colonnes, domaines, responsables, relations approuvées), les produits de données et le lignage au niveau des colonnes partent, et chaque cible reçoit ce qu'elle prend en charge : <strong>DataHub, OpenMetadata, Collibra, {{atlan}} et Apache Atlas</strong> comme catalogues, <strong>Snowflake Horizon</strong> et <strong>BigQuery Dataplex</strong> comme listes de produits de données, et le lignage via <strong>OpenLineage</strong>.<p>Chaque entrée de la page Synchronisation indique son sens : <strong>Exporter</strong> envoie vers l'outil, <strong>Importer</strong> ramène dans Provisa les modifications de l'outil, ou les deux.</p>"
       },
       "stepRelsAgents": {
-        "title": "Relations et agents IA",
-        "description": "🤖 Le modèle et ses relations sont accessibles aux agents IA (Polly et les agents qui se connectent via MCP), et ils façonnent les requêtes qu'écrivent ces agents.<p>Un agent s'exécute sous un rôle : la même règle s'applique donc à lui qu'à une personne. Une requête qui joint en dehors des relations enregistrées <strong>échoue</strong>.</p><p>Pour permettre à un agent de découvrir des relations, accordez à son rôle le droit <code>ignore_relationships</code> ; pour le garder dans des garde-fous, laissez le rôle sans ce droit. C'est le même octroi délibéré que pour une identité de confiance (jamais honoré en mode haute sécurité).</p>"
+        "title": "Relations et IA",
+        "description": "🤖 Le modèle et ses relations sont accessibles à l'IA (Polly et les clients IA qui se connectent via MCP), et ils façonnent les requêtes qu'elle écrit.<p>L'IA s'exécute sous un rôle : la même règle s'applique donc à lui qu'à une personne. Une requête qui joint en dehors des relations enregistrées <strong>échoue</strong>.</p><p>Pour permettre à un client IA de découvrir des relations, accordez à son rôle le droit <code>ignore_relationships</code> ; pour le garder dans des garde-fous, laissez le rôle sans ce droit. C'est le même octroi délibéré que pour une identité de confiance (jamais honoré en mode haute sécurité).</p>"
       },
       "weblogsSources": {
         "title": "Ce qu'est cette démo",
@@ -1191,8 +1191,8 @@
         "description": "La boutique en ligne et le service client d'un équipementier tournaient sur Hasura v2 au-dessus de cette base de données PostgreSQL : clients, catalogue, commandes et leurs lignes, avec des rôles pour les clients, le personnel du support et les analystes. L'équipe migre l'application vers Provisa, et gagne les comptes Salesforce de l'équipe commerciale à côté des commandes, sous les mêmes règles."
       },
       "hasuramigrationImport": {
-        "title": "Un import, et ça fonctionne",
-        "description": "Admin › Import a lu l'export de métadonnées Hasura de l'application et a montré ce qu'elles devenaient avant d'appliquer quoi que ce soit. <strong>Repris tel quel</strong> : les tables, leurs noms personnalisés, chaque relation, les permissions select, insert, update et delete sous forme de règles de ligne, de restrictions de colonne et d'écritures. <strong>Converti vers une meilleure fonctionnalité de Provisa</strong>, chacun avec sa raison : le rôle hérité, l'action en commande, l'event trigger en trigger sur les changements de la table, la variable de session et le claim qui la fournit. <strong>À refaire à la main</strong>, chacun avec ce qu'il faut faire : le champ calculé et les nouvelles tentatives des triggers."
+        "title": "Une migration, et ça fonctionne",
+        "description": "Admin › Migrations a lu l'export de métadonnées Hasura de l'application et a montré ce qu'elles devenaient avant d'appliquer quoi que ce soit. <strong>Repris tel quel</strong> : les tables, leurs noms personnalisés, chaque relation, les permissions select, insert, update et delete sous forme de règles de ligne, de restrictions de colonne et d'écritures. <strong>Converti vers une meilleure fonctionnalité de Provisa</strong>, chacun avec sa raison : le rôle hérité, l'action en commande, l'event trigger en trigger sur les changements de la table, la variable de session et le claim qui la fournit. <strong>À refaire à la main</strong>, chacun avec ce qu'il faut faire : le champ calculé et les nouvelles tentatives des triggers."
       },
       "hasuramigrationTables": {
         "title": "Les tables, telles que l'application les connaissait",
@@ -1200,11 +1200,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "L'historique des commandes, inchangé",
-        "description": "Ana est cliente. Son jeton portait <strong>x-hasura-user-id: 1</strong>, et Provisa lit ce claim comme la valeur de session <strong>hasura_user_id</strong>, à laquelle se comparent les règles de lignes importées. Le sélecteur de rôle est maintenant sur <strong>ana</strong>. La requête d'historique des commandes de la boutique s'exécute telle que l'application l'envoyait à Hasura : le champ racine <strong>orders</strong>, les noms de colonnes de Hasura, son order_by et les relations <strong>items</strong> et <strong>product</strong>. Exécutée en tant qu'Ana, elle répond avec ses quatre commandes et celles de personne d'autre."
+        "description": "Ana est cliente. Son jeton portait <strong>x-hasura-user-id: 1</strong>, et Provisa lit ce claim comme la valeur de session <strong>hasura_user_id</strong>, à laquelle se comparent les règles de lignes migrées. Le sélecteur de rôle est maintenant sur <strong>ana</strong>. La requête d'historique des commandes de la boutique s'exécute telle que l'application l'envoyait à Hasura : le champ racine <strong>orders</strong>, les noms de colonnes de Hasura, son order_by et les relations <strong>items</strong> et <strong>product</strong>. Exécutée en tant qu'Ana, elle répond avec ses quatre commandes et celles de personne d'autre."
       },
       "hasuramigrationProfile": {
         "title": "Une lecture par clé",
-        "description": "<strong>customers_by_pk</strong> de Hasura s'exécute comme avant, avec les noms personnalisés <strong>givenName</strong> et <strong>familyName</strong>. Seul le champ calculé <strong>full_name</strong> est omis : il correspond aux deux noms que l'écran assemble, et l'import l'a listé parmi ceux à refaire à la main. La règle de ligne limite toujours Ana à sa propre ligne."
+        "description": "<strong>customers_by_pk</strong> de Hasura s'exécute comme avant, avec les noms personnalisés <strong>givenName</strong> et <strong>familyName</strong>. Seul le champ calculé <strong>full_name</strong> est omis : il correspond aux deux noms que l'écran assemble, et la migration l'a listé parmi ceux à refaire à la main. La règle de ligne limite toujours Ana à sa propre ligne."
       },
       "hasuramigrationSalesforce": {
         "title": "Joindre Salesforce",
@@ -1212,7 +1212,7 @@
       },
       "hasuramigrationAccount": {
         "title": "Une relation de plus",
-        "description": "<strong>BUYS_FOR</strong> relie un client à son compte Salesforce, approuvée comme les relations apportées par l'import. Dès lors, le compte est à un champ de chaque client, dans chaque interface, sous les règles de chaque rôle."
+        "description": "<strong>BUYS_FOR</strong> relie un client à son compte Salesforce, approuvée comme les relations apportées par la migration. Dès lors, le compte est à un champ de chaque client, dans chaque interface, sous les règles de chaque rôle."
       },
       "hasuramigrationSupportScreen": {
         "title": "Les commandes avec leurs comptes",
@@ -1220,11 +1220,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "Chiffre d'affaires par secteur",
-        "description": "Les analystes peuvent lire les totaux de commande et les liens vers les comptes, mais aucun nom ni e-mail, et jamais les commandes annulées. Ce sont la règle de lignes et les listes de colonnes que l'import a reprises. L'explorateur SQL s'exécute maintenant en tant que <strong>analyst</strong>. Une seule instruction SQL sur la boutique et Salesforce : le chiffre d'affaires par secteur du compte derrière chaque commande. Les règles de l'analyste s'appliquent comme en GraphQL : les commandes annulées sont exclues et aucun nom ni e-mail n'est lu."
+        "description": "Les analystes peuvent lire les totaux de commande et les liens vers les comptes, mais aucun nom ni e-mail, et jamais les commandes annulées. Ce sont la règle de lignes et les listes de colonnes que la migration a reprises. L'explorateur SQL s'exécute maintenant en tant que <strong>analyst</strong>. Une seule instruction SQL sur la boutique et Salesforce : le chiffre d'affaires par secteur du compte derrière chaque commande. Les règles de l'analyste s'appliquent comme en GraphQL : les commandes annulées sont exclues et aucun nom ni e-mail n'est lu."
       },
       "hasuramigrationRecap": {
         "title": "Ce que vous avez vu",
-        "description": "L'application Hasura a été importée en une étape et a fonctionné immédiatement, avec ses tables, noms, relations, rôles, règles de ligne, autorisations d'écriture, l'action et les déclencheurs. Ses requêtes ont tourné sans changement, et ses règles aussi. Une relation plus tard, l'application lit ses comptes Salesforce à côté de ses commandes, sans rien à synchroniser."
+        "description": "L'application Hasura a été migrée en une étape et a fonctionné immédiatement, avec ses tables, noms, relations, rôles, règles de ligne, autorisations d'écriture, l'action et les déclencheurs. Ses requêtes ont tourné sans changement, et ses règles aussi. Une relation plus tard, l'application lit ses comptes Salesforce à côté de ses commandes, sans rien à synchroniser."
       },
       "reproduceScenario": {
         "title": "De quoi parle cette démo",
@@ -1648,7 +1648,7 @@
       },
       "bankingScenario": {
         "title": "Reporting de clôture, grand livre laissé en place",
-        "description": "Une banque déclare ses totaux à la clôture de 18:00 de chaque jour ouvré, et retraite un jour passé quand une correction arrive plus tard. La méthode habituelle copie d'abord le grand livre dans l'entrepôt de données, ce que cette démo ne fait pas. Au fil de la visite, observez ce que coûte le calcul du reporting, combien de données l'entrepôt contient et doit gouverner, si le tableau de bord, la BI et un agent donnent la même réponse, et ce que coûte un changement de décision ultérieur."
+        "description": "Une banque déclare ses totaux à la clôture de 18:00 de chaque jour ouvré, et retraite un jour passé quand une correction arrive plus tard. La méthode habituelle copie d'abord le grand livre dans l'entrepôt de données, ce que cette démo ne fait pas. Au fil de la visite, observez ce que coûte le calcul du reporting, combien de données l'entrepôt contient et doit gouverner, si le tableau de bord, la BI et un client IA donnent la même réponse, et ce que coûte un changement de décision ultérieur."
       },
       "bankingJoin": {
         "title": "D'un total à ses écritures",
@@ -1656,7 +1656,7 @@
       },
       "bankingRecap": {
         "title": "Ce que vous avez vu",
-        "description": "Les totaux de fin de journée ont été calculés au niveau du grand livre, et l'entrepôt de données n'a payé que pour ce qu'il conserve. L'entrepôt contient des totaux et jamais d'écritures : il n'y a donc pas de seconde copie du grand livre à gouverner. Le tableau de bord, la BI et l'agent ont lu une seule relation déclarée et donné les mêmes chiffres. S'il s'avère que garder le grand livre chez lui était une erreur, un changement de placement de deux lignes le déplace sans que rien de ce qui le lit ne change."
+        "description": "Les totaux de fin de journée ont été calculés au niveau du grand livre, et l'entrepôt de données n'a payé que pour ce qu'il conserve. L'entrepôt contient des totaux et jamais d'écritures : il n'y a donc pas de seconde copie du grand livre à gouverner. Le tableau de bord, la BI et Polly ont lu une seule relation déclarée et donné les mêmes chiffres. S'il s'avère que garder le grand livre chez lui était une erreur, un changement de placement de deux lignes le déplace sans que rien de ce qui le lit ne change."
       },
       "bankingLedger": {
         "title": "Le grand livre reste chez lui",
@@ -1699,12 +1699,12 @@
         "description": "Les écritures entreprises en GBP de Londres du 1er octobre, lues en direct dans le grand livre. Le paiement rappelé apparaît dans sa dernière version, annulé. Sa contrepartie est masquée comme toutes les autres, et une écriture sur un compte du personnel n'apparaîtrait pas. Les règles du grand livre s'appliquent à l'exploration, où qu'elle soit lue."
       },
       "bankingAgent": {
-        "title": "La réponse de l'agent",
-        "description": "Un agent connecté en MCP lit le même modèle. Polly répond à cette question à partir des mêmes totaux de clôture que le tableau de bord et la BI, et nomme donc la même agence."
+        "title": "La réponse de Polly",
+        "description": "Un client IA connecté en MCP lit le même modèle. Polly répond à cette question à partir des mêmes totaux de clôture que le tableau de bord et la BI, et nomme donc la même agence."
       },
       "bankingChange": {
         "title": "Changer d'avis coûte deux lignes",
-        "description": "Supposons que les volumes dépassent la capacité de calcul du grand livre. Réglez la région de cette table sur warehouse et son paramètre de réplication sur Toujours, et le grand livre est répliqué dans l'entrepôt de données. C'est un changement de placement de deux lignes, et chaque requête, tableau de bord, vue BI et agent répond comme avant. Fait à la main, le même déplacement implique de nouveaux pipelines, un rechargement historique, une agrégation et un versionnement réécrits, des rapports redirigés et un second jeu de règles d'accès. Viennent ensuite les tests de rapprochement, les contrôles d'audit et de traçabilité, la revue d'architecture et de sécurité, et un comité de changement. Ici, le changement est un diff révisé de deux lignes, et c'est ce diff que relisent les tests, l'audit et l'architecture."
+        "description": "Supposons que les volumes dépassent la capacité de calcul du grand livre. Réglez la région de cette table sur warehouse et son paramètre de réplication sur Toujours, et le grand livre est répliqué dans l'entrepôt de données. C'est un changement de placement de deux lignes, et chaque requête, tableau de bord, vue BI et client IA répond comme avant. Fait à la main, le même déplacement implique de nouveaux pipelines, un rechargement historique, une agrégation et un versionnement réécrits, des rapports redirigés et un second jeu de règles d'accès. Viennent ensuite les tests de rapprochement, les contrôles d'audit et de traçabilité, la revue d'architecture et de sécurité, et un comité de changement. Ici, le changement est un diff révisé de deux lignes, et c'est ce diff que relisent les tests, l'audit et l'architecture."
       },
       "bankingAsAdmin": {
         "title": "De retour en administrateur",
@@ -1755,8 +1755,8 @@
         "description": "Le portefeuille de prêts d'une banque fictive et des données liées publiques de Wikidata, reliés par LEI dans un modèle gouverné. Les chaînes de propriété de Wikidata transforment de nombreux petits prêts en quelques grandes expositions de groupe, et la réponse est servie en SQL, GraphQL et REST."
       },
       "agentdataScenario": {
-        "title": "Confiez vos données à un agent",
-        "description": "Un détaillant veut un agent d'IA sur ses données de commandes, limité à ce que peut voir la personne pour qui il agit. L'agent atteint les données par le serveur MCP de Provisa. L'explorateur MCP, juste après, montre exactement ce que voit un tel agent externe. Polly, à l'inverse, est l'assistant pour travailler dans Provisa même. Voici la base de commandes du détaillant, lue en direct."
+        "title": "Confiez vos données à un client IA",
+        "description": "Un détaillant veut un client IA sur ses données de commandes, limité à ce que peut voir la personne pour qui il agit. Le client atteint les données par le serveur MCP de Provisa. L'explorateur MCP, juste après, montre exactement ce que voit un tel client externe. Polly, à l'inverse, est l'assistant pour travailler dans Provisa même. Voici la base de commandes du détaillant, lue en direct."
       },
       "agentdataCustomers": {
         "title": "Qui peut voir quels clients",
@@ -1764,27 +1764,27 @@
       },
       "agentdataSupportAsks": {
         "title": "La question de l'agent de support",
-        "description": "L'agent agit avec le rôle de l'en-tête, désormais l'agent de support Ouest : chacun de ses appels d'outil s'exécute avec ce rôle. L'agent trouve les tables, écrit du SQL et l'exécute avec des outils MCP, affichés pendant qu'ils tournent. Seuls les clients de l'Ouest reviennent, et leurs adresses e-mail arrivent masquées : c'est tout ce que le rôle reçoit."
+        "description": "L'assistant agit avec le rôle de l'en-tête, désormais l'agent de support Ouest : chacun de ses appels d'outil s'exécute avec ce rôle. L'assistant trouve les tables, écrit du SQL et l'exécute avec des outils MCP, affichés pendant qu'ils tournent. Seuls les clients de l'Ouest reviennent, et leurs adresses e-mail arrivent masquées : c'est tout ce que le rôle reçoit."
       },
       "agentdataExplain": {
         "title": "Ce qui a été exécuté",
-        "description": "Ouvrir l'appel run_sql de l'agent montre l'instruction qu'il a envoyée, puis l'instruction exécutée pour son rôle. Provisa a ajouté le filtre de lignes de l'Ouest et le masque d'e-mail. L'agent n'a écrit ni l'un ni l'autre, et n'en est jamais informé."
+        "description": "Ouvrir l'appel run_sql de l'assistant montre l'instruction qu'il a envoyée, puis l'instruction exécutée pour son rôle. Provisa a ajouté le filtre de lignes de l'Ouest et le masque d'e-mail. L'assistant n'a écrit ni l'un ni l'autre, et n'en est jamais informé."
       },
       "agentdataOutOfReach": {
         "title": "Une question hors de portée",
-        "description": "Interrogé sur le montant des commandes de chaque client, l'agent ne trouve aucun prix parmi les tables que son rôle peut lire, et le dit. Il ne peut pas contourner le rôle, car les mêmes règles s'appliquent à chaque appel d'outil."
+        "description": "Interrogé sur le montant des commandes de chaque client, l'assistant ne trouve aucun prix parmi les tables que son rôle peut lire, et le dit. Il ne peut pas contourner le rôle, car les mêmes règles s'appliquent à chaque appel d'outil."
       },
       "agentdataAnalystRole": {
         "title": "Maintenant en analyste BI",
-        "description": "Suivant bascule l'en-tête sur l'analyste BI. L'agent est le même ; le rôle change."
+        "description": "Suivant bascule l'en-tête sur l'analyste BI. L'assistant est le même ; le rôle change."
       },
       "agentdataAnalystAsks": {
         "title": "La même question, un autre rôle",
-        "description": "Interrogé en tant qu'analyste, toutes les régions reviennent, il n'y a aucune colonne d'e-mail, et la vue du chiffre d'affaires figure parmi ses tables. Des tables, lignes et colonnes différentes, du même agent et du même serveur."
+        "description": "Interrogé en tant qu'analyste, toutes les régions reviennent, il n'y a aucune colonne d'e-mail, et la vue du chiffre d'affaires figure parmi ses tables. Des tables, lignes et colonnes différentes, du même assistant et du même serveur."
       },
       "agentdataConnect": {
-        "title": "Votre propre agent, le même serveur",
-        "description": "Voici le serveur qu'a utilisé l'agent de l'explorateur. Collez cette configuration dans Claude Desktop, ou pointez n'importe quel client MCP vers l'URL, et votre propre agent obtient les mêmes outils gouvernés, soumis aux mêmes règles."
+        "title": "Votre propre client IA, le même serveur",
+        "description": "Voici le serveur qu'a utilisé l'assistant de l'explorateur. Collez cette configuration dans Claude Desktop, ou pointez n'importe quel client MCP vers l'URL, et votre propre client IA obtient les mêmes outils gouvernés, soumis aux mêmes règles."
       },
       "auditScenario": {
         "title": "Ce que montre cette démo",
@@ -2053,11 +2053,11 @@
       },
       "affirmationExplore": {
         "title": "La même question, dans Explore",
-        "description": "L'agent de l'explorateur répond en direct via le serveur MCP de Provisa, avec le rôle de l'en-tête, et vous voyez chaque requête qu'il exécute."
+        "description": "L'assistant de l'explorateur répond en direct via le serveur MCP de Provisa, avec le rôle de l'en-tête, et vous voyez chaque requête qu'il exécute."
       },
       "affirmationExplain": {
         "title": "La requête qu'il a exécutée",
-        "description": "L'instruction envoyée par l'agent, à côté de celle que Provisa a exécutée pour le rôle. L'agent a lu les mêmes vues et tables gouvernées que vous."
+        "description": "L'instruction envoyée par l'assistant, à côté de celle que Provisa a exécutée pour le rôle. L'assistant a lu les mêmes vues et tables gouvernées que vous."
       },
       "affirmationRecap": {
         "title": "Ce que vous avez vu",
@@ -2298,7 +2298,7 @@
       },
       "hasuramigration": {
         "title": "Migrer une application Hasura",
-        "summary": "Une boutique Hasura v2 importée en une étape, ses requêtes exécutées sans changement, puis reliée aux comptes Salesforce de l'équipe commerciale sous les mêmes règles."
+        "summary": "Une boutique Hasura v2 migrée en une étape, ses requêtes exécutées sans changement, puis reliée aux comptes Salesforce de l'équipe commerciale sous les mêmes règles."
       },
       "reproduce": {
         "title": "Reproduire un rapport",
@@ -2326,15 +2326,15 @@
       },
       "banking": {
         "title": "Reporting de clôture sans copier le grand livre",
-        "summary": "Les totaux de fin de journée d'une banque, calculés à chaque clôture directement depuis un grand livre jamais copié dans l'entrepôt, lus tels que déclarés et tels que corrigés depuis, avec la même réponse en GraphQL, en SQL et par un agent."
+        "summary": "Les totaux de fin de journée d'une banque, calculés à chaque clôture directement depuis un grand livre jamais copié dans l'entrepôt, lus tels que déclarés et tels que corrigés depuis, avec la même réponse en GraphQL, en SQL et par un client IA."
       },
       "groupexposure": {
         "title": "Exposition par groupe via Wikidata",
         "summary": "Envers quels groupes une banque dépasse-t-elle sa limite de grands risques ? Son portefeuille de prêts, relié par le LEI du propriétaire de chaque emprunteur aux chaînes d'organisations mères de Wikidata via SPARQL, rattache chaque emprunteur à son groupe. La banque et ses emprunteurs sont fictifs ; les groupes sont réels."
       },
       "agentdata": {
-        "title": "Confiez vos données à un agent",
-        "summary": "Peut-on confier à un agent d'IA les données de commandes d'un détaillant en le limitant à ce que son utilisateur peut voir ? L'explorateur MCP montre l'agent en agent de support et en analyste : d'autres lignes et colonnes, des e-mails masqués et le SQL gouverné derrière chaque réponse."
+        "title": "Confiez vos données à un client IA",
+        "summary": "Peut-on confier à un client IA les données de commandes d'un détaillant en le limitant à ce que son utilisateur peut voir ? L'explorateur MCP montre son assistant en agent de support et en analyste : d'autres lignes et colonnes, des e-mails masqués et le SQL gouverné derrière chaque réponse."
       },
       "audit": {
         "title": "Préparation au Single Audit",

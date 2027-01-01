@@ -31,10 +31,10 @@ import { EDGE_DRAG, PROPERTY_DRAG } from "./sparqlDrop";
 import {
   classLabel,
   classMenuProperties,
-  compactIri,
   domainMenuProperties,
   domainPrefixes,
   edgeName,
+  shownIri,
   termName,
   type SparqlVocabulary,
 } from "./sparql";
@@ -89,6 +89,7 @@ function Pill({
     <div className="graph-label-item">
       <Tip text={tip}>
         <button
+          data-changes="false"
           type="button"
           className={badge ? "graph-rel-badge" : "graph-label-pill"}
           style={color ? { background: color, color: labelTextColor(color) } : undefined}
@@ -96,9 +97,7 @@ function Pill({
           onContextMenu={onContextMenu}
           draggable={dragged !== undefined}
           onDragStart={
-            dragged === undefined
-              ? undefined
-              : (e) => e.dataTransfer.setData(dragType, dragged)
+            dragged === undefined ? undefined : (e) => e.dataTransfer.setData(dragType, dragged)
           }
           data-testid={testId}
         >
@@ -153,7 +152,7 @@ export function SparqlVocabularyPanel({
     const inDomain = (iri: string) =>
       (ns === null || iri.startsWith(ns)) &&
       (allowed === null || allowed.some((a) => iri.startsWith(a)));
-    const c = (iri: string) => compactIri(iri, named);
+    const c = (iri: string) => shownIri(iri, named);
     // REQ-1723, REQ-2163: a term or concept is shown when one of its domains is checked (or it is
     // enterprise-wide, "*"), and one with no domain always; none checked is every domain.
     const termVisible = (domains: readonly string[] | undefined) =>

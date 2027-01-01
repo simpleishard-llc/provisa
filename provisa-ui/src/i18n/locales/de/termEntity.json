@@ -11,7 +11,6 @@
     "tabTerm": "Begriff",
     "tabEntity": "Entität",
     "kind_resolved": "Aufgelöste Entität",
-    "kind_keyed": "Verschlüsselte Entität",
-    "openMap": "Entitätenkarte öffnen"
+    "kind_keyed": "Verschlüsselte Entität"
   }
 }

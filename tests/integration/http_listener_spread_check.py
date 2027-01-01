@@ -42,12 +42,12 @@ import time
 from pathlib import Path
 
 WORKERS = 16
-_LISTENER_PATH = Path(__file__).parents[2] / "provisa" / "api" / "http_listener.py"
+_REPO_ROOT = Path(__file__).parents[2]
 
 
-def _load_listener():
+def _load(path: str):
     # By path: importing the provisa package pulls in the whole application's dependencies.
-    spec = importlib.util.spec_from_file_location("http_listener", _LISTENER_PATH)
+    spec = importlib.util.spec_from_file_location(Path(path).stem, _REPO_ROOT / path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -74,7 +74,7 @@ async def app(scope, receive, send):
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
-                module = _load_listener()
+                module = _load("provisa/api/http_listener.py")
                 address = module.configured_address()
                 if address is not None:
                     listener = module.WorkerHttpListener(app, *address)
@@ -124,7 +124,7 @@ def _wait_port(port: int) -> None:
 
 def _launch(bind: list[str], env: dict[str, str]) -> subprocess.Popen:
     here = str(Path(__file__).parent)
-    return subprocess.Popen(
+    return _load("tests/launched_server.py").launch_server(
         [sys.executable, "-m", "uvicorn", "http_listener_spread_check:app", "--workers"]
         + [str(WORKERS), "--log-level", "warning", *bind],
         cwd=here,

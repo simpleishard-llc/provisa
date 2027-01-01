@@ -39,7 +39,7 @@ roles:
 - id: agriculture_analyst
   parents: [analyst]
   description: "Queries the agriculture domain's data."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - agriculture
 server:

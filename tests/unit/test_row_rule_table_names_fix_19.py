@@ -113,7 +113,12 @@ async def test_a_write_by_key_returns_the_list_it_was_asked_for(
         elsewhere, f"UPDATE sales.orders AS o SET note = 'x' WHERE o.id > 0 RETURNING {returning}"
     )
     assert plan.keyed_write is not None, plan.route_reason
-    assert plan.keyed_write[0].returned == names, plan.keyed_write[0].returned
+    from provisa.pgwire.keyed_writes import answer
+
+    steps = plan.keyed_write[0]
+    held = {"id": 1, "region": "eu", "note": "x", "n": "x!", "one": 1}
+    written = [tuple(held[name] for name in steps.returned)]
+    assert answer(steps, written, None, None) == (names, [tuple(held[n] for n in names)])
 
 
 @pytest.mark.asyncio

@@ -93,10 +93,14 @@ def run(tmp_path, monkeypatch, capsys):
         async def _export_all(*_args):
             return DEMOS
 
+        async def _settle_views(*_args):
+            return None
+
         monkeypatch.setattr(prepare, "_control_plane", lambda *_a: ("h", "1", "url"))
         monkeypatch.setattr(prepare, "_stop_control_plane", lambda _work: None)
         monkeypatch.setattr(prepare, "_tier", _tier)
         monkeypatch.setattr(prepare, "export_all", _export_all)
+        monkeypatch.setattr(prepare, "settle_views", _settle_views)
         monkeypatch.setattr(prepare.httpx, "get", tier.get)
         monkeypatch.setattr(
             prepare, "time", SimpleNamespace(monotonic=lambda: tier.now, sleep=tier.sleep)

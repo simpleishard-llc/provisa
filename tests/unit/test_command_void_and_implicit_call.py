@@ -72,7 +72,7 @@ def state(monkeypatch):
             return [{"anything": 1}]
         return _ROWS.get((args["name"], args["id"]), [])
 
-    async def _governed(rows, _fn, _role, _state):
+    async def _governed(rows, _fn, _role, _state, *, capped=True):
         return rows, None  # the column governance of a command's rows is not what is tested here
 
     monkeypatch.setattr("provisa.api.data.action_exec.dispatch_function", _dispatch)

@@ -181,7 +181,12 @@ def _open_as_sparql_sql(depth: int) -> str:
     )
     vocab = build_vocabulary(lm, BASE, _TYPES, Grounding())
     sparql = ir_to_sparql(parse_cypher(cypher), vocab, lm)
-    assert sparql.count("FILTER NOT EXISTS") == len(_REL_TYPES), sparql
+    assert sparql.count("UNION") == len(_REL_TYPES) - 1, sparql
+    # The front end reads the branch per link type as one hop, unless ?r is read by more than the
+    # answer: then as a join per type and a NOT EXISTS of each where none matched, so this
+    # statement scans the view per type, many scans at once.
+    sparql = sparql.replace("SELECT DISTINCT ?a ?r ?b", "SELECT DISTINCT ?a (?r AS ?link) ?b")
+    assert "?link" in sparql, sparql
     compiled = compile_sparql(sparql, vocab, lm)
     sql, _, graph_vars = cypher_to_sql(compiled.ast, lm, {})
     sql = apply_graph_rewrites(sql, graph_vars, lm)

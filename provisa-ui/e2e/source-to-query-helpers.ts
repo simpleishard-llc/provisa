@@ -49,7 +49,16 @@ export async function setSourceCacheTtl(page: Page, seconds: number) {
     askedCacheTtl.set(page, seconds);
     return;
   }
-  await page.getByTestId("cache-ttl-input").fill(String(seconds));
+  await fillLandingClock(page, seconds);
+}
+
+/** REQ-2492: the landing clock in the open Load panel, once the server has said the kind's reach:
+ *  the Cache TTL, or for a pushed kind its push cadence in that place; a pushed kind with no
+ *  cadence (a listener's, a checker's) has neither, and nothing is filled. */
+async function fillLandingClock(page: Page, seconds: number) {
+  await expect(page.getByTestId("source-reach-label")).toBeVisible({ timeout: 60000 });
+  const clock = page.getByTestId("cache-ttl-input").or(page.getByTestId("push-cadence-input"));
+  if ((await clock.count()) > 0) await clock.fill(String(seconds));
 }
 
 /** Retire every table in service on the sources the tests registered on this worker's backend.
@@ -211,18 +220,25 @@ export async function submitSourceAndExpectListed(
   const save = page.getByTestId("sources-edit-submit");
   await expect(save).toBeVisible({ timeout: 60000 });
   await page.getByTestId("source-section-load").click();
-  await page.getByTestId("cache-ttl-input").fill(String(seconds));
+  await fillLandingClock(page, seconds);
   await save.click();
   // Saved: the panel shows the source's detail again.
   await headActionOffered(edit);
 }
 
-/**
- * Open the schema discovery of a source whose detail panel is open in its read view, as a
- * just-created source's is: its Discover button is in the panel's head.
- */
-export async function openSourceDiscovery(page: Page, sourceId: string) {
-  await clickHeadAction(page.getByTestId(`sources-discover-${sourceId}`));
+/** Open Register tables on a source and define a table there (REQ-2234): what it reads is typed,
+ * and its columns are read from the source. */
+export async function openTableDefinition(
+  page: Page,
+  sourceId: string,
+  sourceType: string,
+  domain: string = DOMAIN,
+) {
+  await openRegisterForm(page, sourceId, domain);
+  await page
+    .getByTestId(`register-table-${sourceType}-mode`)
+    .getByText("Defined here", { exact: true })
+    .click();
   await expect(page.getByTestId("schema-discovery")).toBeVisible({ timeout: 10000 });
 }
 

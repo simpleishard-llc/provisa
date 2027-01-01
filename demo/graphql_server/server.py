@@ -84,11 +84,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Alvarez",
         "hire_date": "2019-03-15",
         "department": "Large Carnivores",
-        "contact": {
-            "phone": "555-1001",
-            "email": "j.alvarez@shelter.example",
-            "ssn": "472-83-1901",
-        },
+        "ssn": "472-83-1901",
+        "contact": {"phone": "555-1001", "email": "j.alvarez@shelter.example"},
     },
     {
         "id": 2,
@@ -96,7 +93,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Patel",
         "hire_date": "2020-07-01",
         "department": "Large Carnivores",
-        "contact": {"phone": "555-1002", "email": "m.patel@shelter.example", "ssn": "319-54-7723"},
+        "ssn": "319-54-7723",
+        "contact": {"phone": "555-1002", "email": "m.patel@shelter.example"},
     },
     {
         "id": 3,
@@ -104,11 +102,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Okonkwo",
         "hire_date": "2021-01-20",
         "department": "Domestic Animals",
-        "contact": {
-            "phone": "555-1003",
-            "email": "c.okonkwo@shelter.example",
-            "ssn": "584-22-6601",
-        },
+        "ssn": "584-22-6601",
+        "contact": {"phone": "555-1003", "email": "c.okonkwo@shelter.example"},
     },
     {
         "id": 4,
@@ -116,7 +111,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Chen",
         "hire_date": "2021-06-10",
         "department": "Domestic Animals",
-        "contact": {"phone": "555-1004", "email": "r.chen@shelter.example", "ssn": "261-79-3345"},
+        "ssn": "261-79-3345",
+        "contact": {"phone": "555-1004", "email": "r.chen@shelter.example"},
     },
     {
         "id": 5,
@@ -124,7 +120,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Nguyen",
         "hire_date": "2022-02-28",
         "department": "Domestic Animals",
-        "contact": {"phone": "555-1005", "email": "t.nguyen@shelter.example", "ssn": "703-41-8812"},
+        "ssn": "703-41-8812",
+        "contact": {"phone": "555-1005", "email": "t.nguyen@shelter.example"},
     },
     {
         "id": 6,
@@ -132,7 +129,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Sousa",
         "hire_date": "2022-09-05",
         "department": "Large Carnivores",
-        "contact": {"phone": "555-1006", "email": "a.sousa@shelter.example", "ssn": "438-67-2294"},
+        "ssn": "438-67-2294",
+        "contact": {"phone": "555-1006", "email": "a.sousa@shelter.example"},
     },
     {
         "id": 7,
@@ -140,11 +138,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Yamamoto",
         "hire_date": "2023-04-17",
         "department": "Domestic Animals",
-        "contact": {
-            "phone": "555-1007",
-            "email": "q.yamamoto@shelter.example",
-            "ssn": "156-93-5570",
-        },
+        "ssn": "156-93-5570",
+        "contact": {"phone": "555-1007", "email": "q.yamamoto@shelter.example"},
     },
     {
         "id": 8,
@@ -152,11 +147,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Williams",
         "hire_date": "2023-08-01",
         "department": "Small Animals",
-        "contact": {
-            "phone": "555-1008",
-            "email": "s.williams@shelter.example",
-            "ssn": "829-35-1147",
-        },
+        "ssn": "829-35-1147",
+        "contact": {"phone": "555-1008", "email": "s.williams@shelter.example"},
     },
     {
         "id": 9,
@@ -164,11 +156,8 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Ferreira",
         "hire_date": "2024-01-15",
         "department": "Large Carnivores",
-        "contact": {
-            "phone": "555-1009",
-            "email": "d.ferreira@shelter.example",
-            "ssn": "617-28-9983",
-        },
+        "ssn": "617-28-9983",
+        "contact": {"phone": "555-1009", "email": "d.ferreira@shelter.example"},
     },
     {
         "id": 10,
@@ -176,7 +165,29 @@ _EMPLOYEES: list[dict] = [
         "last_name": "Hassan",
         "hire_date": "2024-06-01",
         "department": "Small Animals",
-        "contact": {"phone": "555-1010", "email": "p.hassan@shelter.example", "ssn": "394-51-6628"},
+        "ssn": "394-51-6628",
+        "contact": {"phone": "555-1010", "email": "p.hassan@shelter.example"},
+    },
+    # REQ-2475: also a vet of the pet store's referral list and an adopter, by the same email.
+    {
+        "id": 11,
+        "first_name": "Paulo",
+        "last_name": "Reyes",
+        "hire_date": "2024-09-02",
+        "department": "Domestic Animals",
+        "ssn": "900-41-7702",
+        "contact": {"phone": "555-1011", "email": "p.reyes@shelter.example"},
+    },
+    # REQ-2475: a name near the store's customer Bob Martinez, whose email is another: a pair
+    # suggested for review and not merged.
+    {
+        "id": 12,
+        "first_name": "Robert",
+        "last_name": "Martinez",
+        "hire_date": "2025-02-10",
+        "department": "Domestic Animals",
+        "ssn": "900-63-1185",
+        "contact": {"phone": "555-1012", "email": "r.martinez@shelter.example"},
     },
 ]
 
@@ -610,16 +621,13 @@ class AnimalBreed:
 
 @strawberry.type
 class ContactInfo:
-    """Staff contact and identity details — restricted to authorized roles."""
+    """Staff contact details — restricted to authorized roles."""
 
     phone: str = strawberry.field(
         description="Work phone for shift-coverage calls and emergency escalation"
     )
     email: str = strawberry.field(
         description="Work email — primary channel for schedule changes and assignment notices"
-    )
-    ssn: str = strawberry.field(
-        description="Social Security number — payroll identity; restricted PII, never expose outside HR"
     )
 
 
@@ -638,8 +646,11 @@ class Employee:
     department: str = strawberry.field(
         description="Operating department (Large Carnivores, Domestic Animals, Small Animals) — bounds which breeds can be assigned"
     )
+    ssn: str = strawberry.field(
+        description="Social Security number — payroll identity; restricted PII, never expose outside HR"
+    )
     contact: ContactInfo = strawberry.field(
-        description="Contact and identity details — restricted to authorized roles"
+        description="Contact details — restricted to authorized roles"
     )
 
 
@@ -698,6 +709,7 @@ def _make_employee(e: dict) -> Employee:
         last_name=e["last_name"],
         hire_date=e["hire_date"],
         department=e["department"],
+        ssn=e["ssn"],
         contact=ContactInfo(**e["contact"]),
     )
 

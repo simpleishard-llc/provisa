@@ -87,6 +87,7 @@ def _state(*, fake_email: bool = False) -> RoleState:
             "domain_id": "sales",
             "schema_name": "public",
             "table_name": "t",
+            "computed_columns": [],
             "columns": columns,
             "write_ops": ["delete", "insert", "update"],
             "write_returns_rows": True,
@@ -118,6 +119,7 @@ def _state(*, fake_email: bool = False) -> RoleState:
             "domain_id": "sales",
             "schema_name": "public",
             "table_name": "o",
+            "computed_columns": [],
             "columns": [
                 {"column_name": "cust_email", "visible_to": ["eu", "us"]},
                 {"column_name": "amount", "visible_to": ["eu", "us"], "data_type": "integer"},

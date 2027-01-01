@@ -82,16 +82,12 @@ export function nearOf(cy: CyInstance, id: string): Neighbourhood {
 
 /** The hover and selection state: ``picked`` bordered, what ``near`` holds lit and everything else
  * faded; no ``near``, nothing faded. A group, a lane's box and a frame are never faded. */
-export function markHover(
-  cy: CyInstance,
-  picked: string | null,
-  near: Neighbourhood | null,
-): void {
+export function markHover(cy: CyInstance, picked: string | null, near: Neighbourhood | null): void {
   cy.batch(() =>
     cy.elements().forEach((ele) => {
       const id = ele.id();
       const kind = ele.data("kind");
-      const drawn = kind !== "group" && kind !== "lane" && kind !== "frame";
+      const drawn = kind !== "group" && kind !== "lane" && kind !== "section" && kind !== "frame";
       ele.removeClass(MARK.picked);
       ele.removeClass(MARK.lit);
       ele.removeClass(MARK.faded);

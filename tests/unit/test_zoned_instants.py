@@ -163,6 +163,97 @@ def test_clickhouse_text_of_a_text_is_that_text(chdb_session):
     assert _rows(chdb_session, sql)[0] == "text"
 
 
+#: Calls nested in casts and in reads of an instant, whose ClickHouse form reads its value many times.
+_NESTED = {
+    "left": "left(({})::text, 3)",
+    "right_of_substring": "right((substring(({})::text from 2))::text, 4)",
+    "coalesce": "coalesce(({})::text, 'x')",
+    "nullif": "nullif(({})::text, 'x')",
+    "varchar": "lpad(({})::varchar(9), 9)",
+    "date": "coalesce(({})::date, DATE '2020-01-01')",
+    "hour": "extract(hour from date_trunc('hour', {}))::text",
+    "second": "date_trunc('second', {})",
+}
+
+
+@pytest.mark.parametrize("set_zone", [_NEW_YORK, "SET TimeZone = 'UTC'"])
+@pytest.mark.parametrize("name", _NESTED)
+def test_clickhouse_nested_reads_grow_in_line_with_their_depth(set_zone, name):
+    """Each level adds what the second adds, to a depth of 6: a value the form reads many times
+    is written once, so no level multiplies the text of those within it."""
+    nested, sizes = "c", []
+    for _depth in range(6):
+        nested = _NESTED[name].format(nested)
+        read = f"SELECT {nested} FROM t"
+        sizes.append(
+            len(_in_session(set_zone, lambda: transpile(read, "clickhouse", generated=False)))
+        )
+        # Within the loop: a form that multiplies takes minutes to write at a depth of 4.
+        assert sizes[-1] < 4_000 * len(sizes), sizes
+    steps = [after - before for before, after in zip(sizes, sizes[1:])]
+    assert max(steps) <= steps[0] + 50, sizes
+
+
+@pytest.mark.parametrize("set_zone", [_NEW_YORK, "SET TimeZone = 'UTC'"])
+@pytest.mark.parametrize(
+    "read, want",
+    [
+        ("substring((left((s)::text, 3))::text from 2)", "ex"),
+        ("(left((left((s)::text, 3))::text, 2))::text", "te"),
+        ("(coalesce(nullif((s)::text, 'text'), 'none'))::text", "none"),
+        ("(nullif((s)::text, 'text'))::text", None),
+        ("(length((left((s)::text, 3))::text))::text", "3"),
+    ],
+)
+def test_clickhouse_nested_text_casts_answer_the_text(chdb_session, set_zone, read, want):
+    sql = _in_session(
+        set_zone, lambda: transpile(f"SELECT {read} FROM t", "clickhouse", generated=False)
+    )
+    assert set(_rows(chdb_session, sql)) == {want}
+
+
+@pytest.mark.parametrize("set_zone", [_NEW_YORK, "SET TimeZone = 'UTC'"])
+@pytest.mark.parametrize(
+    "computed, plainly",
+    [
+        ("(coalesce(c, c))::text", "c::text"),
+        ("(coalesce((coalesce(c, c))::text, 'x'))::text", "c::text"),
+        ("(coalesce(plain, plain))::text", "plain::text"),
+        ("(coalesce(c, c))::date", "c::date"),
+        ("extract(hour from coalesce(c, c))", "extract(hour from c)"),
+        ("date_trunc('day', coalesce(c, c))", "date_trunc('day', c)"),
+        ("date_trunc('second', coalesce(plain, plain))", "date_trunc('second', plain)"),
+    ],
+)
+def test_clickhouse_reads_a_computed_instant_as_the_instant(
+    chdb_session, set_zone, computed, plainly
+):
+    computed_rows, plain_rows = (
+        _rows(
+            chdb_session,
+            _in_session(
+                set_zone,
+                lambda: transpile(  # noqa: B023 - called at once
+                    f"SELECT {read} FROM t ORDER BY i", "clickhouse", generated=False
+                ),
+            ),
+        )
+        for read in (computed, plainly)
+    )
+    assert computed_rows == plain_rows
+
+
+def test_clickhouse_groups_by_a_nested_text_cast(chdb_session):
+    nested = "(left((s)::text, 3))::text"
+    sql = _in_session(
+        _NEW_YORK,
+        lambda: transpile(
+            f"SELECT {nested} FROM t GROUP BY {nested}", "clickhouse", generated=False
+        ),
+    )
+    assert _rows(chdb_session, sql) == ["tex"]
+
+
 @pytest.mark.parametrize("name", ["date", "hour", "trunc"])
 def test_trino_writes_the_zone_into_each_read(name):
     sql = _in_session(_NEW_YORK, lambda: transpile_to_trino(statement(name), generated=False))

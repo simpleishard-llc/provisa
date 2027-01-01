@@ -758,6 +758,61 @@ async def test_a_firebase_project_that_cannot_be_reached_is_unreachable_not_a_re
         await provider.reread(identity)
 
 
+async def test_a_firebase_account_read_again_has_the_custom_claims_it_has_now(monkeypatch):
+    """What Firebase itself says in a token stands as it was said, and a claim given to the account
+    since is taken over. A claim the account lost, or has with another value, cannot be told from
+    one only the token was given, and needs a new sign-in (REQ-2440)."""
+    from types import SimpleNamespace
+
+    from provisa.auth.models import SignInAgain
+    from provisa.auth.providers import firebase as fb_mod
+    from provisa.auth.providers.firebase import FirebaseAuthProvider
+
+    said = {"sub": "ada", "uid": "ada", "exp": 9, "firebase": {"sign_in_provider": "password"}}
+    now = {
+        "roles": ["analyst"],
+        "groups": ["provisa:analyst:tables:sales.orders"],
+        "reach": {"analyst": {"tables": []}},
+        "area": "north",
+    }
+    record = SimpleNamespace(
+        uid="ada",
+        email=None,
+        email_verified=False,
+        display_name=None,
+        photo_url=None,
+        phone_number=None,
+        disabled=False,
+        custom_claims=now,
+    )
+    provider = FirebaseAuthProvider.__new__(FirebaseAuthProvider)
+    provider._entitlements_claim, provider._mapped_claims = "reach", frozenset()
+    monkeypatch.setattr(fb_mod, "firebase_auth", SimpleNamespace(get_user=lambda _uid: record))
+    identity = AuthIdentity(
+        user_id="ada",
+        email=None,
+        display_name=None,
+        roles=["analyst"],
+        raw_claims={**said, **{name: now[name] for name in ("roles", "groups", "reach")}},
+        entitlements_claim="reach",
+    )
+    again = await provider.reread(identity)
+    assert (again.raw_claims, again.roles) == ({**said, **now}, ["analyst"])
+    for lost in ("roles", "groups", "reach"):
+        record.custom_claims = {name: value for name, value in now.items() if name != lost}
+        with pytest.raises(SignInAgain):
+            await provider.reread(again)
+    others = {
+        "roles": ["analyst", "steward"],
+        "groups": ["provisa:analyst:tables:hr.pay"],
+        "reach": {"analyst": {"tables": ["hr.pay"]}},
+    }
+    for other, value in others.items():
+        record.custom_claims = {**now, other: value}
+        with pytest.raises(SignInAgain):
+            await provider.reread(again)
+
+
 async def test_a_firebase_account_that_is_gone_is_still_a_refusal(monkeypatch):
     firebase_auth = pytest.importorskip("firebase_admin.auth")
 
@@ -787,7 +842,7 @@ async def test_an_ldap_service_account_that_cannot_bind_is_unreachable_not_a_ref
     provider = object.__new__(LdapAuthProvider)
     provider._settings = SimpleNamespace(bind_dn="cn=svc,dc=test", bind_password="x")
     provider._connect = lambda _dn, _password: SimpleNamespace(  # type: ignore[method-assign]
-        bound=False, result={"description": "invalidCredentials"}
+        bound=False, result={"description": "invalidCredentials"}, unbind=lambda: None
     )
     identity = AuthIdentity(
         user_id="ada", email=None, display_name=None, roles=[], raw_claims={"username": "ada"}

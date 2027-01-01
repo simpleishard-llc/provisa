@@ -20,12 +20,13 @@ from provisa.federation.engine import (
     build_duckdb_engine,
     build_trino_engine,
 )
-from provisa.pgwire.copy_binary import (
+from provisa.pgwire.copy_handler import (
     _COPY_BINARY_SIGNATURE,
-    _sql_binary_tag,
-    _encode_binary_field,
+    _binary_copy,
+    _copy_out_messages,
 )
-from provisa.pgwire.copy_handler import _queryresult_to_copy_bytes
+from provisa.pgwire.server import ProvisaQueryResult
+from tests.unit.pgwire_encoder.copy_corpus import payloads
 
 # ---------------------------------------------------------------------------
 # Scenario registration
@@ -42,6 +43,18 @@ def test_req_883_default_behaviour():
 # ---------------------------------------------------------------------------
 # Shared fixture
 # ---------------------------------------------------------------------------
+
+
+def _binary_bytes(result: QueryResult) -> bytes:
+    """The binary COPY of ``result``: what its CopyData messages carry."""
+    writes: list[bytes] = []
+    _binary_copy(ProvisaQueryResult(result), writes.append)
+    return b"".join(payloads(b"".join(writes)))
+
+
+def _text_bytes(result: QueryResult) -> bytes:
+    """The text COPY of ``result``."""
+    return b"".join(_copy_out_messages(result.rows, len(result.column_names), "text"))
 
 
 @pytest.fixture
@@ -68,8 +81,8 @@ def given_copy_binary_issued():
         column_names=["id", "name"],
         column_types=["INTEGER", "VARCHAR"],
     )
-    binary_bytes = _queryresult_to_copy_bytes(qr, "binary")
-    text_bytes = _queryresult_to_copy_bytes(qr, "text")
+    binary_bytes = _binary_bytes(qr)
+    text_bytes = _text_bytes(qr)
     return {
         "query_result": qr,
         "binary_bytes": binary_bytes,
@@ -148,13 +161,13 @@ def then_binary_copy_stream_is_correct(shared_data):
     # The NULL for name=None in row 2 must appear in the stream.
     assert null_marker in out, "NULL field encoding (int32 -1) not found in stream"
 
-    # 6. Verify via _encode_binary_field directly.
-    assert _encode_binary_field(None, "int4") == null_marker
-    assert _encode_binary_field(1, "int4") == struct.pack("!i", 4) + struct.pack("!i", 1)
-
-    # 7. Type-tag mapping for the columns.
-    assert _sql_binary_tag("INTEGER") == "int4"
-    assert _sql_binary_tag("VARCHAR") == "text"
+    # 6. Each field of the last two rows: the NULL's length alone, and the columns' own types.
+    int4 = struct.pack("!i", 4)
+    assert out.endswith(
+        struct.pack("!h", 2) + int4 + struct.pack("!i", 2) + null_marker
+        + struct.pack("!h", 2) + int4 + struct.pack("!i", 3) + struct.pack("!i", 3) + b"bob"
+        + struct.pack("!h", -1)
+    )  # fmt: skip
 
 
 @then("the same COPY in text/csv format is byte-for-byte unchanged from before")
@@ -169,7 +182,7 @@ def then_text_copy_is_stable(shared_data):
     text_bytes_first: bytes = shared_data["text_bytes"]
 
     # Produce a second independent serialisation.
-    text_bytes_second = _queryresult_to_copy_bytes(qr, "text")
+    text_bytes_second = _text_bytes(qr)
 
     assert text_bytes_first == text_bytes_second, (
         "Text COPY output is not deterministic: first and second serialisations differ"

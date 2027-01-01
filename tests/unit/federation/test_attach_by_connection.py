@@ -331,6 +331,24 @@ def test_a_source_released_for_its_new_connection_is_attached_at_its_next_read(e
     assert engine.cities(moved, "shop", "crm") == ("riga", "oslo")
 
 
+def test_a_table_not_there_when_walked_is_attached_once_its_source_is_released(engine, files):
+    """A table the source's server did not serve yet when it was walked is attached by the next
+    read, once the source is released for a server that does (REQ-788)."""
+    state = _state(_PROD, shop=files["lyon"])
+    state.tables.append({**state.tables[0], "table_name": "later"})
+    assert engine.cities(state, "shop") == ("lyon",)
+    with sqlite3.connect(files["lyon"]) as con:
+        con.execute("CREATE TABLE later (id INTEGER, city TEXT)")
+        con.execute("INSERT INTO later VALUES (1, 'riga')")
+    con.close()
+    engine.backend.release_source(state, "shop", "shop")
+    dot = '"."' if engine.name == "duckdb" else "_"
+    authored = {"duckdb": duck, "postgres": pg, "clickhouse": ch_authored}[engine.name]
+    read = authored(f'SELECT t0.city FROM "shop{dot}main"."later" AS t0')
+    rows = engine.backend.execute_sync(state, read).rows
+    assert [tuple(row) for row in rows] == [("riga",)]
+
+
 def test_an_environment_moving_its_source_leaves_prods_attach(engine, files):
     """Each has a catalog of its own, and one source id."""
     own = {sid: f"org_default_env_qa__{sid}" for sid in _PROD}

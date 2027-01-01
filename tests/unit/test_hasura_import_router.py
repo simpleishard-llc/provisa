@@ -138,6 +138,46 @@ async def test_preview_requires_an_import_right(monkeypatch):
     assert resp.summary.source_ids == ["pg1"]
 
 
+@pytest.mark.parametrize(
+    ("object_type", "right"),
+    [
+        ("product", "data_product_rw"),
+        ("term", "glossary_rw"),
+        ("document", "glossary_rw"),
+        ("section", "glossary_rw"),
+        ("rls_rule", "masking_config"),
+        ("role", "user_management"),
+        ("agent", "agent_rw"),
+        ("domain", "org_settings"),
+        ("table", "table_registration"),
+        ("column", "table_registration"),
+        ("metric", "table_registration"),
+        ("relationship", "table_registration"),
+        ("source", "table_registration"),
+        ("command", "table_registration"),
+    ],
+)
+def test_a_tag_asks_the_right_of_the_object_it_is_on(monkeypatch, object_type, right):
+    """As the tag form asks it, of the document as written and of it as parsed."""
+    from provisa.core.config_loader import parse_config_dict
+
+    written = {"tag_assignments": [{"tag_id": "reviewed", "object_type": object_type}]}
+    parsed = parse_config_dict({"sources": [], "tables": [], "domains": [], "roles": [], **written})
+    every = set(ir.IMPORT_RIGHTS)
+    for held, admitted in (({right}, True), (every, True), (every - {right}, False)):
+        _grant(monkeypatch, held)
+        for ask in (
+            lambda: ir._require_section_rights_as_written(_request(), written),
+            lambda: ir._require_section_rights(_request(), parsed),
+        ):
+            if admitted:
+                ask()
+                continue
+            with pytest.raises(ApiError) as refused:
+                ask()
+            assert refused.value.params == {"sections": "tag_assignments", "rights": right}
+
+
 def test_the_import_page_opens_on_the_orgs_object_rights_never_the_platforms():
     """The platform holds no data capability, so its pair opens no import."""
     assert set(ir.IMPORT_RIGHTS) == {
@@ -151,6 +191,7 @@ def test_the_import_page_opens_on_the_orgs_object_rights_never_the_platforms():
         "masking_config",
         "query_development",  # REQ-1327: an imported trigger
         "column_grant",  # REQ-2278: an imported hide column rule
+        "agent_rw",  # REQ-2465: an imported agent
     }
 
 
@@ -177,7 +218,15 @@ async def test_preview_never_writes(monkeypatch):
     assert called == []
 
 
+class _NoRows:
+    def fetchall(self) -> list:
+        return []
+
+
 class _FakeConn:
+    async def execute_core(self, _statement: object) -> _NoRows:
+        return _NoRows()  # the org holds no column transform and no code command (REQ-2516)
+
     async def fetch(self, _sql: str) -> list[dict]:
         return [{"kind": "model", "stamp": 1}]  # config_stamp.read_on
 
@@ -200,7 +249,7 @@ def _wire_apply(monkeypatch) -> dict:
     """Stand in for the org runtime, recording the settled apply sequence."""
     seen: dict = {"order": []}
 
-    async def _apply_config(config, conn, engine, *, naming_by):  # noqa: ARG001
+    async def _apply_config(config, conn, engine, *, naming_by, contract_right):  # noqa: ARG001
         seen["order"].append("apply_config")
         seen["config"] = config
 

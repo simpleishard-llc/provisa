@@ -1,28 +1,35 @@
-name: zaychik image cache
+name: zaychik image
 description: >-
   The container suite's core services include zaychik (docker-compose.core.yml), an image built
-  from zaychik/ by Maven. A lane that started it with the image missing built it there, and each
-  build asked Maven Central for its Maven plugins: the kafka lane's prefix lookup for
-  `dependency:` failed after 752 s and the lane never started (run 44379779451).
+  from zaychik/ by Maven, and a release ships it. Each build asks Maven Central for its Maven
+  plugins and has been refused (kafka lane run 44379779451; release 521's tag run 51543637352:
+  HTTP 429, from a cold cache, with zaychik/ unchanged).
 
-  `phase: prime` is one job's: it restores the image, and on a miss builds it (the build compose
-  runs: ./zaychik, tagged zaychik:latest) and saves it. `phase: restore` is every lane's, in a job
-  that `needs:` the priming one: a cache miss is answered by the run's artifact, and the image is
-  loaded, so compose finds zaychik:latest and builds nothing. A cache miss takes the tarball from
-  the run's artifact, uploaded by the priming job: the cache is evictable (run 44954524280), an
-  artifact of the run is not.
+  An unchanged zaychik/ is never built again: the image is kept in the project's own registry under
+  a tag made of the content of zaychik/ and the platform, which any ref can pull, a tag included
+  (the Actions cache gives a run only its own ref's entries and the default branch's, and evicts).
+  image.sh pulls that tag, and builds and pushes it only when it is absent.
 
-  main holds the cache entry every branch restores (GitHub gives a run the caches of its own
-  ref and of the default branch, never a sibling's). `phase: keep` is the job that holds it
-  there (.github/workflows/zaychik-image.yml): `prime` without the run's artifact. Off main a
-  miss is saved only when this checkout's zaychik/ differs from main's: five branches each held
-  their own 150 MB copy of one image in the 10 GB cache store, main's entry was evicted, and the
-  next new branch asked Maven Central and was refused (run 48974297889: HTTP 429 before any
-  test).
+  `phase: keep` puts the image on the runner as `tag`: a release's image jobs, the job that has
+  main's image in the registry before a branch or a release asks (.github/workflows/zaychik-image.yml),
+  and a job that uses the image itself, for no other job (conformance-functions.yml's Trino shards).
+  `phase: prime` is one job's: `keep`, then the image as the run's artifact. `phase: restore` is
+  every lane's, in a job that `needs:` the priming one: it loads that artifact, so compose finds
+  zaychik:latest and builds nothing, in a run that could not push too.
 inputs:
   phase:
     description: prime | restore | keep
     required: true
+  tag:
+    description: The local tag the image gets (prime and keep). A lane's compose file names zaychik:latest.
+    required: false
+    default: zaychik:latest
+  push-token:
+    description: >-
+      A token that can push to ghcr.io/simpleishard-llc (the caller's GHCR secret). Empty (a
+      fork, which has no secrets): an absent image is built and not pushed.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -35,70 +42,24 @@ runs:
           echo "::error::phase must be prime, restore or keep, not '$PHASE'"; exit 1
         fi
 
-    # The key is computed once, before the build, from the build's inputs: everything the build
-    # context holds (as the provisa-functions key in .github/actions/trino-plugins is).
-    - name: zaychik image key
-      id: zaychik-key
+    - name: Pull the zaychik image, or build and push it when absent
+      if: inputs.phase != 'restore'
       shell: bash
       env:
-        KEY: zaychik-image-${{ hashFiles('zaychik/**') }}
-      run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
+        TAG: ${{ inputs.tag }}
+        PUSH_TOKEN: ${{ inputs.push-token }}
+      run: '"$GITHUB_ACTION_PATH/image.sh" "$TAG"'
 
-    - name: Restore the zaychik image
-      id: zaychik-image
-      uses: actions/cache/restore@v4
-      with:
-        path: ~/zaychik-image
-        key: ${{ steps.zaychik-key.outputs.key }}
-        # A miss is answered below by the run's artifact, never by a rebuild.
-        fail-on-cache-miss: false
-
-    # main and release/* save what they built (a release reads no sibling's cache: run
-    # 50922134576); any other ref saves only when its zaychik/ is not main's, by the git tree of
-    # the directory, which is the build's whole context.
-    - name: Whether this ref saves its own copy
-      id: own
-      if: inputs.phase != 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'
+    - name: Save the run's zaychik image
+      if: inputs.phase == 'prime'
       shell: bash
       env:
-        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ inputs.tag }}
       run: |
-        set -euo pipefail
-        save=true
-        case "$GITHUB_REF" in
-        refs/heads/main | refs/heads/release/*) ;;
-        # A tag saves none: no other ref can read its entry.
-        refs/tags/*) save=false ;;
-        *)
-          ours="$(git rev-parse HEAD:zaychik)"
-          mains="$(gh api "repos/$GITHUB_REPOSITORY/git/trees/main" --jq '.tree[] | select(.path == "zaychik") | .sha')"
-          if [ "$ours" = "$mains" ]; then save=false; fi
-          ;;
-        esac
-        echo "save=$save" | tee -a "$GITHUB_OUTPUT"
-
-    - name: Build the zaychik image
-      if: inputs.phase != 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'
-      shell: bash
-      run: |
-        docker build -t zaychik:latest ./zaychik
         mkdir -p ~/zaychik-image
-        docker save -o ~/zaychik-image/zaychik.tar zaychik:latest
+        docker save -o ~/zaychik-image/zaychik.tar "$TAG"
 
-    - name: Cache the zaychik image
-      if: steps.own.outputs.save == 'true'
-      uses: actions/cache/save@v4
-      with:
-        path: ~/zaychik-image
-        key: ${{ steps.zaychik-key.outputs.key }}
-
-    - name: Download the run's zaychik image
-      if: inputs.phase == 'restore' && steps.zaychik-image.outputs.cache-hit != 'true'
-      uses: actions/download-artifact@v4
-      with:
-        name: zaychik-image
-        path: ~/zaychik-image
-
+    # Kept a week: a failed lane is re-run alone, days later too, and loads it then.
     - name: Upload the run's zaychik image
       if: inputs.phase == 'prime'
       uses: actions/upload-artifact@v4
@@ -107,7 +68,14 @@ runs:
         path: ~/zaychik-image/zaychik.tar
         if-no-files-found: error
         overwrite: true
-        retention-days: 1
+        retention-days: 7
+
+    - name: Download the run's zaychik image
+      if: inputs.phase == 'restore'
+      uses: actions/download-artifact@v4
+      with:
+        name: zaychik-image
+        path: ~/zaychik-image
 
     - name: Load the zaychik image
       if: inputs.phase == 'restore'

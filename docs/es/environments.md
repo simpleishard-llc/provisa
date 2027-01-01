@@ -193,6 +193,12 @@ Cuatro derechos rigen los entornos en sí.
 | `environment_management` | Org admin | Crear, eliminar y proteger cualquier entorno |
 | `environment_data` | Org admin | Las decisiones de datos de un entorno, como su modo de datos y los vínculos de sus orígenes |
 
+Un cambio en un entorno consulta los roles que tiene asignados en el entorno que cambia, sea cual sea el entorno que atiende su petición. Desplegar en `prod`, deshacer un cambio allí o aprobar una fusión en él requiere `environment_management` en `prod`, aunque trabaje desde `dev`. Una fusión que se aplica de inmediato necesita ese derecho en su destino, o ser propietario del destino. Una fusión que espera aprobación no necesita ningún derecho en su destino. Crear un entorno, y la integración con el repositorio, consultan sus roles en `prod`.
+
+Un token de acceso personal actúa solo en el entorno en el que se emitió, tenga lo que tenga en otros. Desplegar en `prod` requiere un token emitido en `prod`, y lo mismo crear un entorno, traer cambios del remoto y el resto de la integración con el repositorio. Un token propone una fusión desde su propio entorno o hacia él, y aplica una fusión solo hacia el suyo. Solo un token del origen puede pedir retirar ese origen. El token de un sandbox de demostración actúa en todos los entornos de su sandbox.
+
+Un despliegue cuyo `ref` nombra la rama de otro entorno necesita además el derecho a explorar esa rama: `environment_management` allí, o ser propietario de ese entorno.
+
 `prod` no necesita ningún derecho. Atiende toda petición que no nombra entorno, y negarlo sería negar todas las peticiones.
 
 La comprobación ocurre donde se elige el entorno, antes de llegar a ninguna ruta. Como el entorno se fija en el middleware, una sola comprobación cubre HTTP, GraphQL, SQL y los protocolos de red a la vez. Un inicio de sesión que no tiene ningún rol en el entorno que nombra se rechaza allí, así que los entornos a los que puede cambiar son aquellos en los que tiene asignación.

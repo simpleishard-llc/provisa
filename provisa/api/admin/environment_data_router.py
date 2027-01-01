@@ -114,7 +114,7 @@ async def environment_detail(request: Request, org_id: str, name: str) -> dict:
     """The environment's detail (REQ-1942): its status (REQ-2299), its parent, data mode,
     read-only or read-write, each source's binding, and its test data -- the faked column count
     and the sensitive columns with no fake, or the synthetic dataset's status. Prod has no data mode: it is always real."""
-    await _member(request, org_id, MANAGE_CAPABILITY)
+    await _member(request, org_id, MANAGE_CAPABILITY, env=name)
     await _confined(request, org_id, name)
     row = await _known(org_id, name)
     schema = org_schema(org_id, name)
@@ -177,7 +177,7 @@ async def edit_data_choices(
     while a sensitive column has no fake. A change to or from Test (synthetic) discards the change log
     and is refused without ``confirm_discard``."""
     await _confined(request, org_id, name)
-    actor = await _member(request, org_id, DATA_CAPABILITY)
+    actor = await _member(request, org_id, DATA_CAPABILITY, env=name)
     row = await _known(org_id, name)
     if name == PROD:
         raise ApiError(
@@ -314,7 +314,7 @@ async def set_source_binding(
     environment's own (REQ-1942), given whole: what it leaves out is never the parent's. Copying shows the parent's real rows, so it needs the right to
     read them there, and is audited."""
     await _confined(request, org_id, name)
-    actor = await _member(request, org_id, DATA_CAPABILITY)
+    actor = await _member(request, org_id, DATA_CAPABILITY, env=name)
     row = await _known(org_id, name)
     if name == PROD:
         raise ApiError(
@@ -408,7 +408,7 @@ async def recopy_sources(request: Request, org_id: str, name: str, body: RecopyB
     when none is named) with the parent's, exactly as the parent wrote it. Shows the parent's real
     rows, so it needs the right to read them there, and is audited."""
     await _confined(request, org_id, name)
-    actor = await _member(request, org_id, DATA_CAPABILITY)
+    actor = await _member(request, org_id, DATA_CAPABILITY, env=name)
     row = await _known(org_id, name)
     if name == PROD:
         raise ApiError(
@@ -465,7 +465,7 @@ async def synthetic_plan(request: Request, org_id: str, name: str) -> dict:
     ready."""
     from provisa.synthetic.env_model import model_plan
 
-    await _member(request, org_id, MANAGE_CAPABILITY)
+    await _member(request, org_id, MANAGE_CAPABILITY, env=name)
     await _confined(request, org_id, name)
     row = await _known(org_id, name)
     if row["data_mode"] != TEST_SYNTHETIC:
@@ -486,7 +486,7 @@ async def _generation(
     from provisa.synthetic.env_model import model_plan, warning
 
     await _confined(request, org_id, name)
-    actor = await _member(request, org_id, DATA_CAPABILITY)
+    actor = await _member(request, org_id, DATA_CAPABILITY, env=name)
     row = await _known(org_id, name)
     if row["data_mode"] != TEST_SYNTHETIC:
         raise _not_synthetic(org_id, name, row["data_mode"])
@@ -697,7 +697,7 @@ async def reset_mutations(request: Request, org_id: str, name: str) -> dict:
     """Reset mutations (REQ-1942): drop the environment's kept mutations, returning it to its
     baseline -- the parent's real rows, the generated rows, or a database of its own."""
     await _confined(request, org_id, name)
-    actor = await _member(request, org_id, DATA_CAPABILITY)
+    actor = await _member(request, org_id, DATA_CAPABILITY, env=name)
     await _known(org_id, name)
     if name == PROD:
         raise ApiError(

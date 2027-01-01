@@ -106,7 +106,7 @@ functions:
     sparql:
       exclude: true
 - name: provisa.list_commands
-  description: 'The commands the caller may invoke, those Provisa ships (graph algorithms and APOC procedures included) and the organization''s own: name (its SQL name), command, domain, kind, set_returning, void, description, arguments as JSON, mcp (its MCP tool), cypher (its Cypher name), and function (whether Cypher writes it in an expression, not after CALL).'
+  description: 'The commands the caller may invoke, those Provisa ships (graph algorithms and APOC procedures included) and the organization''s own: name (its SQL name), command, domain, kind, set_returning, void, description, type (function or agent), arguments as JSON, what its author declares of it (deterministic, idempotent, reversible, reaches_outside, each null when not declared), uses_model and its usual_seconds and usual_cost_usd from its calls, mcp (its MCP tool), cypher (its Cypher name), and function (whether Cypher writes it in an expression, not after CALL).'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -551,8 +551,9 @@ functions:
       exclude: true
 - name: provisa.search_terms
   description: 'Business-glossary terms the caller may see whose name or definition matches query,
-    at most limit: id, name, definition, status, grounding, and refs, bindings, experts, domains
-    and paths down to data, each as JSON.'
+    at most limit: id, name, definition, status, grounding, and commands (those that carry the term
+    out and that the caller may call), refs, bindings, experts, domains and paths down to data, each
+    as JSON.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -610,7 +611,9 @@ functions:
   description: 'Ready-to-run queries for one natural-language question on every Explore surface,
     built by the Natural Language pipeline as the caller, within domains (comma-separated ids, empty
     for every domain the caller reaches). One row per surface: target, query, cells (the notebook''s,
-    as JSON) and error.'
+    as JSON) and error. with_rows gives the answer itself instead: one row, answer (the rows of the
+    query that answered, and the queries) and detail (each language''s own rows, how the answer was
+    reached, its time and route), both as JSON.'
   domain_id: meta
   kind: query
   impl_kind: builtin
@@ -625,6 +628,9 @@ functions:
   - name: domains
     type: text
     default: ''
+  - name: with_rows
+    type: boolean
+    default: false
   visible_to:
   - viewer
   language_bindings:
@@ -675,7 +681,8 @@ functions:
 # every role inheriting it is granted it too; inside, the change asks that right of the caller again.
 - name: provisa.refresh_mv
   description: 'Refreshes the materialized view mv_id now, as the caller, who needs the table
-    editor''s right. One row: success, and message (the view''s own error when it failed).'
+    editor''s right, or the right to author views in the view''s own domain. One row: success, and
+    message (the view''s own error when it failed).'
   domain_id: meta
   kind: mutation
   impl_kind: builtin
@@ -688,6 +695,8 @@ functions:
   - name: mv_id
     type: text
   visible_to:
+  - developer
+  - sandbox
   - source_admin
   language_bindings:
     graphql:

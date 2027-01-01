@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "表格對應：{{sourceType}}",
-    "close": "關閉",
-    "tableName": "表格名稱",
-    "tableNamePlaceholder": "例如 user_sessions",
     "keyPattern": "索引鍵模式",
     "keyPatternPlaceholder": "例如 user:*",
     "keyColumn": "索引鍵欄名稱",
@@ -13,31 +9,12 @@
     "valueTypeString": "字串",
     "valueTypeZset": "排序集合",
     "valueTypeList": "清單",
-    "collection": "集合",
-    "collectionPlaceholder": "例如 users",
-    "autoDiscoverSchema": "自動探索結構描述",
     "indexPattern": "索引模式",
     "indexPatternPlaceholder": "例如 nginx-access-*",
     "metricName": "指標名稱",
     "metricNamePlaceholder": "例如 http_request_duration_seconds",
     "valueColumnName": "值欄名稱",
     "defaultTimeRange": "預設時間範圍",
-    "defaultTimeRangePlaceholder": "例如 1h、24h、7d",
-    "labelsAsColumns": "標籤作為欄",
-    "labelPlaceholder": "例如 method",
-    "removeLabel": "移除標籤 {{label}}",
-    "addLabel": "新增標籤",
-    "columns": "欄",
-    "addColumn": "欄",
-    "columnName": "名稱",
-    "columnType": "類型",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "移除第 {{index}} 欄",
-    "fieldRedis": "Redis 欄位",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "點號路徑",
-    "fieldDefault": "欄位"
+    "defaultTimeRangePlaceholder": "例如 1h、24h、7d"
   }
 }

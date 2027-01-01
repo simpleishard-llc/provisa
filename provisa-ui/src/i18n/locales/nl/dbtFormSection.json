@@ -22,6 +22,8 @@
     "warehouseHost": "Account of host",
     "warehouseUser": "Gebruikersnaam",
     "warehouseCredential": "Referentie",
-    "adapterUnknown": "De adapter {{adapter}} heeft geen bijbehorend brontype. Registreer eerst het datawarehouse en voeg daarna deze bron toe."
+    "adapterUnknown": "De adapter {{adapter}} heeft geen bijbehorend brontype. Registreer eerst het datawarehouse en voeg daarna deze bron toe.",
+    "warehousesCreated": "Warehousebronnen aangemaakt met {{source}}",
+    "warehousesCreatedOpen": "Open er een om de tabellen ervan te registreren:"
   }
 }

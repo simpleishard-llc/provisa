@@ -16,17 +16,7 @@
 // answers, re-pinning to the code it reports, and going back to dev.
 
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Badge,
-  Button,
-  CopyButton,
-  Group,
-  PasswordInput,
-  Stack,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { Alert, Badge, Button, Group, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
 import { Select } from "../../components/Select";
 import { useTranslation } from "react-i18next";
 import {
@@ -42,6 +32,7 @@ import {
   type Build,
   type HostStatus,
 } from "../../api/codeHosts";
+import { CopyButton } from "../../components/CopyButton";
 import { CodeEditorField } from "../../components/CodeEditorField";
 import { fetchContainerRegistries, type ContainerRegistry } from "../../api/containerRegistries";
 import { FieldGroup, FormField, FormFold, FormFolds } from "../../components/form/FormLayout";
@@ -230,6 +221,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
             </FieldGroup>
             <Group>
               <Button
+                data-changes="true"
                 onClick={startImage}
                 loading={busy === "build" || build?.status === "building"}
                 data-testid="code-host-build"
@@ -285,6 +277,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
             </FieldGroup>
             <Group>
               <Button
+                data-changes="true"
                 variant="default"
                 onClick={connect}
                 loading={busy === "connect"}
@@ -328,6 +321,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
                   </Text>
                   <Group>
                     <Button
+                      data-changes="true"
                       size="xs"
                       onClick={() => repinTo(otherCode)}
                       loading={busy === "repin"}
@@ -349,6 +343,7 @@ export function CodeHostPanel({ orgId, sourceId, fields, setFields }: Props) {
                 {t("codeHost.refresh")}
               </Button>
               <Button
+                data-changes="true"
                 variant="default"
                 color="red"
                 onClick={toDev}
@@ -426,18 +421,11 @@ function BuildResult({
             <Text size="xs" c="dimmed">
               {t("codeHost.composeHelp")}
             </Text>
-            <CopyButton value={build.compose}>
-              {({ copied, copy }) => (
-                <Button
-                  size="xs"
-                  variant="subtle"
-                  onClick={copy}
-                  data-testid="code-host-copy-compose"
-                >
-                  {copied ? t("codeHost.copied") : t("codeHost.copy")}
-                </Button>
-              )}
-            </CopyButton>
+            <CopyButton
+              text={build.compose}
+              hint={t("codeHost.copy")}
+              testId="code-host-copy-compose"
+            />
           </Group>
         </>
       )}

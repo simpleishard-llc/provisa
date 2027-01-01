@@ -16,11 +16,14 @@ reads or writes by a dialect's name goes through Provisa's subclasses, and sqlgl
 are never changed. The parsers are provisa.transpiler.sqlglot_ext's (compiled with sqlglot on its
 compiled build); the generators are subclasses here, as Provisa makes generator subclasses of its
 own at run time (bind_style, federation.sql_nodes), which the compiled build allows for generators.
-The tokenizer is here too: sqlglot's Tokenizer stays interpreted on its compiled build.
+PostgreSQL's tokenizer is provisa.pgcatalog_core.pg_text's, which a code host's image carries too.
+Each other dialect whose dollar quote's tag is an identifier, as PostgreSQL's is (sqlglot's
+HEREDOC_TAG_IS_IDENTIFIER: its PostgreSQL's subclasses, and DuckDB), keeps its own settings on that
+tokenizer's core, so ``$1,$2`` is two placeholders under every one of their names (REQ-913).
 
 Imported by provisa.transpiler, after semantic_dialect has filled sqlglot's shared tables."""
 
-# Requirements: REQ-2242, REQ-2167, REQ-2171, REQ-2050
+# Requirements: REQ-913, REQ-2242, REQ-2167, REQ-2171, REQ-2050
 
 from __future__ import annotations
 
@@ -33,11 +36,17 @@ from sqlglot.dialects.oracle import Oracle as _Oracle
 from sqlglot.dialects.postgres import Postgres as _Postgres
 from sqlglot.dialects.redshift import Redshift as _Redshift
 from sqlglot.dialects.risingwave import RisingWave as _RisingWave
-from sqlglot.tokenizer_core import TokenizerCore
+from sqlglot.dialects.dialect import Dialect
+from sqlglot.tokens import Token
 
-from provisa.transpiler import oracle_dialect, sqlglot_ext
+from provisa.pgcatalog_core.pg_text import ProvisaPostgresTokenizer
+from provisa.transpiler import keyword_calls, oracle_dialect, sqlglot_ext
 from provisa.transpiler.pg_syntax import quoted_call_sql
 from provisa.transpiler.semantic_dialect import keyword_lambda_sql
+
+
+#: Builds a tokenizer's core from that tokenizer's own settings, a ``$`` read as PostgreSQL reads it.
+_dollars_as_postgresql = ProvisaPostgresTokenizer._init_core
 
 
 def _make_anonymous_sql(base: type) -> Any:
@@ -54,48 +63,6 @@ class ProvisaPostgresGenerator(_Postgres.Generator):  # type: ignore[name-define
     anonymous_sql = _make_anonymous_sql(_Postgres.Generator)
 
 
-class ProvisaPostgresTokenizer(_Postgres.Tokenizer):  # type: ignore[name-defined,misc]
-    """PostgreSQL's tokenizer on :class:`sqlglot_ext.ProvisaPostgresTokenizerCore`."""
-
-    def _init_core(self) -> TokenizerCore:
-        # sqlglot's Tokenizer._init_core, the core built as Provisa's subclass.
-        return sqlglot_ext.ProvisaPostgresTokenizerCore(
-            single_tokens=self.SINGLE_TOKENS,
-            keywords=self.KEYWORDS,
-            quotes=self._QUOTES,
-            format_strings=self._FORMAT_STRINGS,
-            identifiers=self._IDENTIFIERS,
-            comments=self._COMMENTS,
-            string_escapes=self._STRING_ESCAPES,
-            byte_string_escapes=self._BYTE_STRING_ESCAPES,
-            identifier_escapes=self._IDENTIFIER_ESCAPES,
-            commands=self.COMMANDS,
-            command_prefix_tokens=self.COMMAND_PREFIX_TOKENS,
-            nested_comments=self.NESTED_COMMENTS,
-            dash_comment_requires_boundary=self.DASH_COMMENT_REQUIRES_BOUNDARY,
-            comments_terminate_at_newline_only=self.COMMENTS_TERMINATE_AT_NEWLINE_ONLY,
-            hint_start=self.HINT_START,
-            tokens_preceding_hint=self.TOKENS_PRECEDING_HINT,
-            has_bit_strings=bool(self.BIT_STRINGS),
-            has_hex_strings=bool(self.HEX_STRINGS),
-            numeric_literals=self.NUMERIC_LITERALS,
-            var_single_tokens=self.VAR_SINGLE_TOKENS,
-            string_escapes_allowed_in_raw_strings=self.STRING_ESCAPES_ALLOWED_IN_RAW_STRINGS,
-            heredoc_tag_is_identifier=self.HEREDOC_TAG_IS_IDENTIFIER,
-            heredoc_string_alternative=self.HEREDOC_STRING_ALTERNATIVE,
-            keyword_trie=self._KEYWORD_TRIE,
-            numbers_can_be_underscore_separated=self.dialect.NUMBERS_CAN_BE_UNDERSCORE_SEPARATED,
-            numbers_can_have_decimals=self.NUMBERS_CAN_HAVE_DECIMALS,
-            identifiers_can_start_with_digit=self.dialect.IDENTIFIERS_CAN_START_WITH_DIGIT,
-            unescaped_sequences=self.dialect.UNESCAPED_SEQUENCES,
-            numeric_escapes=self.NUMERIC_ESCAPES,
-            drop_unknown_escapes=self.DROP_UNKNOWN_ESCAPES,
-            numeric_escapes_are_bytes=self.NUMERIC_ESCAPES_ARE_BYTES,
-            byte_strings_are_bytes=self.dialect.BYTE_STRING_IS_BYTES_TYPE,
-            lone_surrogate_replacement=self.LONE_SURROGATE_REPLACEMENT,
-        )
-
-
 class Postgres(_Postgres):
     Tokenizer = ProvisaPostgresTokenizer
     Parser = sqlglot_ext.ProvisaPostgresParser
@@ -105,12 +72,18 @@ class Postgres(_Postgres):
 class Redshift(_Redshift):
     Parser = sqlglot_ext.ProvisaRedshiftParser
 
+    class Tokenizer(_Redshift.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
+
     class Generator(_Redshift.Generator):  # type: ignore[name-defined,misc]
         anonymous_sql = _make_anonymous_sql(_Redshift.Generator)
 
 
 class Materialize(_Materialize):
     Parser = sqlglot_ext.ProvisaMaterializeParser
+
+    class Tokenizer(_Materialize.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
 
     class Generator(_Materialize.Generator):  # type: ignore[name-defined,misc]
         anonymous_sql = _make_anonymous_sql(_Materialize.Generator)
@@ -119,15 +92,73 @@ class Materialize(_Materialize):
 class RisingWave(_RisingWave):
     Parser = sqlglot_ext.ProvisaRisingWaveParser
 
+    class Tokenizer(_RisingWave.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
+
     class Generator(_RisingWave.Generator):  # type: ignore[name-defined,misc]
         anonymous_sql = _make_anonymous_sql(_RisingWave.Generator)
+
+
+# On sqlglot's own table, which the class below inherits: a writer registered on it later
+# (bind_style.register_writer) is read too.
+_DuckDB.Generator.TRANSFORMS.update(keyword_calls.DUCKDB_TRANSFORMS)
+
+
+def _holds_one_relation(node: exp.Expr) -> bool:
+    """Whether ``node`` is parentheses in a FROM around one relation that is no query, no join and
+    no pivot, at any depth of parentheses."""
+    if not isinstance(node, exp.Subquery):
+        return False
+    held = node.this
+    if held.args.get("joins") or held.args.get("pivots"):
+        return False
+    if isinstance(held, exp.Subquery):
+        return bool(held.args.get("alias")) or _holds_one_relation(held)
+    return isinstance(held, (exp.Table, exp.Lateral, exp.Unnest))
 
 
 class DuckDB(_DuckDB):
     Parser = sqlglot_ext.ProvisaDuckDBParser
 
+    class Tokenizer(_DuckDB.Tokenizer):  # type: ignore[name-defined,misc]
+        _init_core = _dollars_as_postgresql
+
     class Generator(_DuckDB.Generator):  # type: ignore[name-defined,misc]
+        """DuckDB's generator, each keyword that is a value written as a call (keyword_calls)."""
+
         lambda_sql = keyword_lambda_sql
+
+        def anonymous_sql(self, expression: exp.Anonymous) -> str:
+            written = keyword_calls.duckdb_macro_sql(self, expression)
+            return super().anonymous_sql(expression) if written is None else written
+
+        def dot_sql(self, expression: exp.Dot) -> str:
+            written = keyword_calls.duckdb_macro_sql(self, expression)
+            return super().dot_sql(expression) if written is None else written
+
+        def wrap(self, expression: exp.Expr | str) -> str:
+            """A relation alone in parentheses (``FROM (trips)``, ``FROM (unnest(l)) AS u(n)``)
+            without them: DuckDB 2.0.1 reads parentheses in a FROM around a query or a join only.
+            Where they carry an alias, it names a query of the relation, so it hides the
+            relation's own name and renames its columns as it did around the parentheses."""
+            if isinstance(expression, str) or not _holds_one_relation(expression):
+                return super().wrap(expression)
+            relation = self.sql(expression, "this")
+            if not expression.args.get("alias"):
+                return relation
+            # REQ-913: writer -- the DuckDB generator writes the relation's query once at emission.
+            return super().wrap(f"SELECT * FROM {relation}")
+
+        def neg_sql(self, expression: exp.Neg) -> str:
+            """-2147483648 as the integer it is on PostgreSQL: DuckDB 2.0.1 types it BIGINT, and
+            its functions of an INTEGER refuse one."""
+            written = super().neg_sql(expression)
+            number = expression.this.unnest()
+            least = isinstance(number, exp.Literal) and not number.is_string
+            if not least or number.name != "2147483648" or isinstance(expression.parent, exp.Cast):
+                return written
+            # REQ-913: writer -- the DuckDB generator writes the literal's type once at emission.
+            return f"CAST({written} AS INT)"
 
 
 class ProvisaOracleGenerator(_Oracle.Generator):  # type: ignore[name-defined,misc]
@@ -155,3 +186,9 @@ class Oracle(_Oracle):
     TIME_MAPPING = {**_Oracle.TIME_MAPPING, **oracle_dialect.ZONE_TIME_MAPPING}
     Parser = sqlglot_ext.ProvisaOracleParser
     Generator = ProvisaOracleGenerator
+
+
+def tokens(sql: str, dialect: str) -> list[Token]:  # REQ-913
+    """``sql``'s tokens, read by the dialect named ``dialect``: Provisa's own where it has one, as
+    this module registers them. Text that is always PostgreSQL's is read by pg_text.pg_tokens."""
+    return Dialect.get_or_raise(dialect).tokenize(sql)

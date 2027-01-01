@@ -131,6 +131,8 @@
     "errorSparqlQuery": "Saisissez la requête SPARQL qui produit les lignes de la table.",
     "errorQueryPreviewFirst": "Prévisualisez d'abord la requête pour connaître les colonnes et leurs types.",
     "previewFailed": "La prévisualisation a échoué : {{error}}",
-    "previewNoRows": "La prévisualisation n'a renvoyé aucune ligne."
+    "previewNoRows": "La prévisualisation n'a renvoyé aucune ligne.",
+    "modeListed": "Depuis la liste",
+    "modeDefined": "Définie ici"
   }
 }

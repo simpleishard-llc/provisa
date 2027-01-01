@@ -45,6 +45,8 @@ def test_a_crawl_reaches_the_file_adapter_under_the_adapters_own_names():
         "startUrls": ["https://example.test/a"],
         "maxDepth": 1,
         "linkSelector": "a.x",
+        # CVE-2026-111497: a crawl lands no Parquet file (parquet_brotli)
+        "allowedFileExtensions": ["csv", "tsv", "json", "xls", "xlsx", "docx", "pptx"],
     }
     assert "crawl" not in pr.build_model_json(_files())["schemas"][0]["operand"]
 

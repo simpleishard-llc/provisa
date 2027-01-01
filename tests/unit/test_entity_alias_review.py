@@ -175,9 +175,13 @@ async def test_a_closed_entitys_unmatched_name_is_suggested_when_its_best_candid
 async def test_a_name_found_in_text_near_a_hub_rows_name_is_suggested(con, blocked):  # noqa: F811
     _refresh(con, blocked, entity=PARTY)
     found = [
-        {"display_value": "Acme Widgetts", "confidence": 0.7},
-        {"display_value": "Acme Widgets", "confidence": 0.9},  # a hub row's own name: it matches
-        {"display_value": "Zephyr Holdings", "confidence": 0.9},  # near none
+        {"display_value": "Acme Widgetts", "confidence": 0.7, "resolved_to": []},
+        {
+            "display_value": "Acme Widgets",
+            "confidence": 0.9,
+            "resolved_to": [],
+        },  # a hub row's own name: it matches
+        {"display_value": "Zephyr Holdings", "confidence": 0.9, "resolved_to": []},  # near none
     ]
     evidence = await alias_review.near_mentions(_DuckStore(con), PARTY, found)
     assert {e.alias for e in evidence} == {"Acme Widgetts"}
@@ -185,6 +189,19 @@ async def test_a_name_found_in_text_near_a_hub_rows_name_is_suggested(con, block
     assert best.kind == "mention"
     assert dict(best.signals)["confidence"] == 0.7
     assert dict(best.signals)["similarity"] == pytest.approx(12 / 13, abs=1e-3)
+
+
+async def test_a_name_added_to_the_entity_is_suggested_for_the_row_it_is_near(con, blocked):  # noqa: F811
+    # REQ-2282 (amended 2026-12-26): it is a hub row of its own, and may be another's name still.
+    _refresh(con, blocked, entity=PARTY, found=[("acme widgetts", "Acme Widgetts")])
+    given = {
+        "display_value": "Acme Widgetts",
+        "confidence": 0.7,
+        "resolved_to": [{"entity": "party"}],
+    }
+    evidence = await alias_review.near_mentions(_DuckStore(con), PARTY, [given])
+    assert "Acme Widgets" in {e.canonical for e in evidence}
+    assert "Acme Widgetts" not in {e.canonical for e in evidence}
 
 
 # -- the review's endpoints -----------------------------------------------------------------------

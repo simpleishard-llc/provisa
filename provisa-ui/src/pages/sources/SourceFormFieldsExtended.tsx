@@ -27,6 +27,7 @@ import { SchemaRegistryAuthFields } from "./SchemaRegistryAuthFields";
 import { CloudDriveFields } from "./CloudDriveFields";
 import {
   API_AUTH_TYPES,
+  BACKEND_TYPE,
   BRAND_CARRIER,
   FILE_TRANSPORTS,
   FILES_PATH_PLACEHOLDER,
@@ -98,6 +99,7 @@ export function SourceFormFieldsExtended({
   heldBy,
   editingSourceId,
   onOpenHolder,
+  onNewSource,
   essential,
   cdc,
   setCdc,
@@ -176,10 +178,11 @@ export function SourceFormFieldsExtended({
   setRssPollInterval,
   rssUseSsl,
   setRssUseSsl,
-  onKaggleSourcesRegistered,
+  onKaggleSourceCreated,
 }: SourceFormFieldsProps) {
   // A kind whose tables land cannot be created without its Cache TTL (sourceKind).
-  const landsWithTtl = useCacheTtlRequired(form.type);
+  // Asked of the type the picker's entry registers as (REQ-2492).
+  const landsWithTtl = useCacheTtlRequired(BACKEND_TYPE[form.type]);
   const { t } = useTranslation();
   const namingConventions = useNamingConventions();
   const regionChoices = useRegionChoices();
@@ -270,7 +273,7 @@ export function SourceFormFieldsExtended({
       {form.type === "kaggle" && (
         <KaggleFormSection
           sourceIdHint={form.id}
-          onSourcesRegistered={onKaggleSourcesRegistered ?? (() => {})}
+          onSourceCreated={onKaggleSourceCreated ?? (() => {})}
         />
       )}
       <BrandFields
@@ -702,9 +705,7 @@ export function SourceFormFieldsExtended({
       {form.type === "wikipedia" && (
         <WikipediaFields fields={authFields} setFields={setAuthFields} /> // REQ-1960
       )}
-      {form.type === LOGS && (
-        <LogsFields fields={authFields} setFields={setAuthFields} onOpenHolder={onOpenHolder} />
-      )}
+      {form.type === LOGS && <LogsFields {...typed} {...{ onOpenHolder, onNewSource }} />}
       {!essential && <HeldLogSection {...{ form, setForm, sourceId: editingSourceId }} />}
       {form.type === "cloudops" && <CloudopsFields fields={authFields} setFields={setAuthFields} />}
       {form.type === "salesforce" && <SalesforceFields {...typed} />}

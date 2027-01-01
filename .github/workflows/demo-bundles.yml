@@ -7,7 +7,11 @@
 # the sandbox tier fetches <name>-latest when it opens a sandbox, and `start-ui-install.sh --demo
 # <name>` pulls it, so a demo updated here is served with no release and no redeploy.
 #
-# A push to main rebuilds only the demos it changed; a dispatch rebuilds the one it names, or every
+# A push to main rebuilds the demos it changed and every published demo whose newest bundle is older
+# than the demo (scripts/demo_image.py stale): a push's run that was cancelled or failed is made
+# good by the next one. The same check runs every night ahead of the nightly on main, whose
+# packaging dry run refuses a bundle older than its demo (run 51781719799: the run rebuilding 28
+# demos was cancelled before it built any, and nothing built them again). A dispatch rebuilds the one it names, or every
 # published demo (`all`). A version is never published twice (the push refuses one that exists).
 # Only a run on main moves <name>-latest: a dispatch on any other branch (a patch, a release)
 # publishes the bundle under its version alone.
@@ -25,6 +29,9 @@ on:
     branches: [main]
     paths:
       - "demo/named/**"
+  schedule:
+    # Three hours before "Nightly: main" pins its commit (nightly-main.yml, 05:00 UTC).
+    - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       demo:
@@ -42,6 +49,12 @@ on:
         type: string
         default: ""
 
+# One push's or night's run at a time: the next one plans once this one has published, so it does
+# not build the same demos again. Each dispatch is its own.
+concurrency:
+  group: demo-bundles-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'stale' }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -51,7 +64,8 @@ defaults:
     shell: bash
 
 jobs:
-  # Which demos this run builds: the dispatcher's one, or each published demo the push changed.
+  # Which demos this run builds: the dispatcher's one, or each published demo the push changed and
+  # each whose newest bundle is older than it.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -60,6 +74,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - if: github.event_name != 'workflow_dispatch'
+        uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
@@ -71,7 +89,11 @@ jobs:
           elif [ "$EVENT" = workflow_dispatch ]; then
             changed="$NAMED"
           else
-            changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- demo/named/ | cut -d/ -f3 | sort -u)"
+            changed="$(uv run --frozen python scripts/demo_image.py stale --commit "$GITHUB_SHA")"
+            if [ "$EVENT" = push ]; then
+              pushed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- demo/named/ | cut -d/ -f3)"
+              changed="$(printf '%s\n' "$changed" "$pushed" | sort -u)"
+            fi
           fi
           demos=()
           for name in $changed; do

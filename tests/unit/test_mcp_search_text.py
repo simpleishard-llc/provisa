@@ -308,6 +308,29 @@ def _view_row(kind, entity, table_id):
     }
 
 
+#: The columns of a domain's link view a mention is read from.
+LINK_COLUMNS = (
+    "source_table",
+    "source_column",
+    "raw_value",
+    "entity",
+    "hub_key",
+    "norm_value",
+    "score",
+)
+
+
+def _link_build(state, *, built_at: float | None) -> None:
+    """Register the build of the sales domain's link view, completed at ``built_at`` (None: not
+    completed yet)."""
+    from provisa.entities.served import LINKS, entity_view
+
+    mv_id = entity_view(LINKS, "sales").mv_id
+    state.mv_registry = {
+        mv_id: SimpleNamespace(id=mv_id, consistency="distributed", built_at=built_at)
+    }
+
+
 def _meta(table_id, name):
     return SimpleNamespace(table_id=table_id, domain_id="sales", display_name=name, field_name=name)
 
@@ -498,15 +521,6 @@ class TestCallerColumns:
         from provisa.vector.text_runtime import searchable
 
         state, _, _ = runtime
-        link_cols = (
-            "source_table",
-            "source_column",
-            "raw_value",
-            "entity",
-            "hub_key",
-            "norm_value",
-            "score",
-        )
         state.tables = [
             {
                 "id": 40,
@@ -516,16 +530,43 @@ class TestCallerColumns:
                 "domain_id": "sales",
             }
         ]
+        _link_build(state, built_at=1.0)
         columns, _ = await searchable(state, "analyst")
         assert [c.column.link for c in columns] == [None]
 
         ctx = state.contexts["analyst"]
         ctx.tables[4] = _meta(40, "entity_links")
-        ctx.physical_to_sql.update({(40, c): c for c in link_cols})
+        ctx.physical_to_sql.update({(40, c): c for c in LINK_COLUMNS})
         columns, _ = await searchable(state, "analyst")
         link = columns[0].column.link
         assert link is not None
         assert link.ref == exp.table_("entity_links", db="sales", quoted=True)
+
+    async def test_a_search_before_the_link_views_first_build_answers_with_no_mentions(
+        self, runtime
+    ):
+        """REQ-2281, REQ-2282: a domain's link view is registered with the column's tag and built
+        in the background after it; until its build is recorded a read of it is refused
+        (ViewAgeUnknown), so a search in between reads nothing of it and answers its hits."""
+        from provisa.entities.served import LINKS
+        from provisa.vector.text_runtime import search_as
+
+        state, holder, sent = runtime
+        holder["store"] = await _store()
+        state.tables.append({**_view_row(LINKS, "sales", 40), "domain_id": "sales"})
+        ctx = state.contexts["analyst"]
+        ctx.tables[4] = _meta(40, "entity_links")
+        ctx.physical_to_sql.update({(40, c): c for c in LINK_COLUMNS})
+
+        _link_build(state, built_at=None)
+        found = await search_as(state, "analyst", QUESTION, k=3)
+        assert found["hits"] and all(h["mentions"] == [] for h in found["hits"])
+        assert sent and not [s for s in sent if "entity_links" in s]
+
+        _link_build(state, built_at=1.0)
+        sent.clear()
+        await search_as(state, "analyst", QUESTION, k=3)
+        assert [s for s in sent if "entity_links" in s]
 
 
 class TestWildcardSelection:

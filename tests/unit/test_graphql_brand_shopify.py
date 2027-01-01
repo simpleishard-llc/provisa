@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import respx
+from fastapi import Request
 from graphql import parse
 
 import provisa.api.app  # noqa: F401  -- says at import whether the deployment holds many orgs
@@ -289,6 +290,7 @@ def plane(monkeypatch):
         return None
 
     state = SimpleNamespace(
+        auth_middleware_active=False,  # no sign-in configured (AppState.auth_middleware_active)
         model_db=SimpleNamespace(acquire=acquire),
         graphql_remote_sources=held_remote({}),
         multitenancy=False,
@@ -298,8 +300,14 @@ def plane(monkeypatch):
     monkeypatch.setattr(app, "_rebuild_schemas", no_rebuild)
     monkeypatch.setattr(source_repo, "owned_if_reconnected", as_given)
     monkeypatch.setattr("provisa.core.secrets_store.put_in_request_org", put_in_request_org)
+    monkeypatch.setattr("provisa.core.secrets_store.request_org", lambda: (None, "default"))
     monkeypatch.setattr("provisa.api.admin._code_source_registration.record_code", record_code)
     return SimpleNamespace(state=state, conn=conn, vault=vault, recorded=recorded)
+
+
+def _request() -> Request:
+    """A request of a deployment with no sign-in: every right check admits it."""
+    return Request({"type": "http", "headers": []})
 
 
 def _add_request(**over):
@@ -322,7 +330,7 @@ async def test_adding_a_shopify_source_checks_the_token_at_the_store_and_registe
     route = respx.post(STORE_URL).mock(
         return_value=httpx.Response(200, json={"data": {"shop": {"name": "Acme"}}})
     )
-    added = await _register_branded_source(None, _add_request())  # type: ignore[arg-type]
+    added = await _register_branded_source(_request(), _add_request())
 
     sent = route.calls[0].request
     assert sent.headers["x-shopify-access-token"] == "shpat_x"
@@ -360,7 +368,7 @@ async def test_a_store_name_shopify_does_not_take_is_refused_before_anything_is_
     route = respx.route().mock(return_value=httpx.Response(500))
     with pytest.raises(ApiError) as refused:
         await _register_branded_source(
-            None,  # type: ignore[arg-type]
+            _request(),
             _add_request(setup={"store": "acme.evil.example"}),
         )
     assert refused.value.code == "graphql_remote.setup_invalid"
@@ -378,7 +386,7 @@ async def test_a_token_the_store_rejects_is_not_added(plane):
         )
     )
     with pytest.raises(ApiError) as refused:
-        await _register_branded_source(None, _add_request())  # type: ignore[arg-type]
+        await _register_branded_source(_request(), _add_request())
     assert refused.value.code == "graphql_remote.credential_rejected"
     assert not plane.conn.rows and "my-shop" not in plane.state.graphql_remote_sources
     assert not plane.vault and not plane.recorded

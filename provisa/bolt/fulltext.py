@@ -15,6 +15,9 @@ A graph tool's search box (Bloom's, Linkurious's) lists the full-text indexes (`
 ``SHOW INDEXES``) and searches through them with ``db.index.fulltext.queryNodes`` and
 ``db.index.fulltext.queryRelationships``. Here:
 
+* **One listing.** ``SHOW INDEXES`` and ``db.indexes()`` list every index the principal can use:
+  the graph session's own and the built-in ones on its tables, marked so (REQ-2176,
+  provisa.ephemeral.indexes), then the role's full-text indexes.
 * **Node indexes.** A node label has one full-text index when the role may search any of its
   table's columns the model indexes for text (``provisa.search_text``'s columns: tagged
   ``natural_language``, read plainly by the role, its key read plainly; :func:`provisa.vector.
@@ -44,15 +47,18 @@ The answers need not be Lucene's hits or scores: they keep Neo4j's contract (mai
 2026-12-22, CONTRACT, NOT EQUIVALENCE).
 """
 
-# Requirements: REQ-2167, REQ-2282
+# Requirements: REQ-2167, REQ-2176, REQ-2282
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.bolt import lucene
+
+if TYPE_CHECKING:
+    from provisa.compiler.temp_tables import TempSession
 
 QUERY_NODES = "db.index.fulltext.queryNodes"
 QUERY_RELATIONSHIPS = "db.index.fulltext.queryRelationships"
@@ -60,12 +66,14 @@ QUERY_RELATIONSHIPS = "db.index.fulltext.queryRelationships"
 NAME_SUFFIX = "_fulltext"
 REL_NAME_SUFFIX = "_rel_fulltext"
 INDEX_PROVIDER = "fulltext-1.0"
+RANGE_PROVIDER = "range-1.0"
 NODE = "NODE"
 RELATIONSHIP = "RELATIONSHIP"
 #: The options a query honours.
 OPTIONS = ("skip", "limit")
 
-#: SHOW INDEXES' columns (Neo4j 5).
+#: SHOW INDEXES' columns: Neo4j 5's, then the session table an index is on (null for a full-text
+#: one) and whether it is built in (REQ-2176).
 SHOW_COLUMNS = [
     "id",
     "name",
@@ -79,6 +87,8 @@ SHOW_COLUMNS = [
     "owningConstraint",
     "lastRead",
     "readCount",
+    "table",
+    "builtIn",
 ]
 #: db.indexes()' columns (Neo4j 4).
 DB_INDEXES_COLUMNS = [
@@ -297,6 +307,8 @@ def show_rows(indexes: list[TextIndex]) -> list[list[Any]]:
             None,
             None,
             0,
+            None,
+            False,
         ]
         for i in indexes
     ]
@@ -318,6 +330,58 @@ def db_indexes_rows(indexes: list[TextIndex]) -> list[list[Any]]:
             INDEX_PROVIDER,
         ]
         for i in indexes
+    ]
+
+
+async def _session_indexes(session: TempSession | None, state: Any) -> list[dict[str, Any]]:
+    """The graph session's own indexes and the built-in ones on its tables, as the session lists
+    them (REQ-2176)."""
+    from provisa.ephemeral.indexes import index_statement
+
+    if session is None:
+        return []
+    return (await index_statement("SHOW INDEXES", None, session, state)).rows
+
+
+def _session_show_rows(held: list[dict[str, Any]]) -> list[list[Any]]:
+    """SHOW INDEXES' rows of the session's indexes ``held``."""
+    return [
+        [
+            _index_id(i["name"]),
+            i["name"],
+            "ONLINE",
+            100.0,
+            i["type"],
+            i["entityType"],
+            i["labelsOrTypes"],
+            i["properties"],
+            RANGE_PROVIDER,
+            None,
+            None,
+            0,
+            i["table"],
+            i["builtIn"],
+        ]
+        for i in held
+    ]
+
+
+def _session_db_indexes_rows(held: list[dict[str, Any]]) -> list[list[Any]]:
+    """db.indexes()' rows of the session's indexes ``held``."""
+    return [
+        [
+            _index_id(i["name"]),
+            i["name"],
+            "ONLINE",
+            100.0,
+            "UNIQUE" if i["builtIn"] and i["name"].startswith("key__") else "NONUNIQUE",
+            i["type"],
+            i["entityType"],
+            i["labelsOrTypes"],
+            i["properties"],
+            RANGE_PROVIDER,
+        ]
+        for i in held
     ]
 
 
@@ -361,28 +425,26 @@ def _yielded(
 
 
 async def listing(
-    statement: str, state: Any, role_id: str, *, session_held: bool = False
+    statement: str, state: Any, role_id: str, *, session: TempSession | None = None
 ) -> tuple[list[str], list[list[Any]]] | None:
-    """``statement``'s answer when it lists indexes -- ``SHOW [ALL | FULLTEXT] INDEXES`` or
-    ``CALL db.indexes()`` -- the role's full-text indexes; another kind of index listed (``SHOW
-    RANGE INDEXES``) has none. None for any other statement, and for ``SHOW [ALL] INDEXES`` while
-    the graph session holds objects of its own (``session_held``), which lists the session's own
-    indexes (REQ-2176, provisa.ephemeral.indexes)."""
+    """``statement``'s answer when it lists indexes, None for any other statement. ``SHOW [ALL]
+    INDEXES`` and ``CALL db.indexes()`` list every index the principal can use: those of its graph
+    ``session`` (REQ-2176), then the role's full-text ones. A kind asked for lists its own:
+    ``FULLTEXT`` the full-text ones, ``RANGE`` or ``BTREE`` the session's, any other none."""
     # REQ-913: client-statement the client's index listing, read where it enters (Cypher, not SQL)
     shown = _SHOW_RE.match(statement)
     if shown is not None:
         kind = (shown.group("kind") or "ALL").upper()
-        if session_held and kind == "ALL":
-            return None
+        held = await _session_indexes(session, state) if kind in ("ALL", "RANGE", "BTREE") else []
         indexes = await text_indexes(state, role_id) if kind in ("ALL", "FULLTEXT") else []
-        return _yielded(statement, shown.group("more"), SHOW_COLUMNS, show_rows(indexes))
+        rows = _session_show_rows(held) + show_rows(indexes)
+        return _yielded(statement, shown.group("more"), SHOW_COLUMNS, rows)
     # REQ-913: client-statement the client's index listing, read where it enters (Cypher, not SQL)
     called = _DB_INDEXES_RE.match(statement)
     if called is not None:
-        indexes = await text_indexes(state, role_id)
-        return _yielded(
-            statement, called.group("more"), DB_INDEXES_COLUMNS, db_indexes_rows(indexes)
-        )
+        rows = _session_db_indexes_rows(await _session_indexes(session, state))
+        rows += db_indexes_rows(await text_indexes(state, role_id))
+        return _yielded(statement, called.group("more"), DB_INDEXES_COLUMNS, rows)
     return None
 
 

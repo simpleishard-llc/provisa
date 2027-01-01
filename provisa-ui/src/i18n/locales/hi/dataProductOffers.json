@@ -94,7 +94,7 @@
     "consumerKind_person": "एक व्यक्ति",
     "consumerKind_team": "एक टीम",
     "consumerKind_data_product": "कोई अन्य डेटा प्रोडक्ट",
-    "consumerKind_agent": "एक एजेंट",
+    "consumerKind_agent": "एक AI क्लाइंट",
     "bidPurpose": "उद्देश्य",
     "bidPurposeHint": "ऑफ़र के बताए गए उपयोग से शुरू होता है; बताएँ कि यह अनुरोध किसलिए है।",
     "agreeToTerms": "मैं इस ऑफ़र की उपयोग की शर्तों से सहमत हूँ",

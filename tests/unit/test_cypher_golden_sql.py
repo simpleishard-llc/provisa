@@ -99,6 +99,9 @@ _ADDED_AFTER_THE_SPLIT = frozenset(
         "relation_kind",  # REQ-2371: the declaring relationship's kind, read by SPARQL's reasoner
         "source_types",  # REQ-1586: a junction pair's types, cast where not coercible
         "target_types",  # REQ-1586
+        "published",  # REQ-040: the name each stored column is published under, which a read writes
+        "source_published",  # REQ-040
+        "target_published",  # REQ-040
         "memo",  # REQ-2403: what requests keep with the map once built; empty as it is built
     }
 ) | frozenset(
@@ -216,9 +219,11 @@ def _with_field_names(value, renames):
 # declares id its primary key in the e2e and perf models, where the split's model declared none.
 # REQ-2281 (2eaacc3de6, 2026-12-18): the worldcup model keys world_cups on year, the key its
 # entity's groundings locate a row by, where the split's model declared none.
+# REQ-603 (2027-01-01): the perf model registers id as the key of its pets and users, which a walk
+# the relationship guard follows starts from, where the split's model declared none.
 # These are the primary keys each model declared so; the comparison expects them.
 _KEYS_DECLARED_AFTER_THE_SPLIT = {
-    "bench:perf": {"S__Employees": ["id"]},
+    "bench:perf": {"S__Employees": ["id"], "PS__Pets": ["id"], "PS__Users": ["id"]},
     "e2e": {"S__Employees": ["id"]},
     "tour:worldcup": {"W__WorldCups": ["year"]},
 }
@@ -287,6 +292,33 @@ def _with_relationships(value, declared):
     return (name, {**fields, "relationships": relationships, "aliases": aliases})
 
 
+# REQ-2475 (2026-12-28): the shelter's staff tables hold the SSN as a column of its own, where the
+# captured maps have it inside the contact object. By model, the labels and columns declared since.
+_COLUMNS_DECLARED_AFTER_THE_SPLIT = {
+    "bench:perf": {"S__Employee": ["ssn"], "S__Employees": ["ssn"]},
+    "e2e": {"S__Employee": ["ssn"], "S__Employees": ["ssn"]},
+}
+
+
+def _with_columns(value, columns):
+    """A CypherLabelMap _structure whose named nodes hold each column of ``columns`` too, served
+    under its own name."""
+    name, fields = value
+    nodes = dict(fields["nodes"])
+    for label, added in columns.items():
+        kind, node = nodes[label]
+        own = {c: c for c in added}
+        nodes[label] = (
+            kind,
+            {
+                **node,
+                "properties": {**node["properties"], **own},
+                "physical_properties": {**node["physical_properties"], **own},
+            },
+        )
+    return (name, {**fields, "nodes": nodes})
+
+
 @pytest.mark.parametrize("origin", sorted(_MODEL_MAPS))
 def test_each_models_label_map_is_built_as_before_the_split(origin):
     config = _MODELS.get(origin) or f"demo/named/{origin.split(':', 1)[1]}/config.yaml"
@@ -298,4 +330,5 @@ def test_each_models_label_map_is_built_as_before_the_split(origin):
     expected = _with_relationships(
         expected, _RELATIONSHIPS_DECLARED_AFTER_THE_SPLIT.get(origin, [])
     )
+    expected = _with_columns(expected, _COLUMNS_DECLARED_AFTER_THE_SPLIT.get(origin, {}))
     assert built == expected

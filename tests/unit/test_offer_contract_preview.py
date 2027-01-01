@@ -70,6 +70,7 @@ def demo(monkeypatch) -> tuple[RoleState, dict, dict[str, dict]]:
             "source_id": t["source_id"],
             "domain_id": t["domain_id"],
             "table_name": t["table"],
+            "computed_columns": [],
             "alias": t.get("alias"),
             "columns": [
                 {

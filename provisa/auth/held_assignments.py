@@ -30,7 +30,7 @@ only as a scope its owner still holds, on every transport, and a scope the owner
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -101,22 +101,15 @@ def live_scopes(identity: Any, held: Iterable[str]) -> list[str] | None:  # REQ-
     return [s for s in scopes if s in held]
 
 
-async def mirrored_claims(db_pool: Any, user_id: str) -> list[RoleAssignment]:  # REQ-1263
-    """The role claims ``user_id``'s identity provider sent at their last sign-in, as the org bound
-    now mirrors them (``user_idp_roles``; provisa.entitlements.roles.mirror_idp_roles). Where
-    roles come from the sign-in's claims, a personal access token carries no sign-in of its own:
-    these are what its owner holds."""
-    from sqlalchemy import select
+def owner_claims(identity: AuthIdentity) -> list[RoleAssignment]:  # REQ-1263
+    """The role claims the identity provider gives a personal access token's owner, as they stood
+    when the token was validated (``AuthProvider.with_owner_lists``): the provider's answer now, or
+    their last sign-in's. Where roles come from the sign-in's claims, a token carries no sign-in of
+    its own: these are what its owner holds."""
+    from provisa.auth.role_mapping import resolve_assignments
 
-    from provisa.core.schema_org import user_idp_roles
-
-    async with db_pool.acquire() as conn:
-        rows = await conn.execute_core(
-            select(user_idp_roles.c.role_id, user_idp_roles.c.domain_id)
-            .where(user_idp_roles.c.user_id == user_id)
-            .order_by(user_idp_roles.c.role_id, user_idp_roles.c.domain_id)
-        )
-        return [RoleAssignment(role_id=r.role_id, domain_id=r.domain_id) for r in rows.fetchall()]
+    assert identity.owner_roles is not None  # a token acts once its owner has been asked about
+    return resolve_assignments(replace(identity, roles=identity.owner_roles))
 
 
 async def read_held(
@@ -125,14 +118,14 @@ async def read_held(
     """What ``identity``'s principal holds in the org bound now, before :func:`settle`: from
     ``source`` (``auth.assignments_source``), the control plane's assignments or the sign-in's
     role claims. A personal access token's are its owner's: the same assignments, or the claims
-    the owner's last sign-in carried (:func:`mirrored_claims`)."""
+    their identity provider gives them (:func:`owner_claims`)."""
     from provisa.auth.role_mapping import resolve_assignments
 
     if source == PROVISA:
         return await read_assignments(db_pool, identity, default_assignments)
     if token_scopes(identity) is None:
         return resolve_assignments(identity)
-    return await mirrored_claims(db_pool, identity.user_id)
+    return owner_claims(identity)
 
 
 def dedup(assignments: list[RoleAssignment]) -> list[RoleAssignment]:
@@ -280,6 +273,9 @@ class SignIn:
     acts_as: str
     may_name: list[str]
     ends: datetime | None  # REQ-2077: when the first of the grants read for it ends
+    # Every role held, whether or not the transport lets it be named: what acting as every role
+    # held is counted over (REQ-1528).
+    held: tuple[str, ...]
 
 
 async def sign_in_roles(
@@ -324,13 +320,13 @@ async def sign_in(
             from provisa.security.role_probe import NOT_PERMITTED
 
             raise PermissionError(NOT_PERMITTED)
-        return SignIn(live[0], live, ends)
+        return SignIn(live[0], live, ends, tuple(live))
     if provisa_held:
         if not held:
             raise NoRoleHeld(identity.user_id)
         if mapped not in held:
             mapped = held[0]
-    return SignIn(mapped, [mapped, *[r for r in held if r != mapped]], ends)
+    return SignIn(mapped, [mapped, *[r for r in held if r != mapped]], ends, tuple(held))
 
 
 def default_request(
@@ -345,13 +341,56 @@ def default_request(
     its scopes its owner still holds (REQ-1263)."""
     if token_scopes(identity) is not None:
         return acts_as
+    held = roles_held(state, identity, may_name)
+    return ",".join(held) if len(held) > 1 else acts_as
+
+
+def roles_held(state: Any, identity: AuthIdentity, may_name: Iterable[str]) -> list[str]:
+    """The roles a sign-in holds, of those it may name (:func:`sign_in_roles`): all but a role its
+    claims are mapped to that they do not name, as the HTTP API counts them. A personal access
+    token's are its live scopes, which are all it may name."""
     held = list(dict.fromkeys(may_name))
-    if (state.auth_config or {}).get("assignments_source", CLAIMS) != PROVISA:
+    if (
+        token_scopes(identity) is None
+        and (state.auth_config or {}).get("assignments_source", CLAIMS) != PROVISA
+    ):
         from provisa.auth.role_mapping import resolve_assignments
 
         claimed = {a.role_id for a in resolve_assignments(identity)}
         held = [r for r in held if r in claimed]
-    return ",".join(held) if len(held) > 1 else acts_as
+    return held
+
+
+def acts_as_all(state: Any, acting: Iterable[str], held: Iterable[str]) -> bool:  # REQ-1528
+    """Whether a call acting as the roles ``acting`` acts as every role its principal holds
+    (``held``), which is when owning its environment adds rights. Counted as the HTTP API counts
+    them: the data-plane roles the environment bound defines, one that reaches no domain too."""
+    from provisa.security.rights import is_control_plane_role
+
+    return {r for r in held if r in state.roles and not is_control_plane_role(r, state.roles)} <= (
+        set(acting)
+    )
+
+
+def settle_acting(
+    state: Any, identity: AuthIdentity, role: str, named: str | None, held: Iterable[str]
+) -> None:  # REQ-1528
+    """Settle on ``identity`` whether a call that named ``named``, and so acts as ``role``, acts as
+    every role ``held``. Asked where the roles named are known: a role reaching no domain is no
+    member of the role a set acts as, so naming the other one alone and naming both act as one
+    role. A person naming none acts as all they hold, whichever role their claims are mapped to; a
+    personal access token as one scope (REQ-1263)."""
+    from provisa._encoders.token import role_names
+    from provisa.security.rights import members_of
+
+    names = role_names(named or "")
+    if names:
+        everything = acts_as_all(state, names, held)
+    elif token_scopes(identity) is None:
+        everything = True
+    else:
+        everything = acts_as_all(state, members_of(role), held)
+    identity.acts_as, identity.acts_as_all = role, everything
 
 
 async def may_act_cross_org(state: Any, identity: AuthIdentity) -> bool:  # REQ-1337, REQ-802

@@ -8,24 +8,24 @@
       "states": "De {{from}} à {{to}} :"
     },
     "instance": {
-      "entity": "Entité",
-      "entityPlaceholder": "Choisir une entité",
       "record": "Rechercher un enregistrement",
       "recordPlaceholder": "Nom, alias ou identifiant",
       "recordMore": "D'autres enregistrements correspondent : saisissez une plus grande partie du nom.",
       "searching": "Recherche...",
       "noRecord": "Aucun enregistrement ne correspond.",
       "gone": "Cet enregistrement n'existe pas, ou vous ne pouvez pas le lire.",
-      "backToMap": "Retour à la carte",
       "graphLabel": "{{name}} et ses voisins",
       "expand": "Développer",
       "collapse": "Réduire",
-      "showOnMap": "Afficher sur la carte",
+      "showOnMap": "Afficher dans l'ERD",
       "edges": "arêtes : {{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "Plus de {{type}}",
       "moreEdges": "Afficher plus",
       "hint": "Double-cliquez sur un enregistrement pour le développer ou le réduire",
+      "noRelationships": "{{entity}} n'a aucune relation avec d'autres entités.",
+      "addRelationship": "Ajoutez-en une sur la page Relations.",
+      "noConnections": "{{name}} n'est relié à aucun autre enregistrement.",
       "pickHint": "Choisissez un enregistrement ou une ligne pour en voir les détails.",
       "fromRelationship": "De la relation"
     }

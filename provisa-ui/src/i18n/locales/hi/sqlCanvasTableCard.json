@@ -4,7 +4,10 @@
     "toggleColumn": "कॉलम {{columnName}} का चयन टॉगल करें",
     "connectColumn": "{{columnName}} से संबंध शुरू करें",
     "allColumns": "सभी कॉलम ({{total}} में से {{selected}})",
+    "aliasTitle": "SQL में उपनाम: {{alias}}",
     "unjoined": "{{tables}} अन्य तालिकाओं से जुड़ी नहीं है",
-    "joinsUnavailable": "इस भूमिका द्वारा लिखे जा सकने वाले जॉइन पढ़े नहीं जा सके: {{reason}}"
+    "joinsUnavailable": "इस भूमिका द्वारा लिखे जा सकने वाले जॉइन पढ़े नहीं जा सके: {{reason}}",
+    "notConnected": "जुड़ी नहीं है",
+    "notConnectedMeans": "जब तक यह तालिका जोड़ी नहीं जाती, इसकी हर पंक्ति अन्य तालिकाओं की हर पंक्ति के साथ मिलाई जाती है।"
   }
 }

@@ -25,8 +25,9 @@ deployment's demo: its sources are the operator's, so they may be on the test's 
 (REQ-2006). Two environments of one org: the deployment's own, on DuckDB, with another table flagged
 in its environment ``branch``.
 
-A configuration is applied by the deployment's configured superuser, who acts in the org it names
-(REQ-1935): no one else holds the deployment's settings inside an organization (REQ-1327)."""
+The deployment's configuration, the policy's address with it, is applied by its operator in the
+deployment's own org. No one holds the deployment's settings inside another org (REQ-1297, REQ-1327),
+so acme's flags are applied by acme's own administrator, as a configuration of its model alone."""
 
 # Requirements: REQ-203, REQ-204, REQ-247
 
@@ -201,6 +202,13 @@ class _Deployment:
             }
             for table, source in _TABLES.items()
         ]
+        if org == _ORG:
+            assert env is None
+            self._apply_to_acme(config)
+        else:
+            self._apply_to_the_deployment(config, env)
+
+    def _apply_to_the_deployment(self, config: dict[str, Any], env: str | None) -> None:
         # pgwire admits no one without it; each person here acts as a role they hold.
         config["auth"]["default_role"] = "analyst"
         config["auth"]["approval_hook"] = {
@@ -213,12 +221,32 @@ class _Deployment:
             "PUT",
             "/admin/config",
             token=self.operator,
-            org=org,
+            org=self.boot.org_id,
             body=yaml.safe_dump(config).encode(),
             env=env,
         )
         said = tenancy.said(self.boot, "apply the configuration", status, text)
         assert status == 200 and json.loads(text)["success"] is True, said
+
+    def _apply_to_acme(self, config: dict[str, Any]) -> None:
+        """By carol, its org_admin: the model alone, and its sources' password as itself, since an
+        org's member names no variable of the server's environment (REQ-1557)."""
+        sections = ("sources", "domains", "naming", "tables", "roles")
+        model = {section: config[section] for section in sections}
+        for source in model["sources"]:
+            source["password"] = source_login.password()
+        status, text = self.http(
+            "POST",
+            "/admin/import/hasura/apply",
+            token=self.carol,
+            org=_ORG,
+            role=_ROLE,
+            body={"config_yaml": yaml.safe_dump(model)},
+        )
+        said = tenancy.said(self.boot, "apply acme's configuration", status, text)
+        assert status == 200, said
+        summary = json.loads(text)["summary"]
+        assert (summary["sources"], summary["tables"]) == (2, len(_TABLES)), said
 
     def admin(self, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
         """What the admin API answers the founder in the environment ``branch``."""

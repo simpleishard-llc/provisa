@@ -45,7 +45,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pyarrow as pa
-import sqlglot
 from buenavista import postgres as bv
 from buenavista.core import (
     BVType,
@@ -57,6 +56,9 @@ from buenavista.core import (
     wire_type_name,
 )
 from sqlglot import exp
+
+from provisa.pgcatalog_core import statements
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 # beside this program, in the image
 residual = importlib.import_module("residual")
@@ -226,6 +228,26 @@ class Catalog:
         self._lock = threading.Lock()
         self.db = residual.bounded_database()  # capped by the host's bounds (REQ-2006)
         self.oids = pgcatalog.build(self.db, names, schemas)
+        #: The function each of the catalog's tables reads, by (schema, table name) (REQ-2486).
+        self.relations = {
+            (schema, relation): function
+            for schema, relation, function in pgcatalog.placements(names, schemas)
+        }
+
+    def reads(self, table: exp.Table) -> tuple[str, str] | None:
+        """The function a statement's ``table`` reads and the name it is read as there; None for
+        a table of the catalog's own. A table named with no schema is one of the connection's."""
+        found = {
+            (self.relations[(schema, table.name)], table.name)
+            for schema in ((table.db,) if table.db else self.schemas)
+            if (schema, table.name) in self.relations
+        }
+        if len(found) > 1:
+            raise ValueError(
+                f"table {table.name!r} is in more than one of the schemas {list(self.schemas)}: "
+                "name its schema"
+            )
+        return next(iter(found), None)
 
     def answered(self, function: str, rows: int) -> None:
         with self._lock:
@@ -270,11 +292,10 @@ def schemas_of(params: dict[str, str]) -> tuple[str, ...]:
 
 def split(text: str) -> list[str]:
     """A simple query's statements, at the semicolons outside its literals and comments."""
-    from sqlglot.dialects.postgres import Postgres
     from sqlglot.tokens import TokenType
 
     out, start = [], 0
-    for token in Postgres().tokenize(text):
+    for token in pg_tokens(text):
         if token.token_type == TokenType.SEMICOLON:
             out.append(text[start : token.start])
             start = token.end + 1
@@ -540,19 +561,19 @@ class FrontSession(Session):
             return SimpleQueryResult(name, _SHOWN.get(name.lower(), ""), BVType.TEXT)
         # REQ-913: client-statement -- the engine's statement enters the sidecar as PostgreSQL
         # text; parsed once here, and its read of a function hands residual the tree.
-        tree = sqlglot.parse_one(sql, read="postgres")
-        functions = [
-            t.name
-            for t in tree.find_all(exp.Table)
-            if t.name in self.catalog.names and t.db in ("", *self.catalog.schemas)
-        ]
+        tree = statements.parse(sql)
+        functions = {
+            read for read in (self.catalog.reads(t) for t in tree.find_all(exp.Table)) if read
+        }
         if not functions:
             return ArrowResult(self.catalog.query(tree, params))
-        if len(set(functions)) != 1:
+        if len(functions) != 1:
             raise ValueError(
-                f"a statement reads one function's table at a time; this one reads {sorted(set(functions))}"
+                "a statement reads one function's table at a time; this one reads "
+                f"{sorted(f for f, _ in functions)}"
             )
-        return self._read(functions[0], _bound(tree, params))
+        ((function, relation),) = functions
+        return self._read(function, relation, _bound(tree, params))
 
     def _cursor_statement(self, sql: str, params: list | None) -> QueryResult | None:
         """DECLARE, FETCH and CLOSE of a cursor (postgres_fdw reads a foreign table through
@@ -592,15 +613,17 @@ class FrontSession(Session):
             return StatusResult("CLOSE CURSOR")
         return None
 
-    def _read(self, function: str, tree: exp.Expr) -> "ArrowResult":
+    def _read(self, function: str, relation: str, tree: exp.Expr) -> "ArrowResult":
+        """``function``'s rows, read as the statement's table ``relation`` (REQ-2486: a function
+        bound to a relation is read under that relation's name, not its own)."""
         table = self.catalog.names[function]
         # Its inputs are the statement's own conditions on its parameters' columns; what it asks
         # of the rows is the function's read context (REQ-2100).
-        given = residual.nf_given(tree, function)
+        given = residual.nf_given(tree, relation)
         parameters = table["parameters"]
         names = [p["parameter"] for p in parameters]
         args = [_wire(given.get(p["parameter"]), p["type"]) for p in parameters]
-        context = residual.read_context(tree, function, [c["name"] for c in table["columns"]])
+        context = residual.read_context(tree, relation, [c["name"] for c in table["columns"]])
         schema = pa.ipc.open_stream(pa.py_buffer(base64.b64decode(table["schema"]))).schema
         catalog = self.catalog
 
@@ -635,7 +658,7 @@ class FrontSession(Session):
             ),
         )
         self.worker.settle_bounds()  # REQ-2267: a sidecar's DuckDB under the bounds as they are now
-        reader = residual.answer(tree, function, residual.with_arguments(rows, arguments))
+        reader = residual.answer(tree, relation, residual.with_arguments(rows, arguments))
         return ArrowResult(reader, _cancel=counted_gen.close)
 
 

@@ -37,6 +37,7 @@ import { discoversColumns, isCheckerSource } from "./tableSectionFields";
 import { DiscoverColumnsField } from "./DiscoverColumnsField";
 import { TableIdentitySection } from "./TableIdentitySection";
 import { TableAssociationsSection } from "./TableAssociationsSection";
+import { MaterializeRequestNotice } from "../../components/requests/MaterializeRequestNotice";
 import { TableLoadSection } from "./TableLoadSection";
 import { TableQuerySection } from "./TableQuerySection";
 import { TableQualitySection } from "./TableQualitySection";
@@ -76,6 +77,8 @@ interface TableEditFormProps {
   handleSaveEdit: () => void;
   /** What the page has to say of a save that did not go through; shown with Save and Cancel. */
   problem?: string | null;
+  /** The column the last Save was refused over: its page of the columns opens (REQ-2367). */
+  refusedColumn?: { column: string } | null;
   /** Whether anything of the table has been changed since the form opened. */
   dirty?: boolean;
   updateEditCol: UpdateEditCol;
@@ -115,6 +118,7 @@ export function TableEditForm({
   cancelEditing,
   handleSaveEdit,
   problem,
+  refusedColumn,
   dirty = false,
   updateEditCol,
   hidingOnly = false,
@@ -222,6 +226,27 @@ export function TableEditForm({
           {t("tableEditForm.hidingOnlyNote")}
         </Alert>
       )}
+      {isView && !hidingOnly && (
+        <MaterializeRequestNotice
+          view={
+            editingTable.materialize
+              ? {
+                  domainId: editingTable.domainId,
+                  ...(editingTable.viewMetrics
+                    ? {
+                        viewMetrics: {
+                          metrics: editingTable.viewMetrics.metrics,
+                          dimensions: editingTable.viewMetrics.dimensions,
+                          filters: editingTable.viewMetrics.filters,
+                        },
+                      }
+                    : { viewSql: editingTable.viewSql }),
+                  tableId: savedTable?.id ?? null,
+                }
+              : null
+          }
+        />
+      )}
       {/* The same seven sections as the read view, when the table is created and when it is
           edited. To a caller who may change only how columns are hidden the first five show
           read-only; Columns is theirs to edit. */}
@@ -312,6 +337,12 @@ export function TableEditForm({
           <ProseColumnsField
             single
             tables={[textTable]}
+            // REQ-2282 (ESTIMATE): a table over several files is not counted file by file.
+            where={
+              editingTable.fileGlob
+                ? undefined
+                : { sourceId: editingTable.sourceId, schemaName: editingTable.schemaName }
+            }
             onChange={(_table, change) =>
               setEditingTable({
                 ...editingTable,
@@ -361,6 +392,7 @@ export function TableEditForm({
           }
           scanTableId={creating ? undefined : editingTable.id}
           describeColumn={describeCol}
+          refusedColumn={refusedColumn}
           onComputedChange={
             hidingOnly
               ? undefined

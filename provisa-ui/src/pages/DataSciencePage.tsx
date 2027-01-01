@@ -727,6 +727,7 @@ function PythonTab({
                 onClick={() => void run()}
                 disabled={status !== "ready"}
                 loading={status === "running"}
+                data-changes="true"
                 data-testid="data-science-run"
               >
                 {t("dataScience.run")}
@@ -779,27 +780,26 @@ function PythonTab({
           </>
         }
         results={
-          <ResultPanel
-            testId="data-science-output-pane"
-            title={t("dataScience.output")}
-            actions={
-              output !== null && (
-                <Group gap={4} data-testid="data-science-output-controls">
-                  <CopySymbolButton text={outputText(output)} title={t("dataScience.copyOutput")} />
-                </Group>
-              )
-            }
-          >
-            <Box p="md">
-              {failure !== null && (
-                <Alert color="red" data-testid="data-science-failure">
-                  <Code block>{failure}</Code>
-                </Alert>
-              )}
-              {noQuery && <NoQueryMessage testId="data-science-no-query" />}
-              {output !== null && <RunOutput output={output} />}
-            </Box>
-          </ResultPanel>
+          // REQ-2431: the output's own command floats over the output panel's corner, which does
+          // not scroll with a long output.
+          <div className={`ds-output ${HOVER_BAR_HOST}`}>
+            <ResultPanel testId="data-science-output-pane" title={t("dataScience.output")}>
+              <Box p="md">
+                {failure !== null && (
+                  <Alert color="red" data-testid="data-science-failure">
+                    <Code block>{failure}</Code>
+                  </Alert>
+                )}
+                {noQuery && <NoQueryMessage testId="data-science-no-query" />}
+                {output !== null && <RunOutput output={output} />}
+              </Box>
+            </ResultPanel>
+            {output !== null && (
+              <HoverBar testId="data-science-output-controls">
+                <CopySymbolButton text={outputText(output)} title={t("dataScience.copyOutput")} />
+              </HoverBar>
+            )}
+          </div>
         }
       />
     </Box>

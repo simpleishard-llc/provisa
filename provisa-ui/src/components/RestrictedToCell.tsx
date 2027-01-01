@@ -46,7 +46,7 @@ export const RESTRICTED_CELL_MAX_HEIGHT = `calc(3 * ${CHIP_HEIGHT} + ${2 * CHIP_
 const chipStyle = { textTransform: "none" as const };
 
 /** REQ-2277 rule 6: an entry's roles, each a link to its role; a composite's joined by "and". */
-function EntryRoles({ entry }: { entry: string }) {
+export function EntryRoles({ entry }: { entry: string }) {
   const { t } = useTranslation();
   return grantParts(entry).map((role, i) => (
     <Fragment key={role}>
@@ -252,10 +252,14 @@ export function RestrictedToCell({
   entries,
   roles,
   testId = "restricted-to",
+  showDefault = false,
 }: {
   entries: readonly string[];
   roles: readonly RoleNode[];
   testId?: string;
+  /** A list admitting only the default read roles' readers is shown too: a field that answers who
+   *  may use a thing, where nothing shown would read as nobody. */
+  showDefault?: boolean;
 }) {
   const { t } = useTranslation();
   const defaults = useDefaultReadRoles();
@@ -266,7 +270,8 @@ export function RestrictedToCell({
       </Text>
     );
   }
-  if (defaults === null || admitsOnlyTheDefault(entries, defaults, roles)) return null;
+  if (!showDefault && (defaults === null || admitsOnlyTheDefault(entries, defaults, roles)))
+    return null;
   return (
     <Group
       gap={CHIP_GAP}

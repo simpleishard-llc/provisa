@@ -40,6 +40,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   suggested: null,
   source: false,
   not_a_source: "role_unconfirmed",
+  attribute: false,
   references: null,
   ...over,
 });

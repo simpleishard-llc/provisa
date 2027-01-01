@@ -14,6 +14,7 @@ import pytest
 import sqlglot
 from sqlglot.errors import ParseError
 
+from provisa.core.pg_error import raised_text
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import (
     transpile,
@@ -702,10 +703,10 @@ def test_a_json_value_s_place_in_order_is_read_by_trino():
 
 
 def test_a_range_s_computed_step_fails_on_trino_at_zero():
-    # range_step(s): Trino's fail where the step is 0 (expr_visitor).
+    # range_step(s): Trino's fail where the step is 0 (expr_visitor), marked as Provisa's own.
+    raised = raised_text("22023", "range() takes a step other than 0")
     assert transpile_to_trino("SELECT SEQUENCE(2, 8, RANGE_STEP(s)) FROM t", generated=False) == (
-        "SELECT SEQUENCE(2, 8, CASE WHEN s = 0 THEN FAIL('range() takes a step other than 0')"
-        " ELSE s END) FROM t"
+        f"SELECT SEQUENCE(2, 8, CASE WHEN s = 0 THEN FAIL('{raised}') ELSE s END) FROM t"
     )
 
 

@@ -124,6 +124,7 @@ _SPEC = {
 
 class _State:
     def __init__(self, model_db=None) -> None:
+        self.auth_middleware_active = False
         self.source_types = {"api": "openapi"}
         self.openapi_specs = held_remote({"api": {"spec": dict(_SPEC)}})
         self.tables: list[dict] = []
@@ -489,6 +490,7 @@ async def test_a_relationship_on_a_parameter_is_named_to_a_reader_of_its_tables(
                 metric=lambda row: True,
                 term=lambda domains: True,
                 command=lambda name: True,
+                agent=lambda row: True,
             )
 
         assert await relationship_readable(conn, reader(served), "pets-to-pet")
@@ -636,10 +638,7 @@ def withdrawing(plane, monkeypatch):
     """The withdraw / put back mutations on the plane, nothing rebuilt."""
     from provisa.api.admin import schema_mutation
 
-    async def _pool():
-        return plane
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", AsyncMock(return_value=None))
     monkeypatch.setattr(schema_mutation, "_table_unread", AsyncMock(return_value=None))
 

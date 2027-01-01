@@ -5,9 +5,11 @@
       "identifier": "Identifier",
       "attribute": "Attribute",
       "alias": "Alias",
-      "key": "Authoritative key"
+      "key": "Authoritative key",
+      "locator": "Identity relationship"
     },
-    "none": "Not a source",
+    "none": "Leave out",
+    "keepAttribute": "Attribute (value kept, not matched)",
     "undecided": "Undecided",
     "columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
     "typeUnknown": "type unknown",

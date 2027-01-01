@@ -33,7 +33,7 @@ import copy
 import inspect
 import logging
 import time as _time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any, cast
 
 
@@ -43,6 +43,7 @@ from graphql import GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from provisa.api.person_schema import served_schema
 from provisa.api.role_surface import RoleSurface, role_surface
 from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
@@ -477,7 +478,8 @@ async def _answer_graphql(
     _legacy_hints = extract_graphql_hints(request.query)
 
     output_format = _parse_accept(accept)
-    schema = surface.schema
+    # REQ-2478: an agent the person is not entitled to is no field of theirs, to validate or read.
+    schema = served_schema(state, role_id, surface.schema)
     # REQ-2171: a file that is not JSON holds a relationship's JSON as text, with a decimal's
     # exact digits under either value of the setting.
     ctx = (
@@ -494,7 +496,7 @@ async def _answer_graphql(
 
     _subgraph = _federation.subgraph(state)
     fed = (
-        _federation.federated(surface, state.active_org_id, role_id)
+        _federation.federated(surface, state.active_org_id, role_id, schema)
         if _subgraph.enabled and _subgraph.sdl_role == role_id
         else None
     )
@@ -532,6 +534,8 @@ async def _answer_graphql(
     )
     plan = plan_request.cached()
 
+    from provisa.audit.graphql import unoffered_writes_recorded
+
     fed_read = None
     if plan is not None:
         document = None
@@ -542,10 +546,13 @@ async def _answer_graphql(
         # REQ-2167: a document that does not parse or validate is a GraphQL error, answered as the
         # media type asks (graphql_http.negotiated).
         try:
-            document = plan_request.document(schema, request.query, ctx, parse_query)
+            with unoffered_writes_recorded(request.query, role_id, ctx, state):  # REQ-1386
+                document = plan_request.document(schema, request.query, ctx, parse_query)
         except _federation.UNSEEN as e:
             routed = (
-                _federation.routed_read(state, surface, role_id, request.query, request.variables)
+                _federation.routed_read(
+                    state, surface, role_id, schema, request.query, request.variables
+                )
                 if fed is None
                 and output_format == "json"
                 and (x_provisa_normalized or "").lower() != "true"
@@ -579,7 +586,7 @@ async def _answer_graphql(
                 document,
                 effective_variables,
                 fed,
-                _federation.reader(state, surface, role_id),
+                _federation.reader(state, surface, role_id, schema),
             )
             if isinstance(fed_read, _federation.ServiceRead):
                 return JSONResponse(fed_read.answer(fed.sdl))
@@ -1133,6 +1140,12 @@ def _row_kinds(rows: Any) -> list | None:  # noqa: ANN401 — a PlanRows
     return [None if t is None else str(t) for t in rows.column_types]
 
 
+# Bytes a streamed list's entry is joined up to: few enough entries that a kept list is read back in
+# a few steps, small enough that what an answer holds stays within its memory (REQ-2399): about four
+# entries are in flight (joined, sent, being written) beside the room held in the process.
+_LIST_ENTRY_BYTES = 384 * 1024
+
+
 def _part_entry(chunk: bytes) -> bytes:
     """The field writer's bytes as a part entry: the roots they close, without the list's
     brackets or the comma before them (the part's entries are joined by commas)."""
@@ -1225,9 +1238,9 @@ class _StreamedField:
         from the read's rows (at most the one row a key names, or the aggregate's)."""
         from provisa.cache.parts import ValueRoot
         from provisa.executor.json_encoders import (
-            _encoders,
             graphql_aggregate,
             graphql_field,
+            row_batches,
             single_row_body,
             written_by,
         )
@@ -1235,7 +1248,7 @@ class _StreamedField:
         compiled = self.compiled
         try:
             rows = await self.open()
-            batches = _encoders().RowBatches([b async for b in rows.batches if b], _row_kinds(rows))
+            batches = row_batches([b async for b in rows.batches if b], _row_kinds(rows))
         except (
             HTTPException,
             PermissionError,
@@ -1263,25 +1276,32 @@ class _StreamedField:
 
     async def rows(self) -> AsyncGenerator[bytes, None]:
         """A list root's rows as part entries, written by the field writer batch by batch as the
-        cursor gives them (REQ-2399). A failure before the first batch is written is the
+        cursor gives them (REQ-2399). libpq's batches are 1,000 rows, and the store takes and gives
+        an entry at a time: what they wrote is joined up to ``_LIST_ENTRY_BYTES``, so a long list
+        is a few entries. A read that fails part way gives what it wrote first. A failure before the first batch is written is the
         request's (:class:`~provisa.cache.parts.Unanswered`): its status and error are a buffered
         answer's."""
         from provisa.cache.parts import Unanswered
-        from provisa.executor.json_encoders import _encoded, _encoders, plan_tuples, written_by
+        from provisa.executor.json_encoders import (
+            _encoded,
+            _encoders,
+            plan_tuples,
+            row_batches,
+            written_by,
+        )
 
         compiled = self.compiled
         writer = _encoders().graphql.open_field(
             plan_tuples(compiled.columns, written_by(self.plan)), compiled.result_limit
         )
-        row_batches = _encoders().RowBatches
 
-        def push(batch: list[tuple], kinds: list | None) -> bytes:
+        def push(batch: Sequence[tuple], kinds: list | None) -> bytes:
             return _part_entry(_encoded(lambda: writer.push(row_batches([batch], kinds))))
 
         try:
             rows = await self.open()
             # PlanRows' batches are an async generator (the cursor's drain): closed below.
-            batches = cast(AsyncGenerator[list[tuple], None], rows.batches)
+            batches = cast(AsyncGenerator[Sequence[tuple], None], rows.batches)
             first = await anext(batches, None)
         except (
             HTTPException,
@@ -1300,20 +1320,30 @@ class _StreamedField:
                 entry = push(first, kinds) if first else b""
             except Exception as exc:
                 raise Unanswered(exc) from None  # refused as a buffered answer's encoding is
-            if entry:
-                yield entry
-            async for batch in batches:
-                if not batch:
-                    continue
-                entry = push(batch, kinds)
-                if entry:
-                    yield entry
-            tail, count, joined, truncated = _encoded(writer.finish)
+            held, size = ([entry], len(entry)) if entry else ([], 0)
+            try:
+                while True:
+                    if size >= _LIST_ENTRY_BYTES:
+                        entry, held, size = b",".join(held), [], 0
+                        yield entry
+                    batch = await anext(batches, None)
+                    if batch is None:
+                        break
+                    if batch and (entry := push(batch, kinds)):
+                        held.append(entry)
+                        size += len(entry)
+                tail, count, joined, truncated = _encoded(writer.finish)
+            except Exception:
+                if held:
+                    yield b",".join(held)  # the rows read before the failure are answered
+                raise
         finally:
             await batches.aclose()  # the cursor is closed however the rows end
         entry = _part_entry(tail)
         if entry:
-            yield entry
+            held.append(entry)
+        if held:
+            yield b",".join(held)
         self.recorded(count, joined, truncated)
 
 
@@ -1518,6 +1548,19 @@ def _field_error(field: str, exc: ApiError) -> dict:
 async def _answer_mixed_fields(  # REQ-205
     document, command_sels: list, prepared: list, ctx, state, variables, role_id, field_args: dict
 ):
+    """:func:`_answer_fields_in_order`, the agents the document calls sharing one budget
+    (REQ-2478)."""
+    from provisa.api.mcp.polly_helpers import one_budget
+
+    with one_budget(state, role_id):
+        return await _answer_fields_in_order(
+            document, command_sels, prepared, ctx, state, variables, role_id, field_args
+        )
+
+
+async def _answer_fields_in_order(
+    document, command_sels: list, prepared: list, ctx, state, variables, role_id, field_args: dict
+):
     """A query holding read-command fields and table fields: each root field answered by its own
     path — the command call for a command field, the ONE compiled pipeline for a table field —
     and merged into one ``data`` object in document order. A field refused by name is null in
@@ -1682,11 +1725,14 @@ async def _handle_query(
         command_sels, regular_names = _split_action_fields(document, state)
 
         if command_sels and not regular_names:
+            from provisa.api.mcp.polly_helpers import one_budget
+
             data = {}
-            for sel in command_sels:
-                data[sel.name.value] = await _execute_action_field(
-                    sel.name.value, sel, state, variables, ctx=ctx, role_id=role_id
-                )
+            with one_budget(state, role_id):  # REQ-2478: the document's agents share one
+                for sel in command_sels:
+                    data[sel.name.value] = await _execute_action_field(
+                        sel.name.value, sel, state, variables, ctx=ctx, role_id=role_id
+                    )
             return JSONResponse(content={"data": data}, headers=build_cache_headers(None))
 
         # REQ-478: a sample the compiler cannot apply is the argument's fault, answered as a

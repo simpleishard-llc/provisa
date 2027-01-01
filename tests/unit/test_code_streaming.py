@@ -38,6 +38,7 @@ from provisa.codesource.worker import _QUEUED as WINDOW
 from provisa.codesource.worker import CONNECTIONS
 from provisa.python.host import BATCH
 from provisa.python.source import HOST
+from tests.launched_server import launch_server
 
 pytestmark = pytest.mark.unit
 
@@ -122,7 +123,7 @@ def worker(tmp_path):
     names = tmp_path / "names.json"
     names.write_text("{}")
     host = [sys.executable, "-I", str(HOST), "{fd}", str(code), "shop"]
-    process = subprocess.Popen(  # noqa: S603 -- the test's own interpreter and Provisa's front end
+    process = launch_server(
         [
             sys.executable,
             front.__file__,

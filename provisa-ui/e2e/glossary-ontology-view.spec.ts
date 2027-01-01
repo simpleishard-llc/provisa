@@ -96,9 +96,27 @@ test.describe("the Glossary page's Ontology View, read from the meta domain", ()
     await expect.poll(() => legend(page, "ontology-stage")).toContain("table");
   });
 
+  for (const width of [1280, 1900]) {
+    test(`the edge-type filter lists each type the demo's terms are joined by, at ${width}`, async ({
+      page,
+    }, testInfo) => {
+      const refused = recordRefusals(page);
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/context/ontology");
+      await shows(page.getByTestId("glossary-search"), refused, 90_000);
+      await page.getByTestId("glossary-ontology-toggle").click();
+      await shows(page.locator('[data-testid="ontology-stage"][data-ready]'), refused, 60_000);
+
+      await page.getByTestId("ontology-filter-edge-type").click();
+      for (const type of ["PART_OF", "KIND_OF", "SYNONYM_OF", "VALID_VALUE_OF", "DERIVED_FROM"])
+        await expect(page.getByTestId(`ontology-filter-edge-type-option-${type}`)).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`edge-types-${width}.png`) });
+    });
+  }
+
   test("Taxonomy keeps the is-a and part-of edges, and the view expands", async ({ page }) => {
-    // A third edge type for Taxonomy to leave out: with PART_OF alone in the config, its two
-    // types are every type there is, and the filter rightly says "All edge types".
+    // An edge type for Taxonomy to leave out, whatever types the config's terms are joined by:
+    // were its two types every type there is, the filter would rightly say "All edge types".
     const removeLateralEdge = await addLateralEdge(page.request);
     try {
       const refused = recordRefusals(page);

@@ -68,6 +68,57 @@
   "sqlJoinCanvas": {
     "removeMetric": "Retirer la métrique {{metricName}}",
     "dimensionsHeading": "Dimensions",
-    "noDimensions": "Aucune colonne de dimension associée trouvée"
+    "noDimensions": "Aucune colonne de dimension associée trouvée",
+    "count": "Tables : {{tables}} · Jointures : {{joins}}",
+    "dropHint": "Faites glisser des tables depuis la barre latérale sur ce canevas",
+    "sqlError": "Le SQL contient une erreur ligne {{line}}, colonne {{col}} : {{message}}. Le canevas affiche la requête telle qu'elle a été lue en dernier.",
+    "sqlErrorNoPosition": "Le SQL contient une erreur : {{message}}. Le canevas affiche la requête telle qu'elle a été lue en dernier.",
+    "readFailed": "Le canevas n'a pas pu lire le SQL : {{reason}}",
+    "editRefused": "Non modifié : {{reason}}",
+    "readOnly": "Le canevas affiche cette requête en lecture seule ; modifiez-la dans le SQL.",
+    "metricNeedsEmpty": "Une métrique démarre sa propre requête : videz d'abord le SQL.",
+    "notApproved": "Relation non approuvée",
+    "removeJoin": "Supprimer cette jointure",
+    "changeJoinType": "Type de jointure : {{type}}. Modifier",
+    "joinKeeps": {
+      "inner": "Uniquement les lignes correspondantes",
+      "left": "Aussi les lignes sans correspondance dans {{table}}",
+      "right": "Toutes les lignes de {{table}}, avec ou sans correspondance",
+      "full": "Toutes les lignes des deux côtés, avec ou sans correspondance"
+    },
+    "alsoInSql": "Aussi dans le SQL (lecture seule)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Sous-requête ou autre source",
+      "select": "Expression",
+      "on": "Condition de jointure",
+      "using": "Jointure USING",
+      "union": "Branche UNION",
+      "statement": "Instruction",
+      "statements": "Autres instructions"
+    },
+    "onlyMatches": "Ne garder que les correspondances",
+    "onlyMatchesHelp": "Désactivé : les lignes sans correspondance restent dans le résultat. Activé : chaque jointure ne garde que les lignes correspondantes.",
+    "connect": {
+      "ask": "Comment sont-elles reliées ?",
+      "pickHint": "Cliquez sur deux tables ou plus en maintenant Maj pour voir comment elles sont reliées",
+      "heading": "Comment {{tables}} sont-elles reliées ?",
+      "headingRest": "Comment {{table}} est-elle reliée au reste ?",
+      "close": "Fermer",
+      "looking": "Recherche des connexions…",
+      "failed": "Les connexions n'ont pas pu être lues : {{reason}}",
+      "none": "Aucune relation approuvée ne relie ces tables.",
+      "noneInDomains": "Aucune relation approuvée ne relie ces tables dans les domaines sélectionnés.",
+      "noneWithin": "Aucune connexion trouvée avec au plus {{max}} tables intermédiaires.",
+      "cut": "Il peut exister d'autres chemins : seuls les plus courts sont listés.",
+      "one": "Chaque ligne de {{from}} correspond à une ligne de {{to}}.",
+      "many": "Chaque ligne de {{from}} peut correspondre à plusieurs lignes de {{to}}.",
+      "oneThrough": "Chaque ligne de {{from}} correspond à une ligne de {{to}}, en passant par {{through}}.",
+      "manyThrough": "Chaque ligne de {{from}} peut correspondre à plusieurs lignes de {{to}}, en passant par {{through}}.",
+      "allDirect": "Ces tables se joignent directement entre elles.",
+      "allThrough": "Toutes ces tables sont reliées par {{tables}}.",
+      "onCanvas": "Déjà sur le canevas",
+      "add": "Ajouter ces tables"
+    }
   }
 }

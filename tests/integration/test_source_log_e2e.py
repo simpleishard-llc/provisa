@@ -195,14 +195,13 @@ def _wait(condition, what: str, srv) -> None:
 
 
 def _refreshed_often(srv, table: str) -> None:
-    """``table`` checks its log every second, not the minutes a log is given: its check keeps the
-    interval it was started with, so the server is restarted."""
+    """``table`` checks its log every second, not the minutes a log is given. The check already
+    running takes the new interval (REQ-1730): the server is not restarted."""
     document = (
         "mutation($id: Int!) { updateTableCache(tableId: $id, cacheTtl: 1) { success message } }"
     )
     done = _admin(srv, document, id=_tables(srv)[table]["id"])["updateTableCache"]
     assert done["success"], done
-    srv.restart()
 
 
 def test_a_registered_source_holds_its_own_log(server, orders, logs):
@@ -344,3 +343,5 @@ def test_a_log_read_before_its_database_was_registered_is_attached_to_it(server,
         "the attached log was not read on",
         server,
     )
+    # No build of another table failed on the Logs source while it was deleted.
+    assert "KeyError: 'billing_files'" not in server.dump_stderr_debug()

@@ -329,13 +329,42 @@ async def _write_records(
                 await conn.execute_core(
                     delete(mv_build_state).where(mv_build_state.c.mv_id == row["mv_id"])
                 )
-            if views:
-                # A definition's version names the catalogs of the org it was built in: this org's
-                # first model gives each its own (view_rebuild.settle).
-                await conn.execute_core_many(
-                    insert(mv_build_state),
-                    [{**row, "materialized_definition_version": None} for row in views],
-                )
+            carried = _carried_builds(views)
+            if carried:
+                await conn.execute_core_many(insert(mv_build_state), carried)
+
+
+def _carried_builds(views: list[dict]) -> list[dict]:
+    """Of a region's view build records, those whose stored rows a finished build wrote, as
+    another org's record carries them (demo_replicas._log_builds): one held as built stays fresh;
+    one left by a later refresh that wrote nothing is stale, that refresh's error not carried.
+    Rows no finished build wrote are nobody's: no record of them is carried. No claim on a build
+    travels (its writer and lease), nor its definition's version, which names the catalogs of the
+    org it was built in: this org's first model gives each its own (view_rebuild.settle)."""
+    return [
+        {
+            **row,
+            **({} if row["status"] == "fresh" else {"status": "stale", "last_error": None}),
+            "writer": None,
+            "lease_until": None,
+            "materialized_definition_version": None,
+        }
+        for row in views
+        if row["status"] == "fresh" or _finished(row)
+    ]
+
+
+def _finished(row: dict) -> bool:
+    """Whether a view build record says a finished build wrote its stored rows: it names one
+    (coordination.names_finished_build), or it names none and records a completed build -- rows
+    carried in with their record (coordination.recorded_builds), as another region's landed in a
+    template stay, no node of that region settling them (view_rebuild._settle_elsewhere)."""
+    from provisa.mv.coordination import names_finished_build
+
+    version = row["materialized_definition_version"]
+    if version is None:
+        return row["last_refresh_at"] is not None
+    return names_finished_build(version)
 
 
 def _tables_own(rows: list[dict]) -> list[dict]:
@@ -355,15 +384,26 @@ async def _as_built_here(
     read as it is -- asking for that runtime there would wait on the build that is asking. Each
     table's own replica alone: one another region reads of it has no reader, no node of that
     region running here."""
-    from provisa.api.demo_replicas import _as_built, _bound_definitions, _key, definitions
+    from provisa.api.demo_replicas import (
+        _as_built,
+        _bound_definitions,
+        _carried,
+        _key,
+        definitions,
+        read_live,
+    )
 
     rows = _tables_own(rows)
+    if bound:
+        # A seed's replica of a table the template's model reads live is not adopted (REQ-2006).
+        live = await read_live(rows)
+        rows = [row for row in rows if _key(row) not in live]
     keys = [_key(row) for row in rows]
-    defined = await (
-        _bound_definitions(template_org, keys, org_id)
-        if bound
-        else definitions(template_org, keys, org_id)
-    )
+    if bound:
+        defined = await _bound_definitions(template_org, keys, org_id)
+    else:
+        own = await definitions(template_org, keys, template_org)
+        defined = _carried(rows, own, await definitions(template_org, keys, org_id))
     return _as_built(rows, org_id, defined, datetime.now(UTC), store.replicas_url)
 
 

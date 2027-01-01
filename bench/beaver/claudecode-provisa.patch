@@ -1,0 +1,176 @@
+diff --git a/eval/claudecode/execute.py b/eval/claudecode/execute.py
+index bb360d3..0c0dc58 100644
+--- a/eval/claudecode/execute.py
++++ b/eval/claudecode/execute.py
+@@ -34,7 +34,10 @@ from utils.readonly_sql import execute_readonly
+ MAX_QUERIES = 30              # execute_sql calls per question; later calls ask the agent to submit
+ SOFT_TIME_LIMIT = 600         # seconds; after it, execute_sql asks the agent to submit
+ HARD_TIME_LIMIT = 900         # seconds; the session is stopped
+-MAX_TURNS = MAX_QUERIES + 10  # backstop for an agent that ignores the budget message
++MAX_SESSION_USD = 1.0         # one question's spend, the same in every arm; asking once more adds NUDGE_USD
++NUDGE_USD = 0.25
++MODEL_LOOKUPS = 30            # turns allowed for Provisa model lookups; every arm gets them, so all have one limit
++MAX_TURNS = MAX_QUERIES + MODEL_LOOKUPS + 10  # backstop for an agent that ignores the budget message
+ NUDGE_MAX_TURNS = 3           # turns of the follow-up session for an agent that stopped without submitting
+ MAX_ROWS = 50                 # rows of a query result shown to the agent
+ MAX_CELL_CHARS = 200
+@@ -43,6 +46,13 @@ BUDGET_MESSAGE = "Query budget exhausted. Call submit_sql now with your best SQL
+ NUDGE_PROMPT = "You have not submitted an answer. Call submit_sql now with your best SQL query based on what you have collected."
+ SUBMIT_TOOL = "mcp__beaver__submit_sql"
+ TOOLS = ["mcp__beaver__execute_sql", SUBMIT_TOOL]
++# The Provisa arms add these read-only lookups and nothing else. Provisa's query tools are left out: they
++# would run SQL outside execute_sql's budget.
++PROVISA_TOOLS = [f"mcp__provisa__{t}" for t in
++                 ("list_schemas", "list_tables", "describe_table", "search_catalog", "search_terms")]
++PROVISA_APPEND = """
++The provisa tools describe the same database: its tables, their keys and joins, and the business terms its \
++columns carry. Use them to find the right tables and joins. They run no SQL."""
+ 
+ 
+ def _text(text: str, is_error: bool = False) -> Dict[str, Any]:
+@@ -167,25 +177,29 @@ async def run_session(prompt: str, options: ClaudeAgentOptions, trace, usage: Us
+ 
+ 
+ async def run_question(q: Dict[str, Any], prompt: str, mysql_creds: Dict[str, Any], model: str,
+-                       output_dir: Path, workdir: Path, env: Dict[str, str]) -> str:
++                       output_dir: Path, workdir: Path, env: Dict[str, str],
++                       provisa: Optional[Dict[str, Any]] = None) -> str:
+     instance_dir = output_dir / q["id"]
+     instance_dir.mkdir(parents=True, exist_ok=True)
+     session = Session(mysql_creds)
+     usage = UsageTracker()
+     stderr_lines: List[str] = []
++    system_append = SYSTEM_APPEND + (PROVISA_APPEND if provisa else "")
+     options = ClaudeAgentOptions(
+         model=model,
+         tools=[],
+-        mcp_servers={"beaver": create_sdk_mcp_server("beaver", tools=session.tools())},
+-        allowed_tools=TOOLS,
++        mcp_servers={"beaver": create_sdk_mcp_server("beaver", tools=session.tools()),
++                     **({"provisa": provisa} if provisa else {})},
++        allowed_tools=TOOLS + (PROVISA_TOOLS if provisa else []),
+         strict_mcp_config=True,
+         setting_sources=[],
+         skills=[],
+-        system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
++        system_prompt={"type": "preset", "preset": "claude_code", "append": system_append},
+         permission_mode="dontAsk",
+         cwd=str(workdir),
+         env=env,
+         max_turns=MAX_TURNS,
++        max_budget_usd=MAX_SESSION_USD,
+         hooks={"PostToolUse": [HookMatcher(matcher=SUBMIT_TOOL, hooks=[session.stop_after_submit])]},
+         stderr=stderr_lines.append,
+     )
+@@ -196,12 +210,13 @@ async def run_question(q: Dict[str, Any], prompt: str, mysql_creds: Dict[str, An
+         if (session.submitted is None and result is not None and result.api_error_status is None
+                 and result.subtype in ("success", "error_max_turns")):
+             trace.write(json.dumps({"type": "Prompt", "prompt": NUDGE_PROMPT}) + "\n")
+-            nudge_options = dataclasses.replace(options, resume=result.session_id, max_turns=NUDGE_MAX_TURNS)
++            nudge_options = dataclasses.replace(options, resume=result.session_id, max_turns=NUDGE_MAX_TURNS,
++                                                max_budget_usd=NUDGE_USD)
+             await run_session(NUDGE_PROMPT, nudge_options, trace, usage)
+ 
+     status = "NO_SQL"
+     with open(instance_dir / "trace.jsonl", "w") as trace:
+-        trace.write(json.dumps({"type": "Prompt", "system_append": SYSTEM_APPEND, "prompt": prompt}) + "\n")
++        trace.write(json.dumps({"type": "Prompt", "system_append": system_append, "prompt": prompt}) + "\n")
+         try:
+             await asyncio.wait_for(agent(trace), HARD_TIME_LIMIT)
+         except asyncio.TimeoutError:
+@@ -224,7 +239,8 @@ async def run_question(q: Dict[str, Any], prompt: str, mysql_creds: Dict[str, An
+     return status
+ 
+ 
+-async def run_all(todo, mysql_creds, model: str, output_dir: Path, num_workers: int) -> Dict[str, int]:
++async def run_all(todo, mysql_creds, model: str, output_dir: Path, num_workers: int,
++                  provisa: Optional[Dict[str, Any]] = None) -> Dict[str, int]:
+     workdir = output_dir / "workdir"
+     workdir.mkdir(parents=True, exist_ok=True)
+     env = {
+@@ -241,7 +257,7 @@ async def run_all(todo, mysql_creds, model: str, output_dir: Path, num_workers:
+ 
+     async def one(q, prompt):
+         async with semaphore:
+-            return await run_question(q, prompt, mysql_creds, model, output_dir, workdir, env)
++            return await run_question(q, prompt, mysql_creds, model, output_dir, workdir, env, provisa)
+ 
+     statuses: Dict[str, int] = {}
+     for future in tqdm(asyncio.as_completed([one(q, prompt) for q, prompt in todo]), total=len(todo)):
+@@ -263,6 +279,7 @@ def main():
+     parser.add_argument("--mapping", action="store_true")
+     parser.add_argument("--knowledge", action="store_true")
+     parser.add_argument("--decomp", action="store_true")
++    parser.add_argument("--provisa_mcp", help="URL of Provisa's MCP server")
+     args = parser.parse_args()
+ 
+     load_dotenv(CC_DIR.parent.parent / ".env")
+@@ -285,6 +302,10 @@ def main():
+     structures = read_json(data_dir / "template_structure.json")
+     retrieved_tables = None if eval_config.gold_tables else get_retrieved_tables(args.dataset, str(data_dir))
+ 
++    provisa = None
++    if args.provisa_mcp:
++        provisa = {"type": "http", "url": args.provisa_mcp}
++
+     output_dir = Path(args.output_dir).resolve()
+     output_dir.mkdir(parents=True, exist_ok=True)
+     print(f"Output directory: {output_dir}")
+@@ -295,7 +316,7 @@ def main():
+             tables = q["tables"]
+         else:
+             if q["id"] not in retrieved_tables:
+-                continue
++                raise SystemExit(f"{q['id']} has no retrieved tables: every arm must answer the same questions")
+             tables = retrieved_tables[q["id"]]
+         # Skip already processed questions (empty results from failed runs are retried)
+         result_file = output_dir / q["id"] / "result.sql"
+@@ -310,7 +331,7 @@ def main():
+         return
+     print(f"Running {len(todo)} questions with {args.num_workers} workers...")
+ 
+-    statuses = asyncio.run(run_all(todo, mysql_creds, args.model, output_dir, args.num_workers))
++    statuses = asyncio.run(run_all(todo, mysql_creds, args.model, output_dir, args.num_workers, provisa))
+     print(f"Status counts: {statuses}")
+     cost.write_summary(str(output_dir))
+     failed = len(todo) - statuses.get("SUBMITTED", 0)
+diff --git a/eval/claudecode/run.sh b/eval/claudecode/run.sh
+index 956eb7a..118362d 100755
+--- a/eval/claudecode/run.sh
++++ b/eval/claudecode/run.sh
+@@ -13,6 +13,8 @@ DATASET="dw"
+ SETTING=0
+ TIMESTAMP=""
+ NUM_WORKERS=8
++ARM="raw"
++PROVISA=""
+ 
+ while [[ $# -gt 0 ]]; do
+     case $1 in
+@@ -21,6 +23,8 @@ while [[ $# -gt 0 ]]; do
+         --setting)   SETTING="$2";     shift 2 ;;
+         --workers)   NUM_WORKERS="$2"; shift 2 ;;
+         --timestamp) TIMESTAMP="$2";   shift 2 ;;
++        --arm)       ARM="$2";         shift 2 ;;
++        --provisa_mcp) PROVISA="--provisa_mcp $2"; shift 2 ;;
+         --help|-h)
+             echo "Usage: ./run.sh --model <model> --dataset <dataset> --setting <0|1|2> [--workers <n>] [--timestamp <ts>]"
+             echo ""
+@@ -64,7 +68,7 @@ fi
+ 
+ TIMESTAMP="${TIMESTAMP:-$(date +"%Y%m%d-%H%M%S")}"
+ MODEL_TAG="${MODEL//\//_}"
+-OUTPUT_DIR="${SCRIPT_DIR}/output/${MODEL_TAG}-beaver-${DATASET}-setting${SETTING}-log-${TIMESTAMP}"
++OUTPUT_DIR="${SCRIPT_DIR}/output/${MODEL_TAG}-beaver-${DATASET}-setting${SETTING}-${ARM}-log-${TIMESTAMP}"
+ 
+ mkdir -p "$OUTPUT_DIR"
+ # Save everything this script prints to the run folder (appended when a run is resumed); Python output
+@@ -92,7 +96,7 @@ python execute.py \
+     --output_dir "$OUTPUT_DIR" \
+     --q_fn "dev_sampled" \
+     --num_workers "$NUM_WORKERS" \
+-    $HINTS
++    $HINTS $PROVISA
+ 
+ echo ""
+ echo ""

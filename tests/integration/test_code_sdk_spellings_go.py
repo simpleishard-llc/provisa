@@ -43,7 +43,7 @@ def modules(tmp_path_factory):
 
     def module(name: str, spelling: str):
         directory = CASES[name].write(root, spelling)
-        (directory / "go.mod").write_text(go_mod())
+        (directory / "go.mod").write_text(go_mod(directory))
         return directory
 
     return module

@@ -98,6 +98,7 @@ def _tables() -> list[dict]:
             "source_id": "pg",
             "schema_name": "public",
             "table_name": NAME_OF[tid],
+            "computed_columns": [],
             "columns": [
                 {
                     "column_name": "id",

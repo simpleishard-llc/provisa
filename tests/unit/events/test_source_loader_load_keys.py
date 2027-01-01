@@ -79,6 +79,7 @@ async def test_load_keys_runs_bounded_select_through_engine_terminal():
 
     class _FakeEngine:
         dialect = "postgres"  # the dialect the engine's statements are written in
+        engine = types.SimpleNamespace(catalog_qualified=True)
 
         def address_replicas(self, sql):
             return sql  # this stand-in's tables are all read where the statement names them
@@ -328,3 +329,29 @@ def test_clickhouse_arrow_datetime_and_date_are_retyped_to_arrow_temporals():
         "d": date(1970, 1, 3),
         "n": 6,
     }
+
+
+@pytest.mark.asyncio
+async def test_load_keys_names_the_table_as_an_engine_without_catalogs_does():
+    """REQ-1730: PostgreSQL refuses a name of three parts (SQLSTATE 0A000)."""
+    from tests.bound_statements import physical_bound
+
+    asked = []
+
+    class _Engine:
+        dialect = "postgres"
+        engine = types.SimpleNamespace(catalog_qualified=False)
+
+        def bound(self, tree, values, wrap=None):
+            return physical_bound(tree, values, "postgres")
+
+        async def execute_engine(self, statement, *args, **kwargs):
+            asked.append(statement.text)
+            return types.SimpleNamespace(rows=[(1,)], column_names=["id"])
+
+    table = types.SimpleNamespace(
+        schema_name="public", table_name="orders", columns=[], landing_filter=None, pagination=None
+    )
+    source = types.SimpleNamespace(type="postgresql", id="shop-pg")
+    assert await SourceRowLoader(_Engine()).load_keys(source, table, ["id"], [(1,)]) == [{"id": 1}]
+    assert asked == ['SELECT * FROM "shop_pg_public"."orders" WHERE "id" IN (1)']

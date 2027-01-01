@@ -76,6 +76,16 @@ def _takes_adaptive(claude: _Claude) -> bool:
     return claude.version >= (4, 6)
 
 
+def binds_thinking(model: str) -> bool:
+    """Whether ``model`` ties its thinking to what was sent before it, and may refuse a request that
+    returns it after anything else (Anthropic's "preserved thinking")."""
+    claude = _parse(model)
+    if claude is None:
+        return True  # not a known id: taken as a current model's, as in thinking_on
+    first = {"fable": (5, 1), "mythos": (5, 1)}.get(claude.family, (5, 5))
+    return claude.version >= first
+
+
 def thinking_off(model: str) -> dict[str, Any]:
     """The request arguments that turn ``model``'s thinking off, or as near off as it goes."""
     claude = _parse(model)
