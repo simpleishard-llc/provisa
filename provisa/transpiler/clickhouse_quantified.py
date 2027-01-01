@@ -350,6 +350,15 @@ def _is_listed(element: exp.Expr) -> bool:
     return _is_said(element) or _bound_number(element) is not None
 
 
+def _is_reckoned(element: exp.Expr) -> bool:
+    """Whether ``element`` is a sum, a difference or a product of values the statement writes,
+    which is never null."""
+    held = uncast(element)
+    if isinstance(held, (exp.Add, exp.Sub, exp.Mul)):
+        return _is_reckoned(held.this) and _is_reckoned(held.expression)
+    return _is_said(held)
+
+
 def _with_binds(form: exp.In, listed: Sequence[exp.Expr]) -> exp.In:
     """``form``, marked where it is an IN of bound values among ``listed``: what they are may
     change it (:func:`_bound_told`)."""
@@ -363,9 +372,10 @@ def _with_binds(form: exp.In, listed: Sequence[exp.Expr]) -> exp.In:
 
 def _among(value: exp.Expr, elements: Sequence[exp.Expr]) -> exp.Expr:
     """Whether ``value`` is one of ``elements``: by ClickHouse's own IN, null where the value is,
-    of those written or bound, which passes over a null among them."""
-    listed = [e.copy() for e in elements if _is_listed(e)]
-    others = [e for e in elements if not _is_listed(e)]
+    of those written, reckoned or bound, which passes over a null among them."""
+    takes = [_is_listed(e) or _is_reckoned(e) for e in elements]
+    listed = [e.copy() for e, taken in zip(elements, takes, strict=True) if taken]
+    others = [e for e, taken in zip(elements, takes, strict=True) if not taken]
     parts: list[exp.Expr] = []
     if listed:
         parts.append(_with_binds(exp.In(this=value.copy(), expressions=listed), listed))

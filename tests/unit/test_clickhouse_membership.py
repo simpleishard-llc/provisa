@@ -96,6 +96,8 @@ _BOUND = [
     ("fare NOT IN ($1, $2)", (10, 20)),
     ("id NOT IN ($1, fare, NULLIF(1, 2))", (2,)),
     ("id NOT IN ($1::int, $2::int)", (1, None)),
+    ("id NOT IN ($1::int + 1, 2 * 5, 3 - 1)", (None,)),
+    ("id NOT IN ($1 + 1, 2 * 5, 3 - 1)", (4,)),
     ("id NOT IN (VALUES ($1::int), ($2::int))", (1, None)),
     ("(id, fare) NOT IN (($1, $2), ($3, $4))", (1, 10, 5, 3)),
     ("(id, fare) NOT IN (($1, $2), ($3, $4))", (1, 10, 2, None)),
@@ -235,6 +237,12 @@ def test_a_list_of_12000_bound_values_is_answered(nulls, last, count):
     listed = ", ".join(f"${n}" for n in range(1, 12001))
     values = (*range(100, 12099), last)
     assert _bound(nulls, _COUNT.format("id", listed), values) == [(count,)]
+
+
+def test_a_list_of_8000_reckoned_values_is_answered(nulls):
+    listed = ", ".join(f"{n} + 1" for n in range(10, 8010))
+    # All but 20, and 1, which the last is.
+    assert _bound(nulls, _COUNT.format("id", f"{listed}, NULLIF(1, 2)"), ()) == [(4,)]
 
 
 def test_a_list_of_8000_written_rows_is_answered(nulls):
