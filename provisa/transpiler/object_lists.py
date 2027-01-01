@@ -174,6 +174,7 @@ def _read(value: exp.Expr, fields: Fields, dialect: str, depth: int, whole: bool
     item = _object(exp.column(name), fields, dialect, depth, whole)
     form = _LISTED[dialect].replace("@neither", _NEITHER[dialect] if whole else "")
     if dialect != "clickhouse":
+        # REQ-913: template a form authored of this module's constants, its items named by depth
         form = form.replace("@other", "ELSE @item" if whole else "").replace("@item", name)
         return fill(form, item=item, dialect=dialect, **nodes)
     listing = _CLICKHOUSE_LIST.replace("@other", "@item" if whole else "'null'")

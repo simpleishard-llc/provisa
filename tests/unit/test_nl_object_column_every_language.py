@@ -517,7 +517,6 @@ def test_the_api_documents_describe_the_object_column(state):
     "graphql,field,path",
     [
         (_RELATED, "employee", "contact"),
-        (_GROUPED, "nodes", "contact"),
         (_GROUPED_RELATED, "nodes", "employee.contact"),
     ],
 )
@@ -526,6 +525,19 @@ def test_an_object_an_engine_embeds_as_text_is_read_as_json(surface, graphql, fi
     (compiled,) = compile_query(document, surface.context, {})
     (column,) = [c for c in compiled.columns if c.field_name == field]
     assert path in column.json_text
+
+
+def test_an_object_in_a_groups_nodes_is_json_in_the_statement_not_text_read_again(surface):
+    """So a text the column holds stays the text it is."""
+    from provisa.transpiler.transpile import transpile_to_trino
+
+    document = parse_query(surface.schema, _GROUPED, {}, ctx=surface.context)
+    (compiled,) = compile_query(document, surface.context, {})
+    (column,) = [c for c in compiled.columns if c.field_name == "nodes"]
+    assert "contact" not in column.json_text
+    written = transpile_to_trino(compiled.sql, generated=True)
+    (_before, value) = written.split("'contact': CASE", 1)
+    assert "END FORMAT JSON))" in value
 
 
 # -- the gRPC server and its HTTP proxy -------------------------------------------------------------
