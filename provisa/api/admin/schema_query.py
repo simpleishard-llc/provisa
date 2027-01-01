@@ -357,6 +357,16 @@ async def _listed_relationships(
     ]
 
 
+def _trim_sources(scope: CatalogScope, tag: CopiedTagType) -> None:  # REQ-1375
+    """Leave in ``tag`` the source columns the caller reads, and count the others."""
+    told = [
+        source
+        for source, (table_id, column) in zip(tag.sources, tag.read_from, strict=True)
+        if table_id is not None and scope.lists_column(table_id, column)
+    ]
+    tag.sources, tag.hidden = told, len(tag.sources) - len(told)
+
+
 def _trim_table(
     scope: CatalogScope, table: RegisteredTableType, judge: "DefinitionJudge"
 ) -> RegisteredTableType:
@@ -380,7 +390,12 @@ def _trim_table(
         }
     )
     if columns is not None:
+        left_out = {c.column_name for c in table.columns} - set(columns)
         table.columns = [c for c in table.columns if c.column_name in columns]
+        table.copied_tags = [t for t in table.copied_tags or () if t.column not in left_out]
+    if not scope.whole:
+        for tag in table.copied_tags or ():
+            _trim_sources(scope, tag)
     if scope.governance and not scope.whole and table.view_sql is not None:
         shown = judge.shown(table.view_sql, lambda table_id: scope.served.get(table_id, set()))
         table.view_sql, table.view_sql_withheld = shown.sql, shown.withheld

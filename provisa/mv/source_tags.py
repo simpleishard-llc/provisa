@@ -35,7 +35,7 @@ tags."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -200,13 +200,18 @@ def declined_by_column(declined: Iterable[Any] | None) -> dict[str, list[str]]:
     return out
 
 
-async def offered_by_save(conn: "Connection", table: "Table") -> list[Copied]:
+async def offered_by_save(
+    conn: "Connection", table: "Table", *, reads: Callable[[int, str], bool] | None = None
+) -> list[Copied]:
     """The tags saving ``table`` would copy to its columns: what its form shows before it is
-    saved. Nothing is written."""
+    saved. Nothing is written. ``reads``: told to one who reads only the columns it says, to whom
+    any other is a column without tags."""
     before = await derived_columns(conn)
     same = await _registered(conn, [table])
     table_id = next(iter(same)) if same else UNSAVED
     giver = await _Giver.of(conn, {table_id}, before, {}, unsaved=table)
+    if reads is not None:
+        giver.tags = {column: tags for column, tags in giver.tags.items() if reads(*column)}
     return await giver.offers(table_id)
 
 
@@ -338,8 +343,9 @@ class _Giver:
                 if copied.tag_id not in carried:
                     carried.append(copied.tag_id)
             before = record.get(name, _NOTHING)
+            gained = await self._gained(table_id, name, origins[name][0], before)
             record[name] = {
-                "sources": sorted([*before["sources"], *self._gained(origins[name][0], before)]),
+                "sources": sorted([*before["sources"], *map(self._address, gained)]),
                 "tags": before["tags"] | {c.tag_id: c.sources for c in found},
             }
         # A configuration's say of a tag its store took off stands where this one offers none.
@@ -423,8 +429,17 @@ class _Giver:
     def _address(self, column: _Column) -> list[str]:
         return self.copier._address(column)
 
-    def _gained(self, sources: frozenset[_Column], record: Mapping[str, Any]) -> list[list[str]]:
-        return [a for s in sorted(sources) if (a := self._address(s)) not in record["sources"]]
+    async def _gained(
+        self, table_id: int, name: str, sources: frozenset[_Column], record: Mapping[str, Any]
+    ) -> list[_Column]:
+        """Those of ``sources``, what column ``name`` comes from now, that it was never given the
+        tags of (``record``)."""
+        gained = frozenset(s for s in sources if self._address(s) not in record["sources"])
+        was = self.before.get(table_id)
+        defines = name in self.copier.columns[table_id]  # no calculated column, which reads its own
+        if was is not None and was.defined is not None and defines:
+            gained = await self.copier._gained_of_entity(table_id, name, gained, was.defined)
+        return sorted(gained)
 
     async def _offers(
         self,
@@ -436,8 +451,7 @@ class _Giver:
         """The tags column ``name`` is given of ``origin``, by what it was given (``record``)."""
         sources, same = origin
         entitys = await self._identifiers(table_id)
-        gained = self._gained(sources, record.get(name, _NOTHING))
-        new = [s for s in sorted(sources) if self._address(s) in gained]
+        new = await self._gained(table_id, name, sources, record.get(name, _NOTHING))
         out: list[Copied] = []
         for base, how in sorted(self.rules.items()):
             if base == IDENTIFIER_TAG and entitys is not None:

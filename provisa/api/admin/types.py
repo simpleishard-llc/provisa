@@ -1814,6 +1814,11 @@ class CopiedTagType:  # REQ-1375 (amended 2026-12-30)
     sources: list[str]
     #: How many more there are.
     hidden: int
+    #: Each of ``sources`` by its table's id (None: no table in service) and column, for a listing
+    #: to leave out those its caller does not read.
+    read_from: strawberry.Private[list[tuple[int | None, str]]] = strawberry.field(
+        default_factory=list
+    )
 
 
 @strawberry.input

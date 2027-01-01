@@ -325,6 +325,9 @@ class TableListing:
     # OpenAPI source -> why its document could not be read: its tables are listed all the same,
     # saying so, since one source out of reach fails no listing.
     endpoint_errors: dict[str, str] = field(default_factory=dict)
+    # The tables in service by source, schema and name, where any of theirs holds a copied tag: what
+    # it was copied from is stored by name (REQ-1375).
+    addresses: dict[tuple[str, str, str], int] = field(default_factory=dict)
     # What the set's lazily resolved fields read, once for the set when one is first asked for.
     reads: TableReads = field(default_factory=TableReads)
 
@@ -415,7 +418,15 @@ async def table_listing(conn, rows: list[dict]) -> TableListing:
             operations = _openapi_operations(source_id)
             if operations is not None:
                 endpoints[source_id] = operations
+    addresses: dict[tuple[str, str, str], int] = {}
+    if any(r["copied_tags"] for r in rows):
+        rt = registered_tables.c
+        named = await conn.execute_core(
+            select(rt.id, rt.source_id, rt.schema_name, rt.table_name).where(rt.retired.is_(False))
+        )
+        addresses = {(r.source_id, r.schema_name, r.table_name): r.id for r in named.fetchall()}
     return TableListing(
+        addresses=addresses,
         columns=columns,
         pii=pii,
         tagged=tagged,
@@ -603,6 +614,7 @@ async def _fetch_table_with_columns(
                 tag_id=tag.tag_id,
                 sources=[".".join(address) for address in tag.sources],
                 hidden=0,
+                read_from=[(listing.addresses.get((s, n, t)), c) for s, n, t, c in tag.sources],
             )
             for tag in still_held(row["copied_tags"], listing.tagged.get(row["id"], ()))
         ],

@@ -471,6 +471,27 @@ async def test_a_golden_record_is_given_a_gained_sources_tags_once(golden_animal
     assert "email_address" not in await _adopted(golden_animal)
 
 
+async def test_a_golden_record_whose_definition_changes_gains_no_tag_by_it(golden_animal):
+    """Every value of the entity is held in one column, which each column then reads; what its
+    entity feeds it is still told apart."""
+    from provisa.core import model_change
+    from provisa.entities import golden, groundings
+    from provisa.mv.source_tags import copy_source_tags, derived_columns
+
+    conn, adopt = golden_animal
+    before = await _adopted(golden_animal)
+    assert PII not in str(before)
+    await _ground_chip_two(conn)
+    await _tag(conn, "strays", "chip", PII)
+    columns = golden.record_columns("animal", await groundings.entity_sources(conn, "animal"))
+    was = await derived_columns(conn)
+    await adopt(golden.record_sql("animal", columns) + " AND h.display_name <> 'Rex'")
+    async with model_change.scope("test"):
+        await copy_source_tags(conn, was, only=await _id(conn, "golden_animal"))
+    given = await _tags(conn, "golden_animal")
+    assert {c for c, tags in given.items() if PII in tags} == {"email_address", "sources"}
+
+
 async def test_an_adopted_view_is_given_tags_as_it_follows_its_entity(golden_animal):
     """REQ-1375, REQ-2281: nobody saves the view. The model build that brings it to its entity gives
     it the tags of a source and of a column it gains, once."""

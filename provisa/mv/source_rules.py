@@ -753,10 +753,17 @@ class _Copier:
     ) -> frozenset[_Column]:
         """Those of ``sources``, what feeds column ``name`` of view ``table_id`` now, that it was
         never given the rules of."""
-        from provisa.entities.served import golden_table
-
         given = self.columns[table_id][name]["rules_from"]["sources"]
         gained = frozenset(s for s in sources if self._address(s) not in given)
+        return await self._gained_of_entity(table_id, name, gained, earlier)
+
+    async def _gained_of_entity(
+        self, table_id: int, name: str, gained: frozenset[_Column], earlier: Defined
+    ) -> frozenset[_Column]:
+        """Those of ``gained`` that column ``name`` of view ``table_id`` gains, where it adopts an
+        entity's golden record by a definition that is no longer the record's."""
+        from provisa.entities.served import golden_table
+
         if not gained or self.rows[table_id]["golden_record"] is None:
             return gained
         if await self._golden_origins(table_id) is not None:

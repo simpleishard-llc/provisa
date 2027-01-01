@@ -399,8 +399,9 @@ async def copied_tags(
     info: StrawberryInfo, input: TableInput, *, golden_record: "GoldenRecord | None" = None
 ) -> list[CopiedTagType]:
     """REQ-1375 (amended 2026-12-30): the tags saving ``input`` would copy to its derived columns,
-    for the form that shows them before it is saved. A caller who may only ask for the view is told
-    of no tag that is on columns it does not read alone. ``golden_record``: the view adopts an
+    for the form that shows them before it is saved, asked in the domain the table is stored in
+    as the save asks it. A caller who may only ask for the view is answered by the columns it reads,
+    as if the others had no tag, and told of no others. ``golden_record``: the view adopts an
     entity's records (REQ-2281), which its caller reads. Nothing is saved, and no source is
     read."""
     from provisa.api.admin import materialize_right
@@ -411,7 +412,10 @@ async def copied_tags(
         require_capability,
         require_right_in_domains,
     )
-    from provisa.api.admin.domain_guard import require_view_within_domains
+    from provisa.api.admin.domain_guard import (
+        require_current_domain,
+        require_view_within_domains,
+    )
     from provisa.api.admin.read_rights import reader_for
     from provisa.core.models import Column, ViewMetricsSpec
     from provisa.core.repositories import table as table_repo
@@ -432,6 +436,7 @@ async def copied_tags(
             require_right_in_domains(info, materialize_right.MAY_ASK_FOR_A_VIEW, ())
         else:
             require_capability(info, "table_registration", domain_id=input.domain_id)
+        await require_current_domain(info, conn, input)  # REQ-1531
         refused = await write_out_pivots(pool, input)  # REQ-2474
         if refused is not None:
             raise ValueError(refused.message)
@@ -465,7 +470,8 @@ async def copied_tags(
         ids = {(r.source_id, r.schema_name, r.table_name): r.id for r in found.fetchall()}
         ids.setdefault((model.source_id, model.schema_name, model.table_name), UNSAVED)
         out: list[CopiedTagType] = []
-        for tag in await offered_by_save(conn, model):
+        of_its_own = None if authors else lambda of, name: of == UNSAVED or reader.column(of, name)
+        for tag in await offered_by_save(conn, model, reads=of_its_own):
             told = [
                 ".".join(address)
                 for address in tag.sources
@@ -479,7 +485,7 @@ async def copied_tags(
                         column=tag.column,
                         tag_id=tag.tag_id,
                         sources=told,
-                        hidden=len(tag.sources) - len(told),
+                        hidden=len(tag.sources) - len(told) if authors else 0,
                     )
                 )
         return out
