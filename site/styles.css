@@ -692,6 +692,8 @@ code:not(pre code) {
 .crumb { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 20px; color: var(--text-muted); font-size: .9rem; }
 .crumb a { color: var(--primary-hover); font-weight: 500; }
 .doc-body { max-width: 780px; }
+/* An address inside the page lands with its heading below the sticky navigation. */
+.doc-body [id] { scroll-margin-top: 80px; }
 .doc-body h2 { margin: 52px 0 14px; font-size: clamp(1.4rem, 2.8vw, 1.8rem); letter-spacing: -0.02em; line-height: 1.2; }
 .doc-body h3 { margin: 34px 0 10px; font-size: 1.12rem; letter-spacing: -0.01em; }
 .doc-body p { margin: 0 0 16px; color: var(--text-muted); }
