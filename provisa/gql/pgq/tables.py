@@ -30,6 +30,7 @@ from provisa.gql.label_map import (
     _build_target_pk,  # pyright: ignore[reportPrivateUsage]
 )
 from provisa.gql.translator_union import _spelled  # pyright: ignore[reportPrivateUsage]
+from provisa.transpiler.node_names import pg_type_name
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompilationContext
@@ -104,4 +105,6 @@ def type_of(nm: NodeMapping, value: exp.Expr) -> str | None:
     said = annotate_types(value.transform(typed), dialect="postgres").type
     if said is None or said.this in (exp.DataType.Type.UNKNOWN, exp.DataType.Type.NULL):
         return None
-    return said.sql(dialect="postgres").lower()
+    if said.this == exp.DataType.Type.USERDEFINED and said.args.get("kind") is None:
+        return None  # two types met, one of them the database's own: which one they are is not said
+    return pg_type_name(said, sized=True)

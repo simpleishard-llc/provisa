@@ -227,7 +227,7 @@ def _relationship(join: Join) -> Relationship:
     left, right = ",".join(join.left_columns), ",".join(join.right_columns)
     of, to = _called(join.left), _called(join.right)
     return Relationship(
-        id=f"graph_{of}_{left}__{to}_{right}",
+        id=f"graph_{of}_{left}_to_{to}_{right}",
         source_table_id=str(join.left.table_id),
         target_table_id=str(join.right.table_id),
         source_column=left,

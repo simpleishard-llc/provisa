@@ -380,6 +380,7 @@ UNGATED_EXPECTED: frozenset[str] = frozenset(
         "metric.restore",
         "metric.upsert",
         "model_names.freeze_aliases",
+        "property_graph.insert",  # REQ-2515: it makes a new one and changes none
         "region.set_source_region",
         "region.set_table_region",
         "relationship._mark_referenced_key",
