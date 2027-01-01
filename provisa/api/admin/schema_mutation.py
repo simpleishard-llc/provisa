@@ -6139,7 +6139,11 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     _lp_refusal = await load_protection_refusal(_conn, model)  # REQ-1141
                     if _lp_refusal is not None:
                         raise TableSaveRefused(_lp_refusal)
-                    _fc_refusal = await freshness_command_refusal(_conn, model)  # REQ-858
+                    _fc_refusal = await freshness_command_refusal(  # REQ-858
+                        _conn,
+                        model,
+                        is_view=model.view_sql is not None or model.view_metrics is not None,
+                    )
                     if _fc_refusal is not None:
                         raise TableSaveRefused(_fc_refusal)
                     if model.view_metrics is not None and model.view_sql is None:

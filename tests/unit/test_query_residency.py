@@ -76,6 +76,7 @@ def _table(sid, name, schema="pet_store", row_materialize=False, columns=None, c
         row_materialize=row_materialize,
         read_wait=None,  # REQ-2224
         freshness_gate=None,
+        probe_type=None,
         columns=columns or [],
         cache_ttl=cache_ttl,
         role_ttl={},  # REQ-1907

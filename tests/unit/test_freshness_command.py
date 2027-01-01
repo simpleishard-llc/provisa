@@ -16,6 +16,7 @@ The command is called for real over the real state store; only what it answers i
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -210,7 +211,14 @@ def _config(**kw) -> ProvisaConfig:
         ],
         domains=[dict(id="d", description="")],
         tables=[{**table, **kw.pop("table", {})}],
-        roles=[dict(id="freshness_reader", capabilities=[], domain_access=["*"])],
+        roles=[
+            dict(
+                id="freshness_reader",
+                description="Asks commands for versions",
+                capabilities=[],
+                domain_access=["*"],
+            )
+        ],
         functions=[kw.pop("function", _function())],
     )
 
@@ -470,7 +478,9 @@ async def polled(plane, command):
     )
     async with server.tenant_db.acquire() as conn:
         await replica_state.request_build(conn, KEY, "model")
-        await replica_state.claim(conn, KEY, holder="t:1", retry=RetryPolicy(60, 3600))
+        await replica_state.claim(
+            conn, KEY, holder="t:1", now=datetime.now(UTC), retry=RetryPolicy(60, 3600)
+        )
         await replica_state.record_completed(
             conn,
             KEY,
@@ -479,6 +489,7 @@ async def polled(plane, command):
             content_hash=None,
             store="store-a",
             next_refresh_at=None,
+            now=datetime.now(UTC),
             source_token=None,
             built_columns=[["id", "integer"]],
             kept_for_good=False,

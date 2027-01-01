@@ -577,7 +577,7 @@ async def load_protection_refusal(
 
 
 async def freshness_command_refusal(
-    conn: "Connection", model: "Table"
+    conn: "Connection", model: "Table", *, is_view: bool
 ) -> MutationResult | None:  # REQ-858
     """Why a table cannot be judged by the freshness command it names, or None: the command is not
     registered or does not declare the contract, or the table is one no command is asked about."""
@@ -604,7 +604,7 @@ async def freshness_command_refusal(
         named=f"table {model.table_name!r}",
         probe_type=model.probe_type,
         freshness_command=model.freshness_command,
-        is_view=model.view_sql is not None or model.view_metrics is not None,
+        is_view=is_view,
         change_signal=resolve(model.change_signal, source.change_signal if source else None),
         commands=commands,
     )

@@ -49,7 +49,14 @@ _SUBJECT = "shop_pg.public.orders"
 
 def _commanded(pg, *, gated: bool) -> dict:
     config = _config(pg, "ttl_probe")
-    config["roles"] = [{"id": _READER, "capabilities": [], "domain_access": ["shop"]}]
+    config["roles"] = [
+        {
+            "id": _READER,
+            "description": "Asks for versions",
+            "capabilities": [],
+            "domain_access": ["shop"],
+        }
+    ]
     config["sources"][0]["cache_ttl"] = 2
     [table] = config["tables"]
     table |= {

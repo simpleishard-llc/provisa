@@ -94,16 +94,23 @@ def source_subject(
     token: str | None = None,
     baseline: str | None = None,
     upstream: tuple = (),
+    error: str | None = None,
 ) -> StateSubject:
     """A Source's observed residency state as a :class:`FreshnessSubject` (REQ-857/859).
 
     Thin wrapper over :class:`StateSubject`: the Source model holds no runtime residency state
     (that lives in the materialization store), so the caller supplies the observed values —
     ``refreshed_at`` (unix ts, None = never landed), ``ok`` (last land outcome), and the PROBE
-    ``token``/``baseline`` when the source produces a change token.
+    ``token``/``baseline`` when the source produces a change token, or the ``error`` of the
+    freshness command that gave none (REQ-858).
     """
     return StateSubject(
-        refreshed_at=refreshed_at, ok=ok, token=token, baseline=baseline, upstream_subjects=upstream
+        refreshed_at=refreshed_at,
+        ok=ok,
+        token=token,
+        baseline=baseline,
+        upstream_subjects=upstream,
+        error=error,
     )
 
 

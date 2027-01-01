@@ -63,7 +63,9 @@ async def plane(monkeypatch, control_plane):
 
 
 def _request():
-    identity = SimpleNamespace(user_id="u1", roles=["steward"], acting_roles=["steward"])
+    identity = SimpleNamespace(
+        user_id="u1", roles=["steward"], acting_roles=["steward"], derived_roles={}
+    )
     return SimpleNamespace(
         state=SimpleNamespace(identity=identity, active_org_id="a", role="steward")
     )
@@ -164,7 +166,7 @@ async def test_a_table_is_refused_a_command_that_does_not_declare_it(plane):
             **given,
         )
         async with plane.acquire() as conn:
-            return await freshness_command_refusal(conn, table)
+            return await freshness_command_refusal(conn, table, is_view=False)
 
     assert await refusal() is None
     assert await refusal(probe_type="command", freshness_command="orders_version") is None
