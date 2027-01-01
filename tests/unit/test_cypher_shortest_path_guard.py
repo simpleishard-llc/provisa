@@ -233,6 +233,60 @@ def test_a_longer_search_is_checked_in_proportion_to_its_steps(
     assert twelve <= 5 * six
 
 
+@pytest.mark.parametrize("function", ["shortestPath", "allShortestPaths"])
+def test_the_ways_a_search_may_branch_are_not_told_apart(monkeypatch, function):
+    """Each step of a search written either way is a union of two, and the check that its tables
+    are connected told the two apart by the instance each holds: 2 ** steps of them from one end,
+    694 combinations at 8 hops and 8598 at 16. Alike from beyond, they are one: twice the hops is
+    at most four times the combinations, as the reads are."""
+
+    def combined(hops: int) -> int:
+        ctx, gov, lm = _model()
+        query = (
+            f"MATCH p = {function}((a:Staff)-[:BOSS*..{hops}]-(b:Staff)) "
+            "WHERE a.id = 3 AND b.id = 1 RETURN length(p)"
+        )
+        tree, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+        count = 0
+        join = join_guard._Pieces._join
+
+        def counted(self, *args):
+            nonlocal count
+            count += 1
+            return join(self, *args)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(join_guard._Pieces, "_join", counted)
+            assert _guard(tree, ctx, gov) == []
+        return count
+
+    eight, sixteen = combined(8), combined(16)
+    assert sixteen <= 4 * eight
+
+
+def test_two_pieces_alike_from_beyond_are_not_taken_for_one():
+    """REQ-603: two tables each related to a third alone are connected only where it is read. In
+    the branch without it they are a product, which a check that took the one for the other, as
+    both are related to the same table beyond, would let through."""
+    first, second, third = 1, 2, 3
+    resolver = join_guard._Resolver(sqlglot.exp.select("1"), lambda _t: None, lambda _i: set())
+    both = resolver.all_of([resolver.one(frozenset({i})) for i in (first, second)])
+    read, absent = resolver.one(frozenset({third})), resolver.one(frozenset())
+
+    def connected(*branches) -> bool:
+        pieces = join_guard._Pieces(
+            {first, second, third},
+            {frozenset({first, third}), frozenset({second, third})},
+            set(),
+            resolver.shared,
+            views=frozenset({first, second}),
+        )
+        return pieces.connected(resolver.all_of([both, resolver.any_of(list(branches))]))
+
+    assert connected(read)
+    assert not connected(read, absent)
+
+
 def _compile_calls(query: str) -> int:
     """How many Python functions run to compile ``query``: written as SQL, held to the
     relationships, governed, and written for its engine."""
