@@ -19,6 +19,7 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
+from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.sql_validator import built_as_read, validate_sql
 from provisa.compiler.stage2 import GovernanceContext
@@ -27,6 +28,7 @@ from provisa.cypher.parser import parse_cypher
 from provisa.ephemeral import seam
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql
+from provisa.gql.translator_types import UnregisteredRelationshipType
 from tests.unit.ephemeral_harness import Session
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
@@ -38,7 +40,7 @@ _ROWS = {
     "Town": "(1, 'york')",
 }
 _ROLE = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
-_REFUSED = "Invalid JOIN: person and pet"
+_REFUSED = "Invalid JOIN: person and (person|pet)"
 
 
 @pytest.fixture
@@ -96,6 +98,12 @@ _BOTH = [("ann", "rex"), ("bo", "tom")]
             [("ann", "tom")],
         ),
         (
+            "MATCH (p:Person)-[:LIKES]->(q:Pet) WITH p, q MATCH (p)-[:KNOWS]->(:Person)"
+            "-[:LIKES]->(z:Pet) RETURN q.name, z.name",
+            [("rex", "tom")],
+        ),
+        ("MATCH (p:Person)-[:LIKES]->(q) WHERE q:Pet RETURN p.name, q.name", _BOTH),
+        (
             "MATCH (p:Person)-[:LIKES*1..2]->(q:Pet) RETURN p.name, q.name",
             [*_BOTH, ("cy", "kit")],
         ),
@@ -114,6 +122,11 @@ async def test_the_rows_it_relates_are_matched_along_it(held, statement, rows):
         "MATCH (:Person)-[:LIKES]->(:Pet), (p:Person), (q:Pet) RETURN p.name, q.name",
         "MATCH (p:Person)-[:LIKES]->(:Pet), (:Person)-[:LIKES]->(q:Pet) RETURN p.name, q.name",
         "MATCH (p:Person), (q:Pet) WHERE NOT (p)-[:LIKES]->(q) RETURN p.name, q.name",
+        "MATCH (:Via)-[r:LIKES]->(:Pet), (p:Person), (q:Pet) WHERE NOT EXISTS { MATCH (v:Via) "
+        "WHERE elementId(p) = elementId(startNode(r)) AND elementId(q) = elementId(startNode(r)) "
+        "} RETURN p.name, q.name",
+        "MATCH (:Via)-[:LIKES*1..2]->(:Pet), (p:Person), (q:Pet) "
+        "WHERE NOT (p)-[:LIKES*1..2]->(q) RETURN p.name, q.name",
         "MATCH (p:Person)-[:LIKES]->(q:Pet) WHERE p.id = q.id RETURN p.name, q.name",
         "MATCH (p:Person)-[:LIKES]->(q:Pet) WHERE p.name < q.name RETURN p.name, q.name",
     ],
@@ -131,15 +144,14 @@ async def test_a_table_it_does_not_reach_is_refused_beside_it(held):
 _LIKED = "MATCH (p:Person)-[:LIKES]->(q:Pet) RETURN p.name, q.name"
 
 
-async def test_it_is_approved_no_longer_once_it_is_deleted(held):
+async def test_deleted_it_is_matched_no_longer(held):
     await _made(held, "MATCH (:Person)-[r:LIKES]->(:Pet) DELETE r")
-    with pytest.raises(PermissionError, match=_REFUSED):
-        await held.read(_LIKED, {})
+    assert await _read(held, _LIKED) == []
 
 
-async def test_it_is_approved_no_longer_once_the_session_is_cleared(held):
+async def test_a_cleared_session_has_none_of_it(held):
     held.session = TempSession()
-    with pytest.raises(PermissionError, match=_REFUSED):
+    with pytest.raises(UnregisteredRelationshipType, match="LIKES"):
         await held.read(_LIKED, {})
 
 
@@ -148,8 +160,7 @@ async def test_another_persons_session_has_none_of_it(held, monkeypatch):
     # A type of the same name, between other nodes.
     await _made(other, "CREATE (:Via {name: 'x'})-[:LIKES]->(:Via {name: 'y'})")
     other.guarded = True
-    with pytest.raises(PermissionError, match=_REFUSED):
-        await other.read(_LIKED, {})
+    assert await _read(other, _LIKED) == []
 
 
 def _tree(h: Session, statement: str):
@@ -177,7 +188,11 @@ def _governed(h: Session, *, hidden: str | None = None) -> GovernanceContext:
 
 def _codes(h: Session, tree, **served) -> list[str]:
     context = _governed(h, **served)
-    return [v.code for v in validate_sql(tree, CompilationContext(), context, _ROLE, [])]
+    token = temp_tables.bind(h.session)
+    try:
+        return [v.code for v in validate_sql(tree, CompilationContext(), context, _ROLE, [])]
+    finally:
+        temp_tables.unbind(token)
 
 
 async def test_the_same_words_as_plain_sql_are_refused(held):

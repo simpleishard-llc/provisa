@@ -64,26 +64,57 @@ from provisa.compiler import walk_checks
 from provisa.compiler.sql_selection import MOST_TAKEN, WALK
 from provisa.core.domain_policy import trusted_mark
 
-#: On a CTE the graph compiler wrote of a session's rows, and on each table of the session's own
-#: nodes and relationships it reads there. REQ-039: keyed, as every trusted mark is.
-_SESSION_ROWS = trusted_mark("provisa_session_rows")
-#: On the expression of a model node's graph identity: its label and its whole key.
+#: On a table of a session's own nodes or relationships, as the graph compiler reads it.
+_SESSION_ROWS = trusted_mark("provisa_session_rows")  # REQ-039: keyed, as every trusted mark is
+#: On the expression of a node's graph identity: its label and its whole key.
 _IDENTITY_OF = trusted_mark("provisa_node_identity")  # REQ-039: keyed
-#: The column a model node's graph identity is traced as: no stored column's name.
+#: The column a node's graph identity is traced as, and the one a node read as an object holding
+#: its identity (``id``) is: no stored column's names.
 _IDENTITY = "\0identity"
+_NODE = "\0node"
 #: The table of the session's own rows, which is no registered one.
 _SESSION_TABLE = -1
+#: The most nodes of a statement's tree its CTEs are written out to (:func:`_session_apart`).
+_MOST_APART = 20_000
 
 
-def as_session_rows(node: exp.CTE | exp.Table, *ends: str) -> None:  # REQ-665
-    """Mark ``node``, in place, as the graph compiler's reading of a session: a CTE of its rows,
-    or a table of its own nodes or relationships, whose columns ``ends`` hold graph identities."""
-    node.meta[_SESSION_ROWS] = ends
+def as_session_rows(table: exp.Table, *ends: str) -> None:  # REQ-665
+    """Mark ``table``, in place, as one of a session's own nodes or relationships the graph
+    compiler reads, whose columns ``ends`` hold graph identities."""
+    table.meta[_SESSION_ROWS] = ends
 
 
 def as_node_identity(expression: exp.Expr) -> None:  # REQ-665
-    """Mark ``expression``, in place, as the graph identity of the model row it reads the key of."""
+    """Mark ``expression``, in place, as the graph identity of the row it reads the key of."""
     expression.meta[_IDENTITY_OF] = True
+
+
+def _object_id(value: exp.Expr) -> exp.Expr | None:
+    """The ``id`` the object ``value`` begins with, as a node read whole does
+    (select_builder.node_json); None for anything else."""
+    if isinstance(value, exp.JSONObject) and value.expressions:
+        pair = value.expressions[0]
+        key, held = pair.this, pair.expression
+    elif isinstance(value, exp.Anonymous) and value.name.upper() == "JSON_OBJECT":
+        if len(value.expressions) < 2:
+            return None
+        key, held = value.expressions[:2]
+    else:
+        return None
+    return held if isinstance(key, exp.Literal) and key.name == "id" else None
+
+
+def _id_read_of(value: exp.Expr) -> exp.Column | None:
+    """The column whose object's ``id`` ``value`` reads, or None."""
+    if isinstance(value, exp.JSONExtractScalar):
+        of, path = value.this, value.expression
+    elif isinstance(value, exp.Anonymous) and value.name.upper() == "JSON_EXTRACT_SCALAR":
+        of, path = value.expressions
+    else:
+        return None
+    of = of.unnest()
+    read = path.name if isinstance(path, exp.Literal) else path.sql(dialect="postgres").strip("'")
+    return of if isinstance(of, exp.Column) and read in ("$.id", "id") else None
 
 
 @dataclass(frozen=True)
@@ -97,6 +128,8 @@ class _Base:
     #: a view passes through is that view's column too, related along the view's relationships as
     #: well as its table's.
     views: tuple["_Base", ...] = ()
+    #: For a row's graph identity, the columns of its table it is made of.
+    key: frozenset[str] = frozenset()
 
     def as_read(self) -> tuple["_Base", ...]:
         """The column, and the same column of each view it is read through."""
@@ -804,7 +837,7 @@ class _Resolver:
 
     def _touch(self, scope: Scope, column: exp.Column, seen: frozenset) -> set[int]:
         plain = self.resolve(scope, column)
-        if plain:
+        if plain and not any(b.column == _NODE for b in plain):
             return {b.instance for b in plain}
         if column.table:
             sources = [scope.sources.get(column.table) or scope.cte_sources.get(column.table)]
@@ -829,16 +862,39 @@ class _Resolver:
                             out |= self.touched(branch, inner, seen)
         return out
 
-    def identity(self, scope: Scope, expression: exp.Expr) -> set[_Base]:
-        """The row whose graph identity ``expression`` of ``scope`` is (:func:`as_node_identity`):
-        the one instance its key's columns are of, a view's own where they are read through one."""
-        read = {
-            (b.views[-1] if b.views else b)
-            for column in expression.find_all(exp.Column)
-            for b in self.resolve(scope, column)
-        }
-        rows = {_Base(b.instance, b.table_id, _IDENTITY) for b in read}
-        return rows if len(rows) == 1 else set()
+    def identity(self, scope: Scope, side: exp.Expr) -> set[_Base]:
+        """The rows whose graph identity ``side`` of ``scope`` is, where that is what it is: a
+        column tracing to one or to an end of a session's relationship, an identity as the graph
+        compiler writes it (:func:`as_node_identity`), or the ``id`` of a node read whole."""
+        whole = _id_read_of(side)
+        if whole is not None:
+            nodes = self.resolve(scope, whole)
+            if any(b.column != _NODE for b in nodes):
+                return set()
+            return {replace(b, column=_IDENTITY) for b in nodes}
+        if isinstance(side, exp.Column):
+            found = self.resolve(scope, side)
+            ends = all(b.column == _IDENTITY or b.instance in self.links for b in found)
+            return found if ends else set()
+        if _IDENTITY_OF not in side.meta:
+            return set()
+        read: dict[tuple[int, int], set[str]] = {}
+        for column in side.find_all(exp.Column):
+            for b in self.resolve(scope, column):
+                # Read through a view, the row is the view's own.
+                of = b.views[-1] if b.views else b
+                read.setdefault((of.instance, of.table_id), set()).add(of.column)
+        if len(read) != 1:
+            return set()
+        [((instance, table_id), key)] = read.items()
+        return {_Base(instance, table_id, _IDENTITY, key=frozenset(key))}
+
+    def _held(self, scope: Scope, value: exp.Expr) -> set[_Base]:
+        """The rows ``value``, computed in ``scope``, is the identity of, or the whole of."""
+        node = _object_id(value)
+        if node is None:
+            return self.identity(scope, value)
+        return {replace(b, column=_NODE) for b in self.identity(scope, node.unnest())}
 
     def _projection(self, scope: Scope, name: str, seen: frozenset) -> set[_Base]:
         if scope.set_operation_scopes:
@@ -861,8 +917,13 @@ class _Resolver:
                     own = _Base(instance, view_id, name)
                     passed = {replace(b, views=(*b.views, own)) for b in passed}
                 out |= passed
-            elif select.alias_or_name == name and self._session and _IDENTITY_OF in inner.meta:
-                out |= self.identity(scope, inner)
+            elif (
+                select.alias_or_name == name
+                and self._session
+                and not isinstance(inner, exp.Column)
+                and (held := self._held(scope, inner))
+            ):
+                out |= held
             elif select.alias_or_name == name and id(scope) in self._view_scopes:
                 # A constant or an expression a view gives: a column of the view itself.
                 instance, view_id = self._view_scopes[id(scope)]
@@ -934,25 +995,33 @@ def _read_by(select: exp.Expr) -> list[exp.Expr]:
 
 
 def _session_apart(tree: exp.Expr) -> exp.Expr | None:  # REQ-665
-    """``tree`` with each reading of a session's rows its own, or None where it walks no
-    relationship of a session.
+    """``tree`` with each reading of a CTE written out where it is read, or None where it walks no
+    relationship of a session, or cannot be written out (a CTE reading itself, or too many).
 
-    The graph compiler reads two patterns of one label from one CTE. Related along a session's
-    relationship as one instance, every other pattern of the two labels would be related with it,
-    which nothing approves: so each reading is a derived table, with instances of its own."""
-    marked = [t for t in tree.find_all(exp.Table) if len(t.meta.get(_SESSION_ROWS, ())) > 1]
-    if not marked:
+    The graph compiler reads two patterns of one label from one CTE, one instance to the guard.
+    Related along a session's relationship, every other pattern of the two labels would be related
+    with it, which nothing approves: so here each reading has instances of its own."""
+    if not any(len(t.meta.get(_SESSION_ROWS, ())) > 1 for t in tree.find_all(exp.Table)):
         return None
     tree = tree.copy()
-    bodies = {c.alias: c for c in tree.find_all(exp.CTE) if _SESSION_ROWS in c.meta}
-    for table in list(tree.find_all(exp.Table)):
-        if not table.db and table.name in bodies:
-            named = exp.TableAlias(this=exp.to_identifier(table.alias_or_name, quoted=True))
-            table.replace(exp.Subquery(this=bodies[table.name].this.copy(), alias=named))
-    for cte in bodies.values():
-        around = cte.parent
+    left = _MOST_APART
+    while (around := tree.find(exp.With)) is not None:
+        # The first of its WITH, which reads none beside it but itself.
+        cte = around.expressions[0]
+        readings = [t for t in tree.find_all(exp.Table) if not t.db and t.name == cte.alias]
+        itself = any(not t.db and t.name == cte.alias for t in cte.this.find_all(exp.Table))
+        named = sum(1 for c in tree.find_all(exp.CTE) if c.alias == cte.alias)
+        left -= len(readings) * sum(1 for _ in cte.this.walk())
+        if itself or named > 1 or left < 0:
+            return None
+        for table in readings:
+            alias = exp.TableAlias(
+                this=exp.to_identifier(table.alias_or_name, quoted=True),
+                columns=[c.copy() for c in cte.args["alias"].columns],
+            )
+            table.replace(exp.Subquery(this=cte.this.copy(), alias=alias))
         cte.pop()
-        if isinstance(around, exp.With) and not around.expressions:
+        if not around.expressions:
             around.pop()
     return tree
 
@@ -1195,8 +1264,8 @@ def _unrelated_in(
         """A pairing of columns the statement makes: registered, or refused -- naming the
         condition as written, and each side of it read through a derived table or a CTE
         (``sides``), when the statement writes one."""
-        if any(b.column == _IDENTITY for b in left | right):
-            # A node's identity is no column of its table, and equals none.
+        if any(b.column in (_IDENTITY, _NODE) for b in left | right):
+            # A node's identity, or the node whole, is no column of its table, and equals none.
             other_matching({b.instance for b in left | right})
             return
         rights = _in_order(right)
@@ -1281,27 +1350,27 @@ def _unrelated_in(
         elif len(held) >= 2:
             refuse(Unrelated(tables[0], tables[-1], NOT_EQUALITY), held[0], held[1])
 
-    def session_matched(scope: Scope, left: exp.Expr, right: exp.Expr) -> bool:  # REQ-665
-        """Whether a condition equates an end of a session's relationship, or the identity of a
-        node of the session's own, with a node's identity or another end: the rows it relates."""
-        ends: list[set[_Base]] = []
-        for side in (left, right):
-            if isinstance(side, exp.Column):
-                ends.append(resolver.resolve(scope, side))
-            else:
-                ends.append(resolver.identity(scope, side) if _IDENTITY_OF in side.meta else set())
-        if not all(
-            held and all(b.column == _IDENTITY or b.instance in resolver.links for b in held)
-            for held in ends
-        ):
-            return False
-        pairs = [(a.instance, b.instance) for a in ends[0] for b in ends[1]]
-        if not any(i in resolver.links for p in pairs for i in p):
-            return False  # two model nodes' identities: no relationship is between them
-        edges.update(
-            frozenset(p) for p in pairs if p[0] != p[1] and not resolver.links.isdisjoint(p)
-        )
-        return True
+    def session_matched(
+        scope: Scope, reach: frozenset[int], left: exp.Expr, right: exp.Expr
+    ) -> bool:  # REQ-665
+        """Whether a condition of ``scope`` equates two graph identities -- a node's, or an end of
+        a session's relationship -- and so matches one node with itself: the rows a session's
+        relationship relates to the node at its end, and a node's row with the same row again."""
+        ends = [resolver.identity(scope, side) for side in (left, right)]
+        pairs = [(a, b) for a in ends[0] for b in ends[1] if a.instance != b.instance]
+        for a, b in pairs:
+            if a.instance not in reach and b.instance not in reach:
+                # Of two rows of the statement around it: a filter that may keep the rows it does
+                # not hold of (NOT EXISTS) relates neither to the other.
+                return False
+            if (
+                a.table_id == b.table_id != _SESSION_TABLE
+                and not a.key == b.key == primary_keys.get(a.table_id)
+            ):
+                return False  # the same row only on its table's whole registered key
+        # Identities of two tables are never equal: where they are equated, no row comes out.
+        edges.update(frozenset({a.instance, b.instance}) for a, b in pairs)
+        return all(ends)
 
     def columns_paired(scope: Scope, condition: exp.Expr, left: exp.Expr, right: exp.Expr) -> bool:
         """Whether ``condition`` equates two columns, ``left`` and ``right``, which pair() then
@@ -1435,7 +1504,7 @@ def _unrelated_in(
             if (
                 session
                 and isinstance(condition, exp.EQ)
-                and session_matched(scope, condition.left.unnest(), condition.right.unnest())
+                and session_matched(scope, reach, condition.left.unnest(), condition.right.unnest())
             ):
                 continue
             columns = [c for c in condition.find_all(exp.Column) if id(c) in mine]

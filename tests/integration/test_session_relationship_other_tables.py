@@ -311,7 +311,10 @@ def test_a_sessions_own_relationship_is_approved_for_it(server, held, run, drawn
     session holds between two tables the model does not relate, and no other rows of them."""
     matched = f"MATCH (m:Makers)-[:{rel_type}]->(t:Towns) RETURN m.name AS m, t.name AS t"
     refused = "Invalid JOIN"
-    with pytest.raises(Exception, match=refused):
+    # Before the session holds it, and once it is cleared: no relationship of the type is between
+    # the two tables, or none is of the type at all.
+    unknown = "Invalid JOIN|no relationship type"
+    with pytest.raises(Exception, match=unknown):
         run(server, matched, _GUARDED)
     run(
         server,
@@ -334,5 +337,5 @@ def test_a_sessions_own_relationship_is_approved_for_it(server, held, run, drawn
         plain = "SELECT m.name, t.name FROM sales.makers m JOIN sales.towns t ON m.id = t.id"
         _request(server, "POST", "/data/sql", {"sql": plain}, _GUARDED)
     _request(server, "DELETE", "/data/cypher/session", None, _WRITER)
-    with pytest.raises(Exception, match=refused):
+    with pytest.raises(Exception, match=unknown):
         run(server, matched, _GUARDED)

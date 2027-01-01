@@ -41,6 +41,7 @@ from provisa.ephemeral.merge import merge, merge_bound
 from provisa.ephemeral.props import Propertied, write_props
 from provisa.ephemeral.then import Answered, counters
 from provisa.ephemeral.write import Created, Read, Write, create, create_bound
+from provisa.gql.label_map import IDENTITY_COLUMN
 from provisa.pgwire import temp_exec
 
 __all__ = [
@@ -84,8 +85,8 @@ def expand(
 
 
 def _mark_session_rows(cte: exp.CTE) -> None:
-    """Mark ``cte``, one of read.expand's, and the session's relationships and nodes it reads."""
-    as_session_rows(cte)
+    """Mark the session's relationships and nodes ``cte``, one of read.expand's, reads, and the
+    identity it gives each node."""
     for table in cte.find_all(exp.Table):
         if table.db:
             continue  # a model's table
@@ -93,6 +94,10 @@ def _mark_session_rows(cte: exp.CTE) -> None:
             as_session_rows(table, "from_id", "to_id")
         elif table.name.startswith(store.DEFAULT_ANCHOR):
             as_session_rows(table, store.NODE_ID)
+    for select in cte.find_all(exp.Select):
+        for given in select.selects:
+            if given.alias == IDENTITY_COLUMN and isinstance(given.unalias(), exp.DPipe):
+                as_node_identity(given.unalias())
 
 
 def _mark_identities(sql: exp.Expression, model: Any) -> None:
