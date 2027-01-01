@@ -874,13 +874,14 @@ class TestREQ630ThreeArtifactPackages:
         # REQ-630
         assert (REPO_ROOT / "packaging" / "macos" / "build-dmg.sh").exists()
 
-    def test_macos_obs_builder_exists(self):
-        # REQ-630
-        assert (REPO_ROOT / "packaging" / "macos" / "build-dmg-obs.sh").exists()
-
-    def test_macos_demo_builder_exists(self):
-        # REQ-630
-        assert (REPO_ROOT / "packaging" / "macos" / "build-dmg-demo.sh").exists()
+    def test_macos_ships_core_alone_and_its_add_on_images_are_release_assets(self):
+        # REQ-630, REQ-227 — one DMG; first launch takes the Obs and Demo images from the release.
+        macos = REPO_ROOT / "packaging" / "macos"
+        assert not (macos / "build-dmg-obs.sh").exists()
+        assert not (macos / "build-dmg-demo.sh").exists()
+        content = (macos / "first-launch.sh").read_text()
+        assert '"provisa-obs-images-${version}.tar.gz"' in content
+        assert '"provisa-demo-images-${version}.tar.gz"' in content
 
     def test_windows_core_builder_exists(self):
         # REQ-630 — native tier (REQ-979): Inno Setup builder bundling embedded Python.
@@ -908,12 +909,11 @@ class TestREQ630ThreeArtifactPackages:
 class TestREQ631PackageDependencyChain:
     """REQ-631"""
 
-    def test_macos_demo_installer_checks_for_obs_extension(self):
-        # REQ-631
-        content = (REPO_ROOT / "packaging" / "macos" / "build-dmg-demo.sh").read_text()
-        assert "extensions/observability" in content or "OBS_EXT" in content, (
-            "Demo DMG builder must check for observability extension"
-        )
+    def test_macos_first_launch_acquires_obs_before_demo(self):
+        # REQ-631, REQ-227 — one installer acquires both, in the chain's order.
+        content = (REPO_ROOT / "packaging" / "macos" / "first-launch.sh").read_text()
+        assert content.index("set_extension observability ") < content.index("set_extension demo ")
+        assert content.index("provisa-obs-images-") < content.index("provisa-demo-images-")
 
     def test_windows_demo_installer_checks_for_obs_extension(self):
         # REQ-631
@@ -921,12 +921,6 @@ class TestREQ631PackageDependencyChain:
         assert "observability" in content.lower(), (
             "Windows demo installer must check for observability extension"
         )
-
-    def test_macos_demo_installer_references_obs_ext_path(self):
-        # REQ-631
-        content = (REPO_ROOT / "packaging" / "macos" / "build-dmg-demo.sh").read_text()
-        # Must reference the observability extension directory
-        assert "extensions/observability" in content
 
 
 # ---------------------------------------------------------------------------
@@ -968,25 +962,21 @@ class TestREQ632LinuxBundlesCoreAndObs:
 class TestREQ633ExtensionModel:
     """REQ-633"""
 
-    def test_macos_obs_builder_writes_extension_compose(self):
-        # REQ-633 — obs extension writes compose file into extensions/observability/
-        content = (REPO_ROOT / "packaging" / "macos" / "build-dmg-obs.sh").read_text()
-        assert "extensions/observability" in content or "EXT_DIR" in content
+    def test_macos_first_launch_writes_the_extension_compose_files(self):
+        # REQ-633 — run end to end in tests/unit/test_macos_docker_tier_assets.py.
+        content = (REPO_ROOT / "packaging" / "macos" / "first-launch.sh").read_text()
+        assert "${PROVISA_HOME}/extensions/$1/docker-compose.$1.yml" in content
+        assert "set_extension observability " in content
+        assert "set_extension demo " in content
 
-    def test_macos_demo_builder_writes_extension_compose(self):
-        # REQ-633
-        content = (REPO_ROOT / "packaging" / "macos" / "build-dmg-demo.sh").read_text()
-        assert "extensions/demo" in content or "EXT_DIR" in content
-
-    def test_macos_extension_installers_load_into_users_docker(self):
-        # REQ-633 — the obs/demo DMG installers docker load into the user's own Docker,
-        # the same runtime first-launch.sh's Docker tier uses. No Lima VM exists to drive.
-        for name in ("build-dmg-obs.sh", "build-dmg-demo.sh"):
-            content = (REPO_ROOT / "packaging" / "macos" / name).read_text()
-            assert "require_docker" in content, f"{name} installer must check Docker is running"
-            assert 'docker load -i "$gz_file"' in content, f"{name} must docker load its images"
-            assert "limactl" not in content, f"{name} must not drive Lima (limactl)"
-            assert "ctr --namespace" not in content, f"{name} must not import via containerd ctr"
+    def test_macos_extension_images_load_into_users_docker(self):
+        # REQ-633 — first launch loads the obs/demo images into the user's own Docker. No Lima VM
+        # exists to drive.
+        content = (REPO_ROOT / "packaging" / "macos" / "first-launch.sh").read_text()
+        assert content.index("\n  require_docker\n") < content.index("set_extension observability ")
+        assert 'docker load -i "$f"' in content
+        assert "limactl" not in content
+        assert "ctr --namespace" not in content
 
     def test_macos_app_entitlements_carry_no_vm_entitlements(self):
         # REQ-633 — the launcher spawns shell scripts and the CLI; it creates no VM and runs
@@ -1015,13 +1005,14 @@ class TestREQ633ExtensionModel:
             "Core DMG must stage the native payload (interpreter + wheelhouse)"
         )
         # The core images are NOT saved into the DMG (REQ-979): bundling them put the default
-        # native install over GitHub's 2 GB asset limit once the interpreter is included. The DMG
-        # ships the airgap compose file and first-launch acquires the image tarball.
+        # native install over GitHub's 2 GB asset limit once the interpreter is included. First
+        # launch acquires the images, and the compose tree they run with, from the release.
         assert "docker save" not in content, (
             "Core DMG must stay under the release asset limit — images are acquired at first launch"
         )
-        assert "docker-compose.airgap.yml" in content, (
-            "Core DMG must ship the compose file the Docker tier runs the loaded images with"
+        asset = (REPO_ROOT / "packaging" / "macos" / "build-compose-asset.sh").read_text()
+        assert "docker-compose.airgap.yml" in asset, (
+            "the compose asset must hold the file the Docker tier runs the loaded images with"
         )
 
     def test_windows_obs_builder_writes_extension_files(self):

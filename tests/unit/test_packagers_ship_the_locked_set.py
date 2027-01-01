@@ -35,8 +35,8 @@ _PACKAGERS = {
     "packaging/windows/build-sfx.ps1": "--extra vector --extra desktop",
 }
 
-#: The jobs that build a packager's bundled Python set (build-dmg.sh's verify and dmg steps, and
-#: its container edition, install none).
+#: The jobs that build a packager's bundled Python set (build-dmg.sh's verify and dmg steps
+#: install none).
 _BUILD_JOBS = (
     (".github/workflows/release-linux.yml", "build-linux", "build-appimage.sh"),
     (".github/workflows/nixos.yml", "appimage-build", "build-appimage.sh"),
