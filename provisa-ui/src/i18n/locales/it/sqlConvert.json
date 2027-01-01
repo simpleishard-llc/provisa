@@ -8,6 +8,10 @@
     "firstPage": "Questa richiesta legge le prime {{rows}} righe. Per le altre, segui links.next in ogni risposta.",
     "firstPageOfLimit": "Questa richiesta legge le prime {{rows}} righe. Per le altre, segui links.next in ogni risposta e fermati a {{limit}} righe, il LIMIT dell’istruzione.",
     "firstGroups": "Questa richiesta legge le prime {{rows}} righe. Aumenta page[number] di uno per ogni pagina successiva.",
-    "firstGroupsOfLimit": "Questa richiesta legge le prime {{rows}} righe. Aumenta page[number] di uno per ogni pagina successiva e fermati a {{limit}} righe, il LIMIT dell’istruzione."
+    "firstGroupsOfLimit": "Questa richiesta legge le prime {{rows}} righe. Aumenta page[number] di uno per ogni pagina successiva e fermati a {{limit}} righe, il LIMIT dell’istruzione.",
+    "createRelationship_one": "Crea relazione",
+    "createRelationship_many": "Crea {{count}} relazioni",
+    "createRelationship_other": "Crea {{count}} relazioni",
+    "createStep": "Relazione {{step}} di {{total}}"
   }
 }
