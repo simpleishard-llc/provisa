@@ -86,7 +86,7 @@ Há duas maneiras de passar pelo V002. A primeira é uma capacidade: um papel co
 A segunda exige duas coisas ao mesmo tempo:
 
 1. **Flag do papel**: `relationship_guard: false` na definição do papel (o padrão é `true`).
-2. **Exclusão por consulta**: o comentário `--relationship-guard=false` no SQL.
+2. **Exclusão por consulta**: o comentário `--relationship-guard=false` no SQL, ou `// relationship-guard=false` no Cypher.
 
 Qualquer uma sozinha não faz nada.
 
