@@ -23,14 +23,15 @@ graph into a Neo4j server.
 """
 
 # Requirements: REQ-027, REQ-219, REQ-222, REQ-331, REQ-345, REQ-414, REQ-536, REQ-537, REQ-539,
-# Requirements: REQ-594, REQ-598, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750, REQ-777,
-# Requirements: REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2168, REQ-2448
+# Requirements: REQ-594, REQ-598, REQ-603, REQ-670, REQ-713, REQ-717, REQ-719, REQ-720, REQ-750,
+# Requirements: REQ-348, REQ-751, REQ-777, REQ-797, REQ-1924, REQ-1986, REQ-2163, REQ-2168, REQ-2448
 
 from __future__ import annotations
 
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,6 +40,7 @@ from typing import Any
 import httpx
 import pytest
 
+from tests import demo_walk
 from tests.smoke import test_main_is_startable as smoke
 from tests.smoke.test_main_is_startable import Instance
 
@@ -138,15 +140,26 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
     """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops, and
     Inquiries -> Users -> Party (or its golden record) -> EmployeeDirectory -> Employees.
 
-    REQ-348: a walk taken either way is every path of the data within its bound, no relationship
-    twice, not the shortest routes of the model alone: an inquiry also reaches an employee by
-    another inquiry about the same pet, or by the user who made another."""
+    REQ-348, REQ-751: a walk taken either way is every path of the data within its bound, no
+    relationship twice, not the shortest routes of the model alone: an inquiry also reaches an
+    employee by another inquiry about the same pet, or by the user who made another. How many
+    paths, by which labels and through how many nodes is counted from the demo's own rows, with no
+    part of the engine (tests/demo_walk.py)."""
     walk = "(n:PetStore:Inquiries)-[*..5]-(mEmployees:Shelter:Employees)"
     paths = [
         row["r"]
         for row in _walk_of_entities(instance, f"MATCH r = {walk} RETURN r LIMIT 2500")["rows"]
     ]
-    assert paths
+    # Fewer than the limit: every path, not the first of them.
+    assert len(paths) == demo_walk.INQUIRY_TO_EMPLOYEE_PATHS < 2500
+    held = Counter(
+        name for name, _ in {(n["tableLabel"], n["id"]) for path in paths for n in path["nodes"]}
+    )
+    assert held == demo_walk.INQUIRY_TO_EMPLOYEE_NODES
+    counted = demo_walk.paths("Inquiries", "Employees", 5)
+    assert Counter(tuple(n["tableLabel"] for n in path["nodes"]) for path in paths) == Counter(
+        tuple(name for name, _ in nodes) for nodes in counted
+    )
     for path in paths:
         nodes, edges = path["nodes"], path["edges"]
         assert (nodes[0]["tableLabel"], nodes[-1]["tableLabel"]) == ("Inquiries", "Employees")
@@ -168,6 +181,21 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
     assert by_pet and by_pet <= reached, by_pet - reached
     # Through a party (REQ-2475): Robert, whom the user Bob is suggested for, has no assignment.
     assert {e for _, e in reached} - {e for _, e in by_pet}, reached
+
+
+def test_a_role_held_to_the_relationships_walks_from_a_user_to_the_pets_it_reads(instance):
+    """REQ-603: a walk over nodes of several types is checked hop by hop from a start whose table
+    registers its primary key, as the demo's users do. The role reads only the pets on sale."""
+    walk = "MATCH (u:PetStore:Users)-[*..2]-(p:PetStore:Pets) RETURN DISTINCT p.id AS id"
+    resp = httpx.post(
+        f"{instance.url}/data/cypher",
+        json={"query": walk},
+        headers={"X-Provisa-Role": smoke.RESTRICTED},
+        timeout=_TIMEOUT,
+    )
+    assert resp.status_code == 200, resp.text[:2000]
+    on_sale = {pet["id"] for pet in demo_walk.demo_rows()["pets"] if pet["available"]}
+    assert {row["id"] for row in resp.json()["rows"]} == on_sale
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):

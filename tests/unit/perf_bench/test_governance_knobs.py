@@ -576,6 +576,8 @@ def test_the_table_save_is_the_editor_s(tmp_path: Path) -> None:
             "arguments": {"since": "2026-01-01"},
             "readWait": 30,
             "freshnessGate": True,
+            "probeType": "command",
+            "freshnessCommand": "orders_version",
             "materialize": True,
             "businessKey": ["order_id"],
             "enableAggregates": True,

@@ -232,6 +232,31 @@ async def _refuse_agent_changes(request: Request, uploaded: dict) -> None:
         await require_agents_importable(conn, request, config)
 
 
+def _refuse_freshness_contracts(request: Request, uploaded: dict) -> None:
+    """REQ-858: each freshness contract the uploaded config brings, or whose command it changes, is
+    one the caller may have called as its role, asked before the file is written: start-up reads
+    the file as the operator's own. One the file held as it is asks nothing here."""
+    from provisa.api.admin.contract_right import request_contract_right
+    from provisa.core.config_loader import parse_config_dict
+
+    def _entries(config: dict) -> dict[tuple[str, str], dict]:
+        return {
+            (section, entry.get("name")): entry
+            for section in ("functions", "webhooks")
+            for entry in config.get(section) or []
+        }
+
+    standing, stated = _entries(read_config()), _entries(uploaded)
+    parsed = parse_config_dict(copy.deepcopy(uploaded))
+    ask = request_contract_right(request)
+    for section, commands in (("functions", parsed.functions), ("webhooks", parsed.webhooks)):
+        for command in commands:
+            contract, key = command.freshness_contract, (section, command.name)
+            if contract is None or (key in standing and standing[key] == stated.get(key)):
+                continue
+            ask(command.name, contract.role)
+
+
 @router.put("/admin/config")
 async def upload_config(request: Request):  # REQ-164, REQ-1919
     """Upload a revised config YAML, reload the deployment's settings from it, and apply it to the
@@ -272,6 +297,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     try:
         await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465
         await _refuse_materialized_views(request, copy.deepcopy(uploaded))  # REQ-2516
+        _refuse_freshness_contracts(request, uploaded)  # REQ-858
     except (ValueError, KeyError) as e:  # it does not parse, or names an unset reference
         return {"success": False, "message": client_text(str(e))}
     await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410
@@ -281,6 +307,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             backup.write_text(path.read_text())
         path.write_bytes(body)
     try:
+        from provisa.api.admin.contract_right import request_contract_right
         from provisa.api.admin.import_router import text_proposals_of
         from provisa.api.app_loaders import apply_configuration
         from provisa.core.config_loader import (
@@ -314,7 +341,9 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
             reset_current_org(org_token)
         # The apply names its tables as they are registered: the answer reads the object applied.
         config = parse_config_dict(read_config_with_includes(path))
-        await apply_configuration(config, applied_by=applied_by)
+        await apply_configuration(
+            config, applied_by=applied_by, contract_right=request_contract_right(request)
+        )
         proposals = await text_proposals_of(first_registered(config, held))
         return {
             "success": True,

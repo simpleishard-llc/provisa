@@ -703,6 +703,7 @@ async def test_a_remote_callers_environment_owner_rights_reach_a_capability_tool
     fake_state = _make_state()
     fake_state.contexts["viewer"] = fake_state.contexts["analyst"]
     fake_state.roles = {"viewer": {"capabilities": []}}
+    fake_state.auth_config = {"assignments_source": "provisa"}
     fake_state.tenant_db = _FakePool()
     fake_state.model_db = fake_state.tenant_db
     monkeypatch.setattr("provisa.api.app.state", fake_state)

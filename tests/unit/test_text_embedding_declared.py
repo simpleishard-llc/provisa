@@ -110,7 +110,16 @@ class TestLifecycle:
             "SELECT column_name FROM information_schema.columns "
             "WHERE table_name = 'sales_notes__body_embedding' ORDER BY ordinal_position"
         ).fetchall()
-        assert [c[0] for c in cols] == ["row_key", "vector", "text_hash", "model", "embedded_at"]
+        assert [c[0] for c in cols] == [
+            "row_key",
+            "chunk",
+            "chunk_start",
+            "chunk_stop",
+            "vector",
+            "text_hash",
+            "model",
+            "embedded_at",
+        ]
         assert await declared(store) == [NOTES]
 
     async def test_declaring_twice_keeps_one_record(self):
@@ -153,7 +162,7 @@ class TestRefresh:
         assert out.mode == RefreshMode.INCREMENTAL
         assert out.embedded == 2
         assert sorted(model.asked) == ["great", "late delivery"]
-        assert await vectors(store, NOTES, "m") == {"1": [13.0, 5.0], "2": [5.0, 2.0]}
+        assert await vectors(store, NOTES, "m") == {"1": [[13.0, 5.0]], "2": [[5.0, 2.0]]}
 
     async def test_only_a_changed_or_new_row_is_embedded_again(self):
         store, model = DuckStore(), StubModel()

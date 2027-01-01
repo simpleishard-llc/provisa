@@ -15,7 +15,9 @@ the engine holds (``bundled_duckdb``). Either opens whatever file is there when 
 a statement reads is asked of each time: that each table is inside its source's path (REQ-788) and
 that no file is one the adapter is not given (CVE-2026-111497). ``EngineRuntime`` asks here for
 every statement it runs, by the tree the engine runs: whichever caller sent it, and whatever a
-view, a rewrite or a kept plan put into it."""
+view, a rewrite or a kept plan put into it. Rows that are kept (a view's refresh, a landing, a
+result written to a file) are asked for again once they are read and before they are published
+(:class:`KeptRead`)."""
 
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ import sqlglot.expressions as exp
 
 from provisa.core.read_refusal import ReadRefused
 from provisa.federation.execution_auth import ExecutionAuthorization, GovernedPlanAuth
-from provisa.file_source.files_glob import FileOutsideSourceGlob
+from provisa.file_source.files_glob import FileOutsideSourceGlob, FilesAsRead
 from provisa.file_source.parquet_brotli import CHECKED_TYPES
 
 
@@ -182,3 +184,45 @@ async def refuse_async(state: Any, read: FilesRead) -> None:
         await refuse_brotli_on_engine(state, read.in_engine)
     if read.served:
         await asyncio.to_thread(refuse_served, read)
+
+
+@dataclass(frozen=True)
+class KeptRead:
+    """What a statement whose rows are kept reads of files, as it stood before the statement was
+    asked of (:func:`kept_read`): asked of again once its rows are read. A file led out of its
+    source's folder as it was read is in them, and is not there to be refused when it has been put
+    back by then, so what it was read through must not have moved either."""
+
+    read: FilesRead
+    stood: tuple[FilesAsRead, ...]
+
+    def refuse_again(self, state: Any) -> None:
+        """Refuse the rows read, for a terminal that runs on a worker thread."""
+        refuse(state, self.read)
+        self._refuse_moved()
+
+    async def refuse_again_async(self, state: Any) -> None:
+        """:meth:`refuse_again` for a terminal on the event loop."""
+        import asyncio
+
+        await refuse_async(state, self.read)
+        await asyncio.to_thread(self._refuse_moved)
+
+    def _refuse_moved(self) -> None:
+        try:
+            for stood in self.stood:
+                stood.require_unmoved()
+        except FileOutsideSourceGlob as refused:
+            raise TableReadOutsideSource(refused) from refused
+
+
+def kept_read(read: FilesRead) -> KeptRead | None:
+    """``read``, a statement's whose rows are kept, as it stands now; None when it reads no file. A
+    source whose server does not run yet is asked of by the rule alone: where its files are read
+    from is settled as it is started."""
+    from provisa.federation.pgwire_replica import files_as_read
+
+    if not read:
+        return None
+    stood = (files_as_read(sid, read.served[sid]) for sid in sorted(read.served))
+    return KeptRead(read, tuple(files for files in stood if files is not None))

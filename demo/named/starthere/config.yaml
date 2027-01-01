@@ -269,6 +269,7 @@ tables:
     - pet_analyst
   - description: Unique identifier for the pet record
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -539,6 +540,7 @@ tables:
     - data_steward
   - description: Identifier of the customer
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward

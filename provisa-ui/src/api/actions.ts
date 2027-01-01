@@ -96,6 +96,8 @@ export interface TrackedFunction {
   // table derived from it; null for a function with no table form.
   exposedAsTable?: boolean | null;
   hints?: CommandHints;
+  // REQ-858: set on a command that answers whether a table is fresh; null for any other.
+  freshnessContract?: FreshnessContract | null;
   known?: KnownHints;
   // REQ-1008: a system command Provisa ships (provisa.<name>); its definition is not editable.
   system?: boolean;
@@ -111,6 +113,14 @@ export interface CommandHints {
   idempotent?: boolean | null;
   reversible?: boolean | null;
   reachesOutside?: boolean | null;
+}
+
+/** What a command that answers for a table's freshness declares of its calls (REQ-858): the least
+ *  time between two calls and the longest one may take, in seconds, and the role it is called as. */
+export interface FreshnessContract {
+  minInterval: number;
+  timeLimit: number;
+  role: string;
 }
 
 /** What Provisa knows of a command from its calls (REQ-2478): null until it has answered one. */
@@ -153,6 +163,8 @@ export interface TrackedWebhook {
   // the GraphQL schema and every other surface until its latest creation_request is executed.
   approved?: boolean;
   hints?: CommandHints;
+  // REQ-858: set on a command that answers whether a table is fresh; null for any other.
+  freshnessContract?: FreshnessContract | null;
   known?: KnownHints;
 }
 
@@ -203,6 +215,7 @@ export async function saveFunction(
     // REQ-1986: left out, the server keeps it, or at registration takes its default.
     exposedAsTable?: boolean;
     hints?: CommandHints;
+    freshnessContract?: FreshnessContract | null;
   },
   /** The name of the command saved over (an update), or null for a new one (a create, which
    *  refuses a name that exists). */
@@ -236,6 +249,7 @@ export async function saveWebhook(
     // REQ-209, REQ-1924: each call is approved by the deployment's approval hook before it is made.
     requiresApproval?: boolean;
     hints?: CommandHints;
+    freshnessContract?: FreshnessContract | null;
   },
   /** The name of the webhook saved over (an update), or null for a new one. */
   existingName: string | null,

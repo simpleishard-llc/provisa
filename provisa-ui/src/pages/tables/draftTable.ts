@@ -151,6 +151,8 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: columns.map(draftColumn),
     writeGrants: [],
     uniqueConstraints: (i.uniqueConstraints as RegisteredTable["uniqueConstraints"]) ?? [],

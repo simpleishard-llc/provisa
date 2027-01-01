@@ -423,6 +423,11 @@ async def _references(allowed, disclosure: str = "count"):
         patch("provisa.api.admin.entities_router._input_judge", return_value=lambda d, t, c: True),
         patch("provisa.api._entity_tables.entity_store", return_value=system),
         patch.object(entity_tools, "_governed", new=governed),
+        # REQ-2375: why each row belongs is tests/unit/test_entity_record_router.py's.
+        patch(
+            "provisa.api.admin.entity_record_router.why_rows", new=AsyncMock(return_value=([], []))
+        ),
+        patch("provisa.entities.groundings.entity_sources", new=AsyncMock(return_value=[])),
     ):
         answer = await entity_tools.entity_references(_state(), "analyst", _request(), "lei", _A1)
     return answer, governed, system

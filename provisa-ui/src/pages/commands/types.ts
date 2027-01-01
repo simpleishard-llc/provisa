@@ -12,6 +12,7 @@ import type {
   ActionArg,
   CommandHints,
   DatasetColumn,
+  FreshnessContract,
   InlineField,
   LanguageBinding,
   TrackedFunction,
@@ -93,6 +94,8 @@ export interface FormState {
   exposedAsTable: boolean | null;
   // REQ-2478: what its author declares of it.
   hints: CommandHints;
+  // REQ-858: the freshness contract it declares; null for none.
+  freshnessContract: FreshnessContract | null;
   // REQ-1159 (amended 2026-11-27), REQ-1993: a "Code (entered)" command's Python, kept as the
   // entered code of the code source of the command's name, and its dependency lines.
   enteredCode: string;
@@ -188,6 +191,7 @@ export const EMPTY_FORM: FormState = {
   languageBindings: {},
   exposedAsTable: null,
   hints: NO_HINTS,
+  freshnessContract: null,
   enteredCode: "",
   enteredDependencies: "",
 };

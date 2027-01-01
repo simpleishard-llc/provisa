@@ -190,16 +190,24 @@ RUN apt-get update \
 # engine registry could not import them and every Sources page answered 500. Microsoft publishes
 # the driver only from its own apt repository; the same install as CI's mssql-odbc action. Its
 # Debian 13 repository is signed with the 2025 key (EE4D7792F748182B), so the keyring holds both.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl gnupg ca-certificates \
+# Every fetch carries that action's retry and timeout options: packages.microsoft.com answered 429
+# to a single request for each key and failed the packaging build (run 53144037487). Each key goes
+# to a file first, so one that never arrives fails the step: this shell reports only a pipeline's
+# last command.
+RUN curl_opts="--fail --silent --show-error --location --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors" \
+ && apt_opts="-o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30" \
+ && apt-get $apt_opts update \
+ && apt-get $apt_opts install -y --no-install-recommends curl gnupg ca-certificates \
  && . /etc/os-release \
- && { curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | gpg --batch --dearmor; \
-      curl -fsSL https://packages.microsoft.com/keys/microsoft-2025.asc | gpg --batch --dearmor; } \
-      > /usr/share/keyrings/microsoft-prod.gpg \
- && curl -fsSL "https://packages.microsoft.com/config/debian/${VERSION_ID}/prod.list" \
-      > /etc/apt/sources.list.d/mssql-release.list \
- && apt-get update \
- && ACCEPT_EULA=Y apt-get install -y --no-install-recommends msodbcsql18 unixodbc \
+ && curl $curl_opts -o /tmp/microsoft.asc https://packages.microsoft.com/keys/microsoft.asc \
+ && curl $curl_opts -o /tmp/microsoft-2025.asc https://packages.microsoft.com/keys/microsoft-2025.asc \
+ && gpg --batch --dearmor < /tmp/microsoft.asc > /usr/share/keyrings/microsoft-prod.gpg \
+ && gpg --batch --dearmor < /tmp/microsoft-2025.asc >> /usr/share/keyrings/microsoft-prod.gpg \
+ && rm /tmp/microsoft.asc /tmp/microsoft-2025.asc \
+ && curl $curl_opts -o /etc/apt/sources.list.d/mssql-release.list \
+      "https://packages.microsoft.com/config/debian/${VERSION_ID}/prod.list" \
+ && apt-get $apt_opts update \
+ && ACCEPT_EULA=Y apt-get $apt_opts install -y --no-install-recommends msodbcsql18 unixodbc \
  && odbcinst -q -d -n "ODBC Driver 18 for SQL Server" \
  && apt-get purge -y curl gnupg && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/*
