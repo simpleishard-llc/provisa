@@ -22,8 +22,10 @@ and whose filter holds on every table read (REQ-203) -- and kept in the table's 
 * TRUNCATE: one marker -- every row read before it is deleted (its admission requires the write
   right and no row filter on the table);
 * MERGE: what each WHEN clause would do, read in clause order -- a matched row takes the first
-  matched clause whose condition holds (an update as a new version, a delete as a deletion), an
-  unmatched source row the first unmatched clause (an insert as a new version).
+  matched clause whose condition holds (an update as a new version, a delete as a deletion, DO
+  NOTHING as nothing), an unmatched source row the first unmatched clause (an insert as a new
+  version). One in which two source rows would write one target row is refused as PostgreSQL
+  refuses it (SQLSTATE 21000), with nothing kept.
 
 A table written this way needs a primary key, by which the versions are applied.
 """
@@ -39,6 +41,7 @@ from typing import Any
 from sqlglot import exp
 
 from provisa.compiler.cte_utils import lead_with
+from provisa.core.pg_error import MERGE_WRITES_A_ROW_TWICE, PostgresError
 
 
 @dataclass(frozen=True)
@@ -59,6 +62,11 @@ class KeptMutation:
 #: A read that says what a write gives: its statement (None: nothing to read), the kept op, the
 #: columns it gives.
 _Read = tuple[exp.Expr | None, str, list[str]]
+
+
+#: What the read of a MERGE's matched rows gives each key column of the target row as it stood by, a
+#: number after it: a SET may give the row another key.
+_MATCHED_KEY = "_provisa_merge_key_"
 
 
 def _named(name: str) -> exp.Identifier:
@@ -128,13 +136,23 @@ def _reads(tree: Any, columns: list[str], key: list[str]) -> _Read:
     )
 
 
+def _fails(condition: exp.Expr) -> exp.Expr:
+    """That ``condition`` does not hold: it is false, or null."""
+    held = exp.If(this=condition.copy(), true=exp.Literal.number(1))
+    told = exp.Case(ifs=[held], default=exp.Literal.number(0))
+    return exp.EQ(this=told, expression=exp.Literal.number(0))
+
+
 def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
     """The reads that say what a MERGE writes, one per WHEN clause, in clause order: (statement,
-    kept op, columns it gives)."""
+    kept op, columns it gives). The read of a matched clause gives its target row's key too, as it
+    stood (:data:`_MATCHED_KEY`)."""
     from provisa.core.env_changes import DELETE, UPSERT
 
     target, source, on = tree.this, tree.args["using"], tree.args["on"]
     alias = target.alias_or_name
+    stood = {f"{_MATCHED_KEY}{n}": exp.column(_named(k), _named(alias)) for n, k in enumerate(key)}
+    matched_keys = [exp.alias_(column, _named(name)) for name, column in stood.items()]
     steps: list[_Read] = []
     earlier: dict[bool, list[exp.Expr]] = {True: [], False: []}  # a row takes the first
     for when in tree.args["whens"].expressions:
@@ -147,11 +165,13 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
         holds = condition if condition is not None else exp.true()
         guard = exp.and_(
             exp.Paren(this=holds.copy()),
-            *(exp.Not(this=exp.Paren(this=c.copy())) for c in earlier[matched]),
+            *(_fails(c) for c in earlier[matched]),
         )
         earlier[matched].append(holds)
         then = when.args["then"]
         if matched:
+            if not isinstance(then, exp.Update) and then.name.upper() == "DO NOTHING":
+                continue
             joined = exp.select().from_(target.copy()).join(source.copy(), on=on.copy())
             joined = joined.where(guard)
             if isinstance(then, exp.Update):
@@ -161,11 +181,12 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
                     raise PermissionError(
                         f"MERGE sets no column of the table: {', '.join(unknown)}"
                     )
-                joined.set("expressions", _given(columns, sets, alias))
-                steps.append((joined, UPSERT, columns))
+                joined.set("expressions", [*_given(columns, sets, alias), *matched_keys])
+                steps.append((joined, UPSERT, [*columns, *stood]))
             else:  # DELETE
-                joined.set("expressions", [exp.column(_named(k), table=_named(alias)) for k in key])
-                steps.append((joined, DELETE, key))
+                keys = [exp.column(_named(k), table=_named(alias)) for k in key]
+                joined.set("expressions", [*keys, *matched_keys])
+                steps.append((joined, DELETE, [*key, *stood]))
             continue
         if not isinstance(then, exp.Insert):
             raise PermissionError("MERGE ... WHEN NOT MATCHED takes an INSERT")
@@ -186,6 +207,21 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[_Read]:
         conjuncts = guard.flatten(unnest=False) if isinstance(guard, exp.And) else [guard]
         steps.append((select.where(exp.and_(unmatched, *conjuncts)), UPSERT, listed))
     return steps
+
+
+def _refuse_a_row_twice(found: list[tuple[str, list[dict[str, Any]]]]) -> None:
+    """Refuse a MERGE whose matched clauses write one target row for two source rows, as PostgreSQL
+    does; the key each matched row was read with (:data:`_MATCHED_KEY`) is taken out of it."""
+    written: set[str] = set()
+    for _op, rows in found:
+        for row in rows:
+            key = [row.pop(name) for name in list(row) if name.startswith(_MATCHED_KEY)]
+            if not key:
+                continue  # an insert's
+            told = repr(key)  # a key may be of a type that does not hash (an array)
+            if told in written:
+                raise PostgresError(*MERGE_WRITES_A_ROW_TWICE)
+            written.add(told)
 
 
 def log_types(columns: Any, store: Any, state: Any) -> list[tuple[str, str]]:
@@ -256,6 +292,7 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
             result = await _execute_plan(plan, state)
             rows = [dict(zip(given, r, strict=True)) for r in result.rows]
         found.append((op, rows))
+    _refuse_a_row_twice(found)
     types = log_types(table["columns"], state.tenant_db, state)
     typed = dict(types)
     as_text = [

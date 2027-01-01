@@ -23,10 +23,7 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import folded, relations_given
 from provisa.compiler.name_binding import shown_to_each
-from provisa.core.pg_error import raised_text
-
-#: PostgreSQL's SQLSTATE and words.
-_SQLSTATE, _MESSAGE = "21000", "MERGE command cannot affect row a second time"
+from provisa.core.pg_error import MERGE_WRITES_A_ROW_TWICE, raised_text
 
 #: The source's rows, read once.
 _ROWS = "provisa_merge_rows"
@@ -88,7 +85,7 @@ def _check(
         .group_by(exp.column(_ROW, table=target.copy()))
     )
     raised = exp.Anonymous(
-        this="error", expressions=[exp.Literal.string(raised_text(_SQLSTATE, _MESSAGE))]
+        this="error", expressions=[exp.Literal.string(raised_text(*MERGE_WRITES_A_ROW_TWICE))]
     )
     twice = exp.GT(this=exp.Max(this=exp.column(_MATCHES)), expression=exp.Literal.number(1))
     once = exp.Case(ifs=[exp.If(this=twice, true=raised)], default=exp.true())

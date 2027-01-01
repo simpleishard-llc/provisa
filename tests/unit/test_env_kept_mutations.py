@@ -146,8 +146,8 @@ def test_a_merge_is_kept_as_what_each_of_its_clauses_writes():
     )
     got = [(op, sorted(con.execute(_text(read)).fetchall())) for read, op, _given in steps]
     assert got == [
-        ("delete", [(1,)]),
-        ("upsert", [(2, "south")]),  # 1 took the earlier clause
+        ("delete", [(1, 1)]),  # a matched row's key as it stood is read after what is kept
+        ("upsert", [(2, "south", 2)]),  # 1 took the earlier clause
         ("upsert", [(7, "new")]),
     ]
 
