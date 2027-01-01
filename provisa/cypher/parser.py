@@ -49,6 +49,7 @@ from provisa.gql.mistakes import (
 )
 from provisa.gql.translator_types import CypherMistake
 from provisa.gql.ir import (
+    INLINE_PREFIX,
     CreateClause,
     DeleteClause,
     MergeClause,
@@ -235,10 +236,6 @@ def _tokenize(text: str) -> tuple[list[Token], list[str]]:
 # ---------------------------------------------------------------------------
 # Parser
 # ---------------------------------------------------------------------------
-
-
-#: The prefix of the name an anonymous pattern with an inline property map is given.
-INLINE_PREFIX = "__inline"
 
 
 def _in_scope(pipeline: list) -> list[str]:

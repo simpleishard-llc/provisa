@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -152,7 +153,14 @@ class Session:
         *,
         in_place: bool = True,
         relationships: list[Any] | None = None,
+        domain: str = "",
     ) -> None:
+        """``domain``: named before each label in its type's name, as a served model's types are
+        (``S__Person`` of the label ``Person``)."""
+
+        def typed(label: str) -> str:
+            return f"{domain}__{label}" if domain else label
+
         self.duck = duckdb.connect()
         node_numbers_in_duckdb.register(self.duck)
         self.duck.execute("SET TimeZone = 'UTC'")
@@ -163,13 +171,21 @@ class Session:
             self.duck.execute(f"CREATE TABLE s.{label.lower()} ({ddl})")
             if values:
                 self.duck.execute(f"INSERT INTO s.{label.lower()} VALUES {values}")
-            nodes[label] = model_node(label, columns)
-        rels = {r.field_name: r for r in relationships or []}
+            nodes[typed(label)] = replace(model_node(label, columns), type_name=typed(label))
+        rels = {
+            r.field_name: replace(
+                r, source_label=typed(r.source_label), target_label=typed(r.target_label)
+            )
+            for r in relationships or []
+        }
         aliases: dict[str, list[Any]] = {}
         for r in rels.values():
             aliases.setdefault(r.rel_type.upper(), []).append(r)
         self.model = CypherLabelMap(
-            nodes=nodes, relationships=rels, aliases=aliases, nodes_by_table={k: [k] for k in nodes}
+            nodes=nodes,
+            relationships=rels,
+            aliases=aliases,
+            nodes_by_table={label: [typed(label)] for label in model},
         )
         #: Whether each read is judged by the relationship guard (REQ-603), as a role that does
         #: not ignore relationships is held to it.
