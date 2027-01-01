@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
@@ -45,6 +45,9 @@ from provisa.gql.label_map import (
     NodeMapping,
     SessionWalk,
 )
+
+if TYPE_CHECKING:
+    from provisa.gql.walks_apart import WalkTaken
 
 UNLABELLED_ENDS = "shortestPath/allShortestPaths require labeled source and target nodes"
 
@@ -348,6 +351,8 @@ class SessionWalkMixin:  # REQ-348
     _path_vars: dict
     _cut_checks: list
     _varlen_rel_vars: dict
+    _walk_read: WalkTaken | None
+    _walks_taken: list[WalkTaken]
     _graph_id_unions: set
     _ast: Any  # the statement translated (gql.ir.CypherAST)
     # path or relationship variable -> its walk's (nodes, relationships) lists, as RETURN names them
@@ -810,7 +815,8 @@ class SessionWalkMixin:  # REQ-348
         # Each hop's (nodes, relationships) lists, in pattern order, and what its relationships
         # are told apart by: an edge's id, or a walk's trail.
         segments: list[tuple[exp.Expression, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        taken: list[tuple[str, exp.Expression]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        taken: list[tuple[str, exp.Expression]] = self._session_taken()  # type: ignore[attr-defined]
+        walks: list[WalkTaken | None] = []
         for i, rel in enumerate(rels):
             src, tgt = nodes[i], nodes[i + 1]
             name = f"__c{n}_p{i}"
@@ -840,6 +846,8 @@ class SessionWalkMixin:  # REQ-348
                 )
                 self._path_vars.pop(name, None)
                 trail = self._walk_trails.pop(name)
+                walks.append(self._walk_read)
+                self._walk_read = None
                 if replaced:
                     from_expr = src_from
                 elif src.variable not in held:
@@ -890,6 +898,7 @@ class SessionWalkMixin:  # REQ-348
                 )
             taken.append(mine)
             held.update(v for v in (src.variable, tgt.variable) if v)
+        self._walks_taken += [walk for walk in walks if walk is not None]
         if clause.variable:
             # The path: each hop's nodes after the first hop's without the one it starts at, the
             # node the hop before it reached; and every hop's relationships.
@@ -1121,6 +1130,7 @@ class SessionWalkMixin:  # REQ-348
                 on = exp.and_(on, same_trail)
             else:
                 self._held_end_conditions.append(same_trail)  # type: ignore[attr-defined]
+        self._session_walk_took(_col("trail", alias), _col("hops", alias), max_hops)  # type: ignore[attr-defined]
         join_type = "LEFT" if clause.optional else "INNER"
         joins: list[dict[str, Any]] = [
             {

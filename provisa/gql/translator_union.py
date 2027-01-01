@@ -53,6 +53,7 @@ from provisa.gql.translator_helpers import (
 )
 
 from provisa.gql.translator_types import NODE_COLUMN, CypherTranslateError
+from provisa.gql.walks_apart import edge_name, edge_name_column
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
@@ -883,6 +884,16 @@ class _UnionMixin:  # mixin for _Translator
                     edge_properties_column(rel_col),
                 ),
                 exp.alias_(exp.Literal.string(rm.rel_type), edge_type_column(rel_col)),
+                *(
+                    [
+                        exp.alias_(
+                            edge_name(rm, rm.rel_type, (sa, src_nm), (ta, tgt_nm)),
+                            edge_name_column(rel_col),
+                        )
+                    ]
+                    if self._walk_beside  # type: ignore[attr-defined]
+                    else []
+                ),
             ).from_(
                 exp.alias_(
                     exp.Table(
@@ -1019,6 +1030,16 @@ class _UnionMixin:  # mixin for _Translator
                 exp.alias_(
                     exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR")),
                     edge_type_column(rel_col),
+                ),
+                *(
+                    [
+                        exp.alias_(
+                            exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR")),
+                            edge_name_column(rel_col),
+                        )
+                    ]
+                    if self._walk_beside  # type: ignore[attr-defined]
+                    else []
                 ),
                 *held_keys,
             ).where(exp.false())

@@ -58,6 +58,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586
 from provisa.gql.translator_union import key_names
 from provisa.gql.written_walk import (
     HOPS,
+    TRAIL,
     NODES,
     RELS,
     WrittenWalk,
@@ -68,6 +69,7 @@ from provisa.gql.written_walk import (
     ways_between,
     written_walk,
 )
+from provisa.gql.walks_apart import key_in_name
 
 # Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
 
@@ -1783,8 +1785,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         """The join chain of the candidate path this reading of the statement takes (_choose).
         ``by_real_key``: joined on the real key for a role that reads it masked, wherever the
         statement repeats the condition, as a walk written out hop by hop is (REQ-603)."""
+        route = self._choose(candidate_paths)
         primary_from, primary_joins, step_nodes, step_edges = self._build_path_join_chain(
-            self._choose(candidate_paths), src_var, tgt_var, src_nm, tgt_nm, clause.optional
+            route, src_var, tgt_var, src_nm, tgt_nm, clause.optional
         )
         found = is_bound(tgt_var or tgt_nm.table_name, tgt_nm.id_column)
         if by_real_key:
@@ -1793,6 +1796,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             _as_keys(found)
         if clause.optional and len(candidate_paths) > 1:
             self._chose_optional(found)
+        if by_real_key:
+            self._route_took(route, step_edges)  # type: ignore[attr-defined]
         if clause.variable is not None:
             self._path_steps[clause.variable] = _in_pattern_order(  # type: ignore[attr-defined]
                 (step_nodes, step_edges), against_walk
@@ -2183,8 +2188,16 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             seed_filter=self._seed_filter(src_var if from_end is None else tgt_var),
             seeds=self._lm.read_as.get(src_type),
             by_real_key=by_real_key,
+            beside=suppress_hops_order and self._walk_beside,  # type: ignore[attr-defined]
         )
         self._recursive_ctes.append((cte_name, cte_expr))
+        if suppress_hops_order:
+            self._walk_took(  # type: ignore[attr-defined]
+                _trail_col("trail", walk),
+                _trail_col("hops", walk),
+                max_hops,
+                _WalkHops(way.rels, way.backward, way.against_stored, {}),
+            )
 
         src_alias = src_var or src_nm.table_name
         tgt_alias = tgt_var or _far_alias(tgt_nm, src_alias)
@@ -2402,6 +2415,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             free=free_end is not None,
             by_limit=by_limit,
             tells_short=_tells_short(self),
+            beside=self._walk_beside,  # type: ignore[attr-defined]
         )
         if written is None:
             return None
@@ -2420,6 +2434,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             goes_on.meta[SEARCHED] = written.searched
             self._cut_checks.append(goes_on)
         if free_end is None and not known_by_its_key(tgt_nm):
+            self._walk_took(  # type: ignore[attr-defined]
+                _trail_col(TRAIL, tgt_alias), _trail_col(HOPS, tgt_alias), bounds[1], hops
+            )
             return self._to_reached_row(clause, written, walk, (src_alias, src_nm), end)
         join_type = "LEFT" if clause.optional else "INNER"
         far = None if free_end is None else free_end.var
@@ -2461,6 +2478,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             assert clause.variable is not None
             nodes, taken = (_trail_col(f"{n}{written.apart}", read_as) for n in (NODES, RELS))
             self._hold_trail(clause.variable, nodes, taken)
+        trail_of, count = (_trail_col(f"{n}{written.apart}", read_as) for n in (TRAIL, HOPS))
+        self._walk_took(trail_of, count, bounds[1], hops)  # type: ignore[attr-defined]
         return (
             cast(exp.Expression, _node_table(src_nm, src_alias)),
             joins,
@@ -2504,16 +2523,22 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         textual: bool,
         key_of: Any,
         trail: Trail | None = None,
+        beside: bool = False,
     ) -> exp.Select:
         """The recursive step over several relationships as one term: the traversal joined to
         the union of every candidate hop, each a (from_type, from_id, cur_type, cur_id) row, and
         with a ``trail`` the node it reaches and the relationship it takes. ``key_of``: the key a
-        node is told by (_build_recursive_cte)."""
+        node is told by, and ``beside`` (_build_recursive_cte)."""
 
         def col(name: str, table: str, quoted: bool = False) -> exp.Column:
             return exp.Column(
                 this=exp.Identifier(this=name, quoted=quoted), table=exp.Identifier(this=table)
             )
+
+        named_from = hops.against_stored if beside else hops.backward
+
+        def in_name(key: Any, nm: NodeMapping) -> Any:
+            return key_in_name(_text(key), nm) if beside else key
 
         taken_by: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for rel in hops.rels:
@@ -2524,8 +2549,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             edge = (
                 rel,
                 hops.type_of(rel),
-                key_of(src_node_m, "_cur", textual),
-                key_of(tgt_node_m, "_nxt", textual),
+                in_name(key_of(src_node_m, "_cur", textual), src_node_m),
+                in_name(key_of(tgt_node_m, "_nxt", textual), tgt_node_m),
             )
             hop = exp.select(
                 exp.alias_(exp.Literal.string(src_node_m.type_name), alias="from_type"),
@@ -2533,7 +2558,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 exp.alias_(exp.Literal.string(tgt_node_m.type_name), alias="cur_type"),
                 exp.alias_(key_of(tgt_node_m, "_nxt", textual), alias="cur_id"),
             ).from_(_tbl(src_node_m, "_cur"))
-            hop = hop.select(exp.alias_(_edge_key(*edge, id(rel) in hops.backward), alias="edge"))
+            hop = hop.select(exp.alias_(_edge_key(*edge, id(rel) in named_from), alias="edge"))
             if trail is not None:
                 b_node, edge_obj = _hop_objects(
                     rel,
@@ -2614,6 +2639,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         seed_filter: exp.Expression | None = None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         seeds: tuple[NodeMapping, ...] | None = None,
         by_real_key: bool = False,
+        beside: bool = False,
     ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Build the UNION ALL body of the recursive CTE.
 
@@ -2627,6 +2653,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         ``by_real_key``: the walk is joined, and its relationships told apart, by the real value of
         a key the role reads masked, as a one-hop join is (walk_checks.as_key); nothing the
         statement answers reads the columns that hold it.
+
+        ``beside``: another pattern of its MATCH is held apart from the walk by its trail, which
+        then names each relationship as walks_apart does.
 
         Base case: one branch per allowed rel whose source_label == src_nm.label.
         Recursive step: one branch per allowed rel expanding from any current node type.
@@ -2652,6 +2681,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             return _as_keys(key) if by_real_key else key
 
         hops = _one_hop_per_junction(allowed_rels, backward, against_stored)
+        named_from = hops.against_stored if beside else hops.backward
+
+        def in_name(key: Any, nm: NodeMapping) -> Any:
+            return key_in_name(_text(key), nm) if beside else key
+
         starts = (src_nm,) if seeds is None else seeds
 
         def seed_id_of(nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -2730,11 +2764,10 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             named = (
                 rel,
                 hops.type_of(rel),
-                key_of(src_node_m, "_seed", textual),
-                key_of(tgt_node_m, "_nxt", textual),
-                id(rel) in hops.backward,
+                in_name(key_of(src_node_m, "_seed", textual), src_node_m),
+                in_name(key_of(tgt_node_m, "_nxt", textual), tgt_node_m),
             )
-            edge = _edge_key(*named)
+            edge = _edge_key(*named, id(rel) in named_from)
             branch = branch.select(exp.alias_(_bar(edge), alias="trail"))
             if trail is not None:
                 from provisa.gql.select_builder import node_json
@@ -2757,7 +2790,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     exp.alias_(_json_list([edge_obj]), alias="rels", quoted=True),
                 )
             branch = _apply_hop(branch, rel, "_seed", tgt_node_m, "_nxt", _tbl(tgt_node_m, "_nxt"))
-            for once in _once_at_itself(*named):
+            for once in _once_at_itself(*named, id(rel) in hops.backward):
                 branch = branch.where(once)
             base_branches.append(filtered(branch, src_node_m))
 
@@ -2788,9 +2821,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             edge = _edge_key(
                 rel,
                 hops.type_of(rel),
-                key_of(src_node_m, "_cur", textual),
-                key_of(tgt_node_m, "_nxt", textual),
-                id(rel) in hops.backward,
+                in_name(key_of(src_node_m, "_cur", textual), src_node_m),
+                in_name(key_of(tgt_node_m, "_nxt", textual), tgt_node_m),
+                id(rel) in named_from,
             )
 
             branch = (
@@ -2910,6 +2943,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     textual,
                     key_of,
                     trail=trail,
+                    beside=beside,
                 )
             ]
 

@@ -136,6 +136,7 @@ from provisa.gql.translator_types import (
 from provisa.gql.translator_every_rel import _EveryRelMixin
 from provisa.gql.written_walk import WrittenWalk, reads_itself, with_walks
 from provisa.gql.translator_rel import _RelJoinMixin
+from provisa.gql.walks_apart import WalksApartMixin
 from provisa.gql.translator_union import (
     CarriedUnion,
     _UnionMixin,
@@ -1379,6 +1380,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     TermsMixin,
     PathFunctionsMixin,
     SessionWalkMixin,
+    WalksApartMixin,
     SelectBuilderMixin,
     CorrelatedCallMixin,
     GroupByMixin,

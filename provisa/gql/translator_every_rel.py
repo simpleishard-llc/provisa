@@ -284,6 +284,7 @@ class _EveryRelMixin:  # mixin for _Translator
             for earlier in self._joined_edges
             if (condition := self._another_edge(edge, earlier)) is not None
         ]
+        apart += self._hop_apart_from_walks(edge)  # type: ignore[attr-defined]
         self._joined_edges.append(edge)
         if not optional:
             self._held_end_conditions.extend(apart)
@@ -292,7 +293,11 @@ class _EveryRelMixin:  # mixin for _Translator
             # does not hold the join to that hop: its own condition does, or what it is held to
             # (_optional_step_holds_earlier).
             last = joins[-1]
-            joins[-1] = {**last, "own": last["on"], "on": _both(last["on"], _and_all(apart))}
+            joins[-1] = {
+                **last,
+                "own": last.get("own", last["on"]),
+                "on": _both(last["on"], _and_all(apart)),
+            }
 
     def _another_edge(self, edge: JoinedEdge, earlier: JoinedEdge) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """That ``edge`` is not the relationship ``earlier`` is; None where it never can be (of
@@ -747,6 +752,7 @@ class _EveryRelMixin:  # mixin for _Translator
             distinct = exp.Not(this=exp.paren(_same_edge(rel_col, earlier)))
             (inner if of_clause == clause_index else outer).append(distinct)
         self._every_rel_edges.append((rel_col, clause_index))
+        outer += self._union_apart_from_walks(rel_col)  # type: ignore[attr-defined]
 
         if session:
             # A graph session's relationships, every one a row of its one relation (path_walk).

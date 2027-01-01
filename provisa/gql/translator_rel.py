@@ -514,6 +514,7 @@ class _RelJoinMixin:  # mixin for _Translator
             undirected=direction == "none",
             path_var=path_var,
         )
+        self._union_apart_from_walks(self._all_rels_rel_col)  # type: ignore[attr-defined]
         if path_var is not None:
             # The path: its first node, its relationship and its last node in the pattern's order.
             first, last = self._all_rels_src_col, self._all_rels_tgt_col
@@ -1467,6 +1468,7 @@ class _RelJoinMixin:  # mixin for _Translator
             if not clause.continues:
                 clause_index += 1
                 self._start_every_rel_match()
+                self._start_walks_apart(match_clauses, self._clause)  # type: ignore[attr-defined]
             self._start_every_rel_clause()
             if isinstance(clause.pattern, TriplePattern):
                 if from_expr is None:
@@ -1483,6 +1485,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 if from_expr is None:
                     from_expr = pf_from
                 joins.extend(pf_joins)
+                self._hold_walk_apart(clause.optional, joins)  # type: ignore[attr-defined]
                 continue
 
             pattern = clause.pattern
@@ -1606,6 +1609,7 @@ class _RelJoinMixin:  # mixin for _Translator
                         # is not the first node when that one is free.
                         from_expr = pf_from
                     joins.extend(pf_joins)
+                    self._hold_walk_apart(clause.optional, joins)  # type: ignore[attr-defined]
                     break
                 if rel.variable and bound_by.get(rel.variable) == clause_index:
                     raise CypherTranslateError(

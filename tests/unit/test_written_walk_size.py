@@ -336,7 +336,7 @@ _ENDS = "MATCH p = (z:Person)-[r*1..3]-(g:Pet) "
         ("RETURN length(p), p", True),
         ("WHERE all(x IN r WHERE x IS NOT NULL) RETURN z.name", True),
         ("WITH p RETURN p", True),
-        ("RETURN EXISTS { MATCH (o:Person) WHERE o.id = size(nodes(p)) RETURN o } AS e", True),
+        ("RETURN EXISTS { MATCH (o:Person) WHERE o.id = size(r) RETURN o } AS e", True),
     ],
 )
 def test_a_walk_carries_its_nodes_and_relationships_where_the_statement_reads_them(
