@@ -176,7 +176,7 @@ async def _write(
                 split.head, params, model, session, state, run_read, keep
             )
         return await write_props(
-            split.head, params, model, session, state, run_read, run_write, keep
+            split.head, params, model, session, state, run_read, run_write, keep, judge
         )
 
     async def again(statement: str, values: dict[str, Any]) -> Any:

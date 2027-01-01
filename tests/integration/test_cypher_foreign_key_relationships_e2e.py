@@ -278,15 +278,29 @@ class Source:
         except urllib.error.HTTPError as exc:
             return exc.code, exc.headers, json.loads(exc.read().decode())
 
-    def run(self, statement: str, role: str = _WRITER) -> tuple[list[dict], dict, list[str]]:
+    def held(self) -> dict[str, list[tuple]]:
+        """Every row at the source."""
+        return {t: _at(self.boot, self.kind, f"SELECT * FROM {t}") for t in _NAMES[self.kind]}
+
+    def refused_whole(self, statement: str, match: str, role: str = _WRITER, **params: Any) -> None:
+        """``statement`` is refused, no row is written, and nothing says that one was."""
+        before = self.held()
+        with pytest.raises(AssertionError, match=match) as refused:
+            self.run(statement, role, **params)
+        assert self.held() == before
+        assert "before it failed is kept" not in str(refused.value)
+
+    def run(
+        self, statement: str, role: str = _WRITER, **params: Any
+    ) -> tuple[list[dict], dict, list[str]]:
         """What the statement answers: its rows, its counters as Neo4j names them, and what the
         answer says beside them. A refusal is raised with its text."""
         for name, label in self.labels.items():
             statement = statement.replace(f":{name}", f":{label}")
         if self.surface == "bolt":
-            return self._bolt(statement, role)
+            return self._bolt(statement, role, params)
         status, headers, answer = self._call(
-            "POST", "/data/cypher", role, {"query": statement, "params": {}}
+            "POST", "/data/cypher", role, {"query": statement, "params": params}
         )
         if status != 200:
             raise AssertionError(json.dumps(answer))
@@ -296,14 +310,16 @@ class Source:
         rows = answer["rows"] if "rows" in answer else []
         return rows, counted, [w["message"] for w in said if "kept" in w["code"]]
 
-    def _bolt(self, statement: str, role: str) -> tuple[list[dict], dict, list[str]]:
+    def _bolt(
+        self, statement: str, role: str, params: dict[str, Any]
+    ) -> tuple[list[dict], dict, list[str]]:
         from neo4j import GraphDatabase
         from neo4j.exceptions import Neo4jError
 
         uri = f"bolt://127.0.0.1:{self.boot.ports['bolt']}"
         with GraphDatabase.driver(uri, auth=(role, "")) as driver, driver.session() as session:
             try:
-                result = session.run(statement)
+                result = session.run(statement, params)
                 rows = [r.data() for r in result]
                 summary = result.consume()
             except Neo4jError as exc:
@@ -552,3 +568,78 @@ def test_of_two_writers_at_once_one_sets_the_key(server, kind):
             said = dict(zip((1, 2), pool.map(write, (1, 2)), strict=True))
         # The one that set it says nothing; the other is told it is the session's.
         assert said == {o: [] if o == source.owner(2) else _said(_HELD) for o in (1, 2)}
+
+
+_GUARD = "Invalid JOIN"
+_BULK = "UNWIND [{p: 2, o: 2}, {p: 20, o: 1}] AS x "
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (t:Toy {id: 1}) MERGE (a:Pet {id: 21}) MERGE (a)-[:LIKES]->(t)",
+        "MERGE (a:Pet {id: 21}) MERGE (t:Toy {id: 9}) MERGE (a)-[:LIKES]->(t)",
+        _BULK + "MERGE (a:Pet {id: x.p}) MERGE (t:Toy {id: x.o}) MERGE (a)-[:LIKES]->(t)",
+        "MERGE (a:Pet {id: 21}) MERGE (b:Owner {id: 2}) MERGE (t:Toy {id: 2}) "
+        "MERGE (a)-[:OWNED_BY]->(t) MERGE (a)-[:OWNED_BY]->(b)",
+        "MATCH (p:Pet {id: 2}) MERGE (t:Toy {id: 60}) RETURN p.name AS p, t.id AS t",
+        "MATCH (a:Pet {id: 2}), (b:Tag {id: 1}) "
+        "CREATE (a)-[:OWNED_BY]->(:Owner {id: 50})<-[:WORN_BY]-(b) RETURN a.name AS a, b.id AS b",
+        "MATCH (t:Toy {id: 1}), (p:Pet {id: 2}) "
+        "CREATE (t)<-[:KEEPS]-(:Owner {id: 51})<-[:OWNED_BY]-(p) RETURN t.id AS t, p.id AS p",
+        "MATCH (o:Owner {id: 2}) CREATE (p:Pet {id: 24})-[:OWNED_BY]->(o) SET p.name = 'n' "
+        "RETURN p.name AS p, o.name AS o",
+        "MATCH (p:Pet {id: 2}), (o:Owner {id: 2}) CREATE (p)-[:OWNED_BY]->(o) SET p.name = 'n' "
+        "RETURN p.name AS p, o.name AS o",
+    ],
+)
+def test_a_join_a_later_clause_makes_is_refused_before_a_write(source, statement):
+    source.refused_whole(statement, _GUARD)
+
+
+def test_a_merge_whose_set_changes_what_it_is_found_by_is_refused_before_a_write(source):
+    source.refused_whole(
+        "MERGE (a:Pet {id: 22}) ON CREATE SET a.id = 23 MERGE (b:Owner {id: 1}) "
+        "MERGE (a)-[:OWNED_BY]->(b)",
+        "ON CREATE or ON MATCH SET changed",
+    )
+
+
+@pytest.mark.parametrize(
+    "merges",
+    [
+        "MERGE (myPet:Pet {id: x.p}) MERGE (b:Owner {id: x.o})",
+        "MERGE (b:Owner {id: x.o}) MERGE (myPet:Pet {id: x.p})",
+    ],
+)
+@pytest.mark.parametrize("rows", ["[{p: 2, o: 2}, {p: 20, o: 1}]", "$rows"])
+def test_a_bulk_upsert_of_both_rows_and_it(source, merges, rows):
+    done, counted, said = source.run(
+        f"UNWIND {rows} AS x {merges} MERGE (myPet)-[:OWNED_BY]->(b) RETURN myPet.id AS a, b.id AS b",
+        rows=[{"p": 2, "o": 2}, {"p": 20, "o": 1}],
+    )
+    assert sorted((r["a"], r["b"]) for r in done) == [(2, 2), (20, 1)]
+    assert (source.owner(2), source.owner(20)) == (2, 1)
+    assert (counted["nodes-created"], _created(counted), said) == (1, 2, [])
+
+
+def test_a_merge_by_a_value_of_a_column_is_still_a_join(source):
+    source.refused_whole(
+        "MATCH (p:Pet) WITH p.id AS x MERGE (a:Pet {id: 5}) MERGE (t:Toy {id: x})", _GUARD
+    )
+
+
+def test_a_new_row_that_states_its_key_by_name_is_written(source):
+    _, _, said = source.run(
+        "MATCH (o:Owner {id: 2}) CREATE (:Pet {id: 43, ownerId: 2})-[:OWNED_BY]->(o)"
+    )
+    assert (source.owner(43), said) == (2, [])
+
+
+def test_a_clients_own_parameter_is_never_the_rows_a_write_gave(source):
+    source.refused_whole(
+        "UNWIND $__bound AS __b MATCH (p) WHERE provisa.nodeIdentity(p) = __b.p "
+        "MATCH (c) WHERE provisa.nodeIdentity(c) = __b.c CREATE (p)-[:OWNED_BY]->(c)",
+        _GUARD,
+        __bound=[{"p": "x"}],
+    )

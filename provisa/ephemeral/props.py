@@ -35,7 +35,7 @@ from __future__ import annotations
 
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher import counters
@@ -43,6 +43,9 @@ from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import read as session_read
 from provisa.ephemeral import store
 from provisa.ephemeral.write import Read, Write
+
+if TYPE_CHECKING:
+    from provisa.ephemeral.judge import Judge
 
 
 @dataclass(frozen=True)
@@ -296,11 +299,13 @@ async def write_props(
     read: Read,
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
+    judge: Judge | None = None,
 ) -> tuple[Propertied, list[dict[str, Any]]] | None:
     """Run ``statement`` when it is a property SET or REMOVE of the session's objects, or of
     properties the session holds of model nodes, or any after another write, and with ``keep`` (the variables a read after it
     names) give each row's bindings of them (then.Bound); None when it is anything else, or a SET
-    of model nodes' governed columns alone (the governed path's)."""
+    of model nodes' governed columns alone (the governed path's). ``judge``: what judges the
+    clauses after it before its first write."""
     from provisa.ephemeral.delete import _node_properties
     from provisa.ephemeral.then import bound_value, rel_ids_read
 
@@ -394,6 +399,9 @@ async def write_props(
         and not (by_name and (after_a_write or _reads_held(clause, session)))
     ):
         return None
+    bound_rows = [
+        {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in keep} for row in answer
+    ]
     if governed:
         if nodes or rels or governed.keys() & session_items:
             raise CypherParseError(
@@ -405,13 +413,12 @@ async def write_props(
                 f"A SET of a map writes governed columns of {model} beside the session's own "
                 f"properties: name each governed column, n.key = value"
             )
+        if judge is not None:
+            await judge.rest(bound_rows)
         # The governed columns first: refused, nothing is written in the session.
         await _write_governed(columns, governed_write)
     if nodes or rels or held_of:
         await store.set_properties(state, session, nodes, rels, held_of)
     # Each property a SET writes or a REMOVE clears, as Neo4j's properties-set counts it.
     counters.count(properties_set=written)
-    bound_rows = [
-        {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in keep} for row in answer
-    ]
     return Propertied(written), bound_rows
