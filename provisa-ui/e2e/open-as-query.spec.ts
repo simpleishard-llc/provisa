@@ -413,7 +413,9 @@ test.describe("Open as query", () => {
       expect(terms.length, "the view drew terms").toBeGreaterThan(0);
       await page.getByTestId("ontology-open-as-query").click();
       const item = page.getByTestId(`ontology-open-as-${api}`);
-      await expect(item, (await item.textContent()) ?? "").toBeEnabled({ timeout: 60_000 });
+      await expect(item, `${api} has a request for the view's query`).toBeEnabled({
+        timeout: 60_000,
+      });
       const asked = page.waitForRequest(
         (r: Request) => new URL(r.url()).pathname.startsWith(served),
         { timeout: 60_000 },
@@ -435,7 +437,9 @@ test.describe("Open as query", () => {
     await expect(page.getByTestId("ontology-open-as-rest")).toBeEnabled({ timeout: 60_000 });
     const odata = page.getByTestId("ontology-open-as-odata");
     await expect(odata).toBeDisabled();
-    await expect(odata).toContainText("edgesOut");
+    // A disabled entry takes no pointer: its reason is on what holds it.
+    await odata.locator("..").hover();
+    await expect(page.getByRole("tooltip")).toContainText("edgesOut");
   });
 
   test("its SQL opens formatted in a fresh SQL Explorer tab and runs at once", async ({ page }) => {
