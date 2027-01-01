@@ -138,7 +138,7 @@ provisa run --mode coordinator --region provisioning
 
 The org's config selects its regions and assigns each a store configuration: engine, replica storage, cache, state store and request record. A table may be pinned to a region; a table pinned to none may be replicated in every region.
 
-From the user side, `provisioning.provisa.example.com` is just an address. The deployment names it whatever fits the team's language — it could be `refresh.internal` or `etl.provisa.example.com`.
+From the user side, `provisioning.provisa.example.com` is just an address. The deployment names it whatever fits the team's language: it could be `refresh.internal` or `etl.provisa.example.com`.
 
 For intra-engine isolation when Trino is the engine, Trino's per-org resource groups apply. See [Deployment](deployment.md#kubernetes-helm) for the configuration.
 

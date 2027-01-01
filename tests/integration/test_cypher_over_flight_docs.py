@@ -180,6 +180,37 @@ def test_every_value_has_the_arrow_type_the_page_gives_it(instance):
     assert got["nodes"][0] == json.loads(row["node"])
 
 
+def test_every_kind_of_value_is_returned_beside_a_collect(instance):
+    """The kinds of the page's table in one RETURN with an aggregate, which groups by them."""
+    table = _read(
+        instance,
+        "MATCH path = (i:Inquiries)-[r:HAS_PETS]->(p:Pets) RETURN p.id AS int, p.price AS float, "
+        "true AS bool, p.name AS string, date('2026-01-02') AS date, p AS node, r AS rel, "
+        "path, collect(i.id) AS list, {name: p.name} AS map",
+    )
+    rows = table.to_pylist()
+    assert rows
+    for row in rows:
+        node, rel, path = (json.loads(row[k]) for k in ("node", "rel", "path"))
+        assert rel["endNode"] == node
+        inquiry = rel["startNode"]["properties"]["id"]
+        assert [n["properties"]["id"] for n in path["nodes"]] == [inquiry, row["int"]]
+        # A relationship is one inquiry's: each group holds that one.
+        assert json.loads(row["list"]) == [inquiry]
+        assert json.loads(row["map"]) == {"name": row["string"]}
+        assert (row["bool"], row["date"]) == (True, "2026-01-02")
+
+
+def test_a_relationship_of_no_type_is_returned_beside_a_count(instance):
+    """A hop of no type holds its relationship as one JSON value, grouped by as that."""
+    match = "MATCH (i:Inquiries)-[r]->(p:Pets) RETURN"
+    rows = _read(instance, f"{match} r, count(*) AS n").to_pylist()
+    ends = [(rel["start"], rel["end"]) for rel in (json.loads(row["r"]) for row in rows)]
+    assert ends and len(set(ends)) == len(ends)
+    (total,) = _read(instance, f"{match} count(*) AS n").to_pylist()
+    assert sum(row["n"] for row in rows) == total["n"]
+
+
 def test_a_node_is_the_json_the_page_shows(instance):
     table = _read(instance, "MATCH (p:PetStore:Pets) WHERE p.id = 1 RETURN p")
     assert json.loads(table["p"][0].as_py()) == json.loads(_block(_ARROW, "json"))

@@ -40,6 +40,10 @@ from provisa.core.connection_loop import connection_loop
 
 log = logging.getLogger(__name__)
 
+#: How a RUN of the three fields it has begins: left packed, for a kept read is found by its bytes
+#: (REQ-2404).
+_PACKED_RUN = bytes([0xB3, msg.RUN])
+
 
 def _decode_message(data: bytes) -> BoltMessage:
     """Decode a raw PackStream message bytes → BoltMessage."""
@@ -138,6 +142,14 @@ async def _serve(session: BoltSession, reader: BoltReader, writer: BoltWriter) -
         if not data:
             break
 
+        if data[:2] == _PACKED_RUN:
+            log.debug("[BOLT] recv RUN len=%d", len(data))
+            await session.handle_packed_run(data)
+            await writer.drain()
+            if session.state.name == "DEFUNCT":
+                break
+            continue
+
         try:
             message = _decode_message(data)
         except Exception as exc:
@@ -188,7 +200,7 @@ async def _dispatch(session: BoltSession, message: BoltMessage) -> None:
         await session.handle_run(fields)
     elif tag == msg.PULL:
         if await session.may_pull():
-            session.handle_pull(fields)
+            await session.pull(fields)
     elif tag == msg.DISCARD:
         session.handle_discard(fields)
     elif tag == msg.ROUTE:

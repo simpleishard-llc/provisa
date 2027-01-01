@@ -11,6 +11,7 @@
 import type { Role, RoleAssignment, OrgMembership, DerivedRole } from "../types/auth";
 import type { ImportTextProposal } from "./importer";
 import type { ViewerRequest } from "../components/nativeParams";
+import type { QueryChoice } from "./queryChoices";
 import type { Paging, PagingKind } from "../types/admin";
 import { ORG_HEADER } from "../lib/authFetch";
 import { normalizeRole, type RawRole } from "../lib/roles";
@@ -2297,6 +2298,8 @@ export interface CompileResult {
    * ``sparql_error`` saying why there is none. */
   compiled_sparql?: string | null;
   sparql_error?: string | null;
+  /** REQ-062: the same read on each API served from GraphQL. */
+  apis: Pick<SqlConversion, "grpc" | "jsonapi" | "rest">;
 }
 
 /** One thing an answer says about itself (REQ-1350), as the server sends it. */
@@ -2724,11 +2727,36 @@ export async function explainSql(
 }
 
 /** REQ-2377: one surface's equivalent of a SQL statement: its query (text, or a gRPC or MCP
- * call), or the clause of the statement with none there and why. */
+ * call), or why it has none there, with the part of the statement to blame. ``clause`` is null
+ * where no part of it is: the statement lacks something, or is refused as a whole. */
 export interface SqlEquivalent<Q = string> {
   query: Q | null;
   clause: string | null;
   reason: string | null;
+}
+
+/** REQ-2377: a JSON:API request reads a page. ``first_page`` is set where the statement reads more
+ * rows than one holds: the request reads its first ``rows``. The rest are at the answer's
+ * ``links.next`` where it is ``linked``, else at the next ``page[number]``, up to the statement's
+ * own ``limit`` where it has one. */
+export interface JsonApiEquivalent extends SqlEquivalent {
+  first_page: { rows: number; limit: number | null; linked: boolean } | null;
+}
+
+/** REQ-2377: a relationship a statement joins along that is not registered: the two tables, their
+ * columns in pairs, and how many rows meet, null where the tables' keys do not settle it. */
+export interface MissingRelationship {
+  source_table_id: number;
+  source_columns: string[];
+  target_table_id: number;
+  target_columns: string[];
+  cardinality: string | null;
+}
+
+/** REQ-2377: where the statement has no GraphQL form only because relationships are missing,
+ * ``missing`` is them; else it is empty. */
+export interface GraphqlEquivalent extends SqlEquivalent {
+  missing: MissingRelationship[];
 }
 
 /** A gRPC call as the server writes it: the root field its method is named from, the method's
@@ -2747,9 +2775,9 @@ export interface McpCall {
 
 /** REQ-2377: a SQL statement's equivalent on each other API (POST /data/sql/convert). */
 export interface SqlConversion {
-  graphql: SqlEquivalent;
+  graphql: GraphqlEquivalent;
   rest: SqlEquivalent;
-  jsonapi: SqlEquivalent;
+  jsonapi: JsonApiEquivalent;
   grpc: SqlEquivalent<GrpcCall>;
   mcp: SqlEquivalent<McpCall>;
   cypher: SqlEquivalent;
@@ -2780,14 +2808,14 @@ function selectedDomainsBody(domains: ReadonlySet<string> | null): { domains?: s
 export async function nlToSql(
   question: string,
   role: string,
-  strict: boolean,
+  choice: QueryChoice,
   domains: ReadonlySet<string> | null,
 ): Promise<{ sql: string; cypher?: string; attempts: number; error?: string }> {
   try {
     const resp = await fetch(`${API_BASE_RAW}/data/nl-to-sql`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
-      body: JSON.stringify({ question, strict, ...selectedDomainsBody(domains) }),
+      body: JSON.stringify({ question, strict: choice, ...selectedDomainsBody(domains) }),
     });
     if (!resp.ok) {
       return { sql: "", attempts: 0, error: await refusal(resp, "nlToSql") };

@@ -457,6 +457,62 @@ fn what_only_python_reads_is_pythons_and_leaves_no_record_while_nothing_was_give
     assert!(matches!(request.answer(), Err(Short::Python(Why::Closed))));
 }
 
+/// Two answers of one client may need two connections: the first is read to its end for the second.
+#[test]
+fn an_answer_read_whole_gives_its_connection_back_and_is_taken_as_before() {
+    let four = || [Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Rows(vec![5, 6]), Next::Last(vec![7])];
+    for (limit, given, cut) in [(None, ["2;3;4;", "5;6;7;"], false), (Some(5), ["2;3;4;", "5;"], true)] {
+        let (request, heard) = source(four());
+        let request = Request { limit, ..request };
+        let mut rest = began(&request).take(1).ok().unwrap().rest.expect("more");
+        rest.read_whole();
+        assert_eq!(said(&heard).last(), Some(&"let go"));
+        assert!(request.records().is_empty(), "its client has not asked for the rest");
+        assert_eq!(all(rest, 3), (given.map(str::to_owned).to_vec(), cut));
+        let (name, rows) = if cut { ("cut", 5) } else { ("whole", 7) };
+        assert_eq!(request.records(), [(name, 200, Some(rows))]);
+    }
+    // What broke it is said after the rows before it.
+    let (request, _heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Fails]);
+    let mut answer = began(&request);
+    answer.read_whole();
+    let taken = answer.take(3).ok().unwrap();
+    assert_eq!(taken.bytes, b"1;2;3;");
+    let taken = taken.rest.unwrap().take(3).ok().unwrap();
+    assert_eq!(taken.bytes, b"4;");
+    assert!(cut_short(&taken.rest.unwrap().take(1).err().unwrap(), Failure::Lost("gone".into())));
+    assert_eq!(request.records(), [("whole", 500, Some(4))]);
+}
+
+#[test]
+fn rows_its_client_wants_none_of_are_read_and_not_counted() {
+    let (request, _heard) = source([Next::Rows(vec![1, 2]), Next::Last(vec![3, 4])]);
+    let taken = began(&request).skip(1).ok().unwrap();
+    let taken = taken.rest.unwrap().take(2).ok().unwrap();
+    assert_eq!(taken.bytes, b"2;");
+    let taken = taken.rest.unwrap().take(1).ok().unwrap();
+    assert_eq!(taken.bytes, b"3;");
+    assert!(taken.rest.unwrap().skip(u64::MAX).ok().unwrap().rest.is_none());
+    assert_eq!(request.records(), [("whole", 200, Some(2))]);
+}
+
+/// Python cannot answer it any more, so that it failed is recorded here.
+#[test]
+fn an_answer_its_client_was_told_of_records_a_failure_before_any_row() {
+    let (request, _heard) = source([Next::Rows(vec![1, 2]), Next::Last(vec![-1])]);
+    let rest = began(&request).begun().skip(2).ok().unwrap().rest.unwrap();
+    assert!(matches!(rest.take(2), Err(Stopped::Python(Why::Rows))));
+    assert_eq!(request.records(), [("whole", 500, Some(0))]);
+}
+
+#[test]
+fn an_answer_whose_deadline_passed_in_its_clients_hands_is_recorded_as_a_failure() {
+    let (request, heard) = source([Next::Rows(vec![1, 2]), Next::Rows(vec![3, 4]), Next::Hangs]);
+    began(&request).take(1).ok().unwrap().rest.unwrap().expired();
+    assert_eq!(request.records(), [("whole", 500, Some(1))]);
+    assert_eq!(said(&heard), ["ended", "let go"]);
+}
+
 /// The thread that waits for it is told, and the loop serves the next.
 #[test]
 fn a_read_that_breaks_ends_alone() {

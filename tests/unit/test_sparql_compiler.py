@@ -375,7 +375,7 @@ def test_a_predicate_the_vocabulary_lacks_matches_nothing(con):
         ("CONSTRUCT { ?s ?s ?s } WHERE { ?s p:name ?n } GROUP BY ?s", "CONSTRUCT"),
         ("SELECT ?n WHERE { { SELECT ?n WHERE { ?s p:name ?n } } }", "Sub-SELECT"),
         ("DESCRIBE ?s WHERE { ?s p:name ?n }", "DESCRIBE|Describe"),
-        ('SELECT ?n WHERE { ?s p:name ?n FILTER(MD5(?n) = "x") }', "MD5"),
+        ('SELECT ?n WHERE { ?s p:name ?n FILTER(LANG(?n) = "x") }', "function LANG"),
         ('SELECT ?x WHERE { ?s p:name ?n BIND(REPLACE(?n, "a", "b", "i") AS ?x) }', "flags i"),
         ('SELECT ?x WHERE { ?s p:name ?n BIND(REPLACE(?n, "(?=a)", "b") AS ?x) }', "pattern"),
         ('SELECT ?x WHERE { ?s p:name ?n BIND(REPLACE(?n, ?n, "b") AS ?x) }', "literals"),

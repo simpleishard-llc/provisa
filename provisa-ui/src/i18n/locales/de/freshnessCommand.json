@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "Beantwortet, ob eine Tabelle aktuell ist",
+    "declaresHelp": "Er liest nur, nimmt den Namen der Tabelle als einziges Textargument und gibt einen Wert zurück: eine Version, die sich ändert, wenn sich die Tabelle ändert.",
+    "minInterval": "Mindestabstand zwischen Aufrufen (Sekunden)",
+    "minIntervalHelp": "Für eine Tabelle wird er nicht häufiger als in diesem Abstand aufgerufen. Bis dahin gilt seine letzte Antwort.",
+    "timeLimit": "Maximale Dauer eines Aufrufs (Sekunden)",
+    "timeLimitHelp": "Eine spätere Antwort zählt nicht, und die Aktualität der Tabelle ist unbekannt.",
+    "role": "Aufgerufen als Rolle",
+    "roleHelp": "Die Rolle, als die er aufgerufen wird, unabhängig davon, wessen Abfrage die Antwort braucht.",
+    "probeTypeOption": "Befehl → Replace",
+    "command": "Aktualitätsbefehl",
+    "commandHelp": "Er wird nach der aktuellen Version der Tabelle gefragt; sie wird mit der Version verglichen, aus der die Kopie erstellt wurde. Aufgeführt sind nur Befehle, die beantworten, ob eine Tabelle aktuell ist.",
+    "commandPlaceholder": "Befehl auswählen",
+    "freshness": "Aktualität",
+    "unknown": "Aktualität unbekannt",
+    "roleNeeded": "Wählen Sie die Rolle, als die der Befehl aufgerufen wird, wenn er beantwortet, ob eine Tabelle aktuell ist."
+  }
+}

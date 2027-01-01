@@ -19,13 +19,14 @@
 
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { useOperationsEditorState } from "@graphiql/react";
+import { useTranslation } from "react-i18next";
+import { parseJSONC, useOperationsEditorState, useVariablesEditorState } from "@graphiql/react";
 import { useCompileQuery } from "../hooks/useAdminQueries";
 import type { CompileResult } from "../api/admin";
 import { format as formatSql } from "sql-formatter";
 import type { GraphiQLPlugin } from "@graphiql/react";
 import CodeMirror from "@uiw/react-codemirror";
-import { sql, PostgreSQL } from "@codemirror/lang-sql";
+import { semanticSql } from "../components/semanticSql";
 import * as _neo4jCypherMod from "@neo4j-cypher/codemirror";
 import "@neo4j-cypher/codemirror/css/cypher-codemirror.css";
 import { getStored, setStored } from "../lib/browserStorage";
@@ -38,6 +39,58 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { useMantineColorScheme } from "@mantine/core";
 import { EditorView } from "@codemirror/view";
 import { Tip } from "../components/Tip";
+import { GLYPH } from "../components/relationships/queryGlyphs";
+import { firstPageSaid, servedLink, type ServedRequests } from "../pages/sql/convertLinks";
+
+/** REQ-062: each API a query opens on, and its name there. REST is opened in its OpenAPI docs. */
+const SEE_IT_IN = [
+  ["grpc", "relationshipRow.queryLinks.surfaces.grpc"],
+  ["jsonapi", "relationshipRow.queryLinks.surfaces.jsonapi"],
+  ["rest", "queryPage.openApi"],
+] as const;
+
+/** One root field as the same read on each API: a link that opens it there and runs it, or what
+ * of the query that API has no request for. */
+function SeeItIn({ apis }: { apis: ServedRequests }) {
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  return (
+    <div className="provisa-tools-see-it-in" data-testid="provisa-tools-see-it-in">
+      {SEE_IT_IN.map(([surface, nameKey]) => {
+        const name = t(nameKey);
+        const served = servedLink(surface, apis);
+        if (!("link" in served)) {
+          return (
+            <div key={surface} data-testid={`see-it-in-none-${surface}`}>
+              {t(served.clause === null ? "sqlConvert.none" : "sqlConvert.noEquivalent", {
+                surface: name,
+              })}{" "}
+              {served.clause !== null && <code>{served.clause}</code>} {served.reason}
+            </div>
+          );
+        }
+        return (
+          <div key={surface}>
+            <button
+              type="button"
+              className="provisa-tools-see-it-in-link"
+              data-testid={`see-it-in-${surface}`}
+              onClick={() => navigate(served.link.to, { state: served.link.state })}
+            >
+              {GLYPH[surface]}
+              {t("queryPage.seeItIn", { surface: name })}
+            </button>
+            {served.firstPage && (
+              <div className="provisa-tools-reason">
+                {firstPageSaid(served.firstPage, t, i18n.language)}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function SqlPanel({
   compiled,
@@ -54,7 +107,7 @@ function SqlPanel({
   const [sqlExpanded, setSqlExpanded] = useState(true);
   const [aliasesExpanded, setAliasesExpanded] = useState(false);
   const navigate = useNavigate();
-  const sqlExtensions = useMemo(() => [sql({ dialect: PostgreSQL }), EditorView.lineWrapping], []);
+  const sqlExtensions = useMemo(() => [semanticSql(), EditorView.lineWrapping], []);
   const rawSql = compiled.semantic_sql ?? compiled.sql;
   const cmTheme = useMantineColorScheme().colorScheme === "dark" ? oneDark : undefined;
   const sqlLabel = "Semantic SQL";
@@ -149,6 +202,7 @@ function SqlPanel({
           <strong>Sources:</strong> {compiled.sources.join(", ")}
         </div>
       </div>
+      <SeeItIn apis={compiled.apis} />
       {compiled.warnings && compiled.warnings.length > 0 && (
         <div className="provisa-tools-warnings">
           <span className="provisa-tools-label">Warnings</span>
@@ -286,7 +340,7 @@ function CombinedSqlPanel({
   const [copied, setCopied] = useState(false);
   const [sqlExpanded, setSqlExpanded] = useState(true);
   const navigate = useNavigate();
-  const sqlExtensions = useMemo(() => [sql({ dialect: PostgreSQL }), EditorView.lineWrapping], []);
+  const sqlExtensions = useMemo(() => [semanticSql(), EditorView.lineWrapping], []);
   const cmTheme = useMantineColorScheme().colorScheme === "dark" ? oneDark : undefined;
   const combined = compiledList
     .map((c) => {
@@ -404,6 +458,7 @@ function CombinedSqlPanel({
 
 function ProvisaToolsContent({ roleId }: { roleId: string }) {
   const [query] = useOperationsEditorState();
+  const [variables] = useVariablesEditorState();
   const cmTheme = useMantineColorScheme().colorScheme === "dark" ? oneDark : undefined;
   const [compiled, setCompiled] = useState<CompileResult[] | null>(null);
   const [cypherQuery, setCypherQuery] = useState("");
@@ -458,7 +513,7 @@ function ProvisaToolsContent({ roleId }: { roleId: string }) {
         const raw = await compileQuery(
           roleId,
           query,
-          undefined,
+          variables.trim() ? parseJSONC(variables) : undefined,
           !aggregatedSql,
           includeFields ? !aggregatedCypher : false,
           !includeFields,
@@ -486,7 +541,7 @@ function ProvisaToolsContent({ roleId }: { roleId: string }) {
       }
     }, 600);
     return () => clearTimeout(debounceRef.current);
-  }, [roleId, query, aggregatedSql, aggregatedCypher, includeFields, compileQuery]);
+  }, [roleId, query, variables, aggregatedSql, aggregatedCypher, includeFields, compileQuery]);
 
   return (
     <div className="provisa-tools">

@@ -197,7 +197,35 @@ def test_a_url_posted_back_unchanged_keeps_its_token_and_a_new_database_does_not
 # on every way of configuring it, never at a first query.
 
 
-def test_building_the_motherduck_engine_on_duckdb_2_is_refused_by_name():
+@pytest.fixture
+def on_duckdb_2_0_0(monkeypatch):
+    """The DuckDB MotherDuck's extension refuses."""
+    monkeypatch.setattr(duckdb, "__version__", "2.0.0")
+
+
+def test_the_motherduck_engine_is_available_on_the_pinned_duckdb(monkeypatch):
+    from provisa.core.engine_kinds import unavailable_engine_kind
+
+    monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
+    assert unavailable_engine_kind("motherduck") is None
+
+
+def test_the_motherduck_engine_is_refused_where_the_staged_directory_lacks_its_extension(
+    monkeypatch, tmp_path
+):
+    # Refused when it is configured, never at a first query: an install stages no motherduck.
+    from provisa.core.engine_kinds import unavailable_engine_kind
+
+    monkeypatch.setenv("PROVISA_DUCKDB_EXT_DIR", str(tmp_path))
+    why = unavailable_engine_kind("motherduck")
+    assert why is not None and "MotherDuck engine" in why and str(tmp_path) in why
+    staged = tmp_path / f"v{duckdb.__version__}" / "osx_arm64"
+    staged.mkdir(parents=True)
+    (staged / "motherduck.duckdb_extension").write_text("X")
+    assert unavailable_engine_kind("motherduck") is None
+
+
+def test_building_the_motherduck_engine_on_duckdb_2_is_refused_by_name(on_duckdb_2_0_0):
     from provisa.federation import engine as engine_mod
 
     with pytest.raises(ValueError, match=r"MotherDuck engine .*DuckDB 2\.0\.0"):
@@ -205,7 +233,7 @@ def test_building_the_motherduck_engine_on_duckdb_2_is_refused_by_name():
 
 
 async def test_choosing_the_motherduck_engine_on_duckdb_2_is_refused_and_nothing_is_stored(
-    monkeypatch,
+    monkeypatch, on_duckdb_2_0_0
 ):
     from types import SimpleNamespace
 
@@ -226,7 +254,7 @@ async def test_choosing_the_motherduck_engine_on_duckdb_2_is_refused_and_nothing
     assert "MotherDuck engine" in str(raised.value.detail) and "2.0.0" in str(raised.value.detail)
 
 
-def test_a_region_on_the_motherduck_engine_is_refused_on_duckdb_2():
+def test_a_region_on_the_motherduck_engine_is_refused_on_duckdb_2(on_duckdb_2_0_0):
     from types import SimpleNamespace
 
     from provisa.core.regions import require_engine_kind

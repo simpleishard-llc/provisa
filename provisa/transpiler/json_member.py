@@ -67,6 +67,11 @@ KINDS = frozenset(
 JSON_TEXT = "json_text"
 
 
+#: REQ-1929: a field read out of a JSON column (``col -> 'key'``), the JSON it holds. An engine with
+#: no form here puts JSON in a JSON object as what it is.
+JSON_VALUE = "json_value"
+
+
 #: REQ-2171 (JSON FORM SETTINGS): a decimal answered as the JSON number of its exact digits. Only
 #: PostgreSQL's own JSON writes them all (and a NaN or an infinity as its string), so it formats
 #: nothing; an engine that would round them or drop a trailing zero hands them over as its string
@@ -365,6 +370,7 @@ FORMS: dict[str, dict[str, str]] = {
     },
     "trino": {
         "numeric": "CAST(__v AS VARCHAR)",
+        JSON_VALUE: JsonText("json_format(__v)"),
         # format() writes a NULL argument as its name.
         "date": f"IF(__v IS NULL, NULL, {_TRINO_DAY} || {_TRINO_ERA})".replace(
             "__v", "CAST(__v AS DATE)"
@@ -380,6 +386,8 @@ FORMS: dict[str, dict[str, str]] = {
         "bytea": r"'\x' || lower(to_hex(__v))",
     },
     "clickhouse": {
+        # Its raw text of a key the object has not is empty.
+        JSON_VALUE: JsonText("nullIf(__v, '')"),
         "numeric": JsonText(
             "if(match(toTypeName(__v), 'Decimal'), concat('\"', toJSONString(__v), '\"'), "
             "toJSONString(__v))"

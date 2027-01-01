@@ -54,6 +54,8 @@
     "confirm": "Подтвердить",
     "confirmed": "Подтверждено. Продолжайте.",
     "cancelled": "Отменено.",
+    "refused": "Отклонено: {{reason}}",
+    "refusedBefore": "В прошлый раз отклонено: {{reason}}",
     "chooseFile": "Файл для отправки",
     "graphCaption": "Узлы: {{nodes}} · Связи: {{relationships}}",
     "downloadPng": "Скачать PNG",

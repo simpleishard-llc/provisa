@@ -21,20 +21,19 @@ import {
   Paper,
   Popover,
   Stack,
-  Switch,
   Text,
   Textarea,
 } from "@mantine/core";
 import { ArrowUp, ChevronDown } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import type { AgentBlock, AgentPageLayout, AgentValue } from "../../api/agents";
-import { HelpBubble } from "../../components/HelpBubble";
+import type { QueryChoice } from "../../api/queryChoices";
 import { MultiSelect } from "../../components/MultiSelect";
 import { NavBarDomainList } from "../../components/NavBarDomainList";
+import { QueryChoiceSelect } from "../../components/QueryChoiceSelect";
 import { RoleSelector } from "../../components/RoleSelector";
 import { ShortcutActionIcon } from "../../components/shortcut/ShortcutButton";
 import { shortcutLabel } from "../../components/shortcut/shortcuts";
-import { Tip } from "../../components/Tip";
 import type { BlockProps } from "./AgentBlocks";
 import { given, questionWith, readable } from "./agentPage";
 import { LANGUAGE_NAMES } from "./languages";
@@ -161,7 +160,7 @@ function DomainsChip({
 
 /** The question generator's own settings, which Provisa names (contract.py, GENERATOR_SETTINGS). */
 const SETTING_LABELS: Readonly<Record<string, string>> = {
-  strict: "nlPage.strictMode",
+  strict: "queryChoice.label",
   languages: "agents.parameter_languages",
   domains: "agents.domains",
 };
@@ -185,26 +184,14 @@ export function SettingBlock({ block, of, inBox = false }: BlockProps & { inBox?
   const testId = `agent-value-${setting.name}`;
   if (setting.name === "strict")
     return (
-      <HelpBubble
-        title={t("nlPage.strictHelpTitle")}
-        paragraphs={[t("nlPage.strictModeTooltip")]}
-        ariaLabel={label}
-        testId="agent-strict-help"
-        target={
-          <Tip text={setting.fixed && t("nlPage.strictLocked")}>
-            <span>
-              <Switch
-                data-changes="true"
-                size="sm"
-                label={label}
-                checked={draft.value === true}
-                disabled={disabled}
-                onChange={(e) => set(e.currentTarget.checked)}
-                data-testid={testId}
-              />
-            </span>
-          </Tip>
-        }
+      <QueryChoiceSelect
+        value={draft.value as QueryChoice}
+        options={setting.options as QueryChoice[]}
+        onChange={set}
+        size={inBox ? "xs" : "sm"}
+        saves
+        disabled={disabled}
+        testId={testId}
       />
     );
   if (inBox && (setting.type === "domains" || setting.type === "choices")) {
@@ -297,6 +284,8 @@ const IN_BOX: Record<string, (props: BlockProps & { inBox: boolean }) => ReactNo
 export const drawnInBox = (block: AgentBlock, layout: AgentBlock[]): boolean =>
   block.parameters.in_box === true && layout.some((b) => b.widget === "question_box");
 
+/** The question and what it takes with it. Once a conversation has started its box is the one place
+ *  to type (REQ-2465), and this keeps the values and choices alone. */
 export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlock[] }) {
   const { t } = useTranslation();
   const { question, values } = of.typed;
@@ -309,24 +298,26 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
   };
   return (
     <Paper withBorder radius="lg" className="nl-ask" data-testid="agent-question-box">
-      <Textarea
-        variant="unstyled"
-        size="md"
-        aria-label={t("agents.question")}
-        placeholder={String(block.parameters.placeholder) || t("agents.questionPlaceholder")}
-        value={question}
-        autosize
-        minRows={2}
-        maxRows={8}
-        onChange={(e) => of.onTyped({ question: e.currentTarget.value, values })}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            ask();
-          }
-        }}
-        data-testid="agent-question"
-      />
+      {!of.started && (
+        <Textarea
+          variant="unstyled"
+          size="md"
+          aria-label={t("agents.question")}
+          placeholder={String(block.parameters.placeholder) || t("agents.questionPlaceholder")}
+          value={question}
+          autosize
+          minRows={2}
+          maxRows={8}
+          onChange={(e) => of.onTyped({ question: e.currentTarget.value, values })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              ask();
+            }
+          }}
+          data-testid="agent-question"
+        />
+      )}
       {of.ask.length > 0 && (
         <Group gap="sm" align="flex-end" mb="xs">
           {of.ask.map((v) => (
@@ -345,24 +336,26 @@ export function QuestionBox({ block, of, inBox }: BlockProps & { inBox: AgentBlo
           const Draw = IN_BOX[b.widget];
           return <Draw key={i} block={b} of={of} inBox />;
         })}
-        <Group gap="xs" wrap="nowrap" className="nl-ask__send">
-          <Text size="xs" c="dimmed">
-            {t("nlPage.sendHint", { keys: shortcutLabel("run") })}
-          </Text>
-          <ShortcutActionIcon
-            shortcut="run"
-            label={t("agents.ask")}
-            size="xl"
-            radius="xl"
-            variant="filled"
-            disabled={!mayAsk}
-            onClick={ask}
-            data-changes="true" // the agent acts on the question at once
-            data-testid="agent-ask"
-          >
-            <ArrowUp size={20} aria-hidden />
-          </ShortcutActionIcon>
-        </Group>
+        {!of.started && (
+          <Group gap="xs" wrap="nowrap" className="nl-ask__send">
+            <Text size="xs" c="dimmed">
+              {t("nlPage.sendHint", { keys: shortcutLabel("run") })}
+            </Text>
+            <ShortcutActionIcon
+              shortcut="run"
+              label={t("agents.ask")}
+              size="xl"
+              radius="xl"
+              variant="filled"
+              disabled={!mayAsk}
+              onClick={ask}
+              data-changes="true" // the agent acts on the question at once
+              data-testid="agent-ask"
+            >
+              <ArrowUp size={20} aria-hidden />
+            </ShortcutActionIcon>
+          </Group>
+        )}
       </Group>
     </Paper>
   );

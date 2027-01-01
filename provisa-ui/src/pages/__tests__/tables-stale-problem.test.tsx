@@ -96,6 +96,8 @@ function table(
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],

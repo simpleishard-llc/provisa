@@ -35,12 +35,19 @@ class Stop:
 @final
 class Session:
     """One connection of psycopg's, for as long as it is open. ``prepared_max``: the most
-    statements it keeps prepared."""
+    statements it keeps prepared. ``wipe``: what is sent as each borrower gives the connection
+    back, to undo all it may have left there; the next run takes its results first."""
 
-    def __new__(cls, pgconn: PGconn, facts: Facts, prepared_max: int) -> Session: ...
+    def __new__(
+        cls, pgconn: PGconn, facts: Facts, prepared_max: int, wipe: str | None = None
+    ) -> Session: ...
     @property
     def discarded(self) -> bool:
         """Whether the connection must be closed rather than lent again."""
+
+    def settle(self) -> None:
+        """Wait for the wipe sent as the connection was last given back, before it goes to
+        psycopg's pool, which closes a connection the server still answers."""
 
     def run(
         self,

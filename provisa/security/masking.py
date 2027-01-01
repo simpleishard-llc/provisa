@@ -155,9 +155,10 @@ def validate_masking_rule(  # REQ-038, REQ-040, REQ-042
     rule: MaskingRule,
     column_name: str,
     data_type: str,
-    is_nullable: bool,
 ) -> None:
-    """Validate a masking rule against the column's data type.
+    """Validate a masking rule against the column's data type. Whether the column is NOT NULL is
+    no part of it: a masked column is nullable to the readers it masks, so NULL is a constant
+    mask of any column (REQ-742, REQ-091, REQ-2131).
 
     Raises MaskingValidationError on invalid combinations.
     """
@@ -196,10 +197,6 @@ def validate_masking_rule(  # REQ-038, REQ-040, REQ-042
     elif rule.mask_type == MaskType.constant:
         if rule.value is not None and not is_text_type(data_type):
             raise MaskConstantNotText(column_name, data_type)  # REQ-2131
-        if rule.value is None and not is_nullable:
-            raise MaskingValidationError(
-                f"Column {column_name!r} is NOT NULL: cannot use NULL as constant mask value"
-            )
 
 
 def _resolve_constant(value: int | float | str | None, data_type: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
@@ -481,7 +478,7 @@ def _floor_rule(floor: list[dict], chain: list[str], data_type: str) -> MaskingR
         return MaskingRule(mask_type=MaskType.constant, value=full_mask(data_type))
     rule = rule_of(mask)
     try:
-        validate_masking_rule(rule, "", data_type, True)
+        validate_masking_rule(rule, "", data_type)
     except MaskingValidationError:
         # REQ-2278 with REQ-2142 (a mask fails closed): a rule keyed on a tag reaches columns of
         # any type, and a mask that does not fit this one's (a regex on a number) reads it
@@ -534,6 +531,27 @@ def columns_masked_for(
         if reader == reader_id
         for column, (rule, _data_type) in columns.items()
         if rule.mask_type != MaskType.fake
+    )
+
+
+def reads_null(rule: MaskingRule, data_type: str) -> bool:
+    """Whether ``rule`` reads every value of a column of ``data_type`` as NULL (REQ-2131)."""
+    return rule.mask_type == MaskType.constant and (
+        rule.value is None or not is_text_type(data_type)
+    )
+
+
+def columns_read_as_null(
+    masking_rules: Mapping[tuple[int, str], Mapping[str, tuple[MaskingRule, str]]],
+    table_id: int,
+    reader_id: str,
+) -> frozenset[str]:
+    """The columns of ``table_id`` that ``reader_id`` reads as NULL in every row, of
+    ``state.masking_rules``: none of them names a row to that reader."""
+    return frozenset(
+        column
+        for column, (rule, data_type) in masking_rules.get((table_id, reader_id), {}).items()
+        if reads_null(rule, data_type)
     )
 
 

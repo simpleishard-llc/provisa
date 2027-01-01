@@ -54,6 +54,8 @@
     "confirm": "पुष्टि करें",
     "confirmed": "पुष्टि हुई। आगे बढ़ें।",
     "cancelled": "रद्द किया गया।",
+    "refused": "अस्वीकृत: {{reason}}",
+    "refusedBefore": "पिछली बार अस्वीकृत: {{reason}}",
     "chooseFile": "भेजने के लिए फ़ाइल",
     "graphCaption": "नोड: {{nodes}} · संबंध: {{relationships}}",
     "downloadPng": "PNG डाउनलोड करें",

@@ -1407,6 +1407,11 @@ class _PgPgwireConnector(Connector):  # REQ-1730
 class PgFilesConnector(_PgPgwireConnector):  # REQ-1730
     source_type = "files"
 
+    def details(self, source: Source) -> dict:
+        # Its foreign tables are never ANALYZEd: postgres_fdw's ANALYZE asks the file adapter's
+        # server for pg_relation_size, which it does not answer, and the attach failed on it.
+        return {**super().details(source), "never_analyzed": True}
+
 
 class PgSharepointConnector(_PgPgwireConnector):  # REQ-1730
     source_type = "sharepoint"

@@ -67,6 +67,7 @@ from sqlalchemy import (
     DateTime,
     Integer,
     MetaData,
+    Select,
     Table,
     Text,
     delete,
@@ -261,10 +262,6 @@ async def unregister_worker(db: "Database", launch: str) -> None:
         )
 
 
-async def ready_worker_count(db: "Database", launch: str) -> int:
-    """How many workers of ``launch`` are serving."""
-    async with db.acquire() as conn:
-        result = await conn.execute_core(
-            select(func.count()).select_from(boot_workers).where(boot_workers.c.launch_id == launch)
-        )
-        return int(result.scalar())
+def ready_workers(launch: str) -> Select[Any]:
+    """The read of how many workers of ``launch`` are serving."""
+    return select(func.count()).select_from(boot_workers).where(boot_workers.c.launch_id == launch)

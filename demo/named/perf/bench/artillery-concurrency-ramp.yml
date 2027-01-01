@@ -59,7 +59,7 @@ scenarios:
               MATCH (o:PerfBench:Orders)
               WHERE o.orderId = $order_id
               RETURN o.orderId AS order_id, o.customerId AS customer_id, o.status AS status
-            params:
+            variables:
               order_id: 99999
           expect:
             - statusCode: 200
@@ -73,7 +73,7 @@ scenarios:
               MATCH (o:PerfBench:Orders)
               WHERE o.region = $region
               RETURN o.region AS region, sum(o.amount) AS revenue, count(o) AS n
-            params:
+            variables:
               region: "NA"
           expect:
             - statusCode: 200

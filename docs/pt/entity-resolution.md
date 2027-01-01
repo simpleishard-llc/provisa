@@ -17,8 +17,8 @@ Considere uma entidade chamada `company`, alimentada por uma tabela `accounts` n
 | Tabelas de origem | O próprio | Os seus registros. O Provisa os lê e não muda nada neles. |
 | Tabela de vínculos, uma por domínio | `<domain>_entity_links`, nesse domínio | Uma linha para cada nome, identificador ou chave pelo qual um registro de origem é correspondido, com o `hub_key` do seu registro |
 | Hub, um por entidade | O nome da entidade, no domínio Entidades | Uma linha e um `hub_key` por coisa real |
-| Tabela de valores, uma por entidade | `<entity>__values`, no domínio Entidades | Os nomes, identificadores e valores de atributo mantidos para cada linha do hub |
-| Registro mestre, um por entidade | `<entity>__golden`, no domínio Entidades | Uma linha por registro em serviço, com uma coluna para cada tipo de identificador e cada atributo. É uma view do hub e da tabela de valores e não armazena nada |
+| Tabela de valores, uma por entidade | `<entity>__values`, no domínio Entidades | Os nomes, identificadores e valores de atributo mantidos para cada linha do hub, e as tabelas de fonte com uma linha correspondente a ela |
+| Registro mestre, um por entidade | `<entity>__golden`, no domínio Entidades | Uma linha por registro em serviço, com as suas fontes e uma coluna para cada tipo de identificador e cada atributo. É uma view do hub e da tabela de valores e não armazena nada |
 | Registros mestres adotados | O nome que você der a eles, no domínio que os adota | As mesmas linhas, armazenadas em uma view materializada que pertence ao domínio |
 | Tabela de crosswalk de MDM canônica, apenas com um MDM externo | A sua view ou tabela, no seu domínio | As decisões do MDM: quais registros de origem são a mesma coisa |
 
@@ -62,6 +62,8 @@ A consulta SQL aberta a partir do relacionamento de uma tabela de origem com o h
 - `first_seen`, `last_seen` e `retired` do hub.
 
 As colunas do registro mestre ficam vazias para uma linha cujo registro está retirado ou excluído. As colunas do hub continuam mostrando as datas dele e se ele está retirado.
+
+A coluna `sources` do registro mestre lista as tabelas que têm uma linha correspondente ao registro, como `accounts, vendors`. Uma tabela é listada mesmo quando nenhum dos seus valores foi escolhido. Um documento que só menciona a entidade não é listado. Em `<entity>__golden` cada leitor vê só as tabelas de que pode ler uma coluna vinculada. Uma view adotada armazena a lista completa, então o dono dela decide quem pode ler essa coluna.
 
 Uma função só vê um relacionamento quando pode ler as duas pontas e a tabela de vínculos, e lê por meio do registro mestre apenas os nomes e valores que pode ler no hub e na tabela de valores.
 

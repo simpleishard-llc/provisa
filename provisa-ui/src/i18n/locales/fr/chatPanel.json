@@ -54,6 +54,8 @@
     "confirm": "Confirmer",
     "confirmed": "Confirmé. Allez-y.",
     "cancelled": "Annulé.",
+    "refused": "Refusé : {{reason}}",
+    "refusedBefore": "Refusé la dernière fois : {{reason}}",
     "chooseFile": "Fichier à envoyer",
     "graphCaption": "Nœuds : {{nodes}} · Relations : {{relationships}}",
     "downloadPng": "Télécharger le PNG",

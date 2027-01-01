@@ -116,3 +116,60 @@ def test_a_table_file_glob_under_a_globbed_source_reads_its_files():
         assert _attached(source, lambda con, details: _count(con, details, "complaints")) == 600
     finally:
         serve_glob_tables(source.id, [])
+
+
+def _write_book(path: Path, value: int) -> None:
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.title = "Sheet A"
+    for row in (["id", "amount"], [value, 1], [value, 2]):
+        sheet.append(row)
+    book.save(path)
+
+
+@pytest.mark.parametrize(
+    ("source_glob", "inside"), [("", {1, 2, 3, 4, 5, 6, 7}), ("/*.csv", {1, 2, 3})]
+)
+def test_a_file_reached_through_a_link_out_of_the_folder_is_not_a_table(
+    tmp_path, source_glob, inside
+):
+    """Every file inside is, whatever characters its name holds, and one a link that stays inside
+    leads to is too. Each file's rows say which it is."""
+    folder, beside = tmp_path / "drop", tmp_path / "beside"
+    for made in (folder / "sub", folder / "clean", beside):
+        made.mkdir(parents=True)
+
+    def write(path: Path, value: int) -> None:
+        path.write_text(f"id,amount\n{value},1\n")
+
+    write(folder / "a_1.csv", 1)
+    write(folder / "my File,{x}[1].csv", 2)
+    write(folder / "e\u0301te\u0301.csv", 3)
+    write(folder / "sub" / "b.csv", 4)
+    write(folder / "clean" / "c.csv", 5)
+    _write_book(folder / "clean" / "book.xlsx", 6)
+    _write_book(folder / "top.xlsx", 7)
+    write(beside / "ledger.csv", 777)
+    _write_book(beside / "book.xlsx", 777)
+    (folder / "lf.csv").symlink_to(beside / "ledger.csv")
+    (folder / "lb.xlsx").symlink_to(beside / "book.xlsx")
+    (folder / "sub" / "lz.csv").symlink_to(beside / "ledger.csv")
+    (folder / "ld").symlink_to(beside)
+    (folder / "in.csv").symlink_to(folder / "a_1.csv")
+
+    def read(con, details) -> dict[str, set[int]]:
+        schema = f'"{details["raw_alias"]}"."{details["remote_schema"]}"'
+        return {
+            name: {r[0] for r in con.execute(f'SELECT id FROM {schema}."{name}"').fetchall()}
+            for name in _listed(con, details)
+        }
+
+    # One id for both: what the adapter kept of the whole folder is not read by the glob's.
+    source = Source(id="glob-links", type=SourceType.files, path=f"{folder}{source_glob}")
+    tables = _attached(source, read)
+    assert isinstance(tables, dict)
+    assert set().union(*tables.values()) == inside, tables
+    assert tables["in"] == {1}

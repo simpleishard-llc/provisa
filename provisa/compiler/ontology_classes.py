@@ -38,13 +38,14 @@ refused by itself, naming why; every other Class is served.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from sqlglot import exp
 
 from provisa.compiler.naming import apply_sql_name, ontology_name, semantic_relation_names
 from provisa.compiler.supertype import common_supertype
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.parameters import missing_parameters
 from provisa.core.pg_data_type import pg_data_type
 
@@ -198,6 +199,7 @@ def _row(term_id: int, name: str, columns: list[dict], bindings: list[dict]) -> 
         "change_signal": None,
         "watermark_column": None,
         "probe_type": None,
+        "freshness_command": None,
         "pagination": None,
         "landing_filter": None,
         "read_wait": None,
@@ -391,6 +393,25 @@ def reader_tree(row: dict, served: Served) -> exp.Expr:
     for branch in branches[1:]:
         body = exp.union(body, branch, distinct=False)
     return body
+
+
+#: REQ-2515: on a table reference a GRAPH_TABLE was written out as: the view key of the Class whose
+#: rows of the table it reads.
+IN_CLASS = trusted_mark("provisa_in_class")
+
+
+def member_value(
+    row: Mapping[str, Any], table_id: int, column: str, is_served: Callable[[str], bool]
+) -> exp.Expr:  # REQ-2515
+    """What ``column`` of the Class table ``row`` is on a row of its table ``table_id``, as the
+    Class's own branch of that table reads it (:func:`reader_tree`): over the table's stored
+    columns, those ``is_served`` says the reader is not served read as null."""
+    (binding,) = (b for b in row["class_bindings"] if b["table_id"] == table_id)
+    if column == SOURCE_TABLE_COLUMN:
+        return exp.Literal.string(binding["relation"])
+    (of_class,) = (c for c in row["columns"] if c["column_name"] == column)
+    reads = binding["columns"].get(column, [])
+    return _read(reads, of_class, frozenset(c for c, _type in reads if is_served(c)))
 
 
 def reader_body(row: dict, served: Served) -> str:

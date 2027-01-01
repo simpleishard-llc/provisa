@@ -752,17 +752,24 @@ async def views_loaded(
     """The views a load into an environment brought in materialized, made materialized or gave
     another query, each with the domains the right is asked in. Read once the load has written the
     model, so each is judged by the tables, metrics and Classes it will be built over. ``held``:
-    :func:`views_held`, before the load. A view whose rows the entity build or a domain's library
+    :func:`views_held`, before the load. A view that was generated and is so no more is a person's
+    own from then on (REQ-2281), so it is asked for as one brought in. A view whose rows the entity build or a domain's library
     stores is no one's to materialize, and is left out; a golden record is a plain view (REQ-2281),
     so one brought in materialized is asked for."""
+    from provisa.api.admin._generated_view import generator_of
     from provisa.entities.served import stored_view_of
     from provisa.reference_library.domain_tables import owned_kind
     from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
+    def _stood(row: dict[str, Any]) -> Mapping[str, Any] | None:
+        was = held.get(_address(row))
+        taken_over = was is not None and generator_of(was) and not generator_of(row)
+        return None if taken_over else was
+
     changed = [
         row
         for row in await _table_rows(conn)
-        if asked(held.get(_address(row)), row["view_sql"], row["materialize"]) is not None
+        if asked(_stood(row), row["view_sql"], row["materialize"]) is not None
         and stored_view_of(row) is None
         and owned_kind(row) is None
     ]

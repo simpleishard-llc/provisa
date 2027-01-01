@@ -47,6 +47,10 @@ import {
 import { useCodeResolverForm } from "../components/relationships/useCodeResolverForm";
 import { givenSizes, useSaveKeySizes } from "../components/relationships/keySizes";
 import { relationshipInput } from "../components/relationships/relationshipInput";
+import {
+  useAddRelationship,
+  type AddOutcome,
+} from "../components/relationships/useAddRelationship";
 import { tagLossInput, tagLossOf } from "../components/relationships/tagLoss";
 import { fetchActions } from "../api/actions";
 import type { TrackedFunction } from "../api/actions";
@@ -63,6 +67,7 @@ import { AddRelationshipForm } from "../components/relationships/AddRelationship
 import { useRelationshipLinkActions } from "../components/relationships/useRelationshipLinkActions";
 import { RelationshipRow } from "../components/relationships/RelationshipRow";
 import { RelationshipDetail } from "../components/relationships/RelationshipDetail";
+import { relationshipSectionOf } from "../components/relationships/relationshipSections";
 import { SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, shownBy } from "../components/list/leftOut";
@@ -106,6 +111,7 @@ export function RelationshipsPage() {
   const { tables: namedTables } = useTables({ includeWithdrawn });
   const { upsertRelationship } = useUpsertRelationship();
   const saveKeySizes = useSaveKeySizes();
+  const addRelationship = useAddRelationship();
   const { deleteRelationship } = useDeleteRelationship();
   const [functions, setFunctions] = useState<TrackedFunction[]>([]);
   const [saving, setSaving] = useState<string | null>(null);
@@ -282,32 +288,26 @@ export function RelationshipsPage() {
       if (form.targetType === "function" && !form.targetFunctionName) return;
       setSaving("new");
       setSaveProblem("");
-      let result: MutationResult;
+      let added: AddOutcome;
       try {
-        const unsaved = await saveKeySizes(givenSizes(form, tables)); // REQ-826
-        if (unsaved !== null) {
-          setSaveProblem(unsaved);
-          return;
-        }
-        result = await upsertRelationship(
-          { ...relationshipInput(form), ...tagLossInput(resolve) },
-          true,
-        );
-      } catch (err) {
-        // A save that errors rather than answering a refusal still ends: the form says why.
-        setSaveProblem(err instanceof Error ? err.message : String(err));
-        return;
+        added = await addRelationship(form, tables, resolve);
       } finally {
         setSaving(null);
       }
-      const lost = tagLossOf(result);
-      if (lost) {
-        setTagLoss({ columns: lost, retry: { kind: "add" } });
+      if (added.kind === "loses") {
+        setTagLoss({ columns: added.columns, retry: { kind: "add" } });
         return;
       }
-      if (!result.success) {
-        // Refused: the form stays open and says why.
-        setSaveProblem(serverMessage(result, result.message));
+      if (added.kind === "refused") {
+        // The form stays open and says why.
+        setSaveProblem(added.said);
+        return;
+      }
+      if (added.kind === "requested") {
+        // REQ-434: nothing is stored yet, so there is no relationship to open.
+        setDiscoverMsg(added.said);
+        setForm(EMPTY_FORM);
+        setShowForm(false);
         return;
       }
       // The relationship exists now, with everything else at its defaults: it is selected in the
@@ -317,7 +317,7 @@ export function RelationshipsPage() {
       setForm(EMPTY_FORM);
       setShowForm(false);
     },
-    [form, tables, saveKeySizes, upsertRelationship, openDetail],
+    [form, tables, addRelationship, openDetail],
   );
 
   const handleEditSave = useCallback(
@@ -726,6 +726,9 @@ export function RelationshipsPage() {
   ) : selectedRel ? (
     <RelationshipDetail
       rel={selectedRel}
+      // REQ-2366: the open tab is in the address, the same in the read view and the edit form.
+      section={relationshipSectionOf(detail.tab)}
+      onSection={detail.setTab}
       editingRel={editingRel}
       setEditingRel={setEditingRel}
       // A line of the system's own (the ERD draws them), and a generated relationship (REQ-2281),

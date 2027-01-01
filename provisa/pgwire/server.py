@@ -504,9 +504,10 @@ def _acting(
     """What a session whose startup named ``named`` acts as, holding ``holds``: the role, the held
     roles it stands for and the derived roles it is qualified by (``ProvisaSession.act_as``). The
     connection may name any role, or set of roles, its identity holds; a set acts as its
-    meta-role, built in the session's org."""
+    meta-role, built in the session's org. Whether that is every role held is settled on
+    ``identity`` (REQ-1528)."""
     from provisa.auth.derived_roles import principal_of
-    from provisa.auth.held_assignments import default_request
+    from provisa.auth.held_assignments import default_request, settle_acting
     from provisa.core.request_context import reset_serving, set_serving
     from provisa.security.meta_role import acting_roles, resolve_requested_role
 
@@ -519,6 +520,7 @@ def _acting(
         role = resolve_requested_role(
             state_, set(holds.may_name), requested, lambda: principal_of(state_, identity)[1]
         )
+        settle_acting(state_, identity, role, named, holds.held)
         return role, acting_roles(state_, role), tuple(state_.meta_qualifiers.get(role, ()))
     finally:
         if org_token is not None:
@@ -1459,7 +1461,8 @@ def _null_alone(value: Any) -> Any:  # REQ-2171
 
 
 #: What an engine calls a column of a bare NULL, which has no type of its own to compare: Trino's
-#: ``unknown``, and the binary a ClickHouse Nothing reaches Arrow as.
+#: ``unknown``, which an Arrow null is named too (a ClickHouse Nothing from 26.11), and the binary
+#: an older ClickHouse writes a Nothing to Arrow as.
 _UNTYPED_RESULTS = frozenset({"UNKNOWN", "BLOB"})
 
 
@@ -2568,7 +2571,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         if written is tree:
             return statement
         # What reads the statement next is handed its text, and the tree it was written from.
-        return ClientStatement(written.sql(dialect="postgres"), written)
+        return statement.written(written)
 
     def _registered_native(self, table: Any, name: str) -> str | None:
         """The type the source gives a column of the table a statement names, read as governance
@@ -2609,7 +2612,8 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             # no reads: the result is not held for that Execute.
             if placeholder_count(statement):
                 undescribed = xml_mapping.undescribed(stripped)
-                return self._execute_sql_bound(ClientStatement(undescribed), None, None, said=said)
+                example = ClientStatement(undescribed, written_from=statement)
+                return self._execute_sql_bound(example, None, None, said=said)
             return self._execute_sql_bound(statement, params, None, said=said)
         advisory = _advisory_call(statement)
         if advisory is not None and placeholder_count(statement):
@@ -2770,7 +2774,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             )
             holder = fn.parent if isinstance(fn.parent, exp.Dot) else fn
             holder.replace(written)
-        return ClientStatement(tree.sql(dialect="postgres"), tree)
+        return statement.written(tree)
 
     def _server_function(self, function: _ServerFunctionCall) -> Any:  # REQ-2167
         """pg_backend_pid(), pg_cancel_backend(pid) or pg_terminate_backend(pid[, timeout]), on
@@ -2961,7 +2965,10 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             reads = _SessionReads(self)
             folded = xml_mapping.fold(stripped, reads, params)
             result = self._execute_sql_bound(
-                ClientStatement(folded.strip()), None, result_fmt, said=said
+                ClientStatement(folded.strip(), written_from=statement),
+                None,
+                result_fmt,
+                said=said,
             )
             result.warnings = (*result.warnings, *reads.warnings)
             return result
@@ -3235,6 +3242,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                                     engine_plan.physical_sql,
                                     engine_plan.exec_params,
                                     result_fmt,
+                                    tree=engine_plan.physical_tree,
                                     described_oids=described_oids,
                                     authorization=plan_authorization(engine_plan),
                                 ),

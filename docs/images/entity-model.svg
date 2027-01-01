@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 795" role="img" aria-labelledby="t d" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1f2937">
   <title id="t">The tables behind a company entity</title>
-  <desc id="d">Two source domains, crm and erp, each hold a source table and a link table. Both link tables join on hub_key to the company hub in the Entities domain and, by the same key, to the golden record in the Entities domain and to the view of it the sales domain adopted. The values table joins to the hub on hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills both link tables.</desc>
+  <desc id="d">Two source domains, crm and erp, each hold a source table and a link table. Both link tables join on hub_key to the company hub in the Entities domain and, by the same key, to the golden record in the Entities domain and to the view of it the sales domain adopted. The values table joins to the hub on hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills both link tables. A key map in the crm domain, a view of the two link tables joined on hub_key, relates the accounts and vendors tables both ways.</desc>
   <defs>
     <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#3949ab"/></marker>
     <marker id="g" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#6b7280"/></marker>
@@ -98,6 +98,16 @@
   <path class="fill" d="M280 402V322" marker-end="url(#g)"/>
   <path class="fill" d="M210 402V352H184V172H280V152" marker-end="url(#g)"/>
   <text class="c" x="290" y="360">fills the links</text>
+
+  <rect class="band" x="10" y="537" width="435" height="128" rx="6"/>
+  <text class="h" x="24" y="558">Domain crm, for readers of both domains</text>
+  <rect class="gen" x="24" y="569" width="330" height="84" rx="4"/>
+  <text class="n" x="36" y="591">crm__erp__entity_pairs</text>
+  <text class="c" x="36" y="615">hub_key, first_value, second_value</text>
+  <text class="c" x="36" y="635">relates accounts and vendors, both ways</text>
+  <path class="join" d="M430 140H457V611H356" marker-end="url(#a)"/>
+  <path class="join" d="M430 310H457"/>
+  <text class="c" x="366" y="603">hub_key</text>
 
   <rect class="src" x="24" y="678" width="26" height="16" rx="3"/>
   <text class="c" x="60" y="691">Your table, never changed</text>

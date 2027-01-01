@@ -54,6 +54,8 @@
     "confirm": "אישור",
     "confirmed": "אושר. אפשר להמשיך.",
     "cancelled": "בוטל.",
+    "refused": "נדחה: {{reason}}",
+    "refusedBefore": "נדחה בפעם הקודמת: {{reason}}",
     "chooseFile": "קובץ לשליחה",
     "graphCaption": "צמתים: {{nodes}} · קשרים: {{relationships}}",
     "downloadPng": "הורדת PNG",

@@ -29,6 +29,13 @@ from provisa.compiler.naming import (
     root_field_variant,
     served_aggregate_field,
 )
+from provisa.compiler.object_columns import (
+    FieldTree,
+    is_object_column,
+    narrowed,
+    selection_text,
+    served_fields,
+)
 from provisa.grpc.proto_gen import _physical_to_proto
 
 
@@ -70,6 +77,14 @@ class FilterError(ValueError):
     def __init__(self, field: str, type_name: str, reason: str) -> None:
         super().__init__(f"Invalid filter field {field!r} for {type_name}: {reason}")
         self.field = field
+
+
+class OrderError(ValueError):  # REQ-1929
+    """A row read's ``order_by`` entry that names no field the role reads, or no direction."""
+
+
+class FieldArgsError(ValueError):  # REQ-1929
+    """A request's ``field_args`` (or an aggregate's ``where``) the fields it reads do not take."""
 
 
 class ParameterError(ValueError):  # REQ-1986
@@ -243,6 +258,99 @@ def _checked_filter(
                 raise FilterError(field, type_name, f"value must be {expected}")
         checked.append((column, data_type, value))
     return checked
+
+
+def _condition(
+    ctx: Any, meta: Any, type_name: str, filter_msg: Any | None, where_msg: Any | None
+) -> dict[str, Any]:  # REQ-1929
+    """The request's ``where`` -- its ``google.protobuf.Struct``, or the HTTP gRPC proxy's
+    ``body["where"]`` object -- as the GraphQL ``where``, its names read as the proto's fields;
+    empty when the request has none. A name the role does not read, and a ``where`` beside a
+    ``filter``, raise :class:`FilterError`."""
+    from provisa.compiler.request_names import GRPC_NAMES, UnknownName, from_surface
+
+    where = _object(where_msg)
+    if not where:
+        return {}
+    if _filter_set_fields(filter_msg):
+        raise FilterError("where", type_name, "give filter or where, not both")
+    try:
+        return from_surface(where, ctx, meta, GRPC_NAMES)
+    except UnknownName as exc:
+        raise FilterError(exc.name, type_name, "not a readable field") from exc
+
+
+def _object(given: Any | None) -> dict[str, Any]:
+    """A ``google.protobuf.Struct``, or the HTTP gRPC proxy's JSON object, as a dict."""
+    from google.protobuf import json_format
+    from google.protobuf.message import Message
+
+    if given is None:
+        return {}
+    # Before the Mapping it also is: read as one, its values stay messages.
+    if isinstance(given, Message):
+        return _whole_numbers(json_format.MessageToDict(given))
+    return dict(given)
+
+
+def _whole_numbers(value: Any) -> Any:
+    """A Struct's value with each whole number an int, as JSON writes it: a Struct holds every
+    number as a double."""
+    if isinstance(value, dict):
+        return {name: _whole_numbers(below) for name, below in value.items()}
+    if isinstance(value, list):
+        return [_whole_numbers(item) for item in value]
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def _with_args(
+    text: str,
+    schema: Any,
+    ctx: Any,
+    meta: Any,
+    where: dict[str, Any],
+    field_args: Any | None,
+) -> str:  # REQ-1929
+    """``text`` with the request's ``field_args``, and with ``where`` (GraphQL names) as the
+    condition of an aggregate's rows. Raises :class:`FieldArgsError`."""
+    from provisa.compiler.request_names import (
+        GRPC_NAMES,
+        REST_NAMES,
+        FieldArgumentError,
+        UnknownName,
+        with_field_args,
+    )
+
+    try:
+        if where:
+            text = with_field_args(text, {"": {"where": where}}, schema, ctx, meta, REST_NAMES)
+        return with_field_args(text, _object(field_args), schema, ctx, meta, GRPC_NAMES)
+    except (FieldArgumentError, UnknownName) as exc:
+        raise FieldArgsError(str(exc)) from exc
+
+
+def _row_order_arg(ctx: Any, meta: Any, order_by: Sequence[Any]) -> str:  # REQ-1929
+    """A row read's ``order_by`` entries as the GraphQL argument, in order; "" for none."""
+    from provisa.compiler.request_names import (
+        DIRECTIONS,
+        GRPC_NAMES,
+        UnknownName,
+        order_entry,
+        order_from_surface,
+    )
+
+    entries = []
+    for item in order_by:
+        if item.direction not in DIRECTIONS:
+            raise OrderError(
+                f"order_by direction {item.direction!r} is not one of {list(DIRECTIONS)}"
+            )
+        try:
+            path = order_from_surface(item.field, ctx, meta, GRPC_NAMES)
+        except UnknownName as exc:
+            raise OrderError(f"order_by field {exc}") from exc
+        entries.append(order_entry(path, item.direction))
+    return f"order_by: [{', '.join(entries)}]" if entries else ""
 
 
 def _checked_params(
@@ -451,6 +559,9 @@ def grpc_table_to_graphql(
     read_mask: ReadMask | None = None,
     params_msg: Any | None = None,
     offset: int | None = None,
+    where_msg: Any | None = None,
+    order_by: Sequence[Any] = (),
+    field_args: Any | None = None,
 ) -> tuple[str, dict[str, Any]] | None:
     """GraphQL query text for ``Query{Type}`` and its variables — ``(text, variables)`` — or None
     if no table matches ``type_name``. A gRPC row read lowers to GraphQL, as its aggregate and
@@ -468,7 +579,12 @@ def grpc_table_to_graphql(
     arguments (REQ-1986). The filter and the parameters travel as variables, and a positive
     ``limit`` and a set ``offset`` as literals the compiler binds, so requests that differ only in
     their values share one kept plan (REQ-1877, ``api.generated_plan``). A value the field's types
-    refuse raises the error of the filter field or parameter that carries it."""
+    refuse raises the error of the filter field or parameter that carries it.
+
+    ``where_msg`` (REQ-1929) is the request's ``where``, the whole condition GraphQL takes, given
+    in place of ``filter_msg`` (:func:`_condition`), and ``order_by`` its ``{Type}RequestOrder``
+    entries (``field``, ``direction``; raises :class:`OrderError`). ``field_args`` gives the
+    relation fields read their own arguments (:func:`_with_args`)."""
     from provisa.api._query_helpers import RequestRefused, request_variables
 
     meta = _find_table_meta(ctx, type_name)
@@ -483,7 +599,8 @@ def grpc_table_to_graphql(
         for column, _type, value in _checked_filter(ctx, meta, type_name, filter_msg)
     }
     params = _checked_params(ctx, meta, type_name, params_msg)
-    where = {key: cond for entry in filters.values() for key, cond in entry.items()}
+    condition = _condition(ctx, meta, type_name, filter_msg, where_msg)
+    where = condition or {key: cond for entry in filters.values() for key, cond in entry.items()}
     try:
         variables = request_variables(schema, meta.field_name, where, params)
     except RequestRefused as refused:
@@ -498,22 +615,54 @@ def grpc_table_to_graphql(
                 request_variables(schema, meta.field_name, {}, {name: value})
             except RequestRefused as exc:
                 raise ParameterError(name, type_name, str(exc)) from exc
+        if condition:
+            raise FilterError("where", type_name, str(refused)) from refused
         raise refused
     arguments = [f"limit: {int(limit)}"] if limit and limit > 0 else []
     if offset:
         arguments.append(f"offset: {int(offset)}")
     arguments += variables.arguments
+    order = _row_order_arg(ctx, meta, order_by)
+    if order:
+        arguments.append(order)
     args = f"({', '.join(arguments)})" if arguments else ""
-    fields = _row_selection(ctx, meta.table_id, read_mask)
+    fields = _row_selection(ctx, schema, meta, type_name, read_mask)
     text = variables.operation(f"{{ {meta.field_name}{args} {{ {fields} }} }}")
+    text = _with_args(text, schema, ctx, meta, {}, field_args)
     return text, dict(variables.values)
 
 
-def _row_selection(ctx: Any, table_id: int, read_mask: ReadMask | None) -> str:
-    """The GraphQL selection of a row read of ``table_id``: the table's readable columns, or
+def _served_inside(
+    ctx: Any, schema: Any, type_name: str, table_id: int, gql: str
+) -> FieldTree | None:
+    """The fields the role is served inside object column ``gql`` of the table; None for a column
+    the schema serves as a scalar, one of another type than JSON that declares fields among them."""
+    if not is_object_column(ctx, type_name, table_id, gql):
+        return None
+    return served_fields(schema.get_type(type_name).fields[gql].type)
+
+
+def _object_selection(served: FieldTree, column: str, tree: MaskTree | None, type_name: str) -> str:
+    """The selection inside object column ``column``: every field ``served`` to the role, or those
+    ``tree`` names. One that is not served is refused by name, as a column is."""
+    if tree is None:
+        return selection_text(served)
+    kept, unserved = narrowed(served, tree)
+    if unserved:
+        raise ReadMaskError(f"{column}.{unserved[0]}", type_name, "not a readable field")
+    return selection_text(kept)
+
+
+def _row_selection(
+    ctx: Any, schema: Any, meta: Any, type_name: str, read_mask: ReadMask | None
+) -> str:
+    """The GraphQL selection of a row read of ``meta``'s table: the table's readable columns, or
     ``read_mask``'s, each aliased to its proto field (its physical name), and each relation of the
     mask (REQ-1929) as its relationship field aliased to the proto relation field, with its own
-    selection nested. A row's keys are the ``{Type}`` message's field names."""
+    selection nested. An object column is selected with the fields read inside it
+    (:func:`_object_selection`; an error names the requested ``type_name``). A row's keys are the
+    ``{Type}`` message's field names."""
+    table_id = meta.table_id
     columns: Sequence[str] = (
         read_mask.columns
         if read_mask is not None
@@ -522,11 +671,17 @@ def _row_selection(ctx: Any, table_id: int, read_mask: ReadMask | None) -> str:
     fields = []
     for column in columns:
         gql = ctx.physical_to_gql[(table_id, column)]
-        fields.append(column if gql == column else f"{column}: {gql}")
+        text = column if gql == column else f"{column}: {gql}"
+        served = _served_inside(ctx, schema, meta.type_name, table_id, gql)
+        if served is not None:
+            tree = None if read_mask is None else read_mask.sub_paths.get(_norm_name(column))
+            text += f" {{ {_object_selection(served, column, tree, type_name)} }}"
+        fields.append(text)
     for relation in read_mask.relations if read_mask is not None else ():
         name = relation.graphql_field
         alias = name if relation.field == name else f"{relation.field}: {name}"
-        inner = _row_selection(ctx, relation.mask.table_id, relation.mask)
+        target = ctx.joins[(meta.type_name, name)].target
+        inner = _row_selection(ctx, schema, target, type_name, relation.mask)
         fields.append(f"{alias} {{ {inner} }}")
     return " ".join(fields)
 
@@ -659,13 +814,19 @@ def grpc_table_to_aggregate_graphql_text(
     type_name: str,
     funcs: list[str] | None = None,
     columns: list[str] | None = None,
+    *,
+    schema: Any | None = None,
+    where_msg: Any | None = None,
+    field_args: Any | None = None,
 ) -> str | None:
     """GraphQL query text for ``Query{Type}Aggregate`` (REQ-1359): targets the same
     ``{field}_aggregate`` root field JSON:API/REST synthesize, so gRPC runs the identical
     parse_query/compile_query pipeline instead of a third, divergent aggregate implementation.
 
     ``funcs`` restricts to a caller-chosen subset of aggregate functions (REQ-1361).
-    ``columns`` restricts those functions to a caller-chosen subset of columns (REQ-1882)."""
+    ``columns`` restricts those functions to a caller-chosen subset of columns (REQ-1882).
+    ``where_msg`` and ``field_args`` are as :func:`grpc_table_to_graphql` takes them, read against
+    the role's ``schema`` (REQ-1929)."""
     meta = _find_table_meta(ctx, type_name)
     if meta is None:
         return None
@@ -675,7 +836,9 @@ def grpc_table_to_aggregate_graphql_text(
     # in aggregate_gen.py: {"aggregate": ..., "nodes": ...}) — the compiler's
     # _collect_agg_aliases looks for a selection literally named "aggregate", so the synthesized
     # text must nest the same way _group_by's synthesized text already does.
-    return f"{{ {agg_field} {{ aggregate {selection} }} }}"
+    text = f"{{ {agg_field} {{ aggregate {selection} }} }}"
+    where = _condition(ctx, meta, type_name, None, where_msg)
+    return _with_args(text, schema, ctx, meta, where, field_args)
 
 
 def grpc_relation_scalars(ctx: Any, type_name: str, rel_field: str) -> list[str]:
@@ -688,8 +851,50 @@ def grpc_relation_scalars(ctx: Any, type_name: str, rel_field: str) -> list[str]
     return [c for c, _t in ctx.aggregate_columns.get(join_meta.target.table_id, [])]
 
 
+class _ObjectFields(dict):
+    """The fields an ``include`` list reads inside one object column, keyed in its tree by the
+    column's GraphQL name."""
+
+    def add(self, fields: FieldTree) -> None:
+        for name, below in fields.items():
+            if below is None:
+                self[name] = None
+            else:
+                self.setdefault(name, _ObjectFields()).add(below)
+
+
+def _insert_column(
+    ctx: Any,
+    schema: Any,
+    table_id: int,
+    type_name: str,
+    tree: dict[str, Any],
+    column: str,
+    inside: list[str],
+) -> None:
+    """Select ``column`` of the table in ``tree``; ``inside`` is a path into an object column, whose
+    every served field is selected when it is empty. A path that names nothing is skipped."""
+    gql = ctx.physical_to_gql.get((table_id, column))
+    fields = None if gql is None else _served_inside(ctx, schema, type_name, table_id, gql)
+    if gql is None or fields is None:
+        if not inside:
+            tree.setdefault(column, None)
+        return
+    if inside:
+        wanted: MaskTree = {}
+        _add_sub_path(wanted, inside)
+        fields = narrowed(fields, wanted)[0]
+    if fields:
+        tree.setdefault(gql, _ObjectFields()).add(fields)
+
+
 def _insert_include_path(
-    ctx: Any, table_id: int, type_name: str, tree: dict[str, Any], segments: list[str]
+    ctx: Any,
+    schema: Any,
+    table_id: int,
+    type_name: str,
+    tree: dict[str, Any],
+    segments: list[str],
 ) -> None:
     """Insert one dot-path's segments into a nested selection tree, recursing through
     single-object (many-to-one/one-to-one) relations at any depth (REQ-1405/REQ-1408). A leaf
@@ -703,19 +908,17 @@ def _insert_include_path(
         child = tree.setdefault(head, {})
         if rest:
             _insert_include_path(
-                ctx, join_meta.target.table_id, join_meta.target.type_name, child, rest
+                ctx, schema, join_meta.target.table_id, join_meta.target.type_name, child, rest
             )
         else:
-            for column, _col_type in ctx.aggregate_columns.get(join_meta.target.table_id, []):
-                child.setdefault(column, None)
+            target = join_meta.target
+            for column, _col_type in ctx.aggregate_columns.get(target.table_id, []):
+                _insert_column(ctx, schema, target.table_id, target.type_name, child, column, [])
         if not child:
             tree.pop(head, None)
         return
-    if rest:
-        return
-    scalars = {c for c, _t in ctx.aggregate_columns.get(table_id, [])}
-    if head in scalars:
-        tree.setdefault(head, None)
+    if head in {c for c, _t in ctx.aggregate_columns.get(table_id, [])}:
+        _insert_column(ctx, schema, table_id, type_name, tree, head, rest)
 
 
 def _render_include_tree(tree: dict[str, Any]) -> list[str]:
@@ -723,12 +926,14 @@ def _render_include_tree(tree: dict[str, Any]) -> list[str]:
     for name, sub in tree.items():
         if sub is None:
             fields.append(apply_gql_name(name))
+        elif isinstance(sub, _ObjectFields):
+            fields.append(f"{name} {{ {selection_text(sub)} }}")
         else:
             fields.append(f"{name} {{ {' '.join(_render_include_tree(sub))} }}")
     return fields
 
 
-def _include_node_fields(ctx: Any, meta: Any, include: list[str]) -> list[str]:
+def _include_node_fields(ctx: Any, schema: Any, meta: Any, include: list[str]) -> list[str]:
     """The ``nodes { ... }`` selection for a group-by query's ``include`` list (REQ-1408).
 
     Entries are either a relationship field (``user`` — every scalar of the related table, the
@@ -737,25 +942,22 @@ def _include_node_fields(ctx: Any, meta: Any, include: list[str]) -> list[str]:
     make the gRPC ``include`` accept the same projection REST/JSON:API express through
     ``?includeNodes=id,status,assignment.employee.firstName``, so one plan drives every surface.
     Naming no base scalar keeps all of them, which is what ``include_nodes=true`` alone means.
+    An object column takes the fields read inside it as further segments (``contact.phone``).
     Entries that resolve to neither a many-to-one relation chain nor a known column are skipped,
     same as an unknown relationship field has always been.
     """
-    base_scalars = [c for c, _t in ctx.aggregate_columns.get(meta.table_id, [])]
     tree: dict[str, Any] = {}
     for entry in include:
         segments = [s for s in entry.split(".") if s]
         if segments:
-            _insert_include_path(ctx, meta.table_id, meta.type_name, tree, segments)
+            _insert_include_path(ctx, schema, meta.table_id, meta.type_name, tree, segments)
 
-    selected_base = [name for name, sub in tree.items() if sub is None]
-    rel_fields = [
-        f"{name} {{ {' '.join(_render_include_tree(sub))} }}"
-        for name, sub in tree.items()
-        if sub is not None
-    ]
-    fields = [apply_gql_name(c) for c in (selected_base or base_scalars)]
-    fields.extend(rel_fields)
-    return fields
+    base = {n: sub for n, sub in tree.items() if sub is None or isinstance(sub, _ObjectFields)}
+    relations = {n: sub for n, sub in tree.items() if n not in base}
+    if not base:
+        for column, _t in ctx.aggregate_columns.get(meta.table_id, []):
+            _insert_column(ctx, schema, meta.table_id, meta.type_name, base, column, [])
+    return [*_render_include_tree(base), *_render_include_tree(relations)]
 
 
 def _graphql_literal(val: Any) -> str:
@@ -793,6 +995,10 @@ def grpc_table_to_group_by_graphql_text(
     order_by: list[Any] | None = None,
     limit: int | None = None,
     offset: int | None = None,
+    schema: Any = None,
+    *,
+    where_msg: Any | None = None,
+    field_args: Any | None = None,
 ) -> str | None:
     """GraphQL query text for ``Query{Type}GroupBy`` (REQ-1359): targets the same
     ``{field}_group_by(by: [...])`` root field JSON:API/REST synthesize.
@@ -811,7 +1017,10 @@ def grpc_table_to_group_by_graphql_text(
     argument, mirroring JSON:API/REST's own equality filters. The filter is checked exactly as
     ``Query{Type}``'s is (``_checked_filter``; raises :class:`FilterError`). ``order_by``
     (REQ-2007) is the request's ``{Type}GroupByOrder`` entries, in order; with ``limit`` and
-    ``offset`` they make a top N (raises :class:`GroupByOrderError` on an entry it cannot read)."""
+    ``offset`` they make a top N (raises :class:`GroupByOrderError` on an entry it cannot read).
+    ``schema`` is the role's GraphQL schema, which says what is served inside an object column that
+    ``nodes`` reads; every surface passes it. ``where_msg`` and ``field_args`` are as
+    :func:`grpc_table_to_graphql` takes them, read against it (REQ-1929)."""
     meta = _find_table_meta(ctx, type_name)
     if meta is None:
         return None
@@ -823,13 +1032,15 @@ def grpc_table_to_group_by_graphql_text(
     agg_selection = _agg_fields_selection(ctx, meta.table_id, funcs, columns)
     nodes_part = ""
     if include_nodes:
-        node_fields = _include_node_fields(ctx, meta, include or [])
+        node_fields = _include_node_fields(ctx, schema, meta, include or [])
         nodes_part = f" nodes {{ {' '.join(node_fields)} }}"
     where_part = _filter_graphql_where(filter_fields)
     order_part = _group_by_order_arg(ctx, meta.table_id, order_by or [])
     page = [f"limit: {int(limit)}" if limit else "", f"offset: {int(offset)}" if offset else ""]
     gb_args = ", ".join(a for a in (f"by: {by_arg}", where_part, order_part, *page) if a)
-    return f"{{ {gb_field}({gb_args}) {{ groupKey aggregate {agg_selection}{nodes_part} }} }}"
+    text = f"{{ {gb_field}({gb_args}) {{ groupKey aggregate {agg_selection}{nodes_part} }} }}"
+    where = _condition(ctx, meta, type_name, filter_msg, where_msg)
+    return _with_args(text, schema, ctx, meta, where, field_args)
 
 
 class GroupByOrderError(ValueError):  # REQ-2007

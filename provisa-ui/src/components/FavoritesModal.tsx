@@ -28,6 +28,7 @@ import type {
   GraphDiagramId,
 } from "../api/favorites";
 import { relabelFavorite, removeFavorite, useFavorites } from "../hooks/useFavorites";
+import { FAVORITE_OPENED } from "../hooks/useOpenedFavorite";
 import { useAuth } from "../context/AuthContext";
 import { explorerHandoff } from "../lib/explorerHandoff";
 import { diagramHref, metricFavoriteHref } from "../lib/entityHref";
@@ -63,7 +64,7 @@ function querySurface(favorite: Favorite) {
 }
 
 /** Marks this opening of a diagram: the same one opened again is put back again. */
-const openedNow = () => ({ favoriteOpened: Date.now() });
+const openedNow = () => ({ [FAVORITE_OPENED]: Date.now() });
 
 /** Whether `favorite` can be opened here: it is available and its surface takes it. */
 function opensHere(favorite: Favorite): boolean {

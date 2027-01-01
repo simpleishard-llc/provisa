@@ -809,6 +809,10 @@ export function EntityPanel({
                   label: t("entitiesPage.blockSizeLimitLabel"),
                   value: String(entity.block_size_limit),
                 },
+                {
+                  label: t("entitiesPage.hubSizeLimitLabel"),
+                  value: String(entity.hub_size_limit),
+                },
               ]}
             />
             <PanelSection

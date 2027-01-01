@@ -14,6 +14,8 @@
 // that is the clock the reader is comparing it against; a value carrying none is already the
 // reader's wall time and is shown unchanged rather than being shifted by a zone it never had.
 
+import { written } from "./sortGroup";
+
 const TIMESTAMP_RE =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/;
 
@@ -63,9 +65,10 @@ export function parseInstant(text: string): Instant | null {
   };
 }
 
-/** Display text for a result cell — the value as-is unless it is an instant. */
+/** Display text for a result cell — the value as-is unless it is an instant; a nested value by what
+    it holds. */
 export function formatCell(value: unknown): string | null {
   if (value == null) return null;
-  const text = String(value);
+  const text = written(value);
   return formatTimestamp(text) ?? text;
 }

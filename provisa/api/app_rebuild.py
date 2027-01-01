@@ -661,7 +661,10 @@ async def serve_registered_tables(state) -> None:
     # matching") is a model-store row in state.tables (set by the build before this runs), never
     # in the configuration file's tables.
     glob_specs = file_glob_specs([*config.tables, *state.tables])
+    registered = [t if isinstance(t, dict) else vars(t) for t in [*config.tables, *state.tables]]
     for source in _files_sources(state):
+        own = [t for t in registered if t["source_id"] == source.id]
+        await _unbuild_outside_source(state, source, own)
         await _serve_glob_tables(state, source, glob_specs.get(source.id, []))
     for source in config.sources:
         if source.type.value not in SERVES_REGISTERED_TABLES:
@@ -697,6 +700,45 @@ def _files_sources(state) -> list:
     return [*configured.values(), *created]
 
 
+async def _unbuild_outside_source(state, source, tables: list[dict]) -> None:
+    """REQ-788: a replica of a table of a files source that reads a file not inside its source's
+    path, by its pattern or through a link, is no copy of the table. A read of the table is refused
+    by name where its server is started, but one served from a replica never gets there, and a
+    refresh that fails leaves the copy before it answering (REQ-860). Its record is marked as
+    holding no replica, so a read asks for a build, which is refused, and a pattern put right is
+    built anew. So is one of a source with a folder that cannot be listed, which does not show
+    what its tables read; the other sources are built as before."""
+    import asyncio
+
+    from provisa.core.secrets import resolve_secrets
+    from provisa.federation import replica_state
+    from provisa.file_source.files_glob import FileOutsideSourceGlob, require_table_inside
+
+    if not tables:
+        return
+    path = resolve_secrets(source.path or "")
+    if not path:  # a source of mapping.storage_type names no path and takes no file pattern
+        return
+    refused: dict[str, FileOutsideSourceGlob | OSError] = {}
+    for table in tables:
+        name, file_glob = table["table_name"], table.get("file_glob")
+        try:
+            await asyncio.to_thread(require_table_inside, path, name, file_glob)
+        except (FileOutsideSourceGlob, OSError) as exc:
+            refused[name] = exc
+    if not refused or state.tenant_db is None:  # no tenant plane yet: nothing has been built
+        return
+    async with state.tenant_db.acquire() as conn:
+        for record in await replica_state.read_all(conn):
+            source_id, _schema, table_name = record.key[:3]
+            if source_id != source.id or table_name not in refused or not record.exists:
+                continue
+            await replica_state.unbuild(conn, record.key)
+            logging.getLogger(__name__).error(
+                "the replica of %s is not read: %s", ".".join(record.key), refused[table_name]
+            )
+
+
 async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     """REQ-788: give a files source's server the glob tables now registered from it. Its file
     adapter merges each glob table from every file the glob matches, in the model it is started
@@ -710,6 +752,7 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
     from provisa.core.secrets import resolve_secrets
     from provisa.federation.served_tables import serve_glob_tables
     from provisa.file_source.crawl import InvalidCrawl
+    from provisa.file_source.files_glob import FileOutsideSourceGlob
     from provisa.file_source.parquet_brotli import ParquetRefused
 
     if not serve_glob_tables(source.id, specs):
@@ -725,8 +768,8 @@ async def _serve_glob_tables(state, source, specs: list[dict]) -> None:
             # REQ-1914: the stamp the build read the store after, which its rows are of.
             made_at=state._active_runtime().sources_at,
         )
-    except (ParquetRefused, InvalidCrawl) as refused:
-        # CVE-2026-111497: one source's file or crawl does not stop the build. The source is left with no
+    except (ParquetRefused, InvalidCrawl, FileOutsideSourceGlob) as refused:
+        # CVE-2026-111497: one source's file, link or crawl does not stop the build. The source is left with no
         # catalog, said on it as at a save, and a statement on it is refused by the same name.
         log.error("source %r is not attached: %s", source.id, refused)
         record_unattached(state, source.id, str(refused))

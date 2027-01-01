@@ -708,7 +708,7 @@ impl Source {
                 let mut row: Map<'static> = Vec::with_capacity(endpoint.columns.len());
                 for column in &endpoint.columns {
                     let given = value::get(item, &column.name).unwrap_or(&Value::Null);
-                    let value = coerced(given, column.kind)?;
+                    let value = coerced(given, column)?;
                     if column.name == loader.key {
                         if let Some(key) = key(&value.value())? {
                             found.entry(key).or_default().push(answered.len());

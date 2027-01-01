@@ -10,10 +10,6 @@
     "notApplicable": "Not applicable for this query type",
     "noRowsReturned": "No rows returned",
     "showingRows": "Showing {{shown}} of {{total}} rows",
-    "strictMode": "Strict",
-    "strictModeTooltip": "All generation based strictly on GraphQL expression: GraphQL is generated first and validated against the schema, then compiled to SQL, then to Cypher. Off: SQL, GraphQL and Cypher are each generated independently as the closest query to the question.",
-    "strictLocked": "This role may only use approved relationships",
-    "strictHelpTitle": "Strict generation",
     "openInExplorerHelp": "Loads this generated query into the {{label}} explorer and runs it there, where you can edit it, inspect the result, and keep working in that surface.",
     "title": "Ask your data",
     "subtitle": "Questions are answered from the tables, fields and relationships in your model.",
@@ -62,6 +58,8 @@
     "howSentTerms_one": "The definition of {{count}} term",
     "howSentTerms_other": "The definitions of {{count}} terms",
     "howSentPassages_one": "{{count}} passage of the reference library",
-    "howSentPassages_other": "{{count}} passages of the reference library"
+    "howSentPassages_other": "{{count}} passages of the reference library",
+    "leftOut": "Columns not shown: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }

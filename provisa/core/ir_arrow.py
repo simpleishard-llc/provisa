@@ -95,49 +95,58 @@ def arrow_schema(columns: list[tuple[str, str]], *, decimal: DecimalOf | None = 
     return pa.schema([(name, arrow_type(ir, decimal=decimal)) for name, ir in columns])
 
 
-def arrow_value(value: Any, ir_type: str, *, decimal: DecimalOf | None = None) -> Any:
+def arrow_value(
+    value: Any, ir_type: str, *, decimal: DecimalOf | None = None, column: str | None = None
+) -> Any:
     """A row value as its column's Arrow type accepts it: JSON as its text; ``numeric`` as a
     Decimal for a decimal column, else as its text; a Decimal, or a number's text, in a float
     column as the nearest float (a decimal with no declared size lands as a double, REQ-826);
-    ISO-8601 text in a date or timestamp column as that date or (UTC) timestamp."""
+    ISO-8601 text in a date or timestamp column as that date or (UTC) timestamp. A value the type
+    does not hold is refused naming the type, and ``column`` where the caller gives it, and not the
+    value, which can be of a row the reader's rules hide (REQ-2087)."""
     if value is None:
         return None
     canonical = to_ir(ir_type)
-    if canonical == "json" and not isinstance(value, str):
-        return json.dumps(value)
-    if canonical == "numeric":
-        return Decimal(str(value)) if decimal is not None else str(value)
-    if canonical in ("float", "double") and isinstance(value, (Decimal, str)):
-        return float(value)
-    if canonical == "interval" and isinstance(value, (timedelta, relativedelta)):
-        months, days, micros = interval_parts(value)
-        return f"{months} months {days} days {micros} microseconds"
-    if canonical in ("time", "uuid", "interval") and not isinstance(value, str):
-        return str(value)
-    # A JSON source (Elasticsearch) gives a date as its ISO-8601 text; Arrow does not parse text.
-    # A string that is not ISO-8601 raises ValueError here.
-    if canonical == "timestamp" and isinstance(value, str):
-        parsed = datetime.fromisoformat(value)
-        if parsed.tzinfo is not None:
-            parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-        return parsed
-    if canonical == "timestamptz":
-        # REQ-2050: an instant. Text is ISO-8601; a value with no zone is UTC, as the readers
-        # that normalize a zoned source (Oracle, SQL Server) hand it on.
-        parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
-        if isinstance(parsed, datetime):
-            return (
-                parsed.replace(tzinfo=timezone.utc)
-                if parsed.tzinfo is None
-                else parsed.astimezone(timezone.utc)
-            )
-        return parsed
-    if canonical == "date" and isinstance(value, str):
-        return date.fromisoformat(value)
-    # REQ-424: a source that holds an embedding as its JSON text gives the text.
-    if canonical == "vector" and isinstance(value, str):
-        return json.loads(value)
-    return value
+    try:
+        if canonical == "json" and not isinstance(value, str):
+            return json.dumps(value)
+        if canonical == "numeric":
+            return Decimal(str(value)) if decimal is not None else str(value)
+        if canonical in ("float", "double") and isinstance(value, (Decimal, str)):
+            return float(value)
+        if canonical == "interval" and isinstance(value, (timedelta, relativedelta)):
+            months, days, micros = interval_parts(value)
+            return f"{months} months {days} days {micros} microseconds"
+        if canonical in ("time", "uuid", "interval") and not isinstance(value, str):
+            return str(value)
+        # A JSON source (Elasticsearch) gives a date as its ISO-8601 text; Arrow does not parse text.
+        # A string that is not ISO-8601 raises ValueError here.
+        if canonical == "timestamp" and isinstance(value, str):
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is not None:
+                parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed
+        if canonical == "timestamptz":
+            # REQ-2050: an instant. Text is ISO-8601; a value with no zone is UTC, as the readers
+            # that normalize a zoned source (Oracle, SQL Server) hand it on.
+            parsed = datetime.fromisoformat(value) if isinstance(value, str) else value
+            if isinstance(parsed, datetime):
+                return (
+                    parsed.replace(tzinfo=timezone.utc)
+                    if parsed.tzinfo is None
+                    else parsed.astimezone(timezone.utc)
+                )
+            return parsed
+        if canonical == "date" and isinstance(value, str):
+            return date.fromisoformat(value)
+        # REQ-424: a source that holds an embedding as its JSON text gives the text.
+        if canonical == "vector" and isinstance(value, str):
+            return json.loads(value)
+        return value
+    except (ValueError, TypeError, ArithmeticError):
+        pass  # refused below, where Python's own error is no longer the context of the refusal
+    named = "a column" if column is None else f"column {column!r}"
+    raise ValueError(f"{named} was given a value that is not of type {ir_type}")
 
 
 # DuckDB stores PostgreSQL's infinity and -infinity at the ends of the storage integer's range
@@ -475,7 +484,8 @@ def rows_to_batch(
     row does not carry is NULL in it."""
     arrays = [
         pa.array(
-            [arrow_value(r.get(name), ir, decimal=decimal) for r in rows], type=schema.field(i).type
+            [arrow_value(r.get(name), ir, decimal=decimal, column=name) for r in rows],
+            type=schema.field(i).type,
         )
         for i, (name, ir) in enumerate(columns)
     ]

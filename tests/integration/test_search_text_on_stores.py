@@ -298,6 +298,7 @@ def built(request, tmp_path_factory):
     from provisa.api import catalog_commands
     from provisa.api.mcp import column_state as column_state_mod
     from provisa.api.mcp import tools
+    from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
     from provisa.pgwire import _pipeline
@@ -423,7 +424,11 @@ def built(request, tmp_path_factory):
     mp.setattr(name_vocabulary, "names_for", no_names)
     try:
         _seed(engine)
-        counts = asyncio.run(text_runtime.refresh_all(state))
+        org = set_current_org("search_text_on_stores")  # a refresh is an org's job
+        try:
+            counts = asyncio.run(text_runtime.refresh_all(state))
+        finally:
+            reset_current_org(org)
         yield SimpleNamespace(engine=engine, runtime=runtime, state=state, counts=counts)
     finally:
         mp.undo()
@@ -508,7 +513,7 @@ async def test_real_array_embeddings_round_trip(built):
         held = await vectors(store, _companion(column), MODEL)
         assert sorted(held) == ["1", "2", "3"]
         for key, row in zip(sorted(held), NOTES):
-            assert held[key] == pytest.approx(MEANING[row[position]], abs=1e-6)
+            assert held[key] == [pytest.approx(MEANING[row[position]], abs=1e-6)]
 
 
 async def test_a_batch_loaded_and_one_written_as_sql_hold_the_same_vectors(built, monkeypatch):
@@ -517,7 +522,12 @@ async def test_a_batch_loaded_and_one_written_as_sql_hold_the_same_vectors(built
     from provisa.vector.text_runtime import MaterializationStore, companion_store
 
     draw = random.Random(1)
-    made = [(f"k{i}", f"h{i}", [draw.gauss(0, 0.05) for _ in range(384)]) for i in range(250)]
+
+    def chunk(start: int) -> text_embedding.Chunk:
+        vector = [draw.gauss(0, 0.05) for _ in range(384)]
+        return text_embedding.Chunk(start, start + 9, vector)
+
+    made = [(f"k{i:03d}", f"h{i}", [chunk(7 * n) for n in range(1 + i % 3)]) for i in range(150)]
     store = companion_store(built.state)
     held = []
     for takes in (True, False):
@@ -533,7 +543,61 @@ async def test_a_batch_loaded_and_one_written_as_sql_hold_the_same_vectors(built
         held.append(await text_embedding.vectors(store, companion, MODEL))
         await text_embedding.drop(store, companion)
     assert held[0] == held[1]
-    assert held[0] == {k: list(array("f", v)) for k, _, v in made}
+    assert held[0] == {k: [list(array("f", c.vector)) for c in cs] for k, _, cs in made}
+
+
+#: A row of three chunks, the last of which alone is near the question, and two rows nearer it
+#: than that row's other chunks are.
+LONG_ROWS = {
+    "long": [(0, 90, [0.0, 1.0]), (80, 170, [0.1, 1.0]), (160, 200, [1.0, 0.1])],
+    "near": [(0, 20, [1.0, 0.0])],
+    "nearer": [(0, 20, [1.0, 0.5])],
+}
+
+
+async def test_each_store_ranks_a_row_by_its_best_chunk(built):
+    """REQ-427: the rows, each once, by their nearest chunk, and where in the text that is."""
+    from provisa.vector import text_embedding
+    from provisa.vector.text_runtime import companion_store
+    from provisa.vector.text_search import _Question, _ranked
+
+    store = companion_store(built.state)
+    companion = text_embedding.Companion(TABLE_ID, DOMAIN, "long", "body")
+    await text_embedding.declare(store, companion)
+    try:
+        made = [
+            (key, f"h{key}", [text_embedding.Chunk(*c) for c in chunks])
+            for key, chunks in LONG_ROWS.items()
+        ]
+        await text_embedding.write(
+            store,
+            companion,
+            MODEL,
+            text_embedding.Embedded(made, []),
+            held=[],
+            held_refused=[],
+            now="2026-12-31 12:00:00",
+        )
+        assert await text_embedding.row_count(store, companion) == len(LONG_ROWS)
+        await text_embedding.remove_unfinished(store, companion)
+        question = _Question([], [1.0, 0.0], MODEL, 3, 15)
+        ranked = await _ranked(store, companion, question, 4)
+        assert [(k, tuple(n.chunk)) for k, n in ranked.items()] == [
+            ("near", (0, 20)),
+            ("long", (160, 200)),
+            ("nearer", (0, 20)),
+        ]
+        assert {k: n.text_hash for k, n in ranked.items()} == {k: f"h{k}" for k in ranked}
+        assert ranked["long"].similarity == pytest.approx(1 / 1.01**0.5, abs=1e-5)
+        two = await _ranked(store, companion, question, 2, keys=["long", "nearer"])
+        assert list(two) == ["long", "nearer"]
+        served = await _ranked(store, companion, question, 2, exact=False)
+        assert [(k, n.text_hash) for k, n in served.items()] == [
+            ("near", "hnear"),
+            ("long", "hlong"),
+        ]
+    finally:
+        await text_embedding.drop(store, companion)
 
 
 async def test_the_text_source_reads_the_table_with_its_keys(built):

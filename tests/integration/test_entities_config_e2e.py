@@ -121,6 +121,7 @@ def _model() -> dict:
                     "negative_aliases": [{"alias": "applepie", "reason": "a vendor"}],
                     "fuzzy_threshold": 0.9,
                     "block_size_limit": 50,
+                    "hub_size_limit": 60,
                 },
             }
         ],
@@ -194,6 +195,7 @@ def test_the_declared_entity_exists_at_boot_with_its_settings_and_sources(server
     assert party["name"] == "party"
     assert party["definition"] == "Someone we deal with"
     assert (party["fuzzy_threshold"], party["block_size_limit"]) == (0.9, 50)
+    assert party["hub_size_limit"] == 60
     assert {(a["alias"], a["negative"]) for a in party["aliases"]} == {
         ("bobby", False),
         ("applepie", True),

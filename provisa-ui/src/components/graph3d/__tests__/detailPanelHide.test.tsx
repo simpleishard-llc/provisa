@@ -72,7 +72,7 @@ const explorer = (kind: string, flat: boolean) => (
     preset="ontology"
     depth={2}
     selected="term:1"
-    settingsKey={{ kind, subject: null }}
+    settingsKey={{ kind, subject: "term:1" }}
     exportName="ontology"
     testId="x"
     opensFlat={flat}

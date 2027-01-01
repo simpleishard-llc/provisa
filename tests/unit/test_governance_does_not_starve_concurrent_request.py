@@ -76,7 +76,7 @@ def _fake_state():
         admin_db=None,  # as AppState without a control plane: no debug-trace settings
         contexts={"analyst": _ctx()},
         rls_contexts={},
-        roles={"analyst": {"capabilities": [], "domain_access": ["*"]}},
+        roles={"analyst": {"id": "analyst", "capabilities": [], "domain_access": ["*"]}},
         masking_rules={},
         tables=[_TABLE_DICT],
         relationships=[],

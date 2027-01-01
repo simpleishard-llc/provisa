@@ -13,6 +13,7 @@ from provisa.api.jsonapi.generator import (
     _get_relationship_fields,
     _relationship_scalars,
 )
+from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 
@@ -21,7 +22,7 @@ def _col(name, data_type="varchar(100)", nullable=False):
     return ColumnMetadata(column_name=name, data_type=data_type, is_nullable=nullable)
 
 
-def _schema():
+def _schema_input():
     tables = [
         {
             "id": 1,
@@ -67,7 +68,7 @@ def _schema():
         1: [_col("id", "integer"), _col("customer_id", "integer"), _col("amount", "decimal(10,2)")],
         2: [_col("id", "integer"), _col("name", "varchar(100)")],
     }
-    si = SchemaInput(
+    return SchemaInput(
         tables=tables,
         relationships=relationships,
         column_types=column_types,
@@ -75,25 +76,32 @@ def _schema():
         role={"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]},
         domains=[{"id": "sales", "description": "Sales"}],
     )
-    return generate_schema(si)
+
+
+def _schema():
+    return generate_schema(_schema_input())
+
+
+def _ctx():
+    return build_context(_schema_input())
 
 
 class TestRelationshipScalars:
     def test_returns_related_type_scalars(self):
         schema = _schema()
-        scalars = _relationship_scalars(schema, "orders", "customer")
+        scalars = _relationship_scalars(schema, _ctx(), "orders", "customer")
         assert "id" in scalars
         assert "name" in scalars
         # no nested object fields
         assert "orders" not in scalars
 
     def test_unknown_relationship_returns_empty(self):
-        assert _relationship_scalars(_schema(), "orders", "nope") == []
+        assert _relationship_scalars(_schema(), _ctx(), "orders", "nope") == []
 
 
 class TestRelationshipFieldNames:
     def test_customer_is_a_relationship(self):
-        rels = _get_relationship_fields(_schema(), "orders")
+        rels = _get_relationship_fields(_schema(), _ctx(), "orders")
         assert "customer" in rels.values()
 
 

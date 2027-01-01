@@ -20,7 +20,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import sqlglot
 
+from provisa.compiler import walk_checks
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
 from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 from tests.sql_text import validate_sql
@@ -172,6 +174,43 @@ def test_a_trail_check_a_client_writes_is_held_to_the_rule():
         "WHERE POSITION('|' || CAST(v.id AS TEXT) || '|' IN w.trail) = 0) SELECT * FROM w"
     )
     assert said
+
+
+def test_a_recorded_trail_check_relates_no_subquery_to_the_rows_around_it():
+    """A subquery another condition ties to the rows around it may hold a walk's check too; one
+    the check alone ties to them is combined with them by nothing."""
+    text = "STRPOS(o.region, '|' || v.id || '|') = 0"
+    walk_checks.record(sqlglot.parse_one(text, read="postgres"))
+    outer = "SELECT c.name FROM customers c JOIN visits o ON c.id = o.customer_id"
+    read = text.replace("o.region", "o.id")
+    walk_checks.record(sqlglot.parse_one(read, read="postgres"))
+    tied = f"{outer} WHERE EXISTS (SELECT 1 FROM visits v WHERE v.customer_id = c.id AND {read})"
+    assert _v002(tied) == []
+    alone = f"SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM visits v WHERE {text})"
+    (said,) = _v002(alone)
+    assert "combined with no condition relating them" in said
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        # tied to another query than the one the check reads
+        "SELECT (SELECT MAX(c.name) FROM customers c WHERE EXISTS (SELECT 1 FROM visits v "
+        "WHERE v.customer_id = c.id AND {check})) FROM orders o",
+        # tied to a meta table, which relates nothing it is read beside
+        "SELECT o.id FROM orders o JOIN registered_tables_meta m ON TRUE WHERE EXISTS "
+        "(SELECT 1 FROM visits v WHERE v.id = m.id AND {check})",
+    ],
+)
+def test_a_recorded_trail_check_is_held_to_the_rule_where_no_relationship_reaches(statement):
+    ctx, gov = _model()
+    ctx.tables["registered_tables_meta"] = _meta(4, "registered_tables_meta", domain="meta")
+    gov.table_map["registered_tables_meta"] = 4
+    check = "STRPOS(o.region, '|' || v.id || '|') = 0"
+    walk_checks.record(sqlglot.parse_one(check, read="postgres"))
+    found = validate_sql(statement.format(check=check), ctx, gov, _ROLE, [])
+    (said,) = [v.message for v in found if v.code == "V002"]
+    assert "orders and visits are combined with no condition relating them" in said, said
 
 
 @pytest.mark.parametrize("shape", list(_OUTSIDE))
@@ -688,18 +727,24 @@ def test_sql_written_as_the_computed_relationship_is_registered_passes_and_any_o
     assert said("SELECT c.name FROM customers c JOIN regions r ON TRUE")
 
 
-def test_a_pattern_whose_type_does_not_connect_its_labels_is_refused_saying_so():
-    """A registered relationship type named between two labels it does not connect lowers to a
-    join that is never true; the refusal says no relationship of that type connects them."""
+def test_a_pattern_whose_type_does_not_connect_its_labels_answers_none():
+    """A registered relationship type named between two labels it does not connect matches no
+    node, as in Cypher: its far end is read where no row comes out, which relates nothing. SQL
+    that joins the two tables on a condition never true is refused, by name."""
+    import sqlglot
+
     from provisa.cypher.parser import parse_cypher
     from provisa.gql.translator import cypher_to_sql
 
     ctx, gov, label_map = _computed_model()
     cypher = "MATCH (o:Orders)-[:HOME]->(r:Regions) RETURN o.id, r.name"
     sql_tree, _, _ = cypher_to_sql(parse_cypher(cypher), label_map, {})
-    assert _guard(sql_tree, ctx, gov) == [
+    assert _guard(sql_tree, ctx, gov) == [], sql_tree.sql(dialect="postgres")
+    assert "WHERE FALSE" in sql_tree.sql(dialect="postgres")
+    joined = "SELECT o.id, r.id FROM orders o JOIN regions r ON FALSE"
+    assert _guard(sqlglot.parse_one(joined, read="postgres"), ctx, gov) == [
         "Invalid JOIN: no approved relationship of the type named connects orders and regions"
-    ], sql_tree.sql(dialect="postgres")
+    ]
 
 
 def test_a_lowering_that_is_not_the_relationships_own_condition_is_refused():
@@ -1442,3 +1487,31 @@ def test_a_trace_a_recursive_cte_cut_short_is_not_kept(first):
     ).format(first.format("r.p = v.customer_id"))
     said = _v002(sql)
     assert any("orders.id" in one and "visits.customer_id" in one for one in said), said
+
+
+@pytest.mark.parametrize(("compared", "refused"), [(" WHERE y.k > r.p + 0", True), ("", False)])
+def test_what_a_recursive_cte_draws_on_is_not_kept_where_the_trace_was_cut_short(compared, refused):
+    """Of the computed columns ``p``, ``q`` and ``s``, each is another a step earlier. What ``q``
+    draws on is traced first, and the trace of ``s`` in it stops where it comes back to ``q``: kept
+    as it stood there, it would tell ``p`` to draw on nothing, and comparing it to ``y`` would pass."""
+    import sqlglot
+
+    from provisa.compiler import join_guard
+
+    sql = (
+        "WITH RECURSIVE r AS (SELECT 7 AS p, t.k + 0 AS q, 7 AS s, t.k AS j FROM c t "
+        "UNION ALL SELECT r.s + 0 AS p, r.p + 0 AS q, r.q + 0 AS s, r.j AS j FROM r "
+        "WHERE EXISTS (SELECT r.s FROM c m WHERE m.k = r.j) "
+        "UNION ALL SELECT r.p + 0 AS p, 7 AS q, r.p + 0 AS s, r.j AS j FROM r "
+        f"JOIN a y ON y.k = r.j{compared}) SELECT 1 AS o FROM r WHERE r.q + 0 > 0"
+    )
+    tables = {"a": 1, "b": 2, "c": 3}
+    said = join_guard.unrelated_tables(
+        sqlglot.parse_one(sql, read="postgres"),
+        resolve_table_id=lambda table: tables.get(table.name),
+        columns_of=lambda _table_id: {"k"},
+        registered={(x, y, "k", "k") for x in tables.values() for y in tables.values()},
+        exempt_table=lambda _table_id: False,
+        same_remote_source=lambda _left, _right: False,
+    )
+    assert bool(said) is refused, said

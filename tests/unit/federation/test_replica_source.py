@@ -47,9 +47,11 @@ class _Engine:
 
     dialect = "duckdb"
 
-    def __init__(self):
+    def __init__(self, *, catalog_qualified: bool = True):
         self.sql: list[str] = []
         self.closed = False
+        # The bound FederationEngine: whether its SQL names a catalog (pg's does not).
+        self.engine = SimpleNamespace(catalog_qualified=catalog_qualified)
 
     def bound(self, tree, values):
         return physical_bound(tree, values, self.dialect)
@@ -89,6 +91,16 @@ async def test_the_engine_stream_is_cut_to_the_batch_bound_and_closed():
         engine, exp.table_("x"), in_place=False, projection=[exp.Star()], where=None
     )
     assert unattached.caps.reads == {SourceRead.ARROW_STREAM}
+
+
+async def test_an_engine_naming_no_catalog_streams_the_table_at_its_folded_name():
+    """REQ-1730: PostgreSQL refuses a name of three parts (SQLSTATE 0A000), so a replica built
+    by reading through it is read at the name its live view has."""
+    engine = _Engine(catalog_qualified=False)
+    relation = exp.table_("t", db="s", catalog="cat", quoted=True)
+    source = EngineTableSource(engine, relation, in_place=True, projection=[exp.Star()], where=None)
+    assert await _drain(source, 10)
+    assert engine.sql == ['SELECT * FROM "cat_s"."t"']
 
 
 async def test_a_driver_cursor_is_fetched_a_bounded_batch_at_a_time_and_closed():

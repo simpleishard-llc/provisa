@@ -312,7 +312,17 @@ async def _explanation() -> dict:
     return await entities_router.name_explanation(_request("entity_steward"), "party", "a", "b")
 
 
-_LISTED = {"vetoes": _vetoes, "blocks": _blocks, "conflicts": _conflicts, "suggestions": _review}
+async def _held() -> dict:
+    return await entities_router.held_hub_rows(_request("entity_steward"))
+
+
+_LISTED = {
+    "vetoes": _vetoes,
+    "blocks": _blocks,
+    "held": _held,
+    "conflicts": _conflicts,
+    "suggestions": _review,
+}
 
 
 @pytest.fixture
@@ -337,6 +347,10 @@ async def steward(plane, monkeypatch):  # noqa: F811
     async def blocks(name, _domains):
         return [{"entity": name, "domain_id": "crm", "block_key": "first_token", "size": 12}]
 
+    async def held_hub_rows(name, _domains):
+        gathers = {"domains": [{"domain_id": "crm", "name": "Bob"}], "identifiers": []}
+        return [{"entity": name, "hub_key": "k1", "size": 12, "size_limit": 10, **gathers}]
+
     async def column_aliases(name, _domains):
         at = {"entity": name, "domain_id": "crm", "table_name": "customers"}
         return [
@@ -355,7 +369,7 @@ async def steward(plane, monkeypatch):  # noqa: F811
     async def name_weights(_name, domains, names):
         return {n: NameWeight(n, 1, 2, 0.5, 0.9, 0, 1.0, 0.5, True) for n in names if domains}
 
-    for read in (vetoes, blocks, column_aliases, alias_evidence, name_weights):
+    for read in (vetoes, blocks, held_hub_rows, column_aliases, alias_evidence, name_weights):
         monkeypatch.setattr(_entity_tables, read.__name__, read)
 
     async def found_texts(_conn):

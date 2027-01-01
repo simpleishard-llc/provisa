@@ -35,8 +35,10 @@ from provisa.api.acting_role import acting_role, named_role
 from provisa.api.errors import ApiError
 from provisa.grpc.query_ir import (
     AGG_FUNCS,
+    FieldArgsError,
     FilterError,
     GroupByOrderError,
+    OrderError,
     ParameterError,
     ReadMaskError,
     grpc_table_to_aggregate_graphql_text,
@@ -98,7 +100,26 @@ def _params_object(body: dict) -> dict | None:  # REQ-1986
     return params
 
 
-def aggregate_graphql_text(ctx: Any, type_name: str, body: dict, role_id: str) -> str:
+def _json_object(body: dict, name: str) -> dict | None:  # REQ-1929
+    """The request body's ``where`` or ``field_args`` — the JSON form of the native request's
+    Struct. Absent means none."""
+    given = body.get(name)
+    if given is not None and not isinstance(given, dict):
+        raise ApiError(400, "data.not_an_object", f"{name} must be an object", name=name)
+    return given
+
+
+def _row_order(body: dict) -> list[SimpleNamespace]:  # REQ-1929
+    """A row read's ``order_by``, the JSON form of the native request's ``{Type}RequestOrder``s."""
+    return [
+        SimpleNamespace(field=o.get("field", ""), direction=o.get("direction", ""))
+        for o in body.get("order_by") or []
+    ]
+
+
+def aggregate_graphql_text(
+    ctx: Any, type_name: str, body: dict, role_id: str, *, schema: Any
+) -> str:
     """The GraphQL an ``{Type}Aggregate`` or ``{Type}GroupBy`` read becomes (REQ-1359). Its one
     lowering: the route compiles and runs it, and an EXPLAIN stops here (REQ-2222)."""
     is_group_by = type_name.endswith("GroupBy")
@@ -126,6 +147,8 @@ def aggregate_graphql_text(ctx: Any, type_name: str, body: dict, role_id: str) -
     # to honour both here or the two surfaces answer the same request differently.
     include_nodes = bool(body.get("include_nodes"))
     include = list(body.get("include") or [])
+    columns = list(body.get("columns") or []) or None  # REQ-1882
+    where_msg, field_args = _json_object(body, "where"), _json_object(body, "field_args")
     if is_group_by:
         by_columns = list(body.get("by") or [])
         # REQ-803: the body's filter is the native request's {Type}GroupByRequest.filter — the
@@ -150,7 +173,13 @@ def aggregate_graphql_text(ctx: Any, type_name: str, body: dict, role_id: str) -
                 ],
                 limit=body.get("limit"),
                 offset=body.get("offset"),
+                columns=columns,
+                schema=schema,
+                where_msg=where_msg,
+                field_args=field_args,
             )
+        except FieldArgsError as exc:
+            raise ApiError(400, "data.invalid_field_args", str(exc), error=str(exc)) from exc
         except GroupByOrderError as exc:
             raise ApiError(400, "data.invalid_order_by", str(exc), error=str(exc)) from exc
         except FilterError as exc:
@@ -162,7 +191,26 @@ def aggregate_graphql_text(ctx: Any, type_name: str, body: dict, role_id: str) -
                 type_name=base_type_name,
             ) from exc
     else:
-        gql_text = grpc_table_to_aggregate_graphql_text(ctx, base_type_name, funcs)
+        try:
+            gql_text = grpc_table_to_aggregate_graphql_text(
+                ctx,
+                base_type_name,
+                funcs,
+                columns,
+                schema=schema,
+                where_msg=where_msg,
+                field_args=field_args,
+            )
+        except FieldArgsError as exc:
+            raise ApiError(400, "data.invalid_field_args", str(exc), error=str(exc)) from exc
+        except FilterError as exc:
+            raise ApiError(
+                400,
+                "data.invalid_filter_field",
+                str(exc),
+                field=exc.field,
+                type_name=base_type_name,
+            ) from exc
 
     if gql_text is None:
         raise ApiError(
@@ -191,7 +239,12 @@ def row_read_graphql(
             read_mask,
             _params_object(body),
             offset=body.get("offset"),
+            where_msg=_json_object(body, "where"),
+            order_by=_row_order(body),
+            field_args=_json_object(body, "field_args"),
         )
+    except (OrderError, FieldArgsError) as exc:
+        raise ApiError(400, "data.invalid_field_args", str(exc), error=str(exc)) from exc
     except ReadMaskError as exc:
         raise ApiError(
             400, "data.invalid_read_mask_path", str(exc), path=exc.path, type_name=type_name
@@ -404,7 +457,7 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
         schema = surface.schema
         is_group_by = type_name.endswith("GroupBy")
         include_nodes = bool(body.get("include_nodes"))
-        gql_text = aggregate_graphql_text(ctx, type_name, body, role_id)
+        gql_text = aggregate_graphql_text(ctx, type_name, body, role_id, schema=schema)
 
         try:
             document = parse_query(schema, gql_text, ctx=ctx)
@@ -507,14 +560,20 @@ async def grpc_proxy(type_name: str, request: Request):  # REQ-045, REQ-266
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    if read_mask is not None and read_mask.relations:
+    if any(c.nested_in is not None for c in compiled.columns) or (
+        read_mask is not None and read_mask.relations
+    ):
         # REQ-1929: a mask naming relations reads each row with them nested, as the GraphQL it
-        # lowered to answers it, keyed by proto field (the lowering's aliases).
+        # lowered to answers it, keyed by proto field (the lowering's aliases). An object column's
+        # fields are columns of their own in the statement, put together again the same way.
         from provisa.api.json_response import loads
         from provisa.executor.json_encoders import graphql_field, result_batches
 
         answer = graphql_field(result_batches(result), compiled.columns)
-        return AppJSONResponse([read_mask.restrict_row(r) for r in loads(answer.body)])
+        rows = loads(answer.body)
+        if read_mask is not None:
+            rows = [read_mask.restrict_row(r) for r in rows]
+        return AppJSONResponse(rows)
 
     # Key each row by the proto field name (the physical column → proto name authority). The query
     # already selected only the masked columns; a JSON sub-path selection is applied to its value.

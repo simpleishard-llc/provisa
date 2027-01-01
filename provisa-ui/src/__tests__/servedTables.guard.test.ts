@@ -194,7 +194,7 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   // A file held for its source.
   "pages/sources/sourceUpload.ts": ["uploadSourceFile"],
   // Queries.
-  "plugins/table-view.tsx": ["fetchServerCsv", "fetchPage"],
+  "plugins/table-view.tsx": ["fetchPage"],
   "api/actions.ts": ["testAction"],
   "api/admin.ts": [
     // The SQL of a suggested view and its counts: read, not saved.
@@ -289,6 +289,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
     "acceptAliases",
     "declineAliases",
     "reverseEntityExclusion",
+    // What a steward decided of a held hub row (REQ-2375): kept here, acted on at the next refresh.
+    "decideHeldHubRow",
   ],
   "api/environments.ts": [
     // Another environment than the one shown, or its repository.

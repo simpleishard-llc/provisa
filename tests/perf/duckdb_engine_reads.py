@@ -1236,7 +1236,7 @@ STEPS: list[tuple[str, str]] = [
     ("freshness", r"\(provisa/(federation/(query_residency|materialize_broker|store_\w+))"),
     (
         "freshness",
-        r"_copy_store_table|landed_direct|land_direct|_have_resident|AskedAtHead|direct_tables",
+        r"_copy_store_table|landed_direct|land_direct|have_resident|AskedAtHead|direct_tables",
     ),
     ("statement written", r"\(provisa/transpiler/|_prepared|_stored_reads|_store_reads"),
     ("statement written", r"_source_type_catalogs"),

@@ -1,4 +1,4 @@
-# Resolvers של קוד
+# Resolvers של קוד {: #code-resolvers }
 
 לוגיקה עסקית ב-Python, Node, Go או Rust.
 
@@ -114,7 +114,7 @@ Provisa קוראת את ההצהרות של הקוד עצמו: docstring ורמ�
 - ב-Python, טיפוס שורה הוא dataclass, `TypedDict`, `NamedTuple`, מודל Pydantic או כל מחלקה עם שדות מוערכי טיפוס. שורות של מודל Pydantic נשלחות כפי ש-`model_dump(by_alias=True)` נותן אותן, כך ששדה עם alias הופך לעמודה הנקראת בשם ה-alias שלו.
 - ב-TypeScript, טיפוס שורה הוא interface, כינוי טיפוס (type alias) או מחלקה.
 - פונקציית `@table` יכולה גם להחזיר או להפיק Arrow במקום שורות: `Table`, `RecordBatch` או `RecordBatchReader` של pyarrow ב-Python, או `Table` או `RecordBatch` של apache-arrow ב-Node. Arrow נשלח כמות שהוא, העמודות שלו מותאמות לאלה של טיפוס השורה לפי שם, וכל עמודה שטיפוס השורה אינו מצהיר עליה נזרקת. Python ממירה כל עמודה לסוג המוצהר שלה; ב-Node לכל עמודה חייב כבר להיות הסוג הזה.
-- עמודה עשרונית מחזיקה עד 29 ספרות שלמות ו-9 ספרות אחרי הנקודה. ערך עם יותר נדחה בשמו ואינו מעוגל לעולם.
+- עמודה עשרונית מחזיקה עד 29 ספרות שלמות ו-9 ספרות אחרי הנקודה. ערך עם יותר נדחה ואינו מעוגל לעולם.
 - התיעוד של שדה עצמו הופך לתיאור העמודה שלו כשרושמים את הטבלה: `Field(description=...)` של Pydantic, או הערת תיעוד על מאפיין ב-TypeScript.
 - טיפוס שורה רופף (`Any` או `dict` ב-Python, `any`, `unknown` או `Record` ב-TypeScript) אין לו עמודות לקרוא, ולכן הוא נדחה ונוקב בפונקציה. הצהירו על שורה מוקלדת ששדותיה הם העמודות. שדה בודד של שורה מוקלדת יכול להיות רופף; הוא הופך לעמודת JSON.
 
@@ -249,7 +249,7 @@ WHERE _nf_account_id = 'A-1042'
 - שדה עם ברירת מחדל הוא אופציונלי. השמיטו אותו וברירת המחדל שלכם חלה.
 - התיעוד של שדה עצמו (`Field(description=...)` של Pydantic, הערת תיעוד על מאפיין ב-TypeScript) הופך לתיאור הפרמטר שלו.
 - Steward עדיין יכול להפוך פרמטר אופציונלי לחובה.
-- פרמטר הוא קלט, לעולם לא מסנן. שדה ששמו כשם עמודת החזרה, כמו `region`, הוא הקלט `_nf_region`. תנאי על העמודה `region` מגיע לפונקציה דרך הקשר הקריאה שלה.
+- פרמטר הוא קלט. הוא לא מסנן את השורות. שדה ששמו כשם עמודת החזרה, כמו `region`, הוא הקלט `_nf_region`. תנאי על העמודה `region` מגיע לפונקציה דרך הקשר הקריאה שלה.
 
 פקודות ופונקציות `@columns` שומרות על הפרמטרים שלהן, כל אחד ארגומנט משלו.
 
@@ -883,11 +883,11 @@ GROUP BY region
 - **נישא או ניתן.** קוד שנושא lockfile משלו מתקין ממנו: מאגר Git, העלאה או תיקייה שיש בהם אחד, או חבילת npm שהמחבר שלה פרסם `npm-shrinkwrap.json` (npm אינו מפרסם לעולם `package-lock.json`). רוב חבילות npm, וחבילות Python מ-PyPI, אינן נושאות אחד, ולכן ספקו lockfile לצדן.
 - **למה זה חשוב.** בלעדיו, שתי התקנות של אותו קוד יכולות להיות שונות, ובדיקה שעוברת היום יכולה להיכשל מחר בגלל גרסה חדשה של תלות.
 - **אימג' שנבנה כבר קבוע.** משעה ש-[בניתם את האימג' של המקור](#running-on-a-remote-host), התלויות שלו בתוכו. lockfile חשוב למצב dev ולכל בנייה חדשה.
-- **בלי סקריפטי התקנה.** npm מתקין עם `--ignore-scripts`, ו-Python מתקינה wheels בלבד, ולעולם אינה בונה מ-source distribution. Go אינה מריצה קוד בזמן שהיא מביאה מודולים, וכל מודול נבדק מול `go.sum` של הקוד; מודול ש-go.sum אינו מכסה נדחה בשמו.
+- **בלי סקריפטי התקנה.** npm מתקין עם `--ignore-scripts`, ו-Python מתקינה wheels בלבד. Go אינה מריצה קוד בזמן שהיא מביאה מודולים, וכל מודול נבדק מול `go.sum` של הקוד; מודול ש-go.sum אינו מכסה נדחה.
 - **ה-registries שלכם.** חבילות מגיעות מ-registries של npm, מאינדקסי PyPI, מ-proxies של מודולי Go ומאחסוני Git של הארגון שלכם, שמוזנים פעם אחת תחת **Admin → Package registries**. ה-registry הציבורי של npm, PyPI וה-proxy הציבורי של מודולי Go אינם דורשים רשומה. ראו [Package Registries](package-registries.md).
 - **במטמון.** התקנה נשמרת במטמון לפי hash התוכן של הקוד, כך שאותו קוד מותקן פעם אחת.
 
-טופס המקור מציג קישור לחלק העזר של השפה שבחרתם: Python, Node, Go, Rust או Spark. הקישור נפתח בדף Docs שבתוך האפליקציה, בחלק הזה.
+טופס המקור מציג קישור לחלק העזר של השפה שבחרתם: Python, Node, Go או Rust. הקישור נפתח בדף Docs שבתוך האפליקציה, בחלק הזה.
 
 ### Node {: #node }
 
@@ -1114,7 +1114,7 @@ GROUP BY region
 
 - קוד Rust הוא crate של ספרייה. Provisa מהדרת את ה-crate שלכם אל המארח שלה פעם אחת לכל גרסה של הקוד, עם toolchain ה-Rust המוצמד. `rust-version` חדש מה-toolchain הזה נדחה.
 - תגיות הולכות בהערת התיעוד `///`, כל אחת בשורה משלה, והטיפוסים באים מחתימת הפונקציה. `pub fn` בשורש ה-crate מוצעת; פונקציה בתוך מודול, או כזו שאינה `pub`, אינה.
-- פונקציית `@table` או `@stream` לוקחת כלום, struct אחד של הקלטים שלה, את הקשר הקריאה שלה, או את הקלטים ואחריהם את הקשר הקריאה. שדה `Option` הוא קלט אופציונלי; כל שדה אחר נדרש. פקודה לוקחת את הפרמטרים שלה לפי ערך, לעולם לא בהשאלה.
+- פונקציית `@table` או `@stream` לוקחת כלום, struct אחד של הקלטים שלה, את הקשר הקריאה שלה, או את הקלטים ואחריהם את הקשר הקריאה. שדה `Option` הוא קלט אופציונלי; כל שדה אחר נדרש. פקודה לוקחת את הפרמטרים שלה לפי ערך.
 - הקשר הקריאה הוא struct שאתם מצהירים עליו וקוראים לו `ReadContext`, עם השדות של [הקשר הקריאה](#read-context) שאתם קוראים. Provisa מכירה אותו לפי שמו ונותנת לו את ההקשר ש-serde עושה ממנו.
 - שדה נקרא כפי ש-serde קורא לו: `rename`, `rename_all`, `skip`, `flatten` ו-`default` נקראים.
 - `@table` מחזירה `Vec<T>` או `impl Iterator<Item = T>`. `@stream` מחזירה iterator; פריט שהוא `Result` מסיים את הזרם עם השגיאה שלו. `Result<T, E>` סופי הוא הדרך שבה פונקציה נכשלת.
@@ -1213,9 +1213,9 @@ GROUP BY region
 
 כך או כך, נראות, מסכות וחוקי שורה חלים על השורות, כמו בכל טבלה. אתם מעבירים ארגומנטים כמו שמעבירים כל פרמטר של טבלה: תנאי `_nf_` ב-SQL, ארגומנטים של שדות ב-GraphQL.
 
-בכל מקרה, נראות, מסכות וחוקי שורה חלים על השורות, כמו בכל טבלה. מעבירים ארגומנטים כמו כל פרמטר של טבלה: תנאי `_nf_` ב-SQL, ארגומנטים של שדות ב-GraphQL.
-
 ### הרצה על שרת מרוחק {: #running-on-a-remote-host }
+
+כשהקוד שלכם צריך מכונה שאינה השרת, כמו מכונת GPU או מארח בתוך רשת אחרת, בנו את ה-image שלו והריצו אותו שם. המקור רץ אז במצב built, והטבלאות, ההרשאות והקוראים שלו נשארים אותו דבר.
 
 **בניית האימג'.**
 
@@ -1314,7 +1314,7 @@ func Rates(ctx context.Context, in RatesInputs) ([]Rate, error) {
 
 #### סודות {: #secrets }
 
-מפתח ל-API בתשלום שייך לכספת של הארגון שלכם, לא לקוד.
+מפתח ל-API בתשלום נשמר בכספת של הארגון שלכם.
 
 - תחת **Secrets** בטופס של המקור, בחרו את סודות הארגון שהקוד רשאי לקרוא. בקובץ תצורה, פרטו אותם ב-mapping של המקור:
 
@@ -1340,7 +1340,7 @@ const key = await (await fetch(`${process.env.PROVISA_SERVICES}/secrets/openrout
 - `PROVISA_SERVICES` הוא משתנה הסביבה היחיד שהקוד שלכם מקבל. הבקשה עוברת דרך אותו proxy יציאה כמו שאר התעבורה שלו, וה-proxy עונה עליה בעצמו; שום חלק אחר של Provisa לא נגיש בדרך הזו.
 - הכתובת נושאת אסימון שרק ה-worker של המקור הזה מחזיק. היא קוראת רק את השמות שהמקור מפרט, ומפסיקה לעבוד כשה-worker נעצר.
 - כל קריאה מפענחת את הסוד בכספת באותו רגע, כך שסוד שהוחלף נכנס לתוקף בקריאה הבאה.
-- שם שהמקור לא מפרט נדחה, וכך גם סוד שאי אפשר לפענח. הדחייה נוקבת בשם הסוד, לעולם לא בערך שלו.
+- שם שהמקור לא מפרט נדחה, וכך גם סוד שאי אפשר לפענח. הדחייה נוקבת בשם הסוד ומשמיטה את הערך שלו.
 - כל קריאה נרשמת במסלול הביקורת של הארגון עם המקור, השם והשעה. אף ערך לא נכתב לעולם ליומן.
 - השרת שה-API נמצא עליו עדיין חייב להיות ברשימת היציאה המותרת.
 
@@ -1431,7 +1431,7 @@ const reply = await client.chat.completions.create({
 
 Resolver של Python הוא מודול שהפונקציות שלו נושאות תגיות docstring. אל תייבאו דבר של Provisa אלא אם אתם רוצים את הקשר הקריאה, `TableRef` או ה-SDK האופציונלי.
 
-#### תגיות
+#### תגיות {: #tags }
 
 כתבו כל תגית בשורה משלה בתוך ה-docstring של הפונקציה, או השתמשו ב-decorator של `provisa_sdk`, שמוסיף את אותה שורה ל-docstring עבורכם.
 
@@ -1765,7 +1765,7 @@ Resolver של Python הוא מודול שהפונקציות שלו נושאות 
 
 **`@columns`**
 
-המרת עמודות באצווה. כל פרמטר הוא עמודת קלט אחת — רשימת ערכים בסדר השורות — והפונקציה מחזירה אובייקט תוצאה אחד לכל שורת קלט.
+המרת עמודות באצווה. כל פרמטר הוא עמודת קלט אחת, שניתנת כרשימת ערכים בסדר השורות, והפונקציה מחזירה אובייקט תוצאה אחד לכל שורת קלט.
 
 === "Docstring"
 
@@ -2011,7 +2011,7 @@ Resolver של Python הוא מודול שהפונקציות שלו נושאות 
 
 **`@discover`**
 
-פונקציה בודדת שערך ההחזרה שלה — `provisa_services.Discovered` — מייצר טבלאות, שאילתות ופקודות בזמן קריאה. הפריטים שנוצרו חולקים פונקציית handler אחת לכל סוג.
+פונקציה יחידה שערך ההחזרה שלה, `provisa_services.Discovered`, מייצר טבלאות, שאילתות ופקודות בזמן קריאה. הפריטים שנוצרו חולקים פונקציית handler אחת לכל סוג.
 
 ל-SDK אין decorator של `@discover`: כתבו אותה ב-docstring. `@discover` זמינה ב-Python בלבד.
 
@@ -2024,7 +2024,7 @@ def discover_feeds() -> Discovered:
     ...
 ```
 
-#### טיפוסי פרמטרים
+#### טיפוסי פרמטרים {: #parameter-types }
 
 | פרמטר | טיפוס | הערות |
 |---|---|---|
@@ -2032,7 +2032,7 @@ def discover_feeds() -> Discovered:
 | הקשר קריאה | `provisa_services.ReadContext` | נושא `filters`, `order_by`, `limit`, `columns` ו-`keys`. |
 | ארגומנט טבלה | `provisa_services.TableRef[Row]` | ל-`@command` ול-`@query` בלבד. שדות טיפוס השורה מצהירים על עמודות הקלט. |
 
-#### טיפוסי עמודות
+#### טיפוסי עמודות {: #column-types }
 
 | טיפוס Python | טיפוס עמודה |
 |---|---|
@@ -2045,7 +2045,7 @@ def discover_feeds() -> Discovered:
 | `bool` | boolean |
 | `Any` (שדה בודד בלבד) | json |
 
-#### כינויי טיפוס לתוצאות
+#### כינויי טיפוס לתוצאות {: #result-type-aliases }
 
 אלה מ-`provisa_sdk`; כל אחד הוא כינוי של המקבילה הסטנדרטית שלו ב-Python.
 
@@ -2064,7 +2064,7 @@ def discover_feeds() -> Discovered:
 
 Resolver של Node הוא bundle של TypeScript. תגיות הולכות בהערות JSDoc; הטיפוסים באים מ-TypeScript. חבילת `@provisa/sdk` האופציונלית עוטפת כל פונקציה בטיפוס ממותג, כך שבודק הטיפוסים שלכם יכול להחזיק אותה בכללי התגית שלה לפני ש-Provisa קוראת את הקוד.
 
-#### תגיות
+#### תגיות {: #tags_1 }
 
 **`@table`**
 
@@ -2511,7 +2511,7 @@ export async function storeRegionChanges(
 
 Node קוראת כל תגית ש-Python קוראת מלבד `@discover`, שנקראת ממקור קוד של Python בלבד.
 
-#### טיפוסי פרמטרים
+#### טיפוסי פרמטרים {: #parameter-types_1 }
 
 | פרמטר | טיפוס | הערות |
 |---|---|---|
@@ -2519,7 +2519,7 @@ Node קוראת כל תגית ש-Python קוראת מלבד `@discover`, שנק�
 | הקשר קריאה | `ReadContext` מ-`@provisa/services` | נושא `filters`, `order_by`, `limit`, `columns` ו-`keys`. |
 | ארגומנט טבלה | `TableRef<Row>` מ-`@provisa/services` | ל-`@command` ול-`@query` בלבד. |
 
-#### כינויי טיפוסי עמודות
+#### כינויי טיפוסי עמודות {: #column-type-aliases }
 
 אלה מ-`@provisa/sdk`; כל אחד הוא כינוי של המקבילה שלו ב-TypeScript.
 
@@ -2532,7 +2532,7 @@ Node קוראת כל תגית ש-Python קוראת מלבד `@discover`, שנק�
 | `Timestamp` | `Date` | timestamp |
 | `Json` | `unknown` | json |
 
-#### כינויי טיפוס לתוצאות
+#### כינויי טיפוס לתוצאות {: #result-type-aliases_1 }
 
 | כינוי | מתרחב ל | שימוש |
 |---|---|---|
@@ -2548,7 +2548,7 @@ Resolver של Go הוא חבילה. תגיות הולכות בהערת התיע�
 
 פונקציה שלוקחת `provisa_services.ReadContext` (או `provisa.ReadContext` של ה-SDK) אחרי ה-struct של הקלטים שלה מקבלת את הקשר הקריאה. Go אינה מציעה `@discover`.
 
-#### תגיות
+#### תגיות {: #tags_2 }
 
 **`@table`**
 
@@ -3203,13 +3203,13 @@ Resolver של Go הוא חבילה. תגיות הולכות בהערת התיע�
 
 **`@discover`**
 
-אינה מוצעת ל-Go: `@discover` נקראת ממקור קוד של Python בלבד, ופונקציית Go שמסומנת בה נדחית בשמה.
+אינה מוצעת ל-Go: `@discover` נקראת ממקור קוד של Python בלבד, ופונקציית Go שמסומנת בה נדחית.
 
-#### מתן שמות לשדות
+#### מתן שמות לשדות {: #field-naming }
 
 שדות נקראים כפי ש-`encoding/json` קורא להם: תגית ה-`json` של ה-struct, או שם שדה ה-Go כשאין כזו. טיפוס `string` עם קבועים בעלי שם הוא enum של הערכים האלה. `time.Time` הוא חותמת זמן.
 
-#### כינויי טיפוסי עמודות
+#### כינויי טיפוסי עמודות {: #column-type-aliases_1 }
 
 אלה מ-`provisa.dev/sdk/go`.
 
@@ -3222,7 +3222,7 @@ Resolver של Go הוא חבילה. תגיות הולכות בהערת התיע�
 | `Timestamp` | `time.Time` | timestamp |
 | `Json` | `any` | json |
 
-#### טיפוסים מיוחדים
+#### טיפוסים מיוחדים {: #special-types }
 
 `provisa.NoInputs` מייצג את `I` כשפונקציית `Table` או `Stream` אינה לוקחת struct קלטים. `provisa_services.ReadContext`, או `provisa.ReadContext` בכתיב של SDK, הוא הקשר הקריאה. `provisa.TableRef[Row]` הוא הטיפוס לארגומנט טבלה מנוהלת; מקור של הערות תיעוד מצהיר במקום זאת על טיפוס `TableRef` גנרי משלו, ש-Provisa מכירה גם הוא לפי שם.
 
@@ -3234,7 +3234,7 @@ Resolver של Rust הוא crate של ספרייה. תגיות הולכות בה�
 
 פונקציות Rust אינן `async` ואינן גנריות. Rust קוראת כל תגית ש-Python קוראת מלבד `@discover`, שנקראת ממקור קוד של Python בלבד.
 
-#### תגיות
+#### תגיות {: #tags_3 }
 
 כתבו כל תגית בשורה משלה בהערת התיעוד של הפונקציה, או רשמו את הפונקציה עם macro של SDK בשורש ה-crate.
 
@@ -3890,7 +3890,7 @@ loader של Rust מחזיר מפה מ-hash של כל מפתח אל שורות ה
     provisa_sdk::table!(fetch, requires = "REGION", secret = "API_KEY");
     ```
 
-#### טיפוסי פרמטרים
+#### טיפוסי פרמטרים {: #parameter-types_2 }
 
 | פרמטר | טיפוס | הערות |
 |---|---|---|
@@ -3899,11 +3899,11 @@ loader של Rust מחזיר מפה מ-hash של כל מפתח אל שורות ה
 | ארגומנט טבלה | struct גנרי שהקוד מצהיר עליו וקורא לו `TableRef<Row>` | ל-`@command` ול-`@query` בלבד. שדות טיפוס השורה מצהירים על עמודות הקלט. |
 | פרמטר פקודה | כל טיפוס ש-serde מפענח, נלקח לפי ערך | לעולם לא בהשאלה. |
 
-#### מתן שמות לשדות
+#### מתן שמות לשדות {: #field-naming_1 }
 
 שדות נקראים כפי ש-serde קורא להם: `rename`, `rename_all`, `skip`, `flatten` ו-`default` נקראים כולם. enum של וריאנטים יחידתיים הופך ל-enum של שמות הווריאנטים שלו (או ערכי ה-`rename` שלהם).
 
-#### כינויי טיפוסי עמודות
+#### כינויי טיפוסי עמודות {: #column-type-aliases_2 }
 
 אלה מ-`provisa-sdk`.
 
@@ -3916,7 +3916,7 @@ loader של Rust מחזיר מפה מ-hash של כל מפתח אל שורות ה
 
 לעמודות timestamp, date, numeric ו-json: השתמשו ישירות ב-`chrono::DateTime`, `chrono::NaiveDate`, `rust_decimal::Decimal` ו-`serde_json::Value`.
 
-#### כינויי טיפוס לתוצאות ולזרמים
+#### כינויי טיפוס לתוצאות ולזרמים {: #result-and-stream-type-aliases }
 
 | כינוי | מתרחב ל | שימוש |
 |---|---|---|
@@ -3928,137 +3928,3 @@ loader של Rust מחזיר מפה מ-hash של כל מפתח אל שורות ה
 ל-SDK אין תלות ב-serde, ולכן הוא אינו מצהיר לא על `TableRef` ולא על `ReadContext`. הצהירו על כל אחד ב-crate שלכם; Provisa מכירה אותם לפי שם.
 
 ---
-
-### מסמך עזר ל-Spark {: #spark-reference }
-
-למקור Spark אין סקריפט. הוא חיבור לאשכול, ומה שהאשכול מחזיק מוגש מהקטלוג שלו. לוגיקה שהאשכול אינו מחזיק היא מקור קוד רגיל של Python: הפונקציות שלו פותחות session של מקור Spark לפי שם המקור ורצות על האשכול של אותו מקור.
-
-מקור הקוד של Python צריך את לקוח Spark Connect בין התלויות שלו: `pyspark-client`, בגרסת ה-Spark של האשכול. PyPI נושא אותו כ-sdist בלבד, ומקור קוד מתקין wheels בלבד, ולכן שלחו את ה-wheel שלו עם הקוד, נקוב לפי נתיב ו-hash ב-`requirements.txt` של הקוד, או הגישו את ה-wheel מאינדקס החבילות של הארגון. ה-worker מגיע לאשכול דרך ה-proxy של היציאה שלו, ולכן המארח של האשכול חייב להיות ברשימת ההיתר של היציאה ([ארגז החול](#the-sandbox)), כמו כל כתובת שהקוד קורא לה.
-
-#### פתיחת session
-
-`provisa_services.spark.session(name)` מחזירה `SparkSession` על האשכול של מקור ה-Spark `name`: האשכול של המקור עצמו, או אשכול ה-Spark ברירת המחדל של הארגון כשהמקור אינו נוקב באחד, עם האישור השמור שלו. Provisa רושמת כל session שנפתח ביומן הביקורת של הארגון.
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    def sales() -> list[SalesRow]:
-        """Daily sales by region.
-
-        @table
-        """
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import table
-
-
-    @dataclass
-    class SalesRow:
-        region: str
-        amount: float
-
-
-    @table
-    def sales() -> list[SalesRow]:
-        """Daily sales by region."""
-        spark = ps.spark.session("lakehouse")
-        df = spark.sql("SELECT region, SUM(amount) AS amount FROM delta.sales GROUP BY region")
-        return [SalesRow(r.region, r.amount) for r in df.collect()]
-    ```
-
-#### טבלאות מנוהלות באשכול
-
-`@query` יכולה לקחת טבלאות מנוהלות של Provisa כפרמטרי `TableRef`. `provisa_services.spark.dataframe(session, table)` קוראת את הטבלה דרך Arrow Flight SQL בתור התפקיד הקורא ומוסרת את שורותיה ל-session כ-`DataFrame`, כך שהאשכול רואה רק את השורות והעמודות שהתפקיד הזה רשאי לקרוא.
-
-=== "Docstring"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region.
-
-        @query
-        """
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-=== "SDK"
-
-    ```python
-    from dataclasses import dataclass
-
-    import provisa_services as ps
-    from provisa_sdk import query
-    from provisa_services import TableRef
-
-
-    @dataclass
-    class Order:
-        region: str
-        amount: float
-
-
-    @dataclass
-    class Total:
-        region: str
-        amount: float
-
-
-    @query
-    def regional_totals(orders: TableRef[Order]) -> list[Total]:
-        """Totals of governed orders by region."""
-        spark = ps.spark.session("lakehouse")
-        frame = ps.spark.dataframe(spark, orders).groupBy("region").sum("amount")
-        return [Total(r[0], r[1]) for r in frame.collect()]
-    ```
-
-#### קריאות
-
-| קריאה | מה היא נותנת לכם |
-|---|---|
-| `provisa_services.spark.session(name)` | `SparkSession` על האשכול של מקור ה-Spark `name`, עם האישור השמור שלו. |
-| `provisa_services.spark.dataframe(session, table)` | ארגומנט `TableRef` מנוהל כ-`DataFrame` על ה-session הזה, שנקרא דרך Arrow Flight SQL בתור התפקיד הקורא. |
-
-#### טיפוסי עמודות
-
-חלים אותם מיפויי טיפוסי Python כמו בכל resolver של Python. ראו את טבלת טיפוסי העמודות ב-[מסמך העזר ל-Python](#python-reference).
-

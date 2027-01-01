@@ -385,8 +385,14 @@ REFERENCES: tuple[Reference, ...] = (
     # REQ-1159 (amended 2026-11-25): its output columns' terms and classifications.
     _part("glossary_term_refs", "command_name", "command"),
     _part("glossary_term_refs", "command_name", "webhook"),
+    # REQ-2178: and the links of the terms it carries out.
+    _part("glossary_term_commands", "command_name", "command"),
+    _part("glossary_term_commands", "command_name", "webhook"),
     _part("profiler_classifications", "command_name", "command"),
     _part("profiler_classifications", "command_name", "webhook"),
+    # REQ-858: a table whose freshness a command answers for names it.
+    _dep("registered_tables", "freshness_command", "command", "table", "id"),
+    _dep("registered_tables", "freshness_command", "webhook", "table", "id"),
     # REQ-2465: an agent features it: whoever removes it is told which agents do, and takes it off
     # them first. A name is one command, whichever registry holds it (REQ-1385).
     _dep("agents", "commands", "command", "agent", "name", match=Match.MEMBER),
@@ -458,6 +464,7 @@ REFERENCES: tuple[Reference, ...] = (
     _part("glossary_term_vectors", "term_id", "glossary_term"),
     _part("glossary_term_domains", "term_id", "glossary_term"),
     _part("glossary_term_experts", "term_id", "glossary_term"),
+    _part("glossary_term_commands", "term_id", "glossary_term"),  # REQ-2178
     _part("glossary_term_statements", "term_id", "glossary_term"),  # REQ-2237
     _part("glossary_term_sources", "term_id", "glossary_term"),  # REQ-2247
     _part("glossary_term_edges", "from_term_id", "glossary_term"),

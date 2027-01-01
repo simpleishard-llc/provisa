@@ -122,6 +122,10 @@ class RendersTrees:
 
         return written(tree, self.dialect)
 
+    def reads_files(self, _tree, _authorization) -> bool:
+        """``EngineRuntime.reads_files``: the stand-in's tables are of no files source."""
+        return False
+
     def authored(self, sql: str):
         """``EngineRuntime.authored``: the system author's statement in the engine's own SQL,
         read once as its tree."""
@@ -140,10 +144,10 @@ class RendersTrees:
         """The text an engine terminal runs for ``statement`` (:func:`ran`)."""
         return ran(statement, self.dialect)
 
-    def lends(self, statement) -> bool:
+    def lends(self, statement, *, streamed: bool = False) -> bool:
         """``EngineRuntime.lends`` (REQ-2404): a stand-in is no PostgreSQL engine, and reads no
         statement on a connection lent as a direct PostgreSQL read is."""
-        del statement
+        del statement, streamed
         return False
 
 

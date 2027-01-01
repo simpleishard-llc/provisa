@@ -353,7 +353,7 @@ def test_a_basic_credential_is_sent_as_the_api_caller_sends_it(both):
 def test_a_value_its_column_cannot_hold_fails_the_read_with_the_same_words(both):
     worker, python = both([(200, _bindings({"n": _lit("4.5", "decimal")}), {})])
     _requests_and_answers_same(worker, python)
-    assert "invalid literal for int() with base 10: '4.5'" in worker[1]
+    assert worker[1] == ("ValueError: column 'n' was given a value that is not of type integer")
 
 
 @pytest.mark.parametrize(

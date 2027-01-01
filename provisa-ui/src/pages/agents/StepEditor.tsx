@@ -19,6 +19,7 @@ import type { ActionArg } from "../../api/actions";
 import { CodeEditorField } from "../../components/CodeEditorField";
 import { FieldGroup, FormChecks, FormField } from "../../components/form/FormLayout";
 import { Select } from "../../components/Select";
+import { useTables } from "../../hooks/useTableQueries";
 import {
   QUESTION,
   parametersOf,
@@ -263,6 +264,7 @@ interface EditorProps<S extends AgentStep> {
 
 function QueryFields({ step, at, agent, sources, onChange }: EditorProps<QueryStep>) {
   const { t } = useTranslation();
+  const { tables } = useTables({ inPage: true });
   const params = step.params ?? [];
   return (
     <>
@@ -270,6 +272,7 @@ function QueryFields({ step, at, agent, sources, onChange }: EditorProps<QuerySt
         <CodeEditorField
           label={t("agents.stepDoes_query")}
           language="sql"
+          tables={tables}
           required
           value={step.sql}
           onChange={(sql) => onChange({ ...step, sql })}

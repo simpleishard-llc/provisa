@@ -13,6 +13,7 @@
 // a relationship's reverse open in the same panel, the reverse with a way back.
 
 import { afterEach, describe, it, expect, vi } from "vitest";
+import { useLocation } from "react-router-dom";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { render } from "../../test-utils/render";
 import { RelationshipsPage } from "../RelationshipsPage";
@@ -300,5 +301,95 @@ describe("RelationshipsPage: a delete that takes tags off columns", () => {
         confirm_tag_loss: ["pii"],
       }),
     );
+  });
+});
+
+// REQ-2366 (amended 2026-12-28): the relationship detail has four tabs, viewing and editing.
+describe("RelationshipsPage: the detail's four tabs", () => {
+  const Where = () => {
+    const { pathname, search } = useLocation();
+    return <output data-testid="where">{`${pathname}${search}`}</output>;
+  };
+  const open = (address: string) =>
+    render(
+      <>
+        <RelationshipsPage />
+        <Where />
+      </>,
+      { initialEntries: [address] },
+    );
+  const where = () => screen.getByTestId("where").textContent;
+  const tabs = () =>
+    within(panel())
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent);
+  const selected = () => within(panel()).getByRole("tab", { selected: true }).textContent;
+  const FOUR = ["Overview", "Join", "Names", "Meaning"];
+  const choose = (section: string) =>
+    fireEvent.click(within(panel()).getByTestId(`relationship-section-${section}`));
+
+  it("shows a foreign key with no junction on the same four tabs, Overview first", () => {
+    open("/relationships?relationship=orders-to-customers");
+    expect(tabs()).toEqual(FOUR);
+    expect(selected()).toBe("Overview");
+    expect(within(panel()).getByText("orders.customer_id → customers.id")).toBeVisible();
+    choose("join");
+    expect(within(panel()).getByText("Direct join, no junction")).toBeVisible();
+    expect(within(panel()).queryByText("orders.customer_id → customers.id")).toBeNull();
+  });
+
+  it("keeps the open tab in the address, across another relationship and into the form", async () => {
+    open("/relationships?relationship=orders-to-customers");
+    choose("join");
+    await waitFor(() =>
+      expect(where()).toBe("/relationships?relationship=orders-to-customers&section=join"),
+    );
+    fireEvent.click(rowOf("orders.region_id"));
+    await waitFor(() =>
+      expect(where()).toBe("/relationships?relationship=orders-to-regions&section=join"),
+    );
+    expect(selected()).toBe("Join");
+    fireEvent.click(within(panel()).getByRole("button", { name: "Edit" }));
+    expect(tabs().slice(2)).toEqual(FOUR.slice(2));
+    expect(within(panel()).getByTestId("rel-edit-source-column")).toBeInTheDocument();
+  });
+
+  it("opens on the tab the address names", () => {
+    open("/relationships?relationship=orders-to-customers&section=meaning");
+    expect(selected()).toBe("Meaning");
+    expect(within(panel()).getByTestId("relationship-read-meaning")).toBeInTheDocument();
+  });
+
+  it("counts on a tab not in view the field Save would refuse there", () => {
+    open("/relationships?relationship=orders-to-customers&section=meaning");
+    fireEvent.click(within(panel()).getByRole("button", { name: "Edit" }));
+    expect(within(panel()).queryByTestId("relationship-section-meaning-errors")).toBeNull();
+    // The page's relationship is many-to-one, which cannot be the same entity.
+    fireEvent.click(within(panel()).getByTestId("relationship-same-entity"));
+    choose("names");
+    expect(within(panel()).getByTestId("relationship-section-meaning-errors")).toHaveTextContent(
+      "1",
+    );
+    expect(within(panel()).queryByTestId("relationship-section-names-errors")).toBeNull();
+    // What was set on a tab is kept while another is in view.
+    choose("meaning");
+    expect(within(panel()).getByTestId("relationship-same-entity")).toBeChecked();
+    expect(within(panel()).getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("shows the four sections together, with no tabs, while the panel is expanded", () => {
+    open("/relationships?relationship=orders-to-customers&section=names");
+    const expand = screen.getByTestId("relationships-split-expand");
+    fireEvent.click(expand);
+    expect(within(panel()).queryByRole("tab")).toBeNull();
+    for (const section of ["overview", "join", "names", "meaning"])
+      expect(
+        within(panel()).getByTestId(`relationship-section-${section}-panel`),
+      ).toBeInTheDocument();
+    fireEvent.click(within(panel()).getByRole("button", { name: "Edit" }));
+    expect(within(panel()).getByTestId("relationship-same-entity")).toBeInTheDocument();
+    expect(within(panel()).getByTestId("rel-edit-source-column")).toBeInTheDocument();
+    fireEvent.click(expand);
+    expect(selected()).toBe("Names");
   });
 });

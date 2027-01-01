@@ -1,12 +1,11 @@
-# Notarize the macOS installers
+# Notarize the macOS installer
 #
-# Submits each DMG of one version to Apple's notary service, waits for the verdict under its own
-# limit (Apple's queue took 44 minutes for the Obs DMG of v0.1.0-alpha.508, run 42951512721, which
-# the DMG build's 45-minute limit cancelled), staples it, and attaches it to the release's
-# draft (a dry run uploads it as the macos-<x>-dist artifact). The build jobs (release-macos.yml) build and sign;
-# they do not notarize, and hand each DMG (Obs, Demo) or signed .app (Core, Container) on as a
-# macos-<x>-unnotarized artifact. Core and Container: the .app is notarized and stapled, the DMG is
-# built from it, and the DMG is notarized and stapled.
+# Submits one version's Provisa.dmg to Apple's notary service, waits for the verdict under its own
+# limit (Apple's queue took 44 minutes for a DMG of v0.1.0-alpha.508, run 42951512721, which the DMG
+# build's 45-minute limit cancelled), staples it, and attaches it to the release's draft (a dry run
+# uploads it as the macos-core-dist artifact). The build job (release-macos.yml) builds and signs; it
+# does not notarize, and hands the signed .app on as the macos-core-unnotarized artifact. The .app is
+# notarized and stapled, the DMG is built from it, and the DMG is notarized and stapled.
 #
 # Two ways in:
 #   - Called by release-macos.yml, in the release's run, after the DMG builds. A notarization that
@@ -69,9 +68,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       dmg_name: ${{ steps.meta.outputs.dmg_name }}
-      dmg_obs_name: ${{ steps.meta.outputs.dmg_obs_name }}
-      dmg_container_name: ${{ steps.meta.outputs.dmg_container_name }}
-      dmg_demo_name: ${{ steps.meta.outputs.dmg_demo_name }}
     steps:
       - uses: actions/checkout@v4
       - id: meta
@@ -79,86 +75,57 @@ jobs:
         with:
           version: ${{ inputs.version }}
 
-  # One job per DMG, so Apple's queue waits run side by side. 180 minutes: the notarize script
-  # waits up to 150 for Apple's verdict (NOTARY_TIMEOUT_MINUTES), then reads the log and staples.
+  # 180 minutes: the notarize script waits up to 150 for Apple's verdict
+  # (NOTARY_TIMEOUT_MINUTES), then reads the log and staples.
   notarize:
-    name: Notarize macOS ${{ matrix.edition }} DMG
+    name: Notarize the macOS DMG
     needs: [metadata]
     runs-on: macos-15
     permissions:
       contents: write   # attaches the notarized DMG to the draft release
-      actions: read     # the unnotarized DMG, an artifact of run_id or of the calling run
+      actions: read     # the unnotarized app, an artifact of run_id or of the calling run
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Core and Container arrive as a signed .app: it is notarized and stapled, the DMG is built
-          # from it (built_dmg is what build-dmg.sh names it), then the DMG is notarized.
-          - edition: Core
-            artifact: macos-core
-            dmg: ${{ needs.metadata.outputs.dmg_name }}
-            app_edition: core
-            built_dmg: Provisa.dmg
-          - edition: Container
-            artifact: macos-container
-            dmg: ${{ needs.metadata.outputs.dmg_container_name }}
-            app_edition: container
-            built_dmg: Provisa-Container.dmg
-          # Obs and Demo arrive as a signed DMG.
-          - edition: Obs
-            artifact: macos-obs
-            dmg: ${{ needs.metadata.outputs.dmg_obs_name }}
-            app_edition: ""
-          - edition: Demo
-            artifact: macos-demo
-            dmg: ${{ needs.metadata.outputs.dmg_demo_name }}
-            app_edition: ""
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # build-dmg.sh requires uv for every non-container edition (its prerequisite check).
+      # build-dmg.sh requires uv (its prerequisite check).
       - name: Install uv
         uses: ./.github/actions/setup-python
         with:
           sync: "false"
 
-      - name: Download the unnotarized DMG
+      - name: Download the unnotarized app
         uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.artifact }}-unnotarized
+          name: macos-core-unnotarized
           path: dmg/
           run-id: ${{ inputs.run_id || github.run_id }}
           github-token: ${{ github.token }}
 
-      # Core and Container: notarize and staple the .app first, so it carries its own ticket and
+      # Notarize and staple the .app first, so it carries its own ticket and
       # launches offline once copied out of the DMG; then make the DMG from the stapled .app.
       - name: Notarize and staple the app
-        if: ${{ matrix.app_edition != '' }}
         env:
           APPLE_NOTARYTOOL_APPLE_ID: ${{ secrets.APPLE_NOTARYTOOL_APPLE_ID }}
           APPLE_NOTARYTOOL_PASSWORD: ${{ secrets.APPLE_NOTARYTOOL_PASSWORD }}
           APPLE_NOTARYTOOL_TEAM_ID: ${{ secrets.APPLE_NOTARYTOOL_TEAM_ID }}
         run: |
-          tar -xf "dmg/stage-${{ matrix.app_edition }}.tar" -C packaging/macos
+          tar -xf "dmg/stage-core.tar" -C packaging/macos
           # The handoff keeps every signature intact, or it fails here, naming each file: the .app
-          # (codesign --verify --deep --strict) and, for Core, every Mach-O of the native runtime
+          # (codesign --verify --deep --strict) and every Mach-O of the native runtime
           # the DMG carries beside it (Developer ID, secure timestamp).
           chmod +x packaging/macos/build-dmg.sh
-          PROVISA_EDITION="${{ matrix.app_edition }}" packaging/macos/build-dmg.sh verify \
-            || { echo "::error::stage-${{ matrix.app_edition }}.tar does not verify after the handoff (the files are named above)"; exit 1; }
+          packaging/macos/build-dmg.sh verify \
+            || { echo "::error::stage-core.tar does not verify after the handoff (the files are named above)"; exit 1; }
           chmod +x packaging/macos/notarize-dmg.sh
           packaging/macos/notarize-dmg.sh --app packaging/macos/Provisa.app
 
       - name: Build the DMG from the stapled app
-        if: ${{ matrix.app_edition != '' }}
-        env:
-          PROVISA_EDITION: ${{ matrix.app_edition }}
         run: |
           chmod +x packaging/macos/build-dmg.sh
           packaging/macos/build-dmg.sh dmg
-          mv "packaging/macos/dist/${{ matrix.built_dmg }}" "dmg/${{ matrix.dmg }}"
+          mv "packaging/macos/dist/Provisa.dmg" "dmg/${{ needs.metadata.outputs.dmg_name }}"
 
       - name: Notarize and staple
         env:
@@ -167,15 +134,15 @@ jobs:
           APPLE_NOTARYTOOL_TEAM_ID: ${{ secrets.APPLE_NOTARYTOOL_TEAM_ID }}
         run: |
           chmod +x packaging/macos/notarize-dmg.sh
-          packaging/macos/notarize-dmg.sh "dmg/${{ matrix.dmg }}"
+          packaging/macos/notarize-dmg.sh "dmg/${{ needs.metadata.outputs.dmg_name }}"
 
       # A dry run keeps it in the run (its only home); a release attaches it to the draft directly.
       - name: Upload notarized DMG artifact
         if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}-dist
-          path: "dmg/${{ matrix.dmg }}"
+          name: macos-core-dist
+          path: "dmg/${{ needs.metadata.outputs.dmg_name }}"
           if-no-files-found: error
           # A release publishes its dry run's: kept while it waits on its known issues.
           retention-days: 5
@@ -185,7 +152,7 @@ jobs:
         uses: ./.github/actions/attach-release-assets
         with:
           tag: ${{ inputs.version }}
-          files: "dmg/${{ matrix.dmg }}"
+          files: "dmg/${{ needs.metadata.outputs.dmg_name }}"
 
       # By hand, and only when asked: the release of `version` takes the notarized DMG in place of
       # the one it has.
@@ -193,4 +160,4 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.attach }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ inputs.version }}" "dmg/${{ matrix.dmg }}" --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ inputs.version }}" "dmg/${{ needs.metadata.outputs.dmg_name }}" --clobber --repo "${{ github.repository }}"

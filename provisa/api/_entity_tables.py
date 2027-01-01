@@ -433,6 +433,15 @@ async def blocks(name: str, domains: list[str]) -> list[dict]:
     return await read_blocks(entity_store(state, f"blocks of {name}"), name, domains)
 
 
+async def held_hub_rows(name: str, domains: list[str]) -> list[dict]:
+    """REQ-2375: entity ``name``'s held hub rows in the held tables of ``domains``, read as the
+    system."""
+    from provisa.api.app import state
+    from provisa.entities.runner import read_held
+
+    return await read_held(entity_store(state, f"held hub rows of {name}"), name, domains)
+
+
 async def crosswalk_refusals(name: str, domains: list[str]) -> list[dict]:
     """REQ-2281 (amended 2026-12-24): the rows of the MDM crosswalk tables naming entity ``name``
     that are not applied, in the observation tables of ``domains``, read as the system."""

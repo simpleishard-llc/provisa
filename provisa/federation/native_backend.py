@@ -62,7 +62,7 @@ from provisa.security.source_errors import SourceBatches, source_errors, told_st
 _tracer = _get_tracer(__name__)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     import pyarrow as pa
     from sqlalchemy.engine import URL
@@ -350,18 +350,20 @@ class NativeEngineBackend(EngineBackend):
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         """A deleted source's attaches go with it: one left to a server that has gone fails every
         catalog listing the runtime makes for other sources. Its tables are forgotten, so one
-        registered again under the same id is attached anew. Bound to the walks of ``state``'s
-        workers, as a release is: an engine with no lock of its own drops in each catalog's turn
-        (``attach_connection.one_at_a_time``)."""
+        registered again under the same id is attached anew. They are forgotten first: where the
+        engine cannot be reached its removal raises, and the next statement that reads the source
+        attaches it again, removing what is left of another connection (``_let_go``). Bound to the
+        walks of ``state``'s workers, as a release is: an engine with no lock of its own drops in
+        each catalog's turn (``attach_connection.one_at_a_time``)."""
         from provisa.api.org_runtime import attaching_of
 
         del catalog_name
         runtime = self._store_runtime()
         # no walk attaches it again while it goes
         with self._walk_lock, attaching(attaching_of(state)):
+            self._forget(lambda key: key[1] == source_id, "its attach was dropped")
             if hasattr(runtime, "drop_source"):
                 runtime.drop_source(source_id)
-            self._forget(lambda key: key[1] == source_id, "its attach was dropped")
             for held in [k for k in self._connections if k[1] == source_id]:
                 del self._connections[held]
                 redaction.release(self._opened_with(*held))
@@ -400,15 +402,13 @@ class NativeEngineBackend(EngineBackend):
         redaction.release(self._opened_with(catalog, source_id))
 
     def _forget(self, match: Callable[[tuple[str, str, str, str]], bool], why: str) -> None:
-        """Forget every table of ``match``, keeping ``why`` for each that was attached. The walk
-        that attached them still stands for its registry state: the next statement that reads one
-        attaches it again. Caller holds ``_walk_lock``."""
-        dropped = {key for key in self._attached if match(key)}
+        """Forget every table of ``match``, keeping ``why`` for each that was attached or whose
+        attach had failed. The walk that tried them still stands for its registry state: the next
+        statement that reads one attaches it again. Caller holds ``_walk_lock``."""
+        dropped = {key for key in (*self._attached, *self._failed) if match(key)}
         held_sets = [self._attached, self._detached, self._starting]
         for held in [*held_sets, *(walk.refused for walk in self._walks.values())]:
             held.difference_update({key for key in held if match(key)})
-        for key in [key for key in self._failed if match(key)]:
-            del self._failed[key]
         self._failed.update(dict.fromkeys(dropped, why))
 
     # -- runtime (subclass hook) ----------------------------------------------
@@ -1659,17 +1659,23 @@ class NativeEngineBackend(EngineBackend):
         if broker is not None:
             yield StoreBrokerSession(broker)
             return
-        session = self._cache_session(
-            rt.connection, dialect=self.dialect, placeholder=self._cache_bind_placeholder
-        )
-        # Every runtime declares the lock its run() holds on this connection (``connection_lock``),
-        # and the session is held under it: a runtime whose run() shares one DBAPI connection
-        # across executor threads (SqlAlchemyFederationRuntime: PyMySQL's connection is not
-        # shareable between threads, and two statements in flight on it put its replies out of
-        # sequence and close its socket, REQ-1912, REQ-2236) declares that lock; the others declare
-        # none. A runtime that declares nothing raises AttributeError naming the attribute.
+        with self._cache_connection(rt) as conn:
+            yield self._cache_session(
+                conn, dialect=self.dialect, placeholder=self._cache_bind_placeholder
+            )
+
+    @contextmanager
+    def _cache_connection(self, rt: Any) -> Iterator[Any]:
+        """The connection the cache terminal's session runs on: the runtime's own.
+
+        Every runtime declares the lock its run() holds on this connection (``connection_lock``),
+        and the session is held under it: a runtime whose run() shares one DBAPI connection
+        across executor threads (SqlAlchemyFederationRuntime: PyMySQL's connection is not
+        shareable between threads, and two statements in flight on it put its replies out of
+        sequence and close its socket, REQ-1912, REQ-2236) declares that lock; the others declare
+        none. A runtime that declares nothing raises AttributeError naming the attribute."""
         with rt.connection_lock:
-            yield session
+            yield rt.connection
 
     def _materialize_store_ref(self, state: Any) -> str | None:
         """A native engine's source exposure is not itself a durable catalog, so API results a source

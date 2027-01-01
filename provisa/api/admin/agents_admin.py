@@ -50,8 +50,8 @@ What their owners define, for a holder of ``agent_rw`` in the agent's domain:
 * ``PUT    /admin/agent-definitions/{name}`` -- create the agent, or replace its definition. A
   command it features lies in one of its domains, or the save is refused naming both.
 * ``DELETE /admin/agent-definitions/{name}``
-* ``POST   /admin/agent-definitions/{name}/pin`` -- put an answer of the conversation on its page,
-  as a data widget that reads the query the answer came from.
+* ``POST   /admin/agent-definitions/{name}/pin`` -- put an answer of the conversation on its page
+  and among its results, which the conversation changes.
 
 An agent is offered to a signed-in person, since it acts for whoever starts it. An org's public
 visitor is refused as anyone not signed in is; a deployment with no sign-in answers its one caller.
@@ -78,13 +78,14 @@ from pydantic.alias_generators import to_camel
 from provisa.agents import ask_your_data, widgets
 from provisa.agents.as_command import command_of, withheld
 from provisa.agents.contract import (
+    ANY_JOIN,
     LANGUAGES,
+    SQL_CYPHER,
     STRICT,
     WIDGETS,
     AgentContract,
     AgentSetting,
     LayoutBlock,
-    Source,
     View,
     contract_of,
     describe,
@@ -92,6 +93,7 @@ from provisa.agents.contract import (
     is_headless,
     plain_layout,
     setting_refusal,
+    settings_for,
     settings_of,
     values_in_force,
 )
@@ -200,12 +202,15 @@ class WidgetRowsBody(BaseModel):
 
 
 class PinBody(BaseModel):
-    """An answer pinned to an agent's page: the widget that draws it and the query it came from."""
+    """An answer put on an agent's page: the widget that draws it, the query it came from, the
+    question it answered, and the result of the agent it is, where it is one already."""
 
     model_config = ConfigDict(extra="forbid")
 
     widget: Literal["number", "chart", "table"]
     sql: str = Field(min_length=1)
+    question: str = Field(min_length=1)
+    result: str | None = None
 
 
 def _db() -> Any:
@@ -241,18 +246,19 @@ def _offer_answer(request: Request, offer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _fixed(request: Request) -> dict[str, Any]:
-    """The setting values the caller's role leaves no choice of: a role that may not bypass the
-    relationship guard follows the model's definitions strictly (REQ-603), and no query is written
-    beside the one that answers for a role that is shown none (REQ-2469)."""
+    """The setting values the caller's role leaves no choice of: no query is written beside the
+    one that answers for a role that is shown none (REQ-2469)."""
+    if has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
+        return {}
+    return {LANGUAGES: []}
+
+
+def _settings(request: Request, held: Mapping[str, Any]) -> list[AgentSetting]:
+    """The settings of the stored agent ``held`` as the caller's role is offered them (REQ-603)."""
     from provisa.api.app import state
     from provisa.nl.runner import nl_may_bypass
 
-    fixed: dict[str, Any] = {}
-    if not nl_may_bypass(acting_role_of_request(request), state):
-        fixed[STRICT] = True
-    if not has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
-        fixed[LANGUAGES] = []
-    return fixed
+    return settings_for(settings_of(held), nl_may_bypass(acting_role_of_request(request), state))
 
 
 def _reach(request: Request) -> Reach:
@@ -356,7 +362,7 @@ async def _served(request: Request, held: dict[str, Any]) -> ServedAgent:
         agent=held,
         domains=tuple(offer["domains"]),
         commands=commands,
-        settings=values_in_force(settings_of(held), offer["domains"], kept, _fixed(request)),
+        settings=values_in_force(_settings(request, held), offer["domains"], kept, _fixed(request)),
     )
 
 
@@ -737,7 +743,7 @@ async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Of
         layout = [b for b in layout if not _of_queries(b)]
     return _Offered(
         contract_of(held),
-        settings_of(held),
+        _settings(request, held),
         layout,
         held["views"],
         offer["domains"],
@@ -790,6 +796,15 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
             values = {k: v for k, v in before.items() if k in parts.fixed} | {
                 k: v for k, v in body.values.items() if k not in parts.fixed
             }
+            # REQ-603: likewise any join, which a role that may not use it is shown as the choice
+            # below it: saved unchanged, it is still what they chose.
+            offered_it = any(ANY_JOIN in s.options for s in parts.settings if s.name == STRICT)
+            if (before.get(STRICT), values.get(STRICT), offered_it) == (
+                ANY_JOIN,
+                SQL_CYPHER,
+                False,
+            ):
+                values[STRICT] = ANY_JOIN
             await agent_repo.keep_values(conn, name, person, values)
     return parts.page(name, values)
 
@@ -846,9 +861,10 @@ async def widget_rows(request: Request, name: str, at: int, body: WidgetRowsBody
 
 @router.post("/agent-definitions/{name}/pin")
 async def pin_answer(request: Request, name: str, body: PinBody) -> dict:
-    """Put an answer of the conversation on the agent's page, for whoever may change the agent: a
-    data widget that reads the query the answer came from whenever the page opens (REQ-2465). An
-    agent with no layout of its own keeps its plain page, with the answer under it."""
+    """Put an answer of the conversation on the agent's page, for whoever may change the agent, as
+    one of its results: it opens on the rows of the query the answer came from, and a message
+    changes it with the others (REQ-2465). An agent with no layout of its own keeps its plain page,
+    and one that declared no result keeps its answer in text."""
     from provisa.core.models import Agent
     from provisa.core.repositories import agent as agent_repo
 
@@ -857,14 +873,21 @@ async def pin_answer(request: Request, name: str, body: PinBody) -> dict:
         async with conn.transaction():
             held = _defined_by_caller(request, name, await agent_repo.get(conn, name))
             laid_out = [LayoutBlock.model_validate(b) for b in held["layout"]]
-            layout = laid_out if laid_out else plain_layout(contract_of(held), settings_of(held))
-            pinned = LayoutBlock(
-                widget=body.widget,
-                parameters={"source": Source(kind="query", sql=body.sql).model_dump()},
-            )
+            contract = contract_of(held)
+            layout = laid_out if laid_out else plain_layout(contract, settings_of(held))
+            try:
+                contract, layout = widgets.with_answer(
+                    contract, layout, body.widget, body.sql, body.question, body.result
+                )
+            except ValueError as exc:
+                raise ApiError(422, "agents.invalid", str(exc), reason=str(exc)) from exc
             try:
                 agent = Agent.model_validate(
-                    {**held, "layout": [b.model_dump() for b in [*layout, pinned]]}
+                    {
+                        **held,
+                        "contract": contract.model_dump(),
+                        "layout": [b.model_dump() for b in layout],
+                    }
                 )
             except ValidationError as exc:
                 reason = "; ".join(str(e["msg"]) for e in exc.errors())

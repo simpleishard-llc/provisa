@@ -1190,8 +1190,8 @@
         "description": "一家户外装备商的网店和客服台运行在这个 PostgreSQL 数据库之上的 Hasura v2 上：客户、产品目录、订单及其明细，并为客户、客服人员和分析师设置了角色。团队将应用迁移到 Provisa，并在相同规则下，将销售团队的 Salesforce 账户与订单并列使用。"
       },
       "hasuramigrationImport": {
-        "title": "一次导入，即可运行",
-        "description": "Admin › Import 读取了应用的 Hasura 元数据导出，并在应用任何内容之前显示了它变成了什么。<strong>原样沿用</strong>：表、它们的自定义名称、每一个关系，以及 select、insert、update 和 delete 权限，分别成为行规则、列限制和写入限制。<strong>映射到更好的 Provisa 功能</strong>，每项都说明原因：继承的角色、作为命令的 action、作为表变更触发器的事件触发器、会话变量及提供它的 claim。<strong>需手动重做</strong>，每项都说明该做什么：计算字段和触发器重试。"
+        "title": "一次迁移，即可运行",
+        "description": "Admin › 迁移 读取了应用的 Hasura 元数据导出，并在应用任何内容之前显示了它变成了什么。<strong>原样沿用</strong>：表、它们的自定义名称、每一个关系，以及 select、insert、update 和 delete 权限，分别成为行规则、列限制和写入限制。<strong>映射到更好的 Provisa 功能</strong>，每项都说明原因：继承的角色、作为命令的 action、作为表变更触发器的事件触发器、会话变量及提供它的 claim。<strong>需手动重做</strong>，每项都说明该做什么：计算字段和触发器重试。"
       },
       "hasuramigrationTables": {
         "title": "应用所认识的表",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "未经改动的订单历史",
-        "description": "Ana 是一位客户。她的令牌带有 <strong>x-hasura-user-id: 1</strong>，Provisa 把这个声明读作会话值 <strong>hasura_user_id</strong>，导入的行规则就拿它来比较。角色选择器现在是 <strong>ana</strong>。商店的订单历史查询完全按照应用发给 Hasura 的样子运行：根字段 <strong>orders</strong>、Hasura 的列名、它的 order_by，以及关系 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身份运行，它返回她的四张订单，不包含任何其他人的订单。"
+        "description": "Ana 是一位客户。她的令牌带有 <strong>x-hasura-user-id: 1</strong>，Provisa 把这个声明读作会话值 <strong>hasura_user_id</strong>，迁移过来的行规则就拿它来比较。角色选择器现在是 <strong>ana</strong>。商店的订单历史查询完全按照应用发给 Hasura 的样子运行：根字段 <strong>orders</strong>、Hasura 的列名、它的 order_by，以及关系 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身份运行，它返回她的四张订单，不包含任何其他人的订单。"
       },
       "hasuramigrationProfile": {
         "title": "按键读取",
-        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原样运行，带着自定义名称 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了计算字段 <strong>full_name</strong>：它是界面拼接起来的两个名字，导入时将其列为需要手动重建的项目。行规则仍将 Ana 限制在她自己的那一行。"
+        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原样运行，带着自定义名称 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了计算字段 <strong>full_name</strong>：它是界面拼接起来的两个名字，迁移时将其列为需要手动重建的项目。行规则仍将 Ana 限制在她自己的那一行。"
       },
       "hasuramigrationSalesforce": {
         "title": "连接 Salesforce",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "再加一个关系",
-        "description": "<strong>BUYS_FOR</strong> 将客户连接到其 Salesforce 账户，与导入带来的关系一样获得批准。从这里起，在每个界面、每个角色的规则之下，账户与每个客户都只隔一个字段。"
+        "description": "<strong>BUYS_FOR</strong> 将客户连接到其 Salesforce 账户，与迁移带来的关系一样获得批准。从这里起，在每个界面、每个角色的规则之下，账户与每个客户都只隔一个字段。"
       },
       "hasuramigrationSupportScreen": {
         "title": "订单及其账户",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "按行业统计的收入",
-        "description": "分析师可以读取订单总额和账户链接，但看不到姓名或电子邮件，也永远看不到已取消的订单。这就是导入带过来的行规则和列列表。SQL 浏览器现在以 <strong>analyst</strong> 的身份运行。一条横跨商店和 Salesforce 的 SQL 语句：按每个订单背后账户的行业统计收入。分析师的规则与在 GraphQL 中一样适用：已取消的订单被排除，也不会读取姓名或电子邮件。"
+        "description": "分析师可以读取订单总额和账户链接，但看不到姓名或电子邮件，也永远看不到已取消的订单。这就是迁移带过来的行规则和列列表。SQL 浏览器现在以 <strong>analyst</strong> 的身份运行。一条横跨商店和 Salesforce 的 SQL 语句：按每个订单背后账户的行业统计收入。分析师的规则与在 GraphQL 中一样适用：已取消的订单被排除，也不会读取姓名或电子邮件。"
       },
       "hasuramigrationRecap": {
         "title": "你所看到的",
-        "description": "Hasura 应用一步即完成导入并立即可用，包括其表、名称、关系、角色、行规则、写入权限、动作和触发器。它的查询未经改动即可运行，规则也一样。再加一个关系，应用即可将 Salesforce 账户与订单并列读取，无需保持任何同步。"
+        "description": "Hasura 应用一步即完成迁移并立即可用，包括其表、名称、关系、角色、行规则、写入权限、动作和触发器。它的查询未经改动即可运行，规则也一样。再加一个关系，应用即可将 Salesforce 账户与订单并列读取，无需保持任何同步。"
       },
       "reproduceScenario": {
         "title": "这个演示讲什么",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "迁移 Hasura 应用",
-        "summary": "一个 Hasura v2 商店一步导入，查询未经改动即可运行，然后在同样的规则下与销售团队的 Salesforce 账户连接起来。"
+        "summary": "一个 Hasura v2 商店一步迁移，查询未经改动即可运行，然后在同样的规则下与销售团队的 Salesforce 账户连接起来。"
       },
       "reproduce": {
         "title": "复现一份报告",

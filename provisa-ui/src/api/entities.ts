@@ -250,6 +250,8 @@ export interface EntitySummary {
   blocking_keys: string[] | null;
   /** REQ-2374: the most rows a block may hold and still be compared. */
   block_size_limit: number;
+  /** REQ-2375: the most rows a hub row may gather and still be merged. */
+  hub_size_limit: number;
   owner: string | null;
   created_at: string | null;
   /** REQ-2281 (amended 2026-12-04): its class term's domains, which the navbar Domains filter
@@ -472,6 +474,11 @@ export interface GoldenRecordView {
   refresh_interval: number;
   /** REQ-2281 (amended 2026-12-25): the relationships made with it that the caller reads. */
   relationships: GoldenRelationship[];
+  /** REQ-2281: the columns the entity no longer has, kept empty for what uses them; `others` counts
+   * the users the caller may not read. */
+  kept: { column: string; used_by: string[]; others: number }[];
+  /** How many more it keeps that the caller is not served (REQ-2152). */
+  kept_hidden: number;
 }
 
 /** A generated relationship of an adopted view: its Cypher type and the tables it joins. */
@@ -557,6 +564,7 @@ export const updateEntity = (
     /** null blocks by the roles' defaults. */
     blocking_keys?: string[] | null;
     block_size_limit?: number;
+    hub_size_limit?: number;
     canonical?: EntityCanonical[];
     closed?: boolean;
     /** REQ-2281 (amended 2026-12-07): the rule per attribute name, replacing those chosen. */
@@ -727,6 +735,45 @@ export const fetchCrosswalkRefusals = (domains: ReadonlySet<string> | null) =>
   call<{ refusals: CrosswalkRefusal[]; hidden_count: number }>(
     "fetchCrosswalkRefusals",
     `/admin/entities/crosswalk-refusals${selectedDomainsQuery(domains)}`,
+  );
+
+/** REQ-2375: what a steward decided of a held hub row: merge it, or keep its rows apart. */
+export type HeldDecision = "release" | "apart";
+
+/** REQ-2375: a hub row held for a steward in place of being merged: the rows it would gather, the
+ * limit, the domains it gathers from with a name in each (null: none there), and the identifiers of
+ * one kind it gathers from one domain. ``decision`` is null while it waits. */
+export interface HeldHubRow {
+  entity: string;
+  hub_key: string;
+  size: number;
+  size_limit: number;
+  domains: { domain_id: string; name: string | null }[];
+  identifiers: {
+    domain_id: string;
+    key_space: string;
+    source_table: string;
+    source_column: string;
+    raw_value: string;
+  }[];
+  decision: HeldDecision | null;
+  decided_by: string | null;
+}
+
+/** REQ-2375 (Context Health): every held hub row the caller may be shown, decided or not; the others
+ * still waiting are counted in ``hidden_count``. */
+export const fetchHeldHubRows = (domains: ReadonlySet<string> | null) =>
+  call<{ held: HeldHubRow[]; hidden_count: number }>(
+    "fetchHeldHubRows",
+    `/admin/entities/held${selectedDomainsQuery(domains)}`,
+  );
+
+/** Release a held hub row or keep it apart, from the entity's next refresh on. */
+export const decideHeldHubRow = (name: string, hubKey: string, decision: HeldDecision) =>
+  call<{ entity: string; hub_key: string; decision: HeldDecision }>(
+    "decideHeldHubRow",
+    `/admin/entities/${encodeURIComponent(name)}/held/${encodeURIComponent(hubKey)}`,
+    { method: "PUT", body: JSON.stringify({ decision }) },
   );
 
 /** REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as

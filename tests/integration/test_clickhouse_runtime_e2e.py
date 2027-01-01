@@ -271,7 +271,7 @@ async def test_a_keys_rows_replaced_with_none_are_read_back_as_gone(monkeypatch)
     engine = build_clickhouse_engine()
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: rt)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: rt)
-    state = SimpleNamespace(view_sql_map={}, active_org_id="acme")
+    state = SimpleNamespace(view_sql_map={}, active_org_id="acme", source_types={})
     runtime = EngineRuntime(engine, state)
     state.federation_engine = runtime
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)

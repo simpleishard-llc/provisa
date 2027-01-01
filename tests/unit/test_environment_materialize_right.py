@@ -294,6 +294,16 @@ async def test_a_golden_record_brought_in_materialized_is_asked_for(moves):
     await _refused(moves, "deploy", "manager", f"{golden['table_name']} (entities, sales)")
 
 
+async def test_a_view_generated_no_more_is_asked_for_as_a_new_one(moves):
+    """REQ-2281: a merge that ends a view's generation makes it a person's own, its SQL the same."""
+    entity = {"entity": "party", "made_by": "ann", "made_at": "2026-12-30T10:00:00+00:00"}
+    generated = _view(golden_record=entity)
+    await moves.hold([generated], [_view()])
+    await _refused(moves, "merge", "manager", "v_new (sales)")
+    await moves.through("merge", "sales_materializer")
+    assert "golden_record" not in _brought(await moves.model())
+
+
 async def test_a_view_applying_a_column_transform_is_asked_for_undeclared(moves):
     """It is landed, declared materialized or not (REQ-2131), so its registration asks too."""
     for store in (moves.prod, moves.dev):

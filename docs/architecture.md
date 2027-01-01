@@ -136,7 +136,7 @@ flowchart TD
 | **Materialize** | Source has no federation connector; fetch and cache to S3/PG first |
 | **Mutation** | A write: the source's own driver when it has one; otherwise the engine, through a connector that writes the source |
 
-Routing consumes the output of the post-governance optimization stage, never the pre-optimization governed SQL. Governance may ADD sources (RLS subquery predicates); the optimization stage may REMOVE them (hot-table VALUES-CTE inlining, API-cache rewrites, union-branch pruning). A federated query that collapses to a single live source after inlining is therefore re-routed as direct.
+Routing consumes the output of the post-governance optimization stage. Governance may ADD sources (RLS subquery predicates); the optimization stage may REMOVE them (hot-table VALUES-CTE inlining, API-cache rewrites, union-branch pruning). A federated query that collapses to a single live source after inlining is therefore re-routed as direct.
 
 ### Multi-Root Queries
 
@@ -188,7 +188,7 @@ The optimized stage rewrites the governed statement in ways that hold on every e
 
 ### Plan and route
 
-Landing on the federation engine is the default; routing reads the optimized sources, never the governed ones. A statement runs directly on its source only when it passes all six gates in order. The first gate it fails names the reason.
+Landing on the federation engine is the default, and routing reads the optimized sources. A statement runs directly on its source only when it passes all six gates in order. The first gate it fails names the reason.
 
 | Gate | What it checks |
 |---|---|
@@ -361,7 +361,7 @@ Credentials for cloud storage travel in the source's `federation_hints` (see [So
 
 ### Columnar materialization writes
 
-`Connection.bulk_copy` in `provisa/core/database.py` chooses the fastest bulk-ingest path per store dialect: binary `COPY` (asyncpg `copy_records_to_table`) for PostgreSQL stores, and a single `executemany` prepared statement for all other relational stores. The DuckDB embedded store lands through `land_duckdb_native` in `store_connection.py`: one `executemany` call for the whole batch, never a per-row loop.
+`Connection.bulk_copy` in `provisa/core/database.py` chooses the fastest bulk-ingest path per store dialect: binary `COPY` (asyncpg `copy_records_to_table`) for PostgreSQL stores, and a single `executemany` prepared statement for all other relational stores. The DuckDB embedded store lands through `land_duckdb_native` in `store_connection.py`: one `executemany` call for the whole batch.
 
 ## Large Result Redirect
 
@@ -795,7 +795,7 @@ A role names the roles it inherits from in `parents`, in order. At runtime build
 
 **Properties.** A property (rate limit, `max_rows`, a session value) comes from the role itself, or else from the first ancestor that sets it, searched depth-first in declared parent order.
 
-A parent role must exist, be named once, not be the role itself, and not close a cycle. A role other roles inherit from cannot be deleted until all child roles are reparented.
+A parent role must exist and be named once. A role can't be its own parent, directly or through a cycle. A role other roles inherit from cannot be deleted until all child roles are reparented.
 
 The standard roles are defined in `core/standard_roles.yaml`, written into every model schema on each `init_schema` (`db.assert_standard_roles`) and refused by the admin surfaces and the config loader. Each is one job: `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` and `platform_admin`. A request acts with the roles it names, each checked as assigned in the environment it is served by; several roles act as one meta-role, the union of their rights (`security/meta_role.py`). Because roles and assignments are rows in each environment's schema, what a person may do in an environment comes only from what is assigned there, and no environment overrides a right. The sandbox role a "Try it Out" visitor holds is a union of standard roles; the visitor reads a copied demo's columns through the grants that name `viewer` or `data_steward`, which the sandbox inherits.
 

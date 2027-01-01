@@ -52,9 +52,10 @@ NOTICE_SETTING = "auth.role_grant_notice_days"
 _t = user_role_assignments
 
 
-def in_force() -> Any:
-    """The grants held now: no expiry, or one still ahead."""
-    return or_(_t.c.expires_at.is_(None), _t.c.expires_at > func.now())
+def in_force(grants: Any = _t) -> Any:
+    """The grants held now: no expiry, or one still ahead. ``grants``: the assignments table as the
+    statement addresses it."""
+    return or_(grants.c.expires_at.is_(None), grants.c.expires_at > func.now())
 
 
 def _latest(held: Any, given: Any) -> Any:

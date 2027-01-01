@@ -70,7 +70,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import takewhile
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
@@ -933,15 +933,44 @@ async def read_copies(state: Any) -> None:
     if state.federation_engine.dialect == "postgres":
         async with runtime.tenant_db.acquire() as conn:
             copies = await replica_state.copies_indexes(conn, state)
-    _put(runtime, copies=copies)
+    _put_from(runtime, lambda _held: {"copies": copies}, lambda changed: _copied(state, changed))
     runtime.index_stamp = stamp
+
+
+def _copied(state: Any, addresses: Collection[tuple[str, str]]) -> set[int] | None:
+    """The registered tables whose copies are at ``addresses``. None when one is no table's own: a
+    stored view's answers reads of the tables it is built from, which do not name it. Every view is
+    a table of the derived source, and an entity view is stored at the replica address of its own
+    registration (``entities.views.stored_target``)."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    backend = state.federation_engine.engine.backend
+    left, found = set(addresses), set()
+    for table in state.tables:
+        if table["source_id"] == DERIVED_SOURCE_ID:
+            continue
+        at = backend.replica_address(
+            state,
+            source_id=table["source_id"],
+            schema_name=table["schema_name"],
+            table_name=table["table_name"],
+        )
+        if (at.schema, at.table) in addresses:
+            left.discard((at.schema, at.table))
+            found.add(int(table["id"]))
+    return None if left else found
 
 
 def _put(runtime: OrgRuntime, **read: Any) -> None:
     _put_from(runtime, lambda _held: read)
 
 
-def _put_from(runtime: OrgRuntime, reading: Callable[[SourceIndexes], dict[str, Any]]) -> None:
+def _put_from(
+    runtime: OrgRuntime,
+    reading: Callable[[SourceIndexes], dict[str, Any]],
+    copied: Callable[[Collection[tuple[str, str]]], set[int] | None] = lambda _changed: None,
+) -> None:
+    """``copied``: the tables whose copies are at the addresses it is given (:func:`_copied`)."""
     with _replacing:
         held = runtime.source_indexes
         read = reading(held)
@@ -963,13 +992,21 @@ def _put_from(runtime: OrgRuntime, reading: Callable[[SourceIndexes], dict[str, 
         if "copies" in changed:
             turns[_COPIES] = turns.get(_COPIES, 0) + 1
         runtime.source_indexes = replace(held, **changed, turns=turns)
-    # REQ-2404: once in force. The copies' indexes state the engine's reads, whatever their source,
-    # and what a file declares decides its reads' route; the rest, its own source's direct reads.
+    # REQ-2404: once in force. A copy's indexes state the engine's reads of its table, and what a
+    # file declares decides its reads' route; the rest, its own source's direct reads.
     # A runtime no request reads yet has decided nothing (``OrgRuntime.__setattr__``).
-    if runtime.served and (declares or "copies" in changed):
-        model_epochs.moved()
-    elif runtime.served and moved and runtime.env == PROD:
-        model_epochs.sources_moved(runtime.org_id, moved)
+    if runtime.served:
+        tables: set[int] | None = set()
+        if "copies" in changed:
+            was, now = held.copies, changed["copies"]
+            tables = copied({at for at in now.keys() | was.keys() if now.get(at) != was.get(at)})
+        if declares or tables is None:
+            model_epochs.moved()
+        else:
+            if tables:
+                model_epochs.tables_moved(tables)
+            if moved and runtime.env == PROD:
+                model_epochs.sources_moved(runtime.org_id, moved)
     if declares:
         # REQ-1660: a route rests on what the file declares, and is kept by the model's version.
         from provisa.api.app import next_schema_version

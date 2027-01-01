@@ -65,6 +65,8 @@ export interface HowAnswered {
   tables: string[];
   /** The two columns each join equates; null columns where it relates them by another condition. */
   joins: Record<"left" | "right", { table: string; column: string | null }>[];
+  /** The columns the role is served that the answer leaves out, by table. */
+  left_out: { table: string; columns: string[] }[];
   /** REQ-2473: the ontology terms the answer used, and what each was taken to mean. */
   terms: {
     name: string;
@@ -231,4 +233,6 @@ export type ChatEvent =
   | AwaitingEvent
   | { type: "error"; error: string; action?: { label: string; route: string } }
   | { type: "usage" }
-  | { type: "done" };
+  /** `prior_messages`: the answer's tool rounds the server ran by itself; left out, there are
+   *  none. They go before the answer's text when the conversation is sent again. */
+  | { type: "done"; prior_messages?: RawTurn[] };

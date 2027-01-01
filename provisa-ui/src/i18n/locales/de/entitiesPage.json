@@ -191,7 +191,6 @@
       "accepted": "Hinzugefügte Aliasse: {{count}}.",
       "declined": "Abgelehnte Aliasse: {{count}}.",
       "empty": "Keine Alias-Vorschläge.",
-      "hidden": "Für Ihre Rolle ausgeblendet: {{count}}",
       "signal": {
         "match": "Trefferbewertung",
         "similarity": "Namensähnlichkeit",
@@ -202,7 +201,8 @@
         "fuzzy": "{{column}} (ähnlicher Treffer)",
         "column": "{{column}} (Alias zweier Namen)",
         "mention": "Gescannter Text"
-      }
+      },
+      "hidden": "Für Ihre Rolle ausgeblendet: {{count}}"
     },
     "foundNames": {
       "title": "Im Text gefundene Namen",
@@ -262,6 +262,10 @@
     "definitionGenerated": "Generiert",
     "textSource": "im Text gefundene Namen",
     "textSourceOf": "In gescanntem Text gefundene Namen sind Datensätze dieser Entität: {{type}}.",
-    "textHandling": "Umgang mit im Text gefundenen Namen"
+    "textHandling": "Umgang mit im Text gefundenen Namen",
+    "goldenKept": "Die Spalte {{column}} ist leer: Die Entität hat sie nicht mehr. Sie bleibt erhalten, weil sie verwendet wird von: {{users}}",
+    "goldenKeptOthers": "Objekte, die Sie nicht sehen können ({{count}})",
+    "hubSizeLimitLabel": "Grenze für Zusammenführungen",
+    "hubSizeLimitHelp": "Zeilen, die zu einem Datensatz mit mehr Zeilen als diesen zusammengeführt würden, bleiben getrennt und werden unter Context Health aufgeführt, wo ein Steward sie freigibt oder getrennt hält."
   }
 }

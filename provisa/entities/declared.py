@@ -40,6 +40,7 @@ from provisa.entities import groundings, store
 from provisa.entities.reading import in_one_reading
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
+    DEFAULT_HUB_SIZE_LIMIT,
     ENTITIES_DOMAIN_ID,
     KEY_ROLE,
     SUPERSEDED_ROLES,
@@ -113,6 +114,35 @@ async def _grounded_to(conn: "Connection", table_id: int, column: str) -> int | 
     return None if row is None else row.term_id
 
 
+async def _move(
+    conn: "Connection", entity_term: int, table_id: int, column: str, held: int, target: int
+) -> None:
+    """Move the column's ref from ``held`` to ``target``, the term its declaration names, or to
+    the Class that has it by derivation (REQ-2141), which no hand moves a ref to or from:
+
+    * ``target`` is where derivation puts it, and ``held`` a term it was on before: its table was
+      of another Class, or it was no key, when an earlier configuration was applied;
+    * it is a key of a Class that is a kind of the entity, which it feeds from there as declared.
+      A column becomes a key after a configuration naming a term of its own was written -- its
+      source declares it UNIQUE (REQ-2170), a relationship or a steward marks it -- and a demo's
+      every start applies that configuration again.
+
+    A key of any other Class would feed no source of the entity: its move is refused, naming it."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    if await glossary_repo.derived_term(conn, table_id, column) == target:
+        placed = target
+    else:
+        placed = await glossary_repo.key_class(conn, table_id, column, target)
+        if placed not in await groundings.kind_of_closure(conn, entity_term):
+            placed = None
+    if placed is None:
+        await groundings.move_grounding(conn, table_id, column, target)
+    elif placed != held:
+        await groundings.refuse_last_grounding(conn, table_id, column)
+        await glossary_repo.place_derived(conn, table_id, column, placed)
+
+
 async def _ground(
     conn: "Connection",
     entity: str,
@@ -144,11 +174,11 @@ async def _ground(
         # REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice is recorded where the
         # column is grounded.
         if grounding.term is not None and held != target:
-            await groundings.move_grounding(conn, table_id, grounding.column, target)
+            await _move(conn, term_id, table_id, grounding.column, held, target)
         await groundings.remove_role(conn, table_id, grounding.column, by=None)
         return
     if held != target:
-        await groundings.move_grounding(conn, table_id, grounding.column, target)
+        await _move(conn, term_id, table_id, grounding.column, held, target)
     await groundings.confirm_role(
         conn,
         table_id,
@@ -178,7 +208,7 @@ async def _canonical(
 def _settings(decl: "EntityBlockConfig") -> dict[str, Any]:
     """What :func:`store.update_entity` sets from the declaration: every setting, an unset one
     reset to the design's (no fuzzy matching, every equal name merging, the roles' blocking keys,
-    the design's block size limit)."""
+    the design's block and hub size limits)."""
     return {
         "normalization": decl.normalization or {},
         "disclosure": decl.disclosure,
@@ -193,6 +223,10 @@ def _settings(decl: "EntityBlockConfig") -> dict[str, Any]:
         # admin API's create does.
         "block_size_limit": (
             DEFAULT_BLOCK_SIZE_LIMIT if decl.block_size_limit is None else decl.block_size_limit
+        ),
+        # REQ-2375: as the block size limit.
+        "hub_size_limit": (
+            DEFAULT_HUB_SIZE_LIMIT if decl.hub_size_limit is None else decl.hub_size_limit
         ),
         "attribute_survivorship": decl.attribute_survivorship,
     }
@@ -236,6 +270,7 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
                 name_frequency_threshold=decl.name_frequency_threshold,
                 blocking_keys=decl.blocking_keys,
                 block_size_limit=settings["block_size_limit"],
+                hub_size_limit=settings["hub_size_limit"],
                 kind=decl.kind,
                 text_type=decl.text_type,
                 text_term=decl.text_term,
@@ -399,6 +434,7 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                 name_frequency_threshold=entity["name_frequency_threshold"],
                 blocking_keys=entity["blocking_keys"],
                 block_size_limit=entity["block_size_limit"],
+                hub_size_limit=entity["hub_size_limit"],
                 closed=bool(entity["closed"]),
                 attribute_survivorship=entity["attribute_survivorship"],
                 alias_lists=await _alias_lists(conn, entity),

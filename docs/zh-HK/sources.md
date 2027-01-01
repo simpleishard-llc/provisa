@@ -2,15 +2,16 @@
 
 ## 執行模型 {: #execution-model }
 
-每個查詢最終都要經過聯邦引擎，正是它令任何數據來源都能與其他數據來源聯結。數據來源怎樣到達那裏，取決於 Provisa 怎樣觸及它，據此每個數據來源歸入五組之一。
+每個查詢最終都要經過聯邦引擎，正是它令任何數據來源都能與其他數據來源聯結。數據來源怎樣到達那裏，取決於 Provisa 怎樣觸及它，據此每個數據來源歸入六組之一。
 
 | 類別 | 有直接驅動程式 | 有聯邦連接器 | 例子 |
 | --- | --- | --- | --- |
 | **可直接執行** | 是 | 是 | PostgreSQL、MySQL、MariaDB、SingleStore、SQL Server、Oracle、DuckDB |
-| **僅聯邦** | 否 | 是 | Redshift、Druid、Exasol、Hive、Iceberg、Delta Lake、Hive（S3 支援） |
+| **僅聯邦** | 否 | 是 | Redshift、Exasol、Hive、Iceberg、Delta Lake、Hive（S3 支援） |
 | **直接讀取（副本）** | 是 | 是 | Snowflake、Databricks、ClickHouse——驅動程式讀取數據並落地一份副本；查詢在啟用中的引擎裡針對該副本執行 |
 | **直接（無跨來源連接器）** | 是 | 否 | Athena——單一來源語句完整在 Athena 中執行；跨來源聯結會落地完整副本 |
-| **具體化 → 聯邦** | 否 | 否 | REST/OpenAPI、遠端 GraphQL、gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、GovData、SharePoint、Salesforce、ServiceNow、雲端資源清單、Splunk、Qdrant、Azure Cosmos DB, Logs, Google Workspace、Microsoft 365、QuickBooks Online |
+| **由 Provisa 即時讀取** | 否 | 由 Provisa 運行的讀取器 | REST/OpenAPI、遠端 GraphQL、OData、Power BI、Trino、Elasticsearch、Druid、Azure Cosmos DB、SharePoint、Salesforce、ServiceNow、Jira、雲端資源清單、Splunk、GovData |
+| **具體化 → 聯邦** | 否 | 否 | gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、Logs、Google Workspace、Microsoft 365、QuickBooks Online |
 
 **可直接執行**的數據來源經自己的驅動程式回答只涉及它們的查詢，耗時低於 100 毫秒，亦不經過聯邦引擎。它們保有完整的連接器，所以仍然經引擎與其他數據來源聯結。
 
@@ -19,6 +20,8 @@
 **直接讀取（副本）**的數據來源具備一個 DirectDriver，原生地自倉庫讀取（可行時以 Arrow 原生方式），並把一份副本落地到啟用中引擎的具體化儲存區。之後查詢針對該副本執行。見 [作為具名數據來源的倉庫](#warehouses-as-named-sources)。
 
 **直接（無跨來源連接器）**的數據來源具備一個 DirectDriver，在數據來源內完整執行單一來源語句，每個篩選條件、資料行與限制都會下推。它們沒有 Trino 連接器，所以當語句把其中一個與其他數據來源聯結時，驅動程式會讀取數據並落地一份副本，聯結在啟用中的引擎裏針對該副本執行。
+
+**由 Provisa 即時讀取**的數據來源，會經由 Provisa 為其運行的讀取器取用。讀取器使用 PostgreSQL 協定，因此 DuckDB、PostgreSQL 和 ClickHouse 引擎會像附加 PostgreSQL 數據庫一樣附加它，事前毋須複製任何數據。凡是數據來源能精確執行的篩選、欄位和行數限制，讀取器都會傳送給數據來源，其餘由引擎執行。在 Trino 引擎上，若 Trino 本身有該數據來源的連接器，例如 Elasticsearch 或 Druid，便經該連接器讀取。無法附加讀取器的引擎會落地副本。
 
 **具體化**的數據來源同樣沒有聯邦連接器。Provisa 於啟動時或查詢時取得其數據，並以 Parquet 快取於 S3 或 PostgreSQL 中。聯邦引擎從那裏觸及它們，進行跨來源查詢。
 
@@ -129,7 +132,7 @@ Detect 是表單上的一個按鈕。它對表單所描述的連線，在使用�
 | `athena` | AthenaDriver | — | athena | 部分（INSERT 始終可用；UPDATE/DELETE/MERGE 僅限 Iceberg 表） | 無伺服器 S3 查詢；單資料來源語句完整在 Athena 中執行；跨源聯結落地副本；`federation_hints` 中必填 `region` |
 | `fabric` | MssqlWarehouseDriver | — | tsql | 聯邦 | Microsoft Fabric Warehouse；T-SQL over TDS、Azure AD 驗證；落地副本 |
 | `synapse` | MssqlWarehouseDriver | — | tsql | 聯邦 | Azure Synapse SQL；T-SQL over TDS、Azure AD 驗證；落地副本 |
-| `trino` | SQLAlchemyDriver | — | — | 聯邦 | 經 SQLAlchemy trino 方言讀取遠端 Trino/Presto 協調器；在任何引擎上落地副本 |
+| `trino` | SQLAlchemyDriver | — | — | 聯邦 | 即時讀取的遠端 Trino 或 Presto 協調器。`database` 為 `catalog` 或 `catalog/schema`。連接埠 443 使用 HTTPS。密碼是對保管庫或環境變數的引用 |
 
 #### `athena`
 
@@ -209,9 +212,9 @@ MotherDuck 數據來源只由 DuckDB 和 Postgres 引擎提供服務。其他引
 | 數據來源類型 | 直接驅動程式 | 連接器名稱 | 方言 | 變更操作 | 備註 |
 | ------------ | -------------- | ----------------- | ----------------- | ----------- | ------- |
 | `clickhouse` | ClickHouseDriver | clickhouse | clickhouse | 聯邦 | 經 clickhouse-connect（HTTP）讀取；TLS 時在 `federation_hints` 中設 `secure: "true"`；`native_port` 供 PostgreSQL 引擎以二進位方式附加 |
-| `druid` | — | druid | druid | 否 | — |
+| `druid` | — | druid (Trino) | druid | 否 | 從 `host` 和 `port` 的 broker 即時讀取。在 Trino 引擎上由 Trino 的連接器讀取 |
 | `exasol` | — | exasol | exasol | 否 | — |
-| `elasticsearch` | HTTP（原生引擎） | elasticsearch (Trino) | — | 否 | 在 Trino 上由連接器讀取，其屬性來自該類型的映射 DSL；在其他每個引擎上，Provisa 經 HTTP 讀取索引（Register Table 取得索引與映射，落地時用 scroll 讀取）並落地資料列 |
+| `elasticsearch` | — | elasticsearch (Trino) | — | 否 | 即時讀取。其資料表為叢集的索引、索引別名，以及您在 `mapping.tables` 中定義的資料表，欄位來自索引映射。在 Trino 引擎上由 Trino 的連接器讀取，其屬性來自該類型的映射 DSL |
 | `pinot` | — | pinot | — | 否 | Trino `pinot` 連接器；`pinot.controller-urls` = Pinot 控制器的 host:port |
 
 ### 數據湖／開放表格式 {: #data-lake-open-table-formats }
@@ -229,9 +232,10 @@ MotherDuck 數據來源只由 DuckDB 和 Postgres 引擎提供服務。其他引
 
 `mongodb`、`cassandra` 與 `redis` 有 Trino 連接器（`redis` 自該類型的映射 DSL 建構其屬性）。
 
-| 數據來源類型 | 連接器名稱 | 變更操作 |
-| ------------ | ----------------- | ----------- |
-| `mongodb` | mongodb | 否 |
+| 數據來源類型 | 連接器名稱 | 變更操作 | 備註 |
+| ------------ | ----------------- | ----------- | --- |
+| `mongodb` | mongodb (Trino) | 否 | 在 DuckDB 引擎上，集合從副本讀取。請在數據來源或資料表上設定 `cache_ttl`，或使用 `change_signal: native`；兩者都沒有時，讀取會被拒絕 |
+| `cosmosdb` | — | 否 | 即時讀取。`host` 是帳戶端點。以帳戶金鑰登入，或以 Microsoft Entra 服務主體登入：將 `federation_hints.auth` 設為 `entra`，並設定 `federation_hints.tenant_id` 和 `federation_hints.client_id`。Cosmos DB 不保存結構描述，因此資料表的欄位就是您註冊的欄位 |
 | `cassandra` | cassandra (Trino)；在其他每個引擎上經 cassandra-driver 做 CQL 讀取 | 否 | Keyspace 即結構描述；Register Table 列出 keyspace 的資料表，並依叢集的結構描述中繼資料為資料行定型（分區鍵作為主鍵）；`cassandra` extra 會安裝驅動程式 |
 | `redis` | redis (Trino)；在其他每個引擎上以不經 HTTP 的 redis-py 讀取 | 否 | 鍵前綴 `<table>:*` 是一張表，一個 hash 是一列；Register Table 列出現有的前綴，並依前綴的 hash 為資料行定型（`mapping.tables` 條目可覆寫模式、鍵資料行、值類型與資料行） |
 
@@ -385,6 +389,12 @@ WHERE s._nf_k = 3
   type: files
   path: s3://bucket/sales/**/*.csv   # glob; local and http(s):// also supported
 ```
+
+`files` 數據來源只讀取其路徑之下的內容：
+
+- **指向單一檔案的路徑**只包含該檔案。要讀取它旁邊的檔案，請給出資料夾。
+- **資料表的檔案模式**相對於數據來源的資料夾。離開該資料夾、自行指定位置或包含 `${` 的模式會被拒絕。
+- **指向資料夾之外的連結**不會被跟隨。經這種連結到達的資料表會被拒絕，訊息會指明該連結。數據來源的其他資料表仍可讀取。
 
 任何 `files` 數據來源也可以在其 mapping 中宣告 `crawl`，設定與 [Wikipedia](#wikipedia) 下列出的相同：此時數據來源會先讀取網頁，並把每個 HTML 數據表與每個連結的 CSV、TSV、Excel、JSON、DOCX 或 PPTX 檔案作為表落地到其目錄中。爬取不會落地 Parquet 檔案。請下載該檔案，並將其註冊為 `parquet` 數據來源。
 
@@ -685,7 +695,7 @@ Provisa 知道這些語言版本的「See also」標題：`en`、`de`、`es`、`
 
 ### 企業 SaaS 連接器 {: #enterprise-saas-connectors }
 
-Google Workspace 及 Microsoft 365 由各自的載入器讀取；見 [Google Workspace 及 Microsoft 365](#google-workspace-and-microsoft-365)。SharePoint、Salesforce、ServiceNow、Jira、雲端資源清單及 Splunk 經以獨立程序執行、使用 PostgreSQL 協定通訊的驅動程式讀取（`pgwire-sharepoint`、`pgwire-salesforce`、`pgwire-servicenow`、`pgwire-jira`、`pgwire-cloudops`、`pgwire-splunk`），所以它們都沒有直接驅動程式。在 DuckDB 引擎上，驅動程式的端點透過 postgres 擴充功能即時掛載：Register Table 從已掛載的目錄中列出連接器的資料表，查詢就地讀取連接器，篩選及投影會下推給它。其他所有引擎都把資料列落地到具體化儲存區以用於聯邦。驅動程式套件按作業系統及架構從固定版本的 release 中取得（`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`；macOS arm64、Linux x86_64、Windows x86_64）。營運者亦可以在 Admin → 設定 → 連接器伺服器中，按連接器指定一個為本主機建構的套件資料夾（`connectors.<connector>.bundle_dir`）；見 [Admin](admin.md)。五個 Trino 連接器（Jira 沒有）一律以不分大小寫的方式比對名稱，與各產品自身一致。
+Google Workspace 及 Microsoft 365 由各自的載入器讀取；見 [Google Workspace 及 Microsoft 365](#google-workspace-and-microsoft-365)。SharePoint、Salesforce、ServiceNow、Jira、雲端資源清單及 Splunk 經以獨立程序執行、使用 PostgreSQL 協定通訊的驅動程式讀取（`pgwire-sharepoint`、`pgwire-salesforce`、`pgwire-servicenow`、`pgwire-jira`、`pgwire-cloudops`、`pgwire-splunk`），所以它們都沒有直接驅動程式。在 DuckDB、PostgreSQL 及 ClickHouse 引擎上，驅動程式的端點以 PostgreSQL 伺服器的形式即時掛載：Register Table 從已掛載的目錄中列出連接器的資料表，查詢就地讀取連接器，篩選及投影會下推給它。其他所有引擎都把資料列落地到具體化儲存區以用於聯邦。驅動程式套件按作業系統及架構從固定版本的 release 中取得（`pgwire-<connector>-<version>-<os>-<arch>.tar.gz`；macOS arm64、Linux x86_64、Windows x86_64）。營運者亦可以在 Admin → 設定 → 連接器伺服器中，按連接器指定一個為本主機建構的套件資料夾（`connectors.<connector>.bundle_dir`）；見 [Admin](admin.md)。五個 Trino 連接器（Jira 沒有）一律以不分大小寫的方式比對名稱，與各產品自身一致。
 
 #### `sharepoint`
 
@@ -1064,7 +1074,7 @@ GitHub 和 GitLab 是由 `graphql_remote` 承載的品牌數據來源：每個�
 
 #### Shopify {: #shopify }
 
-Shopify 是由 `graphql_remote` 承載的品牌數據來源，經由商店的 Admin GraphQL API。表單要求商店名稱（其管理位址中 `.myshopify.com` 之前的部分）、API 版本（預設填入 `2026-10`，即取得隨附結構描述時最新的穩定版本）和 Admin API 存取權杖，以 `X-Shopify-Access-Token` 標頭送出。端點是 `https://<store>.myshopify.com/admin/api/<version>/graphql.json`。新增數據來源時會檢查權杖並且不註冊任何資料表；它的資料表在命名空間 `shopify` 之下提供。Shopify 為每個查詢計價，並拒絕超過 1,000 點的查詢，所以資料表依註冊時選擇的欄位計價，超過時會以 Shopify 的數字拒絕；被節流的讀取會等待 Shopify 所說的其桶需要的時間。見[遠端結構描述：Shopify](remote-schemas.md#shopify)。尚未對真實商店讀取過。
+Shopify 是由 `graphql_remote` 承載的品牌數據來源，經由商店的 Admin GraphQL API。表單要求商店名稱（其管理位址中 `.myshopify.com` 之前的部分）、API 版本（預設填入 `2026-10`，即取得隨附結構描述時最新的穩定版本）和 Admin API 存取權杖，以 `X-Shopify-Access-Token` 標頭送出。端點是 `https://<store>.myshopify.com/admin/api/<version>/graphql.json`。新增數據來源時會檢查權杖並且不註冊任何資料表；它的資料表在命名空間 `shopify` 之下提供。Shopify 為每個查詢計價，並拒絕超過 1,000 點的查詢，所以資料表依註冊時選擇的欄位計價，超過時會以 Shopify 的數字拒絕；被節流的讀取會等待 Shopify 所說的其桶需要的時間。見[遠端結構描述：Shopify](remote-schemas.md#shopify)。
 
 #### Stripe {: #stripe }
 
@@ -1863,6 +1873,8 @@ auth:
 
 `assignments_source: claims` 自 JWT 宣告讀取角色指派。`assignments_source: provisa` 自 Provisa 自己的指派儲存區讀取。
 
+有多個組織時，請將 `default_assignments` 留空。每個人的角色來自其邀請或其管理員。
+
 使用 `firebase` 時，把 Provisa 讀取關於某人的所有內容都放進帳戶的自訂宣告，以 Admin SDK 的 `set_custom_user_claims` 設定：`roles`、權利清單，以及資料列規則所比較的屬性。當 pgwire 或 Bolt 連線保持開啟時，以及當訂閱執行中而其角色來自宣告（`assignments_source: claims`）或設定了 `auth.directory` 時，Provisa 會再次讀取該帳戶。只存在於權杖中的宣告（例如傳給 `create_custom_token` 的，或由封鎖函式加入的）並不在帳戶上。此時連線或訂閱會結束，並要求此人重新登入。當帳戶上的某項宣告被更改或移除時，也是如此。
 
 ---
@@ -2184,6 +2196,7 @@ sources:
   database: provisa
   username: ""
   password: ""
+  cache_ttl: 300
 ```
 
 ### 跨來源查詢 {: #cross-source-query }

@@ -24,6 +24,8 @@
       "odata": "Vea dónde se conecta un cliente OData y lea los conjuntos de entidades que esta implementación sirve a su rol.",
       "openapi": "Lea la descripción OpenAPI de la API REST para su rol y pruebe sus operaciones.",
       "explore": "Haga preguntas a un asistente de IA que las responde con datos gobernados mediante las herramientas MCP de Provisa.",
+      "agents": "Abra un agente que pueda usar, o copie su dirección para un cliente MCP.",
+      "agent": "Pregunte a un agente que conoce sus propios dominios, comandos e instrucciones.",
       "python": "Ejecute Python en el navegador sobre los datos que su rol puede leer.",
       "notebook": "Trabaje en un cuaderno de Jupyter que lee los datos que su rol puede leer.",
       "contextHealth": "Vea de un vistazo el estado de la capa de contexto y apruebe los términos pendientes de revisión.",
@@ -61,12 +63,10 @@
       "security": "Defina el cifrado de la implementación y los proveedores con los que inician sesión las personas.",
       "orgSecrets": "Guarde los secretos de la organización por nombre. Un valor entra y nunca vuelve a salir.",
       "mySecrets": "Guarde sus propios secretos por nombre, para los orígenes y las claves que conecta.",
-      "import": "Importe una configuración de Hasura v2 o Hasura DDN en el modelo.",
+      "migrations": "Convierta una sola vez un proyecto de otro producto en el modelo. Hoy se pueden migrar Hasura v2 y Hasura DDN.",
       "tags": "Defina las etiquetas que indican qué es un objeto, qué lo rige y en qué punto de su flujo de trabajo y su ciclo de vida se encuentra.",
       "contextEntities": "Vea las entidades construidas a partir de columnas etiquetadas y cree una a partir de un término del glosario.",
-      "contextSearch": "Haga una sola pregunta a todos los textos que puede leer, en tablas y documentos a la vez.",
-      "agents": "Abra un agente que pueda usar, o copie su dirección para un cliente MCP.",
-      "agent": "Pregunte a un agente que conoce sus propios dominios, comandos e instrucciones."
+      "contextSearch": "Haga una sola pregunta a todos los textos que puede leer, en tablas y documentos a la vez."
     }
   }
 }

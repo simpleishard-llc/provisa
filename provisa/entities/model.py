@@ -36,7 +36,7 @@ source's row joins a hub row only through an identity relationship to the author
 name or identifier equal to an authoritative row's; the key is never compared with another source's.
 """
 
-# Requirements: REQ-2281, REQ-2374
+# Requirements: REQ-2281, REQ-2374, REQ-2375
 
 from __future__ import annotations
 
@@ -52,6 +52,8 @@ __all__ = [
     "LOCATOR_ROLE",
     "SUGGESTED_ROLE",
     "DEFAULT_BLOCK_SIZE_LIMIT",
+    "DEFAULT_HUB_SIZE_LIMIT",
+    "HELD_DECISIONS",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
     "KEY_ROLE",
@@ -141,6 +143,12 @@ MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 #: of its own; a block past its entity's limit is reported, never compared whole.
 DEFAULT_BLOCK_SIZE_LIMIT = 1000
 
+#: REQ-2375: the most rows a hub row may gather and still merge, where an entity states no limit of
+#: its own; one past its entity's limit is held for a steward.
+DEFAULT_HUB_SIZE_LIMIT = 1000
+#: REQ-2375: what a steward decides of a held hub row: it merges, or its rows are kept apart.
+HELD_DECISIONS: tuple[str, ...] = ("release", "apart")
+
 
 class EntityRefused(OwnWords, ValueError):
     """An entity change refused, with the API code and parameters that name why."""
@@ -173,8 +181,8 @@ class Entity:
     kind, its aliases (normalized name -> normalized name it matches as), its negative aliases,
     its disclosure, its survivorship rule, its fuzzy-matching threshold, its name frequency
     threshold, its canonical sources
-    (``<table>.<column>`` in precedence), whether it is closed, and its blocking keys and block
-    size limit."""
+    (``<table>.<column>`` in precedence), whether it is closed, its blocking keys and block
+    size limit, and its hub size limit."""
 
     name: str
     #: REQ-2281 (amended 2026-12-01): the name role's rules; the requirement states them
@@ -200,6 +208,8 @@ class Entity:
     blocking_keys: tuple[str, ...] | None = None
     #: REQ-2374: the most rows a block may hold and still be compared.
     block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT
+    #: REQ-2375: the most rows a hub row may gather and still merge.
+    hub_size_limit: int = DEFAULT_HUB_SIZE_LIMIT
     #: REQ-2281 (amended 2026-12-03): resolved or keyed (:data:`KINDS`). A keyed entity's hub rows
     #: are its authoritative source's rows, one per key, with no matching step.
     kind: str = "resolved"

@@ -200,6 +200,8 @@ export interface ToolEvent {
   client?: boolean;
   /** What a row answer gave, once it ended. */
   rows?: ToolRows;
+  /** Why the server refused the change it proposed (REQ-2114). */
+  refused?: string;
 }
 
 /** `tools` with the running call `id` ended, with the rows it answered when it answered rows. */
@@ -208,10 +210,17 @@ export function withToolEnded(
   id: string,
   isError: boolean,
   rows?: ToolRows,
+  refused?: string,
 ): ToolEvent[] {
   return tools.map((tool) =>
     tool.id === id && tool.running
-      ? { ...tool, running: false, error: isError, ...(rows && { rows }) }
+      ? {
+          ...tool,
+          running: false,
+          error: isError,
+          ...(rows && { rows }),
+          ...(refused && { refused }),
+        }
       : tool,
   );
 }
@@ -260,6 +269,8 @@ export interface ConversationHost {
   // backend — this is the ONLY signal the page gets that one succeeded. Provisa's own refetches
   // whatever page is showing the thing that just changed, which nothing did before.
   onToolResult?: (name: string, isError: boolean) => void;
+  /** The person asked something: a new turn begins. */
+  onAsked?: () => void;
   /** An agent's results were made again (REQ-2465). */
   onResults?: (version: ResultsVersion) => void;
 }
@@ -287,12 +298,12 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
   const pushMessage = (msg: ChatMsg) => setMessages((prev) => [...prev, msg]);
   const { confirm, presentChoice, ...asked } = usePersonRequests(pushMessage, host.words);
 
-  const markToolResolved = (id: string, isError: boolean, rows?: ToolRows) => {
-    setTools((prev) => withToolEnded(prev, id, isError, rows));
+  const markToolResolved = (id: string, isError: boolean, rows?: ToolRows, refused?: string) => {
+    setTools((prev) => withToolEnded(prev, id, isError, rows, refused));
     setMessages((prev) => {
       const of = prev.find((m) => m.tools?.some((tool) => tool.id === id));
       // In place, as a reply streams in (beginAssistantTurn): its message is found by reference.
-      if (of) of.tools = withToolEnded(of.tools!, id, isError, rows);
+      if (of) of.tools = withToolEnded(of.tools!, id, isError, rows, refused);
       return [...prev];
     });
   };
@@ -373,6 +384,7 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
           host.onToolResult?.(ev.name, ev.is_error);
         } else if (ev.type === "awaiting_client_tools") awaiting = ev;
         else if (ev.type === "error") setError({ message: ev.error, action: ev.action });
+        else if (ev.type === "done" && ev.prior_messages) turn.rounds(ev.prior_messages);
       }
     }
     return awaiting;
@@ -448,6 +460,7 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
   ) => {
     const text = raw.trim();
     if (!text || busy) return;
+    host.onAsked?.();
     setError(null);
     setTools([]);
     const question: ChatMsg = { role: "user", text, acting: host.acting(), asked: true, ask };
@@ -512,9 +525,9 @@ export function useConversation(host: ConversationHost, begun: ChatMsg[] = []) {
             result = { ...result, message: `${result.message}. ${p.confirmation}` };
           }
           // REQ-2466: a confirmed command's result in its template is shown, not sent back.
-          const { artifact, ...answer } = result;
+          const { artifact, refused, ...answer } = result;
           if (artifact !== undefined) turn.artifact(artifact);
-          markToolResolved(p.id, !result.success);
+          markToolResolved(p.id, !result.success, undefined, refused);
           clientResults.push({
             type: "tool_result",
             tool_use_id: p.id,

@@ -114,10 +114,12 @@ def test_the_walk_skips_fetch_sources_and_attaches_live_ones():
     )
 
 
-def test_the_walk_does_not_attach_a_table_provisa_reads_itself():
+def test_the_walk_does_not_attach_a_table_provisa_reads_itself(monkeypatch):
     """A MongoDB pipeline table is run by Provisa's native reader and its rows landed: no
     collection of its name exists to attach. Its attach failed ("Table ... does not exist") and
     left the walk incomplete, retried on every statement, in the reviews demo's sandbox."""
+    # Its other collections are attached on a DuckDB that has a build of the mongo extension.
+    monkeypatch.setattr("provisa.federation.duckdb_extensions.NO_BUILD_FROM", {})
     engine = build_duckdb_engine()
     backend = engine.backend
     backend._runtime = _RecordingRuntime()  # noqa: SLF001

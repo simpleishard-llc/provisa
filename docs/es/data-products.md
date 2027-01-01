@@ -14,14 +14,14 @@ Las tablas y comandos que son miembros de un producto de datos son sus **puertos
 
 ## Ofertas {: #offers }
 
-El acceso a un producto de datos se da mediante ofertas. Un producto empieza con una oferta, `default`: el rol `viewer`, los datos completos, con resultados de calidad de datos, sin perfiles, no abierta. Cualquier otra oferta la añade el propietario.
+El acceso a un producto de datos se da mediante ofertas. Un producto empieza con una oferta, `default`: el rol `viewer`, los datos completos, con resultados de calidad de datos y sin perfiles. No está marcada como abierta. Cualquier otra oferta la añade el propietario.
 
 Cada oferta tiene:
 
 | Campo | Notas |
 | --- | --- |
 | `name` | Único dentro del producto |
-| `role_id` | El rol que otorgan los permisos al aceptar la oferta. Debe ser un rol que el propietario pueda otorgar: uno al que llega su lista de derechos `roles`, a través de un rol con el que actúa que tenga `assign_entitlements` o `user_management`. Guardar cualquier otro rol se rechaza indicando su nombre |
+| `role_id` | El rol que otorgan los permisos al aceptar la oferta. Debe ser un rol que el propietario pueda otorgar: uno al que llega su lista de derechos `roles`, a través de un rol con el que actúa que tenga `assign_entitlements` o `user_management`. Guardar cualquier otro rol se rechaza |
 | `data_level` | `full` (los conjuntos de datos del producto), `sample` (una o más vistas existentes sobre los conjuntos de datos, nombradas en `sample_views`, que juntas leen todos los conjuntos de datos y nada más) o `synthetic` (todo conjunto de datos debe tener un profiler) |
 | `dq_results` | Si se incluyen los resultados de calidad de datos del producto |
 | `profiles` | Si se incluyen los perfiles de los conjuntos de datos. Una oferta sintética no tiene ninguno |
@@ -42,7 +42,7 @@ El hook de solicitud de la organización es una URL y un secreto, que se estable
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 Una cancelación lleva los términos de la puja, `"kind": "cancel"` y el id de la solicitud que cancela en `cancels`.
@@ -58,6 +58,18 @@ Con una duración, las entradas terminan transcurrida esta, y también una conce
 Una cancelación aceptada quita lo que añadió la concesión de la puja por sí sola: sus entradas, con su caducidad, y el rol si la concesión lo creó. No devuelve una fecha ampliada. Donde el proveedor de identidad mantiene el acceso, una decisión solo actualiza el estado de la solicitud.
 
 Una oferta abierta cuyos datos dejan de ser públicos se lista para revisión (`review`). Aceptar una oferta sintética se rechaza por ahora, porque todavía ninguna lectura sirve a un rol los datos sintéticos del producto.
+
+### Solicitudes de roles y columnas {: #role-and-column-requests }
+
+En **Admin > Requests**, **Request access** pide un rol nuevo, lectura sobre columnas, o ambas cosas en un solo formulario. Las columnas que puede nombrar quien solicita son las que le lista el catálogo.
+
+- Una solicitud de un rol nuevo va a quienes tienen `user_management`. Aceptarla crea el rol y lo asigna a quien lo solicitó. El rol no lee nada hasta que se le conceden columnas.
+- Una solicitud de columnas va a los stewards de datos del dominio de las columnas, una solicitud por dominio. Aceptarla añade el rol a los lectores de esas columnas. Un dominio sin steward de datos se rechaza.
+- Las solicitudes de columnas enviadas con un rol nuevo se retienen hasta que se acepta ese rol. Rechazar o retirar la solicitud del rol les pone fin.
+
+Con un hook de solicitudes configurado, ambas se le envían como `"kind": "role"` y `"kind": "columns"`, y sus decisiones vuelven por el mismo endpoint de decisión. Una solicitud retenida se envía cuando se libera.
+
+Quien decide una solicitud de columnas o una puja ve hasta dónde llega su rol: las personas que lo tienen y las reglas que lo asignan. Puede rechazarla porque el rol es demasiado amplio. A quien solicitó se le ofrece entonces una solicitud de rol rellena con las mismas columnas.
 
 ## Contratos {: #contracts }
 
@@ -84,7 +96,7 @@ La exportación ODPS escribe un puerto de salida por oferta y conjunto de datos,
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Las ofertas, cada una con sus contratos y el resumen de ampliación de quien llama |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` en el dominio | Los roles que quien llama puede poner en una oferta |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` en el dominio, y las reglas de filas del producto | Añadir, cambiar o quitar una oferta. Quitar una rechaza sus pujas pendientes |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un solicitante con sesión iniciada | Pujar, indicando `reason`; dispara el hook de solicitud. Se rechaza para una oferta abierta (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un solicitante con sesión iniciada | Pujar, indicando `purpose`; dispara el hook de solicitud. Se rechaza para una oferta abierta (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | el rol propietario ve todas las pujas, cualquier otro las suyas | Las pujas, de la más reciente a la más antigua |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (con `reason`) | `data_product_read` y el rol propietario del producto | Decidir una puja en la cola local, mediante el hook de decisión |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (con `reason`) | `data_product_read`, como el solicitante | Cancelar una puja pendiente o una aceptada |

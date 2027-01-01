@@ -335,6 +335,26 @@ def test_a_node_a_with_groups_by_goes_on_from_each_of_its_rows(model):
     assert {r["c"] for r in rows} == {1}
 
 
+@pytest.mark.parametrize(
+    "carried",
+    [
+        "WITH n AS x, count(*) AS c",
+        "WITH n, count(*) AS c WHERE c > 0",
+        "WITH n WITH n, count(*) AS c",
+        "WITH n, count(*) AS k WITH n, sum(k) AS c",
+        "WITH n, count(*) AS c WITH n, c",
+    ],
+)
+def test_a_node_grouped_by_in_any_with_goes_on_from_each_of_its_rows(model, carried):
+    node = "x" if " AS x" in carried else "n"
+    statement = f"MATCH (n) {carried} OPTIONAL MATCH ({node})-[r]->(m) RETURN {node} AS n, c, r, m"
+    assert _judged(statement)[1] == []
+    rows = model.answer(statement)
+    found = [(_key(r["n"]), r["r"] and r["r"]["type"], _key(r["m"])) for r in rows]
+    assert sorted(found, key=str) == sorted(_OUT, key=str)
+    assert {r["c"] for r in rows} == {1}
+
+
 def test_a_hop_from_a_carried_node_is_counted_ordered_and_limited_over_every_type(model):
     rows = model.answer(
         "MATCH (n) WITH n OPTIONAL MATCH (n)<-[r]-(m) RETURN labels(n)[0] AS l, n.id AS id, "

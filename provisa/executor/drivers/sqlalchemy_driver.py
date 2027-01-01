@@ -36,9 +36,10 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, kept_pool
-from provisa.transpiler.bind_style import NAMED, BindStyle, BoundStatement
+from provisa.transpiler.bind_style import FORMAT, NAMED, QMARK, BindStyle, BoundStatement
 from provisa.transpiler.sqlite_direct import answered_types
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
+from provisa.executor.drivers.procedures import run_on_cursor
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.drivers.sqlite_file import SQLiteFile
 from provisa.executor.result import QueryResult
@@ -46,6 +47,7 @@ from provisa.executor.statement_cancel import sqlalchemy_cancel
 from provisa.federation.file_locks import being_written
 
 if TYPE_CHECKING:
+    from provisa.transpiler.procedure_call import ProcedureCall
     from provisa.transpiler.sqlite_direct import Declared
 
 
@@ -101,6 +103,12 @@ def _wait_for_file(conn: Any) -> None:  # noqa: ANN401 -- a sqlalchemy.Connectio
     left = request_deadline.remaining()
     wait_ms = max(0, round((_SQLITE_WAIT_S if left is None else left) * 1000))
     conn.exec_driver_sql(f"PRAGMA busy_timeout = {wait_ms}")
+
+
+#: REQ-205: how a procedure's call is written for a DB-API cursor, by the driver's paramstyle.
+_CURSOR_STYLES = {"qmark": QMARK, "format": FORMAT, "pyformat": FORMAT}
+#: The dialects whose procedures answer more than one result to a call.
+_MANY_RESULTS = frozenset({"mysql", "tsql", "db2"})
 
 
 class _Unformatted(str):
@@ -227,6 +235,30 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
             if engine.dialect.name == "sqlite":
                 _wait_for_file(conn)
             yield conn
+
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        return await asyncio.to_thread(self._call, call)
+
+    def _call(self, call: ProcedureCall) -> QueryResult:
+        """The call on the DB-API's own cursor: SQLAlchemy's result is the first one alone."""
+        engine = self._engine
+        assert engine is not None
+        with (
+            self._transaction(writes=True) as conn,
+            request_deadline.cancel_on_deadline(sqlalchemy_cancel(conn)),
+        ):
+            if call.dialect == "oracle":
+                from provisa.executor.drivers.oracle import call_block
+
+                return call_block(conn.connection.driver_connection, call)
+            style = _CURSOR_STYLES[engine.dialect.paramstyle]
+            cursor = conn.connection.cursor()
+            try:
+                if call.dialect in _MANY_RESULTS:
+                    return run_on_cursor(cursor, call, style)
+                return run_on_cursor(cursor, call, style, advance=None)
+            finally:
+                cursor.close()
 
     async def load(self, load: RowLoad) -> None:  # REQ-586
         """The rows in INSERTs of many, in one transaction; where the dialect's INSERT takes one

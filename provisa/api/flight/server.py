@@ -11,8 +11,9 @@
 """gRPC Arrow Flight server for Provisa (REQ-045, REQ-126).
 
 Clients send a GraphQL query as the Flight ticket, receive Arrow record batches.
-When the Zaychik Flight SQL proxy is available, results stream end-to-end
-without materializing the full result in Provisa memory.
+When Trino is the engine, its results reach Provisa through the Zaychik Flight SQL
+proxy, which is required: there is no other route, and when the proxy can't be reached
+the request fails once its retries are spent.
 
 The catalog path exposes the semantic layer as a read-only JDBC catalog.
 """

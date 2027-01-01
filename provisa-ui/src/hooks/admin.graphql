@@ -481,6 +481,8 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     changeSignal
     probeQuery
     probeType
+    freshnessCommand
+    freshnessUnknown
     apiEndpoint
     apiEndpointError
     viewSql
@@ -1193,6 +1195,7 @@ mutation CompileQuery($input: CompileQueryInput!) {
     cypherError
     compiledSparql
     sparqlError
+    apis
     optimizations
     warnings
     columnAliases {

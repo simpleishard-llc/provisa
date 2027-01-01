@@ -11,15 +11,15 @@ Une exécution de dimensionnement est composée de plusieurs exécutions de benc
 | Exécution | Ce qui change | Ce qu'elle donne |
 |---|---|---|
 | Référence | Rien : une colonne, une ligne, aucun filtre, aucune jointure, sans cache | Le coût de base d'une requête |
-| Exécutions de curseurs | Un curseur de requête à la fois : champs, filtres, lignes, jointures au sein d'une même source, jointures entre sources | Le coût que chaque curseur ajoute par unité |
+| Exécutions de requête | Une partie de la requête à la fois : champs, filtres, lignes, jointures au sein d'une même source, jointures entre sources | Le coût que chaque partie ajoute par unité |
 | Exécutions de jointures entre sources | Les valeurs de jointure entre sources, une fois avec les deux extrémités lues en direct, une fois avec les deux depuis des répliques, une fois avec une de chaque | Le coût d'une jointure entre sources selon la façon dont ses extrémités sont lues, et le point d'équilibre entre extrémités en direct et en réplique |
 | Exécutions de cache | Chaque requête activée pour le cache de réponses, puis aucune | Le coût d'un succès de cache et d'un échec |
 | Exécutions de réplication | Une source lue en direct, puis depuis une réplique | Le débit au-delà duquel une réplique coûte moins |
 | Exécutions de workers | Processus worker et requêtes en cours par worker | Workers par cœur physique, requêtes en cours par worker, ce que fournit un cœur |
 
-Les exécutions de curseurs, de cache et de réplication sont faites par transport et par source, et une fois par moteur de fédération que vous nommez. Les exécutions de workers sont faites par transport.
+Les exécutions de requête, de cache et de réplication sont faites par transport et par source, et une fois par moteur de fédération que vous nommez. Les exécutions de workers sont faites par transport.
 
-Le coût désigne ici le temps CPU de Provisa par requête, en millisecondes. Les exécutions de curseurs se font sans cache ; le coût d'un curseur n'inclut donc jamais l'effet du cache.
+Le coût désigne ici le temps CPU de Provisa par requête, en millisecondes. Les exécutions de requête se font sans cache ; ce qu'elles mesurent n'inclut donc jamais l'effet du cache.
 
 À partir des exécutions, `bench_report.py` ajuste un modèle de coût par moteur, transport et source : un coût de base plus un coût par champ, filtre, ligne et jointure, une jointure entre sources étant chiffrée selon la façon dont ses deux extrémités sont lues. Quand le moteur s'exécute comme son propre serveur et que le CPU de son conteneur est mesuré, le moteur reçoit lui aussi un modèle de coût. `sizing_guide.py` transforme le rapport en guide. À partir d'un contrat qui décrit votre charge, il dimensionne aussi cette charge.
 
@@ -159,9 +159,9 @@ Exécutez si possible le générateur de charge sur sa propre machine : il ne p
   --setup acme.yaml --server-cpu-url http://10.0.0.5:9555/ --output-dir results/first
 ```
 
-L'agent répond un seul chiffre, le même que lit `--server-pid` : `GET /` renvoie `{"pid": ..., "cpu_seconds": ...}`, les secondes CPU cumulées du processus serveur et de ses workers. Tout autre chemin répond 404, et toute autre méthode est refusée. Donnez à une exécution `--server-pid` ou `--server-cpu-url`, jamais les deux.
+L'agent répond un seul chiffre, le même que lit `--server-pid` : `GET /` renvoie `{"pid": ..., "cpu_seconds": ...}`, les secondes CPU cumulées du processus serveur et de ses workers. Tout autre chemin répond 404, et toute autre méthode est refusée. Donnez à une exécution `--server-pid` ou `--server-cpu-url`.
 
-`--listen` est obligatoire : l'agent n'a pas d'adresse par défaut. Liez-le à une adresse privée que seul le générateur de charge peut atteindre, jamais à une interface publique, et arrêtez-le (Ctrl+C) quand les exécutions sont terminées.
+`--listen` est obligatoire : l'agent n'a pas d'adresse par défaut. Liez-le à une adresse privée que seul le générateur de charge peut atteindre, et arrêtez-le (Ctrl+C) quand les exécutions sont terminées.
 
 ### 2. Planifier les exécutions {: #2-plan-the-runs }
 
@@ -174,11 +174,11 @@ L'agent répond un seul chiffre, le même que lit `--server-pid` : `GET /` renvo
   --engines pg,duckdb --engine-container pg=perf-engine-postgresql-1
 ```
 
-- `--physical-cores` : les cœurs physiques du serveur, pas ses threads matériels. Sous Linux, `lscpu` indique les cœurs par socket et les sockets ; multipliez-les. L'outil ne devine jamais cette valeur.
+- `--physical-cores` : les cœurs physiques du serveur. Les threads matériels ne comptent pas. Sous Linux, `lscpu` indique les cœurs par socket et les sockets ; multipliez-les. L'outil ne devine jamais cette valeur.
 - `--shared-host` : `yes` quand vos sources ou le générateur de charge s'exécutent sur l'hôte du serveur. Ils sont alors en concurrence avec Provisa pour ses cœurs, et le guide le signale.
 - `--workers` et `--request-threads` : les processus worker et les requêtes en cours par worker à essayer. Donnez les deux ou aucun.
 - `--replication` et `--ttl` : ajoutent les exécutions en direct et en réplique pour chaque source, la réplique étant rafraîchie toutes les `--ttl` secondes. Les exécutions de jointures entre sources lues depuis des répliques ont aussi besoin de `--ttl`.
-- `--engines` : les moteurs de fédération à mesurer, `pg` par défaut. Chaque exécution de curseurs est planifiée une fois par moteur ; le moteur est fixé au démarrage du serveur, donc les exécutions de chaque moteur exigent de redémarrer le serveur avec lui.
+- `--engines` : les moteurs de fédération à mesurer, `pg` par défaut. Chaque exécution de requête est planifiée une fois par moteur ; le moteur est fixé au démarrage du serveur, donc les exécutions de chaque moteur exigent de redémarrer le serveur avec lui.
 - `--engine-container` : `ENGINE=CONTAINER` pour un moteur qui s'exécute comme serveur dans son propre conteneur, dont chaque exécution rapporte alors le CPU. Omettez un moteur qui s'exécute à l'intérieur de Provisa (DuckDB).
 
 Le plan écrit un contrat par exécution et un `manifest.json`. Une exécution que le déploiement ne peut pas servir, comme des jointures via gRPC ou une table qu'un transport n'expose pas, est listée dans le manifeste avec la raison. Elle n'est jamais écartée silencieusement.
@@ -200,7 +200,7 @@ Depuis un autre hôte, utilisez `--server-cpu-url` à la place de `--server-pid`
 
 Ajoutez `--apply-replication` à chaque exécution dont l'entrée du manifeste porte `"apply_replication": true` (les exécutions de réplication et les exécutions de jointures entre sources). Il applique la réplication que déclare le contrat de l'exécution et la rétablit ensuite.
 
-Chaque exécution porte un `server_env` dans le manifeste : le serveur doit tourner avec lui. Pour une exécution de curseurs, c'est son moteur, `{"PROVISA_ENGINE": "duckdb"}` ; lancez toutes les exécutions d'un moteur, puis redémarrez le serveur avec le suivant. Pour une exécution de workers, il s'y ajoute ses workers et sa borne de requêtes en cours, par exemple `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}` : `PROVISA_WORKERS` est le nombre de processus worker et `PROVISA_REQUEST_THREADS` fixe `concurrency.request_threads`, les requêtes en cours que chaque worker exécute à la fois. Attendez que tous les workers servent (`/health` indique `workers.ready` sur `workers.expected`) avant de démarrer l'exécution.
+Chaque exécution porte un `server_env` dans le manifeste : le serveur doit tourner avec lui. Pour une exécution de requête, c'est son moteur, `{"PROVISA_ENGINE": "duckdb"}` ; lancez toutes les exécutions d'un moteur, puis redémarrez le serveur avec le suivant. Pour une exécution de workers, il s'y ajoute ses workers et sa borne de requêtes en cours, par exemple `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` est le nombre de processus worker et `PROVISA_REQUEST_THREADS` fixe `concurrency.request_threads`, les requêtes en cours que chaque worker exécute à la fois. Attendez que tous les workers servent (`/health` indique `workers.ready` sur `workers.expected`) avant de démarrer l'exécution.
 
 ### 4. Construire le rapport {: #4-build-the-report }
 
@@ -225,14 +225,14 @@ Sans `--setup`, le guide ne contient que les sections de réglage. Avec lui, le 
 
 Le guide termine cette section par une ligne, par exemple : **12 physical cores, 24 worker processes, 2 in-flight requests per worker.** Au-dessus, un tableau présente chaque transport et chaque source : la part des requêtes, la moyenne des champs, filtres, lignes et jointures, la part de succès de cache et le CPU que coûte une requête.
 
-Une requête coûte, lors d'un échec, le modèle de coût aux moyennes de ses curseurs et, lors d'un succès, le coût de succès mesuré. Le CPU Provisa d'un transport par seconde, divisé par ce que fournit un cœur physique, donne ses cœurs physiques. Le guide les additionne entre transports et arrondit à l'entier supérieur. Les workers sont les cœurs multipliés par le plus grand nombre de workers par cœur qu'exige l'un des transports. Les requêtes en cours par worker sont de même le plus grand nombre qu'exige l'un d'eux. Un seul réglage les sert tous.
+Une requête coûte, lors d'un échec, le modèle de coût aux moyennes de la charge en champs, filtres, lignes et jointures et, lors d'un succès, le coût de succès mesuré. Le CPU Provisa d'un transport par seconde, divisé par ce que fournit un cœur physique, donne ses cœurs physiques. Le guide les additionne entre transports et arrondit à l'entier supérieur. Les workers sont les cœurs multipliés par le plus grand nombre de workers par cœur qu'exige l'un des transports. Les requêtes en cours par worker sont de même le plus grand nombre qu'exige l'un d'eux. Un seul réglage les sert tous.
 
 L'outil ne dimensionne rien qu'il n'ait mesuré. Une partie de la charge pour laquelle les exécutions n'ont pas de modèle arrête le dimensionnement avec un message qui la nomme :
 
 - un moteur que les exécutions n'ont pas mesuré
 - un transport sans exécutions de workers
 - une source sans modèle de coût sur ce transport
-- un curseur que les exécutions n'ont pas fait varier (faites-le varier, puis relancez)
+- une partie de la requête que les exécutions n'ont pas fait varier (ajoutez des exécutions qui la font varier, puis relancez)
 - une indication de route (`direct` ou `federated`) sur une source
 - un réglage de réplication ou un TTL différent de celui qui a été mesuré
 - des succès de cache quand les exécutions n'ont pas de chiffres de cache
@@ -245,7 +245,7 @@ Le facteur de capacité est le nombre de requêtes par seconde que fournit un c�
 
 ### Ce que coûte une requête {: #what-a-request-costs }
 
-Pour chaque moteur, transport et source, côte à côte : le coût de base d'une requête sans cache, le coût qu'ajoutent chaque champ, filtre, ligne et jointure, et la qualité d'ajustement du modèle aux mesures (R², 1 étant un ajustement parfait). Une jointure entre sources a trois coûts, selon la façon dont ses deux extrémités sont lues : toutes deux en direct, toutes deux depuis des répliques, ou une de chaque. Un tiret signifie que les exécutions n'ont pas fait varier ce curseur. Quand le moteur s'exécute comme son propre serveur, un second tableau donne de la même façon le CPU du moteur : une requête que sert le moteur, comme une jointure entre sources, y montre son temps moteur. Servez-vous de ces chiffres pour voir ce que coûterait un changement de vos requêtes avant de l'effectuer : deux champs de plus dans chaque requête ajoutent le double du coût par champ.
+Pour chaque moteur, transport et source, côte à côte : le coût de base d'une requête sans cache, le coût qu'ajoutent chaque champ, filtre, ligne et jointure, et la qualité d'ajustement du modèle aux mesures (R², 1 étant un ajustement parfait). Une jointure entre sources a trois coûts, selon la façon dont ses deux extrémités sont lues : toutes deux en direct, toutes deux depuis des répliques, ou une de chaque. Un tiret signifie que les exécutions n'ont pas fait varier cette partie. Quand le moteur s'exécute comme son propre serveur, un second tableau donne de la même façon le CPU du moteur : une requête que sert le moteur, comme une jointure entre sources, y montre son temps moteur. Servez-vous de ces chiffres pour voir ce que coûterait un changement de vos requêtes avant de l'effectuer : deux champs de plus dans chaque requête ajoutent le double du coût par champ.
 
 ### Ce que les fonctionnalités de Provisa ajoutent à une requête {: #what-provisas-features-add-to-a-query }
 
@@ -284,8 +284,8 @@ Provisa n'exécute une instruction directement sur sa source que si elle passe c
 |-------|------------|
 | une seule source | l'instruction lit plus d'une source, sauf si elles partagent une même base de données et un même identifiant |
 | dialecte | le dialecte de la source ne peut pas écrire une construction de l'instruction, y compris l'accès par chemin JSON et une fonction d'expression SQL qu'il ne peut pas écrire |
-| chemin d'accès | le type de source n'a pas de pilote direct (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, lakehouse, Kafka et quelques autres) |
-| non forcé | un plancher de l'opérateur place une table sur une réplique, l'instruction lit des colonnes factices, ou l'une des raisons ci-dessous s'applique |
+| chemin d'accès | le type de source n'a pas de pilote direct (MongoDB, Cassandra, Redis, Neo4j, JDBC, lakehouse, Kafka et quelques autres) |
+| non forcé | un plancher de l'opérateur place une table sur une réplique, l'instruction lit des colonnes factices, un fichier SQLite est distant ou répondrait à l'instruction autrement que le moteur, ou l'une des raisons ci-dessous s'applique |
 | jeu de données complet | la source a un proxy et il ne peut pas planifier la lecture comme le jeu de données complet de la table |
 
 « Non forcé » échoue aussi quand une vue matérialisée répond à l'instruction, quand l'instruction lit des lignes atterries, et quand une source n'a aucune connexion directe sur le nœud qui sert la requête. Une indication `route=engine` l'envoie au moteur sans les vérifications. Une indication `route=direct` les tente et est ignorée, avec la raison, quand l'une échoue.
@@ -295,6 +295,8 @@ Sur la route du moteur, le moteur exécute l'instruction sur des lignes qu'il a 
 Un cas refuse au lieu de lire entièrement une source. Une source en direct seulement (aujourd'hui, Qdrant) n'a pas de réplique. Quand le moteur répond à une instruction portant sur une telle source, il lit en direct la part de cette table et transmet les lignes. La part est constituée des colonnes de la table, des conditions qui ne touchent que cette table (ses règles de lignes comprises), et d'un tri par similarité avec son `LIMIT` quand la table est lue seule dans son `SELECT`. Une part sans condition et sans top-k lirait toute la table, une réplique sous un autre nom. Provisa la refuse et nomme la table. Ajoutez une condition sur la table, ou un `LIMIT` avec un tri par similarité.
 
 #### Vues matérialisées {: #materialized-views }
+
+Une vue matérialisée aide surtout avec une requête simple sur une jointure coûteuse. Plus la requête est complexe au départ, ou plus la gouvernance y ajoute, moins elle a de chances de correspondre à une vue. Une requête qui ne correspond pas lit les tables de base.
 
 Provisa met une vue en correspondance après la gouvernance, sur l'instruction qui porte déjà les règles de lignes et les masques du rôle. Les propres autorisations de la vue ne sont pas consultées. Une vue donne de la vitesse sans changer ce qu'un rôle voit.
 

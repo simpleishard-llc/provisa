@@ -49,7 +49,7 @@ PATTERNS = ("test_*.py", "*_test.py", "steps_*.py")
 # take no measurable time, which a split by test seconds alone dealt to one shard: 1,285 files.
 FILE_SECONDS = 0.2
 # A shard's tests, collection included: 15 minutes is the target and warns, 20 fails the shard by
-# name. The job's limit (timeout-minutes in unit-tests.yml) is 30, of which up to four pass before
+# name. The job's limit (timeout-minutes in unit-tests.yml) is 30, of which up to seven pass before
 # pytest starts; a job that reaches it is cancelled with no test named.
 TARGET_SECONDS = 15 * 60
 BUDGET_SECONDS = 20 * 60

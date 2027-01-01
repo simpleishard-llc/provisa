@@ -320,6 +320,7 @@ export function ErdView({
           savedLayout={saved.shown}
           onArrange={saved.arrange}
           placesRef={saved.placesRef}
+          onPlaces={saved.onPlaces}
           layoutMenu={
             <>
               {viewSwitch}

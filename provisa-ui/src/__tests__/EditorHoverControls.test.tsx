@@ -16,6 +16,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, screen, waitFor, fireEvent } from "@testing-library/react";
 import { renderWithProviders } from "../test-utils/render";
 
+vi.mock("../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/favorites")>()),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] })),
+}));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ role: { id: "org_admin" }, selectedRoles: [{ id: "org_admin" }] }),
 }));
@@ -73,7 +77,12 @@ describe("SQL editor hover controls", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ columns: [], rows: [] }), { status: 200 })),
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ columns: [], rows: [], choices: ["api", "sql_cypher"] }), {
+            status: 200,
+          }),
+      ),
     );
     persistTabsMeta([emptyTab("t1", "Query 1", UGLY)], "t1");
   });

@@ -67,6 +67,7 @@ if TYPE_CHECKING:
         NodeMapping,
         RelationshipMapping,
     )
+    from provisa.gql.written_walk import WrittenWalk
 
     #: A relationship's own source and target: each the alias and the mapping it is read by.
     _Ends = tuple[tuple[str, NodeMapping], tuple[str, NodeMapping]]
@@ -195,6 +196,7 @@ class _EveryRelMixin:  # mixin for _Translator
             domain_name: str,
             only: NodeMapping | None = None,
             apart_from: list[NodeMapping] | None = None,
+            walked: WrittenWalk | None = None,
         ) -> exp.Expression: ...
 
         def _typed_rel_value(self, name: str) -> exp.Expression: ...  # pyright: ignore[reportPrivateImportUsage]
@@ -282,6 +284,7 @@ class _EveryRelMixin:  # mixin for _Translator
             for earlier in self._joined_edges
             if (condition := self._another_edge(edge, earlier)) is not None
         ]
+        apart += self._hop_apart_from_walks(edge)  # type: ignore[attr-defined]
         self._joined_edges.append(edge)
         if not optional:
             self._held_end_conditions.extend(apart)
@@ -290,7 +293,11 @@ class _EveryRelMixin:  # mixin for _Translator
             # does not hold the join to that hop: its own condition does, or what it is held to
             # (_optional_step_holds_earlier).
             last = joins[-1]
-            joins[-1] = {**last, "own": last["on"], "on": _both(last["on"], _and_all(apart))}
+            joins[-1] = {
+                **last,
+                "own": last.get("own", last["on"]),
+                "on": _both(last["on"], _and_all(apart)),
+            }
 
     def _another_edge(self, edge: JoinedEdge, earlier: JoinedEdge) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """That ``edge`` is not the relationship ``earlier`` is; None where it never can be (of
@@ -745,6 +752,7 @@ class _EveryRelMixin:  # mixin for _Translator
             distinct = exp.Not(this=exp.paren(_same_edge(rel_col, earlier)))
             (inner if of_clause == clause_index else outer).append(distinct)
         self._every_rel_edges.append((rel_col, clause_index))
+        outer += self._union_apart_from_walks(rel_col)  # type: ignore[attr-defined]
 
         if session:
             # A graph session's relationships, every one a row of its one relation (path_walk).
@@ -809,13 +817,14 @@ class _EveryRelMixin:  # mixin for _Translator
             None,
         )
         typed_carried = any(
-            k and node.variable in sources and node.variable in self._union_types
-            for k, (node, _held, _nm, _first) in zip(keyed, ends, strict=True)
+            node.variable in sources and node.variable in self._union_types
+            for node, _held, _nm, _first in ends
         )
         if replaceable and carried is not None and (clause.optional or typed_carried):
             # An OPTIONAL MATCH from a node a WITH carries: that WITH's rows, each kept whether
             # or not the hop matches from it (REQ-347). A hop from a node of no one type it
-            # carries joins its rows of the type read (_read_carried_as_one_type) on its key.
+            # carries joins its rows of the type read (_read_carried_as_one_type) on its key, or
+            # on its identity where the type is a session's label.
             if from_expr is None or from_expr.alias_or_name != carried:
                 from_expr = exp.Table(this=exp.to_identifier(carried))
             replaceable = False

@@ -1026,8 +1026,10 @@ def cypher_text(value: "datetime.date | datetime.time | datetime.datetime") -> s
         text = f"{value.date().isoformat()}T{_clock(value)}{_offset(value)}"
         from zoneinfo import ZoneInfo
 
-        # A date time in a region names the region after its offset.
-        return f"{text}[{value.tzinfo.key}]" if isinstance(value.tzinfo, ZoneInfo) else text
+        # A date time in a region names the region after its offset. UTC is the offset zero, not a
+        # region (ir_arrow._zone): DuckDB's own rows hold it as zoneinfo's since 2.0.1.
+        region = value.tzinfo.key if isinstance(value.tzinfo, ZoneInfo) else "UTC"
+        return text if region == "UTC" else f"{text}[{region}]"
     if isinstance(value, _dt.time):
         return f"{_clock(value)}{_offset(value)}"
     return value.isoformat()

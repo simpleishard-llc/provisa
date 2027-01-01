@@ -18,20 +18,17 @@ import { Check, Copy, FileSpreadsheet, FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { HOVER_BAR_ICON, HoverBar, HoverBarButton } from "../../components/HoverBar";
 import { columnLabel } from "../../lib/columnKeys";
+import { csvText } from "./csvText";
 import { downloadXlsx, type ProvenanceEntry, type XlsxLabels } from "./exportXlsx";
 import { written, type GridRow, type GridSort } from "./sortGroup";
 
 const cell = (v: unknown) => (v == null ? "" : written(v));
 
-function csvCell(v: unknown): string {
-  const s = cell(v);
-  return s.includes(",") || s.includes('"') || s.includes("\n") ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 export function GridCommands({
   columns,
   rows,
   readAll,
+  flat,
   exportName,
   provenance,
   scope,
@@ -44,6 +41,9 @@ export function GridCommands({
   rows: GridRow[];
   /** REQ-1444: reads the whole relation under the reader's choices, where `rows` is one page. */
   readAll?: () => Promise<GridRow[]>;
+  /** REQ-2427: the rows held as copied and written, where a list in them is a row per item. Made
+   *  when asked for: the lists of a row multiply. */
+  flat?: () => { columns: string[]; rows: GridRow[] };
   /** The downloaded file's name, without extension. */
   exportName: string;
   /** REQ-1441: what produced the rows, recorded in the workbook beside the reader's choices. */
@@ -60,7 +60,11 @@ export function GridCommands({
   const [exporting, setExporting] = useState(false);
 
   const copy = () => {
-    const lines = [columns.map(columnLabel), ...rows.map((r) => columns.map((c) => cell(r[c])))];
+    const held = flat ? flat() : { columns, rows };
+    const lines = [
+      held.columns.map(columnLabel),
+      ...held.rows.map((r) => held.columns.map((c) => cell(r[c]))),
+    ];
     void navigator.clipboard.writeText(lines.map((l) => l.join("\t")).join("\n")).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -69,10 +73,13 @@ export function GridCommands({
 
   // REQ-1444: both exports take the same rows: every one when the caller can read past its page,
   // the rows held when they are all of them.
-  const runExport = async (write: (rows: GridRow[]) => void | Promise<void>) => {
+  const runExport = async (write: (columns: string[], rows: GridRow[]) => void | Promise<void>) => {
     setExporting(true);
     try {
-      await write(readAll ? await readAll() : rows);
+      if (flat) {
+        const held = flat();
+        await write(held.columns, held.rows);
+      } else await write(columns, readAll ? await readAll() : rows);
     } catch (e) {
       notifications.show({ color: "red", message: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -80,13 +87,8 @@ export function GridCommands({
     }
   };
 
-  const writeCsv = (all: GridRow[]) => {
-    const lines = [
-      columns.map((c) => csvCell(columnLabel(c))),
-      ...all.map((row) => columns.map((c) => csvCell(row[c]))),
-    ];
-    const text = lines.map((l) => l.join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  const writeCsv = (cols: string[], all: GridRow[]) => {
+    const url = URL.createObjectURL(new Blob([csvText(cols, all)], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `${exportName}.csv`;
@@ -94,7 +96,7 @@ export function GridCommands({
     URL.revokeObjectURL(url);
   };
 
-  const writeXlsx = async (all: GridRow[]) => {
+  const writeXlsx = async (cols: string[], all: GridRow[]) => {
     const none = t("sqlResultsPanel.provNone");
     const entries: ProvenanceEntry[] = [
       ...provenance,
@@ -123,7 +125,7 @@ export function GridCommands({
       typeDate: t("sqlResultsPanel.provTypeDate"),
       typeText: t("sqlResultsPanel.provTypeText"),
     };
-    await downloadXlsx(`${exportName}.xlsx`, columns, all, entries, labels);
+    await downloadXlsx(`${exportName}.xlsx`, cols, all, entries, labels);
   };
 
   return (

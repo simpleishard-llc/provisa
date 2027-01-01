@@ -863,8 +863,8 @@
         "help": "Le nombre maximal de sauts que parcourt un chemin Cypher de longueur variable ou un chemin de propriétés SPARQL lorsque la requête ne fixe pas sa propre limite. Un chemin Cypher n'emprunte aucune relation deux fois et, s'il devait aller plus loin, échoue avec une erreur explicite ; un résultat SPARQL tronqué à cette profondeur indique qu'il l'a été. Très grand par défaut (1000)."
       },
       "union_limit": {
-        "label": "Nombre maximal de prédicats couverts par un prédicat variable",
-        "help": "Un motif SPARQL dont le prédicat est une variable lit chaque prédicat mappé qui pourrait correspondre, une branche chacun. Une requête qui demande plus de branches est refusée, en nommant la limite."
+        "label": "Nombre maximal de branches lues par un motif de graphe",
+        "help": "Un motif SPARQL dont le prédicat est une variable lit chaque prédicat mappé qui pourrait correspondre, et un motif GRAPH_TABLE lit chaque combinaison de tables et de relations que ses étiquettes permettent, une branche chacun. Une requête qui demande plus de branches est refusée, en nommant la limite."
       }
     },
     "codesource": {

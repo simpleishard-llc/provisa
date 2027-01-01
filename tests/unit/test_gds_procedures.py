@@ -39,6 +39,7 @@ from provisa.compiler.temp_tables import TempSession
 from provisa.core.schema_org import node_ids
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from tests.helpers import RendersTrees
+from tests.unit.gds_graphs import nodes_of
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -128,6 +129,7 @@ def cypher(monkeypatch, reads, state):
     from provisa.gql.graph_rewriter import apply_graph_rewrites
     from provisa.gql.translator import cypher_to_sql
     from provisa.graph_analytics import node_numbers
+    from provisa.graph_analytics.columnar import _Gathering
     from provisa.transpiler.transpile import transpile_to_duckdb
 
     graphs = {"analyst": _graph("pets"), "dog_reader": _graph("dogs")}
@@ -144,7 +146,7 @@ def cypher(monkeypatch, reads, state):
         assert include_ops
         return graphs[role]
 
-    async def execute(query, params, role, roles=None):
+    async def execute(query, params, role, roles=None, columnar=None):
         assert roles == [role]
         sent.append((query, role))
         graph = graphs[role]
@@ -163,6 +165,11 @@ def cypher(monkeypatch, reads, state):
         answered.append(sql)
         cur = reads.execute(transpile_to_duckdb(sql, generated=False), [params[n] for n in ordered])
         names = [d[0] for d in cur.description]
+        if columnar is not None and not graph_vars:  # as columnar.answered answers one
+            gathered = _Gathering(names)
+            gathered.rows(cur.fetchall())
+            found = await gathered.finished(state, put.columns, columnar)
+            return found.names, found, None
         raw = take_overrun([dict(zip(names, r)) for r in cur.fetchall()])
         rows = [to_serializable(r, keep_values=True) for r in assemble_rows(raw, graph_vars)]
         rows = await seam.identified(rows, state, temp_tables.current(), None)
@@ -389,9 +396,9 @@ class TestWildcards:
         with session_of():
             await _call(state, "analyst", "CALL gds.graph.project('g', '*', '*')")
             held = await catalog.get(state, "g")
-        assert {labels for _, labels in held.graph.nodes(data="labels")} == {("__ALL__",)}
+        assert {of["labels"] for of in nodes_of(held.graph).values()} == {("__ALL__",)}
         assert set(held.orientations) == {"__ALL__"}
-        assert held.graph.number_of_edges() == 5
+        assert held.graph.relationship_count == 5
 
 
 class TestPageRank:
@@ -457,9 +464,8 @@ class TestPageRank:
                     state, "analyst", "CALL gds.pageRank.mutate('g', {mutateProperty: 'pr'})"
                 )
         assert row["nodePropertiesWritten"] == 6
-        assert {n for n, d in held.graph.nodes(data=True) if "pr" in d["properties"]} == set(
-            held.graph
-        )
+        assert held.graph.node_count == 6
+        assert all("pr" in of["properties"] for of in nodes_of(held.graph).values())
         assert caught.value.code == "gds.property_exists"
 
     async def test_an_unexpected_configuration_key_is_refused(self, state, cypher, session_of):
@@ -597,7 +603,7 @@ class TestNodeIds:
             )
             held = await catalog.get(state, "g")
         known = await _known(state)
-        assert {known[n] for n in held.graph} == {f"Pet|{i}" for i in range(1, 5)}
+        assert {known[n] for n in nodes_of(held.graph)} == {f"Pet|{i}" for i in range(1, 5)}
 
 
 class TestMaps:

@@ -19,6 +19,7 @@ import networkx as nx
 import pytest
 
 from provisa.graph_analytics import algorithms
+from tests.unit.gds_graphs import view
 
 
 def _fixture() -> nx.MultiDiGraph:
@@ -42,7 +43,7 @@ def _documented() -> nx.MultiDiGraph:
 
 
 def test_page_rank_answers_the_scores_neo4j_documents():
-    ranked = algorithms.page_rank(_documented(), 0.85, 20, 1e-7)
+    ranked = algorithms.page_rank(view(_documented()), 0.85, 20, 1e-7)
     assert ranked.ran_iterations == 20
     assert ranked.scores == pytest.approx(
         {
@@ -56,7 +57,7 @@ def test_page_rank_answers_the_scores_neo4j_documents():
 
 def test_page_rank_answers_the_scores_neo4j_documents_for_a_tolerance():
     """A change no greater than the tolerance is passed on to no other node."""
-    ranked = algorithms.page_rank(_documented(), 0.85, 20, 0.1)
+    ranked = algorithms.page_rank(view(_documented()), 0.85, 20, 0.1)
     assert ranked.did_converge
     assert ranked.scores == pytest.approx(
         {
@@ -71,7 +72,7 @@ def test_page_rank_answers_the_scores_neo4j_documents_for_a_tolerance():
 @pytest.mark.parametrize("damping", [0.85, 0.5])
 def test_page_rank_with_no_dangling_node_is_networkxs_times_the_node_count(damping):
     graph = _documented()
-    ranked = algorithms.page_rank(graph, damping, 1000, 1e-12)
+    ranked = algorithms.page_rank(view(graph), damping, 1000, 1e-12)
     expected = nx.pagerank(nx.DiGraph(graph), alpha=damping, max_iter=1000, tol=1e-13)
     assert ranked.did_converge and 1 <= ranked.ran_iterations < 1000
     assert ranked.scores == pytest.approx({n: s * len(graph) for n, s in expected.items()})
@@ -79,7 +80,7 @@ def test_page_rank_with_no_dangling_node_is_networkxs_times_the_node_count(dampi
 
 def test_a_dangling_node_passes_its_score_to_none_and_each_relationship_counts():
     graph = nx.MultiDiGraph([("a", "b"), ("a", "b"), ("a", "c")])
-    ranked = algorithms.page_rank(graph, 0.85, 100, 1e-9)
+    ranked = algorithms.page_rank(view(graph), 0.85, 100, 1e-9)
     assert ranked.did_converge
     assert ranked.scores == pytest.approx(
         {"a": 0.15, "b": 0.15 + 0.85 * 0.15 * 2 / 3, "c": 0.15 + 0.85 * 0.15 / 3}
@@ -87,19 +88,19 @@ def test_a_dangling_node_passes_its_score_to_none_and_each_relationship_counts()
 
 
 def test_page_rank_that_does_not_converge_answers_its_scores_so_far():
-    ranked = algorithms.page_rank(_fixture(), 0.85, 2, 1e-12)
+    ranked = algorithms.page_rank(view(_fixture()), 0.85, 2, 1e-12)
     assert (ranked.did_converge, ranked.ran_iterations) == (False, 2)
     assert min(ranked.scores.values()) == pytest.approx(0.15)
 
 
 def test_page_rank_of_an_empty_graph():
-    assert algorithms.page_rank(nx.MultiDiGraph(), 0.85, 20, 1e-7).scores == {}
+    assert algorithms.page_rank(view(nx.MultiDiGraph()), 0.85, 20, 1e-7).scores == {}
 
 
 @pytest.mark.parametrize("consecutive", [False, True])
 def test_wcc_matches_networkx(consecutive):
     graph = _fixture()
-    components = algorithms.weakly_connected_components(graph, consecutive)
+    components = algorithms.weakly_connected_components(view(graph), consecutive)
     got: dict[int, set[str]] = {}
     for node, component in components.items():
         got.setdefault(component, set()).add(node)

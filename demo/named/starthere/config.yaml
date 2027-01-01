@@ -269,6 +269,7 @@ tables:
     - pet_analyst
   - description: Unique identifier for the pet record
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -534,10 +535,12 @@ tables:
   - description: Customer's email address
     name: email
     data_type: varchar
+    is_alternate_key: true
     visible_to:
     - data_steward
   - description: Identifier of the customer
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -763,7 +766,7 @@ glossary_terms:
   entity:
     groundings:
     - {table: users, column: name, role: name, term: customer}
-    - {table: users, column: email, role: identifier, key_space: email_address, term: customer email}
+    - {table: users, column: email, role: identifier, key_space: email_address, term: customer}
     - {table: vets, column: name, role: name, term: vet}
     - {table: vets, column: email, role: identifier, key_space: email_address, term: vet email}
     canonical:
@@ -779,13 +782,6 @@ glossary_terms:
   edges:
   - to: party
     rel_type: KIND_OF
-# REQ-2141: the customer term grounds the users table, so it is a Class and owns no column ref; the
-# email address identifying a customer is a Property of the customer, its own term. So is a vet's.
-- name: customer email
-  approve: true
-  definition: "The email address a customer gave the store; one address, one customer."
-  domains:
-  - pet-store
 - name: vet
   approve: true
   definition: "A veterinarian the store refers a pet to, at an outside practice."
@@ -802,6 +798,8 @@ glossary_terms:
   edges:
   - to: vet
     rel_type: SYNONYM_OF
+# REQ-2141: the store keeps one account per email, so users.email is a key and is on the customer class.
+# Nothing makes a vet's email unique, so it is a Property, its own term.
 - name: vet email
   approve: true
   definition: "The email address the store writes to a vet at; one address, one vet."

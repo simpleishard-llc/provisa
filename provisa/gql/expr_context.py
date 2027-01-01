@@ -66,6 +66,7 @@ from provisa.gql.translator_types import (
 from provisa.gql.translator_helpers import (  # REQ-1586
     RelEndpoints,
     _make_junction_joins,
+    composite_key_on,
     edge_properties_column,
     never_matches,
     oriented_rel,
@@ -75,6 +76,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586
 from provisa.gql.translator_helpers import via_column as _via_column  # REQ-1586
 
 if TYPE_CHECKING:
+    from provisa.compiler.object_columns import ServedObject
     from collections.abc import Callable, Iterator
 
     from provisa.gql.expr_ast import ListComprehension
@@ -412,14 +414,16 @@ class TranslatorExprContext:
             return self._t._walk_trails[name][1].copy()
         # A variable-length relationship variable over a path the schema resolves to fixed
         # hops: the list of its steps' relationships, as a session walk's is (JSON[]).
-        steps = self._t._path_steps.get(self._t._varlen_rel_vars.get(name, ""))
+        path = self._t._varlen_rel_vars.get(name, "")
+        steps = self._t._path_steps.get(path)
         if steps is not None:
-            return exp.Cast(
+            taken = exp.Cast(
                 this=exp.Array(
                     value_constructor=False, expressions=self._t._step_edge_objects(steps[1])
                 ),
                 to=exp.DataType.build("JSON[]", dialect="postgres"),
             )
+            return self._t._where_path_matched(path, taken)
         # A CALL-subquery return var is qualified with its CROSS JOIN LATERAL alias; otherwise a bare
         # variable denotes its query-scope alias (CTE-sourced vars keep their mapped alias).
         lateral = self._t._call_var_to_lateral.get(name)
@@ -535,6 +539,12 @@ class TranslatorExprContext:
         )
         if carried_in is not None:
             var = obj.name
+        if var is not None and carried_in is None:
+            # The row of a node one WITH carries is that WITH's, under its name: the node's
+            # properties are read as its table's all the same.
+            held = t._var_table.get(obj.meta.get(VARIABLE_OF, var))
+            if held is not None and held[0] == var and held[1] is not None:
+                return self._node_property(var, held[1], name, written)
         if (
             carried_in is None
             and isinstance(obj, exp.Column)
@@ -572,7 +582,7 @@ class TranslatorExprContext:
                 held = attribute_type(name, t._all_rels_mappings)
                 return value if held is None else exp.Cast(this=value, to=held)
             if var in t._all_rels_node_vars:
-                from provisa.gql.translator_union import held_by_any, union_type
+                from provisa.gql.translator_union import held_by_any, key_type, union_type
 
                 ends = t._all_rels_ends.get(var, [])
                 if name == NODE_KEY_PROPERTY and var in t._keyed_ends:
@@ -582,8 +592,7 @@ class TranslatorExprContext:
                         exp.column(var, table=carried_in),
                         exp.Literal.string(f"$.properties.{name}"),
                     )
-                    key, *others = t._keyed_ends[var]
-                    held = None if others or key is None else union_type(key, ends, t._lm)
+                    held = None if None in t._keyed_ends[var] else key_type(ends, t._lm)
                     return value if held is None else exp.Cast(this=value, to=held)
                 if ends and not held_by_any(name, ends, t._lm):
                     # No label the node may have holds the property: null, of no type -- read
@@ -693,6 +702,18 @@ class TranslatorExprContext:
         # see -- is null, as a graph's missing property is: a column is never read by a
         # name the label does not give it.
         return exp.Null()
+
+    def key_is_text(self, obj: exp.Expression) -> bool:
+        """Whether the ``_id`` of ``obj``, a node drawn from several tables, is text: their keys
+        are of several types, or one's is an identity (translator_union.key_type)."""
+        from provisa.gql.translator_union import key_type, union_labels
+
+        t = self._t
+        var = obj.name if isinstance(obj, exp.Column) else None
+        if var in t._keyed_ends and var in t._all_rels_node_vars:
+            return None in t._keyed_ends[var] or key_type(t._all_rels_ends[var], t._lm) is None
+        domain = t._domain_nodes.get(var) if var is not None else None
+        return domain is not None and key_type(union_labels(t._lm, domain), t._lm) is None
 
     def property_is_table_column(self, obj: exp.Expression, name: str) -> bool:
         """True exactly where :meth:`resolve_property` answers with a registered table's (or a
@@ -1154,6 +1175,12 @@ class TranslatorExprContext:
         rows = rows.order_by(exp.Ordered(this=exp.column("_o", table=alias), nulls_first=False))
         return _anon("ARRAY", rows)
 
+    def walk_hops(self, name: str) -> exp.Expression | None:
+        """How many relationships the walk that gives ``name`` its relationships took, which the
+        walk counts (#309, as length(p) reads it); None for any other variable."""
+        hops = self._t._walk_hops.get(self._t._varlen_rel_vars.get(name, ""))
+        return None if hops is None else hops.copy()
+
     def is_bound(self, name: str) -> bool:
         t = self._t
         return (
@@ -1166,6 +1193,27 @@ class TranslatorExprContext:
             or name in t._lateral_bound
             or name in t._drawn_vars
         )
+
+    def reads_object_column(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a node's declared object column (a map property, REQ-1991) or a key
+        inside one, at any depth."""
+        from provisa.gql.expr_ast import Paren, Property
+
+        while isinstance(expr, (Paren, Property)):
+            if isinstance(expr, Paren):
+                expr = expr.inner
+                continue
+            if isinstance(expr.obj, Variable):
+                nm = self._t._var_table.get(expr.obj.name, (None, None))[1]
+                return isinstance(nm, NodeMapping) and expr.name in nm.map_properties
+            expr = expr.obj
+        return False
+
+    def served_object(self, var: str, prop: str) -> ServedObject | None:
+        """What the role is served of the object column ``prop`` of the node ``var``; None for any
+        other property."""
+        nm = self._t._var_table.get(var, (None, None))[1]
+        return dict(nm.served_objects).get(prop) if isinstance(nm, NodeMapping) else None
 
     def is_json_property(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a property held as one JSON value: a column of type json, as a
@@ -1312,6 +1360,8 @@ class TranslatorExprContext:
                 and expr.obj.name in self._t._cte_sources
             ):
                 return self._carried_node_type(expr.obj.name, expr.name) is None
+            if not isinstance(expr.obj, Variable) and self.reads_object_column(expr):
+                return True
             # A key of a map a command answered, at any depth: its JSON.
             inner = expr.obj
             while isinstance(inner, (Property, Index, Paren)):
@@ -2145,7 +2195,15 @@ class TranslatorExprContext:
             return exp.In(
                 this=row_label, expressions=[exp.Literal.string(label) for label in named]
             )
-        return exp.true() if _label_names(nm, labels) else exp.false()
+        if _label_names(nm, labels):
+            return exp.true()
+        from provisa.gql.translator_union import model_labels, tags_any
+
+        if var is not None and tags_any(self._t._lm, [nm.type_name]):
+            # REQ-2176: a model node also has the labels the session gives it, as labels() says.
+            alias = self._t._var_table[var][0]
+            return self._has_labels(model_labels(self._t._lm, nm, node_identity(alias, nm)), labels)
+        return exp.false()
 
     # -- embedded queries → correlated subqueries (the recursion boundary) - #
 
@@ -2455,10 +2513,9 @@ class TranslatorExprContext:
             src_ref: exp.Expression = cast("exp.Expression", exp.convert(rel.source_constant))
         else:
             src_ref = _col(rel.source_read, src_alias)
-        join_cond: exp.Expression = exp.EQ(
-            this=src_ref,
-            expression=_col(rel.target_read, tgt_alias),
-        )
+        join_cond = composite_key_on(rel, src_alias, tgt_alias)
+        if join_cond is None:
+            join_cond = exp.EQ(this=src_ref, expression=_col(rel.target_read, tgt_alias))
         where = join_cond if pred is None else exp.And(this=join_cond, expression=pred)
         select = exp.select(proj).from_(exp.alias_(tgt_table, tgt_alias)).where(where)
         return _anon("ARRAY", select)
@@ -2589,11 +2646,13 @@ class TranslatorExprContext:
                 },
             )
             inner_tr, inner_select, inner_params, inner_kinds = self._embedded(body, drawn)
+        keyed = {w: self._same_key(inner_tr, v, w) for v, w in drawn.items()}
         same = [
             exp.EQ(this=inner_id, expression=e.copy())
             for w, e in inner_tr._outer_identities.items()
-            if (inner_id := graph_identity(inner_tr, w)) is not None
+            if not keyed.get(w) and (inner_id := graph_identity(inner_tr, w)) is not None
         ]
+        same += [on for ties in keyed.values() for on in ties]
         if same:
             for arm in _union_leaves(inner_select):
                 arm.where(exp.and_(*same), copy=False)
@@ -2603,6 +2662,31 @@ class TranslatorExprContext:
                 self._t._param_order.append(p)
                 self._t._param_seen.add(p)
         return inner_select, inner_kinds
+
+    def _same_key(self, inner: Any, outer_var: str, inner_var: str) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """That the node the inner statement reads as ``inner_var`` is the outer row's
+        ``outer_var``, by the key of the one table both are read from: the same row, as the
+        relationship guard knows it (REQ-603), where an identity is a value computed from it.
+        None where either is no one table's row."""
+        from provisa.gql.translator_union import key_names
+
+        alias, nm = self._t._var_table[outer_var]
+        inner_alias, inner_nm = inner._var_table.get(inner_var, (None, None))
+        if (
+            nm is None
+            or inner_nm is None
+            or nm.type_name != inner_nm.type_name
+            or nm.table_name != inner_nm.table_name
+            or outer_var in self._t._cte_sources
+        ):
+            return []
+        return [
+            exp.EQ(
+                this=exp.column(name, table=inner_alias, quoted=True),
+                expression=exp.column(name, table=alias, quoted=True),
+            )
+            for name in key_names(nm)
+        ]
 
     def _embedded(self, body: CypherAST, drawn: dict[str, str]) -> tuple[Any, Any, list[str], dict]:
         """The embedded statement ``body`` translated over the outer scope, each variable of

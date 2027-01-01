@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tests.warehouse_connections import pool_over
 import sqlglot
 import sqlglot.expressions as exp
 
@@ -366,7 +367,7 @@ def test_a_tsql_warehouse_engine_sends_its_values(kind: str) -> None:
         def close(self) -> None: ...
 
     runtime = object.__new__(MssqlWarehouseRuntime)
-    runtime._conn = SimpleNamespace(cursor=_OdbcCursor)
+    runtime._pool = pool_over(SimpleNamespace(cursor=_OdbcCursor))
     backend = build_engine(kind).backend
     for values in ([7, "x"], []):
         sql = _TWO_VALUES if values else "SELECT a FROM t WHERE d LIKE 'x%'"

@@ -116,6 +116,25 @@ class GraphModel(ModelView):
         # False: a rebuild has replaced the context since the request read it.
         self.current = context is self.surface.context
 
+    def masked(self) -> dict[int, frozenset[str]]:
+        """By table id, each column the role does not read as it is stored (REQ-665): through a mask
+        or a fake of its own, or, for a set of held roles, where any of them reads it so or is not
+        served it, whichever row it is of."""
+        from provisa.compiler.rls import PLAIN
+
+        out: dict[int, set[str]] = {}
+        for (table_id, reader), columns in self.masking_rules.items():
+            if reader == self.role_id:
+                out.setdefault(table_id, set()).update(columns)
+        rls = self.surface.rls
+        if rls is None:  # a role holding no row rules has none, and is no set of held roles
+            return {table_id: frozenset(columns) for table_id, columns in out.items()}
+        for table_id, reads in rls.member_reads.items():
+            for column, treatments in reads.columns.items():
+                if any(rank != PLAIN for rank, _, _ in treatments):
+                    out.setdefault(table_id, set()).add(column)
+        return {table_id: frozenset(columns) for table_id, columns in out.items()}
+
 
 def kept_label_map(
     model: GraphModel,
@@ -197,13 +216,23 @@ class CypherTranslation:
         per kept translation, never per request."""
         return self.semantic.sql(dialect="postgres")
 
+    @functools.cached_property
+    def checks(self) -> tuple[str, ...]:
+        """The walks' own checks in the statement, which the relationship guard knows each by its
+        text (REQ-603): found once per kept translation."""
+        from provisa.compiler.walk_checks import checks_of
+
+        return checks_of(self.semantic)
+
     def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- an EntryStatement
         """This request's statement as the pipeline takes it (REQ-913,
         ``compiler.params.EntryStatement``): the shared semantic tree and its rendering, with
         ``values`` (from :meth:`bind`) beside them. Neither copied nor rendered per request: the
         pipeline never changes the tree and copies it only to govern it (REQ-1877)."""
         from provisa.compiler.params import EntryStatement
+        from provisa.compiler.walk_checks import recall
 
+        recall(self.checks)
         return EntryStatement(self.semantic, self.text, tuple(values), cypher=True)
 
 
@@ -252,6 +281,10 @@ class _ShapedTranslation(CypherTranslation):
     def text(self) -> str:  # pyright: ignore[reportIncompatibleVariableOverride]
         return self.shape.text
 
+    @property
+    def checks(self) -> tuple[str, ...]:  # pyright: ignore[reportIncompatibleVariableOverride]
+        return self.shape.checks
+
     def bind(self, params: dict[str, Any]) -> list[Any]:
         """The client's values as the shape binds them, then the lifted ones as their columns'
         own types (a date, a timestamp): a client's temporal parameter is bound as the
@@ -264,7 +297,9 @@ class _ShapedTranslation(CypherTranslation):
 
     def statement(self, values: list[Any]) -> Any:  # noqa: ANN401 -- an EntryStatement
         from provisa.compiler.params import EntryStatement
+        from provisa.compiler.walk_checks import recall
 
+        recall(self.checks)
         written = {
             number: self.lifted.written[nth] for number, nth in _lifted_numbers(self.shape).items()
         }

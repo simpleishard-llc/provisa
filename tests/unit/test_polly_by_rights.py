@@ -198,8 +198,9 @@ def test_the_rights_are_those_of_every_role_the_turn_acts_as(app):
     assert [role for role, _ in person.roles] == ["data_steward", "viewer"]
 
 
-def test_owning_the_environment_served_adds_its_rights(app):
-    """REQ-1528: as every HTTP gate reads them."""
+@pytest.mark.parametrize("acts_as_all", [True, False])
+def test_owning_the_environment_served_adds_its_rights(app, acts_as_all):
+    """REQ-1528: as every HTTP gate reads them: while the turn acts as every role held."""
     from provisa.auth.models import AuthIdentity
 
     request = _request(app, "viewer")
@@ -209,11 +210,12 @@ def test_owning_the_environment_served_adds_its_rights(app):
         display_name=None,
         roles=["viewer"],
         acting_roles=["viewer"],
+        acts_as_all=acts_as_all,
         env_capabilities=frozenset({"create_view"}),
     )
     person = person_of(_state(standard_role("viewer")), "viewer", request)
-    assert person.offered("upsert_metric")
-    assert "In every domain they can: create views and metrics." in profile(person)
+    assert person.offered("upsert_metric") is acts_as_all
+    assert ("In every domain they can: create views and metrics." in profile(person)) is acts_as_all
 
 
 # -- the build check ---------------------------------------------------------------------------
@@ -416,7 +418,7 @@ def _who(app, case: str):
         roles += [{"id": _META, "description": "both"}]
         role, acting = _META, ["data_steward", "viewer"]
         attrs = {"meta_roles": {_META: ("data_steward", "viewer")}}
-    elif case == "environment owner":
+    elif case.startswith("environment owner"):
         owned = ("create_view", "environment_data")
     elif case == "platform role":
         attrs = {"platform_roles": {"viewer": {"capabilities": ["platform_settings", "cross_org"]}}}
@@ -428,6 +430,7 @@ def _who(app, case: str):
         display_name=None,
         roles=acting,
         acting_roles=acting,
+        acts_as_all=case != "environment owner as one role",
         env_capabilities=frozenset(owned),
     )
     request = SimpleNamespace(
@@ -437,7 +440,15 @@ def _who(app, case: str):
 
 
 @pytest.mark.parametrize(
-    "case", ["one role", "meta-role", "environment owner", "platform role", "no sign-in"]
+    "case",
+    [
+        "one role",
+        "meta-role",
+        "environment owner",
+        "environment owner as one role",
+        "platform role",
+        "no sign-in",
+    ],
 )
 async def test_the_profile_describe_role_and_the_gates_agree(monkeypatch, app, case):
     """What she is told, what describe_role answers her and what a check lets through are one."""

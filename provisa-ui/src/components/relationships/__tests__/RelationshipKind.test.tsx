@@ -87,6 +87,8 @@ function Editing({
   return (
     <RelationshipDetail
       rel={shown}
+      section="meaning"
+      onSection={vi.fn()}
       editingRel={editing}
       setEditingRel={(f) => {
         seen(f);

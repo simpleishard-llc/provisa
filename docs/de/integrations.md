@@ -93,9 +93,40 @@ jdbc:provisa:https://<host>
 jdbc:provisa://<host>:8001
 ```
 
-Die zweite Form ist unverschlüsseltes HTTP. Ohne Port in der URL nimmt der Treiber Flight auf 8815 an. Bei einer https-URL nutzt auch die Flight-Verbindung TLS, und der Treiber prüft Zertifikat und Hostnamen des Servers.
+Die zweite Form ist unverschlüsseltes HTTP. Ohne Port in der URL nimmt der Treiber Flight auf 8815 an.
+
+| Eigenschaft | Standard | Beschreibung |
+| ----------- | --------- | ------------- |
+| `user`, `password` | keiner | Ihre Provisa-Anmeldung |
+| `role` | keiner | Die Rolle, als die gehandelt wird; lassen Sie sie weg, damit Provisa die Rolle aus Ihrer Identität ableitet |
+| `flight_port` | der Port neben dem HTTP-Port | Der Arrow-Flight-Port. Setzen Sie ihn, wenn die URL einen Port wie 443 nennt |
+| `flight_tls` | folgt der URL | Ob Flight TLS nutzt, `true` oder `false`; eine https-URL bedeutet TLS |
+
+Setzen Sie `role`, `flight_port` und `flight_tls` als Verbindungseigenschaften oder in der URL: `jdbc:provisa:https://<host>:443?flight_port=8815`.
 
 Die Authentifizierung nutzt die Standard-JDBC-Eigenschaften `user`/`password`. Der Treiber tauscht sie gegen ein Sitzungstoken und sendet es bei jeder Anfrage; eine abgelehnte Anmeldung lässt die Verbindung mit Status und Grund des Servers fehlschlagen. Provisa leitet die Rolle aus der angemeldeten Identität ab. Die optionale Eigenschaft `role` (oder `?role=` in der URL) bittet darum, als eine Rolle zu handeln, die der Benutzer hält, oder als eine kommagetrennte Menge solcher Rollen; eine Rolle, die der Benutzer nicht hält, wird abgelehnt. Auf einem Deployment ohne Auth-Provider gibt es keine Anmeldung, und der Benutzername wird als angeforderte Rolle genommen.
+
+### Flight über TLS {: #flight-over-tls }
+
+Ihr Sitzungstoken läuft über die Flight-Verbindung, daher verschlüsselt der Treiber sie immer, wenn die URL https ist. Er prüft Zertifikat und Hostnamen des Servers, bevor er irgendetwas anderes sendet.
+
+Hält das Zertifikat der Prüfung nicht stand oder bietet der Flight-Port kein TLS, schlägt das Öffnen der Verbindung mit dem Grund fehl. Der Treiber versucht es nicht ohne TLS erneut. Lauscht nichts auf dem Flight-Port, gehen Abfragen an die https-Adresse.
+
+Setzen Sie `flight_tls=false`, wenn eine https-API in einem privaten Netz vor einem unverschlüsselten Flight-Port steht, oder `flight_tls=true`, wenn nur der Flight-Port TLS bietet.
+
+Bei einem Server, dessen Zertifikat von einer privaten Stelle stammt oder selbstsigniert ist, muss diese Stelle im Truststore der Java-Laufzeit liegen, auf der Ihr Tool läuft. Importieren Sie sie in einen Truststore:
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+Nennen Sie den Store dann in den Java-Optionen Ihres Tools. Ein Store gilt für Anmeldung und Flight und tritt an die Stelle der eigenen Liste öffentlicher Stellen der Laufzeit:
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### BI-Tool-Einrichtung {: #bi-tool-setup }
 
@@ -132,7 +163,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -145,6 +176,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 Die vollständige Referenz einschließlich DB-API 2.0, SQLAlchemy-Dialekt und ADBC finden Sie unter [docs/python-client.md](python-client.md).
+
+### Cypher
+
+Dieselben Aufrufe nehmen Cypher. [Große Cypher-Ergebnisse mit Arrow Flight exportieren](cypher-over-flight.md) behandelt das Notebook-Magic, Abfrageparameter, rohe Tickets, das Lesen Batch für Batch und wie ein Knoten oder ein Pfad in Arrow aussieht.
 
 ### Python (rohes PyArrow) {: #python-raw-pyarrow }
 

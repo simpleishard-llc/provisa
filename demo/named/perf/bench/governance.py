@@ -79,7 +79,7 @@ COLUMN_FIELDS = (
 )
 TABLE_FIELDS = (
     "id version sourceId domainId schemaName tableName alias description watermarkColumn changeSignal "
-    "probeQuery probeType viewSql dqContract profilerSourceId queryTemplate fileGlob "
+    "probeQuery probeType freshnessCommand viewSql dqContract profilerSourceId queryTemplate fileGlob "
     "sourceFileColumn importSet arguments landingFilter readWait freshnessGate loadProtected offPeakWindow "
     "offPeakTz "
     "materialize mvRefreshInterval mvDebounceQuiet mvDebounceMaxDelay pushDebounceQuiet "
@@ -101,6 +101,7 @@ _TABLE_EMPTY_IS_NULL = (
     "changeSignal",
     "probeQuery",
     "probeType",
+    "freshnessCommand",
     "viewSql",
     "dqContract",
     "profilerSourceId",

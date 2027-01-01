@@ -2,15 +2,16 @@
 
 Provisa può convertire i metadati Hasura esistenti in un `config.yaml` Provisa, preservando tabelle tracciate, relazioni, permessi, e schemi remoti.
 
-## Importazione interattiva (Admin → Importa configurazione Hasura) {: #interactive-import-admin-import-hasura-config }
+## Migrazione interattiva (Admin → Migrazioni) {: #interactive-migration-admin-migrations }
 
-La superficie di amministrazione esegue gli stessi convertitori, quindi un'importazione non richiede accesso alla shell né un giro di andata e ritorno del file di config. Richiede la capability `org_settings`, e l'importazione viene applicata all'organizzazione in cui opera la sessione.
+La superficie di amministrazione esegue gli stessi convertitori, quindi una migrazione non richiede accesso alla shell né un giro di andata e ritorno del file di config. Richiede la capability `org_settings`, e la migrazione viene applicata all'organizzazione in cui opera la sessione.
 
-1. **Caricamento.** Scegli una directory di metadati Hasura v2 compressa in zip, un progetto DDN compresso in zip, un export di metadati consolidato (`.yaml`/`.json`, incluso l'involucro `{resource_version, metadata}` restituito dall'API dei metadati), o un singolo `.hml`. Lascia il formato su *Rileva automaticamente* a meno che il caricamento non sia ambiguo.
-2. **Mappa i domini** (opzionale). Ogni coppia mappa uno schema v2 o un subgraph DDN a un dominio Provisa; ciò che non viene mappato mantiene il nome originale.
-3. **Converti e anteprima.** Il server converte e restituisce i conteggi, il rapporto di conversione (vedi [Il rapporto](#the-report)) e la configurazione generata. In questo passaggio non viene scritto nulla.
-4. **Rivedi e modifica.** La configurazione è modificabile sul posto: dettagli di connessione, nomi dei domini, nomi dei ruoli. Ciò che applichi è ciò che viene mostrato.
-5. **Applica.** *Applica a questa organizzazione* carica la configurazione e ricostruisce gli schemi dell'organizzazione. Un'importazione si unisce sempre a ciò che l'organizzazione già possiede.
+1. **Scegli il tipo di migrazione.** *Hasura v2* o *Hasura DDN*. Il pulsante del file si attiva dopo la scelta del tipo.
+2. **Caricamento.** Scegli una directory di metadati Hasura v2 compressa in zip, un progetto DDN compresso in zip, un export di metadati consolidato (`.yaml`/`.json`, incluso l'involucro `{resource_version, metadata}` restituito dall'API dei metadati), o un singolo `.hml`.
+3. **Mappa i domini** (opzionale). Ogni coppia mappa uno schema v2 o un subgraph DDN a un dominio Provisa; ciò che non viene mappato mantiene il nome originale.
+4. **Converti e anteprima.** Il server converte e restituisce i conteggi, il rapporto di conversione (vedi [Il rapporto](#the-report)) e la configurazione generata. In questo passaggio non viene scritto nulla.
+5. **Rivedi e modifica.** La configurazione è modificabile sul posto: dettagli di connessione, nomi dei domini, nomi dei ruoli. Ciò che applichi è ciò che viene mostrato.
+6. **Applica.** *Applica a questa organizzazione* carica la configurazione e ricostruisce gli schemi dell'organizzazione. Una migrazione si unisce sempre a ciò che l'organizzazione già possiede.
 
 Endpoint: `POST /admin/import/hasura/preview` e `POST /admin/import/hasura/apply`.
 
@@ -51,7 +52,7 @@ curl -X POST http://localhost:8080/v1/metadata \
   > metadata.json
 ```
 
-Sono accettati sia l'oggetto semplice sia la busta `{resource_version, metadata}`. L'importazione di amministrazione accetta questa forma (vedi [Importazione interattiva](#interactive-import-admin-import-hasura-config)); il convertitore da riga di comando legge solo directory.
+Sono accettati sia l'oggetto semplice sia la busta `{resource_version, metadata}`. L'importazione di amministrazione accetta questa forma (vedi [Migrazione interattiva](#interactive-migration-admin-migrations)); il convertitore da riga di comando legge solo directory.
 
 ### Conversione {: #convert }
 
@@ -87,7 +88,7 @@ L'anteprima restituisce le tre parti come elenchi. Il convertitore da riga di co
 
 | Concetto Hasura | Parte | Risultato in Provisa |
 | --------------- | ---- | -------------- |
-| Sorgente (`kind`, `connection_info`) | riportato | `sources[]`. Una connessione scritta per esteso nell'esportazione diventa host, porta, database e credenziali. Una letta da una variabile d'ambiente non viene indovinata (vedi [Connessioni e domini](#connections-and-domains-on-the-import-tab)). |
+| Sorgente (`kind`, `connection_info`) | riportato | `sources[]`. Una connessione scritta per esteso nell'esportazione diventa host, porta, database e credenziali. Una letta da una variabile d'ambiente non viene indovinata (vedi [Connessioni e domini](#connections-and-domains-on-the-migrations-tab)). |
 | Tabella tracciata | riportato | Una tabella registrata. Il suo nome personalizzato (o il suo campo radice `select`) diventa l'alias della tabella. |
 | Nomi di colonna personalizzati (`column_config`, o il precedente `custom_column_names`) | riportato | `alias` della colonna. |
 | Nomi di campo radice oltre `select` (`select_by_pk`, `select_aggregate`, `insert`, ...) | mappato | Segnalati per nome. Provisa serve una tabella come un solo campo: una lettura per chiave è un filtro su di esso, un aggregato il suo campo `_aggregate`, una scrittura la sua mutazione. Verificate che le query dell'app abbiano quella forma. |
@@ -127,7 +128,7 @@ Dettagli dei comandi:
 
 Un documento consolidato contiene anche sezioni per cui il convertitore non ha destinazione: `query_collections`, `allowlist`, `rest_endpoints`, `network` e `opentelemetry`. Quando una è presente, il rapporto la elenca tra le voci da rifare. Il lettore di directory non apre mai i loro file.
 
-### Connessioni e domini nella scheda di importazione {: #connections-and-domains-on-the-import-tab }
+### Connessioni e domini nella scheda Migrazioni {: #connections-and-domains-on-the-migrations-tab }
 
 Una connessione che l'esportazione scrive per esteso viene convertita così com'è. Quando l'esportazione legge un URL di database da una variabile d'ambiente (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), il valore della variabile non è nell'esportazione, quindi la conversione non ne indovina nessuno. La sorgente viene registrata con i campi di connessione vuoti, e il rapporto dice di rifarla. Inserite host, porta, database, utente e password della sorgente nelle impostazioni delle sorgenti dell'importazione e convertite di nuovo. Viaggiano solo i campi che modificate, come override della sorgente. Le righe di dominio coprono ogni schema, sottografo e remote schema che il caricamento porta; ciascuna è un selettore sui domini esistenti dell'organizzazione che accetta anche un nome digitato, contrassegnato come «nuovo dominio» quando non corrisponde ad alcuno. Applica si fonde con ciò che l'organizzazione ha già.
 

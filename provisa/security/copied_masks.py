@@ -62,7 +62,7 @@ def _fitting(mask: dict | None, data_type: str) -> _Reading:
     if rule.mask_type == MaskType.fake:
         return _FULL
     try:
-        validate_masking_rule(rule, "", data_type, True)
+        validate_masking_rule(rule, "", data_type)
     except MaskingValidationError:
         return _FULL
     return {k: v for k, v in mask.items() if v is not None or k == "value"}

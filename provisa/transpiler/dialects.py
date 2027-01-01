@@ -104,6 +104,19 @@ class RisingWave(_RisingWave):
 _DuckDB.Generator.TRANSFORMS.update(keyword_calls.DUCKDB_TRANSFORMS)
 
 
+def _holds_one_relation(node: exp.Expr) -> bool:
+    """Whether ``node`` is parentheses in a FROM around one relation that is no query, no join and
+    no pivot, at any depth of parentheses."""
+    if not isinstance(node, exp.Subquery):
+        return False
+    held = node.this
+    if held.args.get("joins") or held.args.get("pivots"):
+        return False
+    if isinstance(held, exp.Subquery):
+        return bool(held.args.get("alias")) or _holds_one_relation(held)
+    return isinstance(held, (exp.Table, exp.Lateral, exp.Unnest))
+
+
 class DuckDB(_DuckDB):
     Parser = sqlglot_ext.ProvisaDuckDBParser
 
@@ -122,6 +135,30 @@ class DuckDB(_DuckDB):
         def dot_sql(self, expression: exp.Dot) -> str:
             written = keyword_calls.duckdb_macro_sql(self, expression)
             return super().dot_sql(expression) if written is None else written
+
+        def wrap(self, expression: exp.Expr | str) -> str:
+            """A relation alone in parentheses (``FROM (trips)``, ``FROM (unnest(l)) AS u(n)``)
+            without them: DuckDB 2.0.1 reads parentheses in a FROM around a query or a join only.
+            Where they carry an alias, it names a query of the relation, so it hides the
+            relation's own name and renames its columns as it did around the parentheses."""
+            if isinstance(expression, str) or not _holds_one_relation(expression):
+                return super().wrap(expression)
+            relation = self.sql(expression, "this")
+            if not expression.args.get("alias"):
+                return relation
+            # REQ-913: writer -- the DuckDB generator writes the relation's query once at emission.
+            return super().wrap(f"SELECT * FROM {relation}")
+
+        def neg_sql(self, expression: exp.Neg) -> str:
+            """-2147483648 as the integer it is on PostgreSQL: DuckDB 2.0.1 types it BIGINT, and
+            its functions of an INTEGER refuse one."""
+            written = super().neg_sql(expression)
+            number = expression.this.unnest()
+            least = isinstance(number, exp.Literal) and not number.is_string
+            if not least or number.name != "2147483648" or isinstance(expression.parent, exp.Cast):
+                return written
+            # REQ-913: writer -- the DuckDB generator writes the literal's type once at emission.
+            return f"CAST({written} AS INT)"
 
 
 class ProvisaOracleGenerator(_Oracle.Generator):  # type: ignore[name-defined,misc]

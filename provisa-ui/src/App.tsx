@@ -929,10 +929,10 @@ function App() {
                                             </CapabilityGate>
                                           }
                                         />
-                                        {/* REQ-1327: an import writes objects of several layers, so any one of
+                                        {/* REQ-1327: a migration writes objects of several layers, so any one of
                                     their rights opens the page; applying checks each one's own. */}
                                         <Route
-                                          path="/admin/import"
+                                          path="/admin/migrations"
                                           element={
                                             <CapabilityGate
                                               {...IMPORT_SURFACE}

@@ -863,8 +863,8 @@
         "help": "Il numero massimo di salti percorsi da un percorso Cypher a lunghezza variabile o da un property path SPARQL quando la query non imposta un proprio limite. Un percorso Cypher non ripete alcuna relazione e, se andasse oltre, fallisce con un errore esplicito; un risultato SPARQL troncato a questa profondità indica di essere stato troncato. Molto grande per impostazione predefinita (1000)."
       },
       "union_limit": {
-        "label": "Numero massimo di predicati coperti da un predicato variabile",
-        "help": "Un pattern SPARQL il cui predicato è una variabile legge ogni predicato mappato che potrebbe corrispondere, un ramo ciascuno. Una query che richiede più rami viene rifiutata, indicando il limite."
+        "label": "Numero massimo di rami letti da un pattern di grafo",
+        "help": "Un pattern SPARQL il cui predicato è una variabile legge ogni predicato mappato che potrebbe corrispondere, e un pattern GRAPH_TABLE legge ogni combinazione di tabelle e relazioni che le sue etichette consentono, un ramo ciascuno. Una query che richiede più rami viene rifiutata, indicando il limite."
       }
     },
     "codesource": {

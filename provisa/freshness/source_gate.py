@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 
 from provisa.freshness.adapters import StateSubject
 from provisa.freshness.decision import Decision
-from provisa.freshness.predicate import Probe, Strategy, Ttl, TtlThenProbe, evaluate
+from provisa.freshness.predicate import Command, Probe, Strategy, Ttl, TtlThenProbe, evaluate
 
 if TYPE_CHECKING:
     from provisa.core.models import Source, Table
@@ -54,6 +54,9 @@ def source_strategy(source: Source, table: Table | None = None) -> Strategy:
     - ``probe``     → :class:`Probe`
     - ``ttl_probe`` → :class:`TtlThenProbe` (requires ``cache_ttl``)
 
+    A table whose probe_type is ``command`` is judged by :class:`Command` under either probing
+    signal (REQ-858).
+
     Gating requires a strategy the predicate can build (the model's ``freshness_gate`` comment):
     a TTL-based signal with no ``cache_ttl`` is unconfigured and raises — never a silent default.
     Push change_signals (native/debezium/kafka) carry no read-time freshness predicate and raise.
@@ -64,14 +67,14 @@ def source_strategy(source: Source, table: Table | None = None) -> Strategy:
         signal = table.change_signal if table.change_signal is not None else signal
         ttl = table.cache_ttl if table.cache_ttl is not None else ttl
     try:
-        return _strategy(signal, ttl)
+        return _strategy(signal, ttl, command=table is not None and table.probe_type == "command")
     except ValueError as e:
         raise ValueError(f"{named}: {e}") from e
 
 
-def _strategy(signal: str, ttl: int | None) -> Strategy:
+def _strategy(signal: str, ttl: int | None, *, command: bool) -> Strategy:
     if signal == "probe":
-        return Probe()
+        return Command() if command else Probe()
     if signal not in ("ttl", "ttl_probe"):
         raise ValueError(
             f"change_signal={signal!r} has no read-time freshness predicate "
@@ -79,7 +82,9 @@ def _strategy(signal: str, ttl: int | None) -> Strategy:
         )
     if ttl is None:
         raise ValueError(f"freshness_gate with change_signal={signal!r} requires cache_ttl")
-    return Ttl(float(ttl)) if signal == "ttl" else TtlThenProbe(float(ttl))
+    if signal == "ttl":
+        return Ttl(float(ttl))
+    return Command(float(ttl)) if command else TtlThenProbe(float(ttl))
 
 
 def source_subject(
@@ -89,16 +94,23 @@ def source_subject(
     token: str | None = None,
     baseline: str | None = None,
     upstream: tuple = (),
+    error: str | None = None,
 ) -> StateSubject:
     """A Source's observed residency state as a :class:`FreshnessSubject` (REQ-857/859).
 
     Thin wrapper over :class:`StateSubject`: the Source model holds no runtime residency state
     (that lives in the materialization store), so the caller supplies the observed values —
     ``refreshed_at`` (unix ts, None = never landed), ``ok`` (last land outcome), and the PROBE
-    ``token``/``baseline`` when the source produces a change token.
+    ``token``/``baseline`` when the source produces a change token, or the ``error`` of the
+    freshness command that gave none (REQ-858).
     """
     return StateSubject(
-        refreshed_at=refreshed_at, ok=ok, token=token, baseline=baseline, upstream_subjects=upstream
+        refreshed_at=refreshed_at,
+        ok=ok,
+        token=token,
+        baseline=baseline,
+        upstream_subjects=upstream,
+        error=error,
     )
 
 

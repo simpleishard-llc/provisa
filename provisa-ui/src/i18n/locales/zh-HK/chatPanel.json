@@ -54,6 +54,8 @@
     "confirm": "確認",
     "confirmed": "已確認，請繼續。",
     "cancelled": "已取消。",
+    "refused": "已拒絕：{{reason}}",
+    "refusedBefore": "上次被拒絕：{{reason}}",
     "chooseFile": "要傳送的檔案",
     "graphCaption": "節點：{{nodes}} · 關係：{{relationships}}",
     "downloadPng": "下載 PNG",

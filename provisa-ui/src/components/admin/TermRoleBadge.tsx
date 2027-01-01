@@ -26,6 +26,7 @@ import { GroundIcon } from "../GroundIcon";
 import { toReview } from "./termFindings";
 import { StatusBadge } from "../StatusBadge";
 import { LIFECYCLE_TONE } from "../lifecycle/lifecycleTone";
+import { TermRoleCard } from "./TermRoleCard";
 
 const COLOUR: Record<TermRole, string> = { class: "grape", property: "blue", concept: "gray" };
 
@@ -177,12 +178,25 @@ export function TermRoleBadge({
   );
 }
 
-/** The icon of a term's kind (Class, Property, Concept) before its name in the term list. */
+/** The icon of a term's kind (Class, Property, Concept) before its name in the term list. A Class's
+ * and a Property's opens the card of its Properties and Classes (REQ-2141); a Concept has neither,
+ * so its icon has its tip alone. */
 export function TermKindIcon({ term }: { term: GlossaryTermSummary }) {
+  const role = termRole(term);
+  if (role !== "concept")
+    return (
+      <TermRoleCard
+        termId={term.id}
+        role={role}
+        icon={ROLE_ICON[role]}
+        colour={COLOUR[role]}
+        testId={`glossary-role-${term.id}`}
+      />
+    );
   return (
     <TermRoleBadge
       term={term}
-      dangling={termRole(term) === "concept" && term.grounding === "not_grounded"}
+      dangling={term.grounding === "not_grounded"}
       iconOnly
       testId={`glossary-role-${term.id}`}
     />

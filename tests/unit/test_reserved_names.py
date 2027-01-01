@@ -246,6 +246,23 @@ def test_a_source_column_of_a_reserved_name_is_registered_under_an_alias():
                 model(name=own, alias="node_id", **given)
 
 
+@pytest.mark.parametrize("own", ["_provisa_position", "_provisa_value"])
+def test_a_source_column_named_as_a_replicas_own_is_not_registered(own):
+    """A replica reads both beside a table's own columns: which of a frame's keys a row is, and a
+    value a join asked for (store_connection)."""
+    with pytest.raises(ValidationError, match="names beginning with _provisa_"):
+        Column(name=own, alias="given", visible_to=["analyst"])
+
+
+@pytest.mark.parametrize(
+    "own", ["_provisa_merge_key", "_provisa_merge_key0", "_provisa_merge_key_1"]
+)
+def test_a_source_column_named_as_a_kept_merges_own_is_not_registered(own):
+    """A kept MERGE reads a matched row's key as it stood beside the table's columns."""
+    with pytest.raises(ValidationError, match="names beginning with _provisa_"):
+        Column(name=own, alias="given", visible_to=["analyst"])
+
+
 # Reserved names the code writes that a source's column never stands beside: a name that is no SQL
 # identifier of a statement, and the relations of the catalog's forms, which read Provisa's own tables.
 _BESIDE_NO_SOURCE_COLUMN = {

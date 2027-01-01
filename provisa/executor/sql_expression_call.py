@@ -37,5 +37,7 @@ async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> ResultSt
     if role_id is None:
         raise ValueError(f"function {fn['name']!r} runs as a role; none is bound")
     params = [args[a["name"]] for a in fn["arguments"]]
-    plan = await _govern_and_route(statement(fn), role_id, params=params or None)
+    plan = await _govern_and_route(
+        statement(fn), role_id, params=params or None, model_statement=True
+    )
     return await _execute_plan(plan, state)

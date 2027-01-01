@@ -1,6 +1,6 @@
 # Kept reads over Bolt: design
 
-How a repeated Cypher read over Bolt is answered by the compiled core of [compiled-operations.md](compiled-operations.md), section 8 (REQ-2404), and how every Bolt answer is encoded in Rust (REQ-2194). Nothing here is built. It follows [pgwire-adapter-design.md](pgwire-adapter-design.md) and says only what differs. Dated 2026-12-29, read on main at `bcce1fe41c`.
+How a repeated Cypher read over Bolt is answered by the compiled core of [compiled-operations.md](compiled-operations.md), section 8 (REQ-2404), and how every Bolt answer is encoded in Rust (REQ-2194). Jobs 1 to 5 of section 11 are built. It follows [pgwire-adapter-design.md](pgwire-adapter-design.md) and says only what differs. Dated 2026-12-29, read on main at `bcce1fe41c`.
 
 The evidence tags are that page's: `[code]` read in this tree, `[measured]` run for this page as section 2 says, `[design]` proposed here.
 
@@ -153,11 +153,11 @@ The suspension of token access is read from the database on each RUN today. It i
 
 The statement runs at RUN, as now, so a failure answers RUN, and the fields are known before the first PULL.
 
-**Parameters.** PackStream says each value's type. Whole numbers, floats, booleans, text, nulls and lists of one of them are bound, where the translation puts them in a comparison. Temporal values, points, bytes and maps stay in the key by value until a test shows the binder and Python's path agree on each.
+**Parameters.** PackStream says each value's type. A whole number of at most 32 bits, a finite float and a text are bound where the translation puts them in a comparison with a column of their kind `[code]`. Every other value stays in the key: a read is kept for that value alone.
 
-**Row limits.** An answer that reaches the role's limit is Python's over HTTP. The default is 100 rows, which a `MATCH (n) RETURN n` reaches on any larger table, and it would run twice each time. On Bolt the core cuts the rows and reports the cut, and the last SUCCESS carries the notification Python's path gives. The operator's delivery threshold does not redirect Bolt (REQ-1224, amended 2026-12-29) and is no bound here.
+**Row limits.** An answer that reaches the role's limit is Python's over HTTP. The default is 100 rows, which a `MATCH (n) RETURN n` reaches on any larger table, and it would run twice each time. On Bolt the kept statement asks for one row more than the limit. The core gives that row to nobody and reports the cut, and the last SUCCESS carries the notification. Python's path says it there too `[code]`: a client that leaves rows unread is not told. A read with a list held to the row limit is Python's. The operator's delivery threshold does not redirect Bolt (REQ-1224, amended 2026-12-29) and is no bound here.
 
-**Rows left over.** Each result holds one encoded batch with the end of every row, so `take(n)` cuts between rows and `has_more` is known. It asks the source for the next batch when the held one runs out. `cypher-bolt-streams` comes after this and gives Python's path the same: the session then holds either kind behind one `take(n)`. Until then Python's answers are held whole, as now. A result keeps its connection to the source while rows are left, as Python's cursor does.
+**Rows left over.** Each result holds one encoded batch with the end of every row, so `take(n)` cuts between rows and `has_more` is known. It asks the source for the next batch when the held one runs out. `cypher-bolt-streams` comes after this and gives Python's path the same: the session then holds either kind behind one `take(n)`. Until then Python's answers are held whole, as now. A result keeps its connection to the source while rows are left. Before the session answers another RUN, it reads what is left of each open result, so a source with one connection still answers it `[code]`.
 
 **Transactions, bookmarks, routing, RESET.** `BEGIN`, `COMMIT`, `ROLLBACK`, `ROUTE` (apart from its defect, section 2), `TELEMETRY`, `LOGON` and `LOGOFF` stay Python's handlers. None reads a table. A bookmark is met when it is given, so `bookmarks` in `extra` changes nothing. RESET, a commit, a rollback and a closed connection drop the session's results. The drop cancels a statement still running and gives its connection back.
 
@@ -176,6 +176,8 @@ It says "Python's" before the client has been sent anything. Python unpacks the 
 | Writes, `CALL`, `SHOW`, `CREATE` and `DROP DATABASE`, metric and command calls, a browser's own probes, a full-text listing | Not one read of the model |
 | `tx_metadata` with a `provisa_redirect` entry | Delivered elsewhere |
 | `// @provisa cache=true` | The response cache's answer. A later job, as the HTTP front serves it |
+| A read of a role whose own time limit is tighter than the request's | It is answered by the terminal that holds rows whole |
+| An answer with JSON in it, of a table with a JSON column `[code]` | Python takes a stored map for a node or a path by what is in it, which is known only as its row is read. The rows before it may have been given |
 | What the Cypher front leaves to Python for its plan, except what only its JSON writer has no form for (a duration, a zoned date-time, a point, a map or mixed list), and what `kept_reads.check_deployment` and `check_org` refuse | The same reasons |
 
 Whether a text is one of the first row's is decided once, when it is kept.
@@ -207,14 +209,14 @@ What the Cypher front checks on each request, on Bolt:
 The input is the engine's batches as cells (section 3), and for each column what it holds: a value, a node, a relationship, a path, or a list or map of them. `encoder_cells::shapes` reads those shapes out of a cell, and both encoders write what it read `[code]`. The binding takes a read in two ways:
 
 - **`records(rows, start, count, version)`** packs Python rows. `session.py` uses it for every RECORD packed from rows.
-- **`Read(batches, columns)`** packs an engine's batches with no Python value made, infinities, types and money included. `provisa/bolt/answer.py` gives it each read Python runs `[code]`. It answers nothing for a read with a cell whose Bolt form the cell does not say, such as a time with a zone, and that read is packed from its rows.
+- **`Read(batches, columns)`** packs an engine's batches with no Python value made, infinities, types and money included. `provisa/bolt/answer.py` gives it each read Python runs `[code]`. A time of day with a zone is written with its offset from UTC, from an engine's batch and from libpq's result alike `[code]`. It answers nothing for a read with a cell whose Bolt form the cell does not say, and that read is packed from its rows.
 
 Python reads the batches in one of two ways `[code]`:
 
-- **From the cursor**, for a read of a PostgreSQL source or of the PostgreSQL engine. For the source, the encoder reads libpq's own result and no Python row is built. The same holds for an engine read of at most 65,536 rows with no date-time with a zone. Any other engine read comes from the driver as Python rows, a batch at a time, and those are packed.
+- **From the cursor**, for a read of a PostgreSQL source or of the PostgreSQL engine. For the source, the encoder reads libpq's own result and no Python row is built. The same holds for the engine's, on a connection its read pool lends, whatever the number of rows. A date-time with a zone is told by its offset there, as the engine's rows hold it. A read of a Databricks view the engine reads in place comes from the driver as Python rows, a batch at a time, and those are packed.
 - **From the result `_execute_plan` holds**, for every other read: another source or engine, the response cache, a list held to the row limit, a role whose own time limit is the tighter one, a replica or an engine to wait for. An Arrow result goes to the encoder as its batches.
 
-The batches are kept until the answer is packed. If the encoder leaves one to Python, the rows are built from the same batches and the statement is not run again. The answer is still held whole until it is pulled.
+The batches are kept until the answer is packed. If the encoder leaves one to Python, the rows are built from the same batches and the statement is not run again. The answer Python reads is still held whole until it is pulled. A kept read's is not: its batches are read and packed as the client pulls them (section 5).
 
 The output is RECORD messages in chunks of at most 16,384 bytes. A whole batch goes in one buffer, with the end of each row noted. Identities are read from the whole batch first (section 5).
 
@@ -246,7 +248,7 @@ The 1,000,000 nodes were new, so both times include giving each its number in th
 
 **Notifications** are in RUN's SUCCESS. The core gives its warnings with the fields. What is known only later, a cut at the row limit, goes in the last PULL's SUCCESS.
 
-**Audit.** The core's `record` queues the record Python would write, under surface `bolt`, with the text as sent. It is queued when the result ends: its last row, a DISCARD, or the session dropping it. The Guaranteed level keeps no read.
+**Audit.** The core's `record` queues the record Python would write, under surface `bolt`, with the text as sent. It is queued when the result ends: its last row, a DISCARD, or the session dropping it. It counts the rows the client was given, and so does the record of a read Python answers `[code]`. The Guaranteed level keeps no read.
 
 **Metering.** Python writes every byte, so `egress.report` counts as now, and the core's `Meter` stays unused.
 
@@ -276,10 +278,10 @@ Each job lands by itself on main.
 | | Job | Depends on | Size |
 |---|---|---|---|
 | 1 | **Encoder.** Built `[code]`. `rust/encoders/packstream` and its Python binding, on one reader of cells and graph shapes shared with JSON. It replaces `pack_message` for every RECORD. Measured alone, before and after, at 1 row and 1,000,000 | nothing | 1 job |
-| 2 | **Execute interface.** `Rows` out of `Statements`, one `Run`, `kept_reads.run_of`. No front behaves otherwise | nothing | 1 job |
-| 3 | **The call from a thread.** A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`, the cut reported. Written once, for pgwire and Bolt: `pgwire-core-call` then adds only what is pgwire's | 2 | 1 job |
+| 2 | **Execute interface.** Built `[code]`. `Rows` out of `Statements`, one `Run`, `kept_reads.run_of`. No front behaves otherwise | nothing | 1 job |
+| 3 | **The call from a thread.** Built `[code]`. A loop of the worker's own, a blocking call with `Stop`, a result with `take(n)`, the cut reported. Written once, for pgwire and Bolt: `pgwire-core-call` then adds only what is pgwire's | 2 | 1 job |
 | 4 | **Python's path feeds batches.** Built `[code]`. `_execute_cypher` hands the encoder the engine's batches and the numbers, in place of `assemble_rows` and dictionaries | 1 | 1 job |
-| 5 | **Keeping and serving**, on PostgreSQL, source and engine. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
+| 5 | **Keeping and serving**, on PostgreSQL, source and engine. Built `[code]`: `provisa/bolt/kept.py`, `rust/ops/http_graphql/src/bolt.rs`. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
 | 6 | **DuckDB**, for Bolt: `Statements` over the exported functions, with the gate. `kept-reads-on-duckdb` then takes the other fronts to it | 5 | 1 job |
 | 7 | **Measure and prove.** The table of section 1 on the build, signed in, on both engines. Bolt conformance, access withdrawn on an open connection under load, the deadline, a connection closed with rows left | 6 | 1 job |
 | 8 | **Rust reads the socket** (section 9). Held to the target of section 1: a repeated one-row lookup by key, signed in, under 1 ms and no slower than over pgwire, both measured side by side on one machine | 7 | 1 to 2 jobs |

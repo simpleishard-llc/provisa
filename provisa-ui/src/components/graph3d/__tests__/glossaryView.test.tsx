@@ -124,8 +124,7 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
     const inDomains = (ds: string[]) =>
       s.domains.length === 0 || ds.some((d) => d === "*" || s.domains.includes(d));
     const kept = TERMS.filter(
-      (t) =>
-        !s.hiddenStatuses.includes(standing(t)) && inDomains(t.domains.map((d) => d.domainId)),
+      (t) => !s.hiddenStatuses.includes(standing(t)) && inDomains(t.domains.map((d) => d.domainId)),
     );
     const keptIds = new Set(kept.map((t) => t.id));
     const edges = EDGES.filter((e) => s.edgeTypes.length === 0 || s.edgeTypes.includes(e.relType));
@@ -292,7 +291,9 @@ describe("the Glossary page's Ontology View", () => {
     await waitFor(() => expect(made.scenes.length).toBeGreaterThan(0));
     await waitFor(() => expect(drawn()).toBeDefined());
     // Both of the graph's edge types (KIND_OF, REPLACES) and both of its domains (sales, finance).
-    expect(screen.getByTestId("ontology-filter-edge-type")).toHaveTextContent("All term relationships");
+    expect(screen.getByTestId("ontology-filter-edge-type")).toHaveTextContent(
+      "All term relationships",
+    );
     expect(screen.getByTestId("ontology-filter-domain")).toHaveTextContent("All domains");
     expect(ids(drawn())).toEqual(expect.arrayContaining(["term:1", "term:2", "term:3", "term:5"]));
   });
@@ -385,7 +386,7 @@ describe("the Glossary page's Ontology View", () => {
         preset="ontology"
         depth={2}
         focus="term:1"
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,
@@ -399,7 +400,7 @@ describe("the Glossary page's Ontology View", () => {
         preset="ontology"
         depth={2}
         focus="term:2"
-        settingsKey={{ kind: "test", subject: null }}
+        settingsKey={{ kind: "test", subject: "term:1" }}
         exportName="test"
         testId="x"
       />,

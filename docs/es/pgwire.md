@@ -146,7 +146,7 @@ DROP TABLE busy;
 - **Escribir** con `INSERT ... VALUES`, `INSERT ... SELECT`, `UPDATE` y `DELETE`, sin `RETURNING` y sin `FROM`. Una escritura en una tabla temporal no es una mutación. No llega a ningún origen ni a ningún dato del entorno, así que funciona sea cual sea el manejo de mutaciones del entorno y no necesita derecho de escritura.
 - **Leer** por su nombre, sola o unida a tablas del modelo. El motor calcula la lectura.
 - **Duración.** Una tabla temporal no es un objeto del modelo, ninguna otra sesión la ve y termina con la sesión. En pgwire una sesión es la conexión. En una superficie sin conexión propia (SQL sobre HTTP, Flight, MCP) una sesión es una solicitud, así que una tabla temporal vive para las sentencias enviadas juntas en esa solicitud.
-- **Almacenamiento.** Las filas se guardan en un esquema propio de la sesión en el almacén del motor y se eliminan cuando termina la sesión. Un `INSERT`, `UPDATE` o `DELETE` reescribe toda la tabla a través del motor, así que una tabla temporal sirve para datos de trabajo, no para tablas grandes escritas fila a fila. Un proceso que se detiene sin terminar sus sesiones deja sus esquemas en el almacén; se eliminan cuando se retira el entorno.
+- **Almacenamiento.** Las filas se guardan en un esquema propio de la sesión en el almacén del motor y se eliminan cuando termina la sesión. Un `INSERT`, `UPDATE` o `DELETE` reescribe toda la tabla a través del motor, así que una tabla temporal sirve para datos de trabajo. Evítela para una tabla grande escrita fila a fila. Un proceso que se detiene sin terminar sus sesiones deja sus esquemas en el almacén; se eliminan cuando se retira el entorno.
 
 Las mismas sentencias funcionan en toda superficie SQL, porque se manejan en el pipeline que todas comparten.
 
@@ -162,7 +162,7 @@ Las filas de una tabla registrada existente se escriben a través de pgwire como
 
 `TRUNCATE` también es una escritura de datos, se ejecuta como tal y nunca se reescribe como `DELETE`. Necesita el derecho `write`, un permiso `delete` sobre todas las filas de la tabla y un origen que admita borrados. Vacía una tabla cada vez, y se rechaza a un rol cuyo permiso limita las filas (un predicado `rows`, o el filtro de filas del rol cuando el permiso no indica ninguno), ya que un `TRUNCATE` no puede aplicar el predicado: use `DELETE`, que sí lo aplica.
 
-Lo que no se puede decidir se rechaza por su nombre en lugar de admitirse con dudas (un `INSERT … SELECT`, un valor que no es ni un literal ni un parámetro enlazado, un filtro que lee una columna que la sentencia no proporciona).
+Lo que no se puede decidir se rechaza en lugar de admitirse con dudas (un `INSERT … SELECT`, un valor que no es ni un literal ni un parámetro enlazado, un filtro que lee una columna que la sentencia no proporciona).
 
 ### lastval() y las funciones de secuencia {: #lastval-and-sequence-functions }
 
@@ -178,7 +178,7 @@ Las columnas generadas se leen del catálogo propio del origen cuando se ejecuta
 
 Una fila que da a la columna generada su propio valor no genera ninguno, y la sesión conserva el valor que tenía. En PostgreSQL un `INSERT … ON CONFLICT` no se reescribe: el origen saca un valor para una fila que luego omite o actualiza, algo que nada de lo que devuelve muestra, así que la sesión conserva el valor que tenía.
 
-`nextval`, `currval` y `setval` se rechazan por su nombre en todo origen (Provisa no modela las secuencias de un origen).
+`nextval`, `currval` y `setval` se rechazan en todo origen (Provisa no modela las secuencias de un origen).
 
 ### COPY
 
@@ -198,6 +198,18 @@ Formatos admitidos: `text` (delimitado por tabulaciones, predeterminado), `csv` 
 
 **COPY FROM STDIN** es una escritura de datos en una tabla registrada existente. La admite la misma admisión de escritura que un `INSERT` de las mismas filas, con la condición añadida de que el permiso `insert` no tenga presets (véase [Escrituras de datos](#data-writes-insert-update-delete-merge-copy-from-stdin)). Lee `text` (por defecto) y `csv`. Cualquier otro formato se rechaza con SQLSTATE 0A000, nombrándolo, antes de enviar ningún dato.
 
+Las filas se escriben en bloque, nunca con una sentencia por fila:
+
+| Origen | Cómo se escriben las filas | Cuando falla la carga |
+| --- | --- | --- |
+| PostgreSQL, CockroachDB, YugabyteDB, Greenplum | El `COPY` propio del origen, en una transacción. Una vista, una tabla foránea, una tabla con reglas o seguridad de nivel de fila y una columna de identidad `GENERATED ALWAYS` reciben en su lugar sentencias `INSERT` de muchas filas, porque un `COPY` en ellas difiere de un `INSERT`. Lo mismo ocurre con toda tabla de un servidor anterior a PostgreSQL 10 (Greenplum 6) | No queda ninguna fila |
+| MySQL, MariaDB, TiDB, SingleStore | Sentencias `INSERT` de muchas filas, en una transacción | No queda ninguna fila. Una tabla cuyo motor de almacenamiento no tiene transacciones (MyISAM) puede conservar filas, y el error lo dice |
+| SQL Server, Azure Synapse, Microsoft Fabric, Oracle, Redshift, SAP HANA, Snowflake, BigQuery, Exasol, DuckDB, SQLite | Lotes de muchas filas, en una transacción | No queda ninguna fila |
+| Un origen JDBC con una URL `jdbc:` | Lotes JDBC, en una transacción cuando el driver informa de que la base de datos las tiene | No queda ninguna fila cuando la base de datos tiene transacciones; si no, pueden quedar filas |
+| Salesforce, SharePoint y cualquier otro origen que se escribe a través de su propio servidor pgwire; ClickHouse, Databricks, Hive, Athena, Spark, Trino, Qdrant; un origen JDBC cuya URL nombra cualquier otra base de datos | Sentencias `INSERT` de muchas filas, cada una confirmada al ejecutarse | **Pueden quedar filas** |
+
+Cuando pueden quedar filas, el error da el mensaje propio del origen seguido de `rows written before the failure may remain`. Mire qué contiene la tabla antes de volver a enviar la carga, o las filas que conservó se escribirán dos veces.
+
 ### Transacciones y comandos de sesión {: #transactions-and-session-commands }
 
 SET, BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE, DISCARD, RESET y DEALLOCATE se interceptan y se responden con un éxito vacío. El servidor no guarda estado de transacción, así que no hay aislamiento de transacciones ni rollback.
@@ -213,7 +225,7 @@ Una funcionalidad tiene un polyfill de lectura, un polyfill de escritura, o ambo
 - **Polyfill de lectura.** Cómo calcula Provisa los valores y las operaciones de la funcionalidad en el motor y los devuelve. `array_length` en DuckDB, por ejemplo, se ejecuta con las propias funciones de lista de DuckDB.
 - **Polyfill de escritura.** Cómo llegan al motor los valores de la funcionalidad: en literales, parámetros, predicados, y en `INSERT` y `UPDATE`.
 
-Un polyfill puede tener limitaciones, cada una una diferencia declarada respecto a PostgreSQL. Una funcionalidad que Provisa no puede suplir con un polyfill en un motor se rechaza por su nombre, y su cliente recibe el SQLSTATE y el mensaje que la cuadrícula indica para ella.
+Un polyfill puede tener limitaciones, cada una una diferencia declarada respecto a PostgreSQL. Una funcionalidad que Provisa no puede suplir con un polyfill en un motor se rechaza, y su cliente recibe el SQLSTATE y el mensaje que la cuadrícula indica para ella.
 
 Las [páginas de polyfills](conformance/polyfill/index.md) contienen la cuadrícula, una página por motor. Cada una lista toda funcionalidad con un polyfill o una limitación en ese motor, con su polyfill de lectura, su polyfill de escritura y sus limitaciones. Una funcionalidad que un motor hace de forma nativa, sin ninguna diferencia, se deja fuera y se cuenta al principio de la página. Las páginas se generan a partir de la misma cuadrícula que lee el traductor, así que lo que imprimen es lo que se ejecuta.
 
@@ -231,7 +243,7 @@ Tablas interceptadas:
 
 **pg_catalog.** `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_attrdef`, `pg_description`, `pg_index`, `pg_constraint`, `pg_proc`, `pg_roles`, `pg_auth_members`, `pg_database`, `pg_settings`, `pg_tables`, `pg_stat_user_tables`, `pg_statio_user_tables`, `pg_am`, `pg_extension`, `pg_enum`, `pg_stat_activity`
 
-`pg_constraint` se puebla con datos reales de PK y FK derivados de los campos `pk_columns` y `joins` del modelo de dominio. Las herramientas de BI que inspeccionan relaciones de clave foránea (Tableau, DBeaver, etc.) verán el grafo de joins que Provisa conoce. Los joins de una sola columna entre el mismo par origen/destino cuyas columnas de destino forman en conjunto la clave primaria compuesta del destino se colapsan en una sola fila de FK con arreglos `conkey`/`confkey` de varios elementos.
+`pg_constraint` se puebla con datos reales de PK y FK derivados de los campos `pk_columns` y `joins` del modelo de dominio. Las herramientas de BI que inspeccionan relaciones de clave foránea (Tableau, DBeaver, etc.) verán el grafo de joins que Provisa conoce. Una relación sobre varias columnas es una sola fila de FK con arreglos `conkey`/`confkey` de varios elementos, en el orden de columnas de la relación. Los joins de una sola columna entre las mismas dos tablas también se convierten en una fila así, cuando sus columnas de destino forman en conjunto la clave primaria compuesta del destino.
 
 Una relación respaldada por tabla de unión no produce fila FK. Es una arista a través de una tabla asociativa, y `pg_constraint` no tiene forma para dos saltos, así que el modelo de dominio la deja fuera de `joins` y la tabla de unión aparece como una tabla normal con sus propias claves foráneas a cada extremo. Los clientes SQL llegan a ella uniendo esa tabla; los clientes Cypher la recorren como una sola relación.
 

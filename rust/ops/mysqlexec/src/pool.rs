@@ -287,6 +287,41 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_inside_a_transaction_is_closed_and_never_lent_again() {
+        let server = fake::start("mysql_native_password", HashMap::new());
+        let pool = Pool::new(opts(server.port, PASSWORD), 1, 1).unwrap();
+        let mut conn = pool.lend(Duration::from_secs(1)).unwrap();
+        let first = conn.thread_id;
+        conn.run(b"CALL leaves()").unwrap();
+        assert!(conn.in_transaction() && !conn.reusable());
+        pool.give_back(conn);
+        assert_eq!(pool.counts(), (0, 0));
+        let mut conn = pool.lend(Duration::from_secs(1)).unwrap();
+        assert_ne!(conn.thread_id, first);
+        // One that ended its transaction is kept.
+        conn.run(b"CALL leaves()").unwrap();
+        conn.run(b"ROLLBACK").unwrap();
+        pool.give_back(conn);
+        assert_eq!(pool.counts(), (1, 1));
+    }
+
+    #[test]
+    fn a_ping_tells_of_the_transaction_an_error_did_not() {
+        let server = fake::start("mysql_native_password", HashMap::new());
+        let pool = Pool::new(opts(server.port, PASSWORD), 1, 1).unwrap();
+        let mut conn = pool.lend(Duration::from_secs(1)).unwrap();
+        assert!(conn.query(b"CALL fails()").is_err());
+        assert!(!conn.in_transaction());
+        conn.ping().unwrap();
+        assert!(conn.in_transaction() && conn.autocommit());
+        conn.run(b"ROLLBACK").unwrap();
+        conn.run(b"CALL manual()").unwrap();
+        conn.ping().unwrap();
+        assert!(!conn.in_transaction() && !conn.autocommit());
+        pool.give_back(conn);
+    }
+
+    #[test]
     fn kill_ends_a_running_statement_from_a_second_connection() {
         let server = fake::start("mysql_native_password", HashMap::new());
         let pool = Arc::new(Pool::new(opts(server.port, PASSWORD), 1, 2).unwrap());

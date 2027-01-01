@@ -22,12 +22,12 @@ from __future__ import annotations
 import ssl
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pymysql
 import pymysql.converters
 import pymysql.cursors
-from pymysql.constants import FIELD_TYPE
+from pymysql.constants import FIELD_TYPE, SERVER_STATUS
 
 from provisa.transpiler.bind_style import FORMAT, BoundStatement
 
@@ -35,12 +35,24 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
+from provisa.executor.drivers.procedures import Ending, run_on_cursor
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.result import QueryResult
+
+if TYPE_CHECKING:
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 
 def _is_broken(exc: BaseException) -> bool:
     return isinstance(exc, (pymysql.err.OperationalError, pymysql.err.InterfaceError))
+
+
+def _left_open(conn: Any, autocommitted: bool) -> bool:  # noqa: ANN401 -- a pymysql connection
+    """Whether a procedure left ``conn`` in a transaction, or with its autocommit turned off, which
+    holds the next statement in one all the same. The server is asked: an error tells no status."""
+    conn.ping(reconnect=False)
+    in_transaction = bool(conn.server_status & SERVER_STATUS.SERVER_STATUS_IN_TRANS)
+    return in_transaction or (autocommitted and not conn.get_autocommit())
 
 
 def _timestamp_in_utc(raw: Any) -> Any:
@@ -176,6 +188,23 @@ class MySQLDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
                 # the count pgwire's command tag answers.
                 affected = cur.rowcount if cur.description is None and cur.rowcount >= 0 else None
         return QueryResult(rows=rows, column_names=columns, rowcount=affected)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """The call and the read of its OUT variables, on the one connection that holds them. One
+        the procedure left in a transaction is closed, which rolls it back."""
+        ending = Ending(call)
+        with self._require_pool().connection(
+            is_broken=lambda exc: not ending.settled or _is_broken(exc)
+        ) as conn:
+            thread_id = conn.thread_id()
+            autocommitted = conn.get_autocommit()
+            with (
+                ending.checked(lambda: _left_open(conn, autocommitted)),
+                conn.cursor() as cur,
+                request_deadline.cancel_on_deadline(lambda: self._kill_query(thread_id)),
+            ):
+                return run_on_cursor(cur, call, self.bind_style)
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def load(self, load: RowLoad) -> None:  # REQ-586

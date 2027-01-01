@@ -118,6 +118,7 @@ Ambas vistas tienen una fila por cada registro de la entidad en servicio. Los re
 - `hub_key`, la clave del registro y la clave primaria de la vista;
 - `display_name`;
 - `aliases`, los nombres normalizados que llevan sus fuentes, unidos por `; `;
+- `sources`, las tablas con una fila emparejada con él, unidas por `, `;
 - una columna por tipo de identificador, como `lei`;
 - una columna por atributo, con su valor superviviente;
 - `authoritative_key`, para una entidad con clave.

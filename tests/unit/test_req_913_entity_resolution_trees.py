@@ -86,6 +86,7 @@ TARGETS = BuildTargets(
     values_table=lambda e: _t(f"values_{e}"),
     weights_table=lambda d: _t(f"weights_{d}"),
     blocks_table=lambda d: _t(f"blocks_{d}"),
+    held_table=lambda d: _t(f"held_{d}"),
     hub_keys_table=lambda e: _t(f"hub_keys_{e}"),
     row_keys_table=lambda e: _t(f"row_keys_{e}"),
 )

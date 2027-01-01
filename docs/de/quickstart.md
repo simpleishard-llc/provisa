@@ -2,6 +2,17 @@
 
 Um Provisa auszuprobieren, ohne aus dem Quellcode zu bauen, siehe den [Schnellstart](index.md): Laden Sie das Installationsprogramm für macOS, Windows oder Linux herunter und führen Sie `provisa start` aus.
 
+Um stattdessen die Demo von PyPI auszuprobieren, unter Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+Extras fügen Fähigkeiten hinzu: `provisa[vector]` bringt die Bibliothek, auf der lokale Embedding-Modelle laufen (Katalogsuche, die Referenzbibliothek), und `provisa[demo]` den Prüfer, den der Datenqualitäts-Scan der Demo ausführt. Fügen Sie unter Linux einer Installation mit `vector` `--extra-index-url https://download.pytorch.org/whl/cpu` hinzu, um das reine CPU-Torch zu erhalten. Die [CLI-Referenz](cli.md) beschreibt die Installation ausführlicher.
+
 Dieser Leitfaden beschreibt, wie Sie Provisa **aus dem Repository** ausführen, wenn Sie entwickeln, debuggen oder beitragen.
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-Bevor die Docker-Dienste starten, prüft das Skript, ob `.venv` mit `uv.lock` übereinstimmt. Ist das nicht der Fall, etwa nach einem `git pull`, der eine Abhängigkeit hinzugefügt oder geändert hat, bricht es sofort ab und gibt den Befehl zur Behebung aus:
+Bevor die Docker-Dienste starten, prüft das Skript, ob `.venv` mit `uv.lock` übereinstimmt. Ist das nicht der Fall, etwa nach einem `git pull`, der eine Abhängigkeit geändert hat, bricht es sofort ab und gibt den Befehl zur Behebung aus:
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ Mitgelieferte Quellen:
 
 ## 3. Eine Datenquelle verbinden {: #3-connect-a-data-source }
 
-Provisa liest seine Konfiguration aus `config/`. Fügen Sie eine Quelldatei hinzu, zum Beispiel `config/sources/my-db.yaml`:
+Provisa liest eine Konfigurationsdatei, nämlich die, die `PROVISA_CONFIG` nennt. Tragen Sie die Quelle unter der Liste `sources:` auf oberster Ebene ein und jede Tabelle unter der Liste `tables:` auf oberster Ebene. Eine frische Installation läuft ohne Domänen, daher wird jede Tabelle unter der Standarddomäne `default` gespeichert; Admin > Domains schaltet Domänen später ein:
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+Jede Spalte nennt die Rollen, die sie lesen dürfen (`visible_to`), und deklariert ihren `data_type`. Der Loader vergibt keine Typen: Eine Spalte, die in der Datei keinen Typ hat, wird beim Start abgelehnt. Wenn die Typen aus der Quelle ermittelt werden sollen, registrieren Sie die Tabelle stattdessen in der UI.
 
 Setzen Sie die Umgebungsvariable, und das Backend übernimmt sie beim nächsten Reload:
 

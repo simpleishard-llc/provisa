@@ -17,7 +17,9 @@ no label, or two model tables) is an ephemeral node carrying every label given. 
 governed parts alone is the governed write it is today; one mixing both splits, each part on its
 own path, as the parts written as statements of their own would be. A relationship is the model's
 by its type and the two tables it joins (REQ-665, amended 2026-12-29): one whose type the model
-has, but not from its first end's table to its second's, is the session's. A label resolves as the model's (a
+has, but not from its first end's table to its second's, is the session's. One a foreign key gives
+is the model's where the model takes it and the session's where it does not, so a statement making
+one is never wholly the governed write (write.write_rows). A label resolves as the model's (a
 ``Domain:Table`` pair, or a table label) before the session's; a domain label otherwise is
 refused, since domains are sealed.
 
@@ -33,6 +35,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from provisa.cypher.key_relationships import of_key_type
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral.pattern import CreatePattern
 from provisa.ephemeral.store import Graph
@@ -135,6 +138,8 @@ class CreateKind:
     #: Whether each end of every undecided relationship is matched by one model table's label, so
     #: only a node of another kind the session gives that label leaves it undecided.
     labelled: bool = False
+    #: Whether any relationship that is or may be the model's is of a type a foreign key gives.
+    keyed: bool = False
 
 
 @dataclass(frozen=True)
@@ -271,14 +276,18 @@ def classify_create(
         of_model(label_map, r.rel_type, ends[r.source], ends[r.target], r.undirected)
         for r in pattern.rels
     )
-    governed = all(c.governed for c in created) and all(rels)
+    keyed = any(
+        decided is not False and of_key_type(label_map, r.rel_type)
+        for r, decided in zip(pattern.rels, rels, strict=True)
+    )
+    governed = all(c.governed for c in created) and all(rels) and not keyed
     labelled = all(
         ends[end].label is not None
         for r, decided in zip(pattern.rels, rels, strict=True)
         if decided is None
         for end in (r.source, r.target)
     )
-    return CreateKind(governed, tuple(created), rels, labelled)
+    return CreateKind(governed, tuple(created), rels, labelled, keyed)
 
 
 def _made_end(created: Created) -> End:

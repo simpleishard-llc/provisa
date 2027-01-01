@@ -468,7 +468,7 @@ describe("agents on the Commands page", () => {
     fireEvent.click(await screen.findByTestId("agent-section-steps"));
     const step = screen.getByTestId("agent-step-0");
     expect(step).toHaveTextContent("Step 1: answer");
-    expect(step).toHaveTextContent("Done byThe model");
+    expect(step).toHaveTextContent("Step typeInfer a result");
     expect(step).toHaveTextContent("ModelThe organization's model");
     expect(step).toHaveTextContent("InputsYour questionregion, asked with the question");
     expect(step).toHaveTextContent("Resultanswer");
@@ -480,7 +480,7 @@ describe("agents on the Commands page", () => {
     open("/commands?command=agent%3Asales_desk");
     fireEvent.click(await screen.findByTestId("agent-section-steps"));
     const [query, command, text] = [0, 1, 2].map((i) => screen.getByTestId(`agent-step-${i}`));
-    expect(query).toHaveTextContent("Done byA query");
+    expect(query).toHaveTextContent("Step typeRun a query");
     expect(query).toHaveTextContent("SELECT region, total FROM sales WHERE region = $1");
     expect(query).toHaveTextContent("$1: region, asked with the question");
     expect(query).toHaveTextContent("Rows at most: The setting depth");

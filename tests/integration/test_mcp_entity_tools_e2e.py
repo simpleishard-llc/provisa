@@ -26,7 +26,7 @@ parent of B2, A1 parent of Z9).
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2375
 
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ import pytest
 from tests.integration.test_entity_graph_e2e import (  # noqa: F401
     _admin_graphql,
     _keys,
+    _sql,
     _steward,
     graph,
     server,
@@ -124,10 +125,42 @@ def test_entity_references_names_values_to_a_domain_reader_and_counts_them_other
     places = _places(seen["references"])
     assert {("level1", "lei", "A1"), ("level1", "legal_name", "Alpha Ltd")} <= places
     assert seen["mentions"] == {} and seen["hidden_count"] == 0
+    # REQ-2375: each source row says the rule, the evidence and the score it belongs by.
+    told = [
+        (r["table_name"], r["rule"], r["key_space"], e["column_name"], e["value"])
+        for r in seen["rows"]
+        for e in (seen["spellings"][i] for i in r["evidence"])
+    ]
+    assert ("level1", "identifier", "lei", "lei", "A1") in told, seen["rows"]
+    assert all(0 < r["score"] <= 1 for r in seen["rows"])
     counted = _ok(graph, "entity_references", {**args, "role": "hub_reader"})
+    assert counted["rows"] == counted["spellings"] == []
     assert counted["references"] == {} and counted["mentions"] == {}
     assert counted["hidden_count"] == len(places)
     assert "level1" not in json.dumps(counted)
+
+
+def test_the_rules_a_catalog_is_told_are_counted_by_a_governed_read(graph):  # noqa: F811
+    """REQ-2375: the read a catalog's record rules are made of, by the server's own pipeline."""
+    from provisa.api.mcp.entity_tools import _domain_table, _hub, _values
+    from provisa.entities.record_rules import RULES_READ, rules_sql
+    from provisa.entities.served import link_table
+
+    links, columns = _domain_table(link_table("gleif")), {"level1": {"lei", "legal_name"}}
+    rows = _sql(
+        graph,
+        "ana",
+        "gleif_analyst",
+        rules_sql(links, (_hub("lei"), _values("lei")), "lei", columns),
+    )
+    assert all(set(r) == set(RULES_READ) for r in rows), rows
+    counted = {(r["source_table"], r["decided_by"], r["rung"]): r for r in rows}
+    told = counted[("level1", "lei", "identifier")]
+    assert told["rung_key_space"] == "lei" and told["aliased"] is False
+    assert told["matched_rows"] >= 1 and 0 < told["least"] <= told["greatest"] <= 1
+    # A reader not served the hub and its values is given the same counts without them.
+    plain = _sql(graph, "ana", "gleif_analyst", rules_sql(links, None, "lei", columns))
+    assert [r["matched_rows"] for r in plain] == [r["matched_rows"] for r in rows]
 
 
 def test_entity_neighbors_walks_the_graph_with_path_confidence(graph):  # noqa: F811

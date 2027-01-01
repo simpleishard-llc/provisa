@@ -485,7 +485,7 @@ async def test_a_repeated_http_statement_is_translated_once(monkeypatch, builds)
     request.state.role = "analyst"
     request.headers = {}
     for minimum in (1, 2, 3):
-        body = CypherRequest(query=_CYPHER, params={"min": minimum})
+        body = CypherRequest(query=_CYPHER, variables={"min": minimum})
         response = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
         assert response.status_code == 200, response.body
     assert pipe.translate.call_count == 1
@@ -529,7 +529,7 @@ async def test_http_hands_the_pipeline_the_translated_tree_with_its_values(monke
     request.state.role = "analyst"
     request.headers = {}
     for minimum in (1, 2):
-        body = CypherRequest(query=_CYPHER, params={"min": minimum})
+        body = CypherRequest(query=_CYPHER, variables={"min": minimum})
         response = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
         assert response.status_code == 200, response.body
     _handed_trees(pipe, [[1], [2]])
@@ -640,7 +640,7 @@ async def test_data_cypher_reports_hit_on_a_hit_and_miss_on_a_miss(monkeypatch):
     request = MagicMock()
     request.state.role = "analyst"
     request.headers = {}
-    body = CypherRequest(query=_CYPHER, params={"min": 1})
+    body = CypherRequest(query=_CYPHER, variables={"min": 1})
 
     miss = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
     assert miss.headers["X-Provisa-Cache"] == "MISS"
@@ -709,7 +709,7 @@ async def test_data_cypher_forces_a_redirect_named_by_its_headers_and_answers_th
     request.state.role = "analyst"
     request.headers = {}
     request.headers = {"x-provisa-redirect": "true", "x-provisa-redirect-format": "parquet"}
-    body = CypherRequest(query=_CYPHER, params={"min": 1})
+    body = CypherRequest(query=_CYPHER, variables={"min": 1})
 
     response = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
     assert json.loads(bytes(response.body)) == {
@@ -733,7 +733,7 @@ async def test_data_cypher_without_the_header_forces_nothing(monkeypatch):
     request.state.role = "analyst"
     request.headers = {}
     request.headers = {}
-    body = CypherRequest(query=_CYPHER, params={"min": 1})
+    body = CypherRequest(query=_CYPHER, variables={"min": 1})
     response = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
     assert response.status_code == 200
     (kw,) = pipe.governed_kw
@@ -761,7 +761,7 @@ async def _http(monkeypatch):
     request = MagicMock()
     request.state.role = "analyst"
     request.headers = {}
-    body = CypherRequest(query=_CYPHER, params={"min": 1})
+    body = CypherRequest(query=_CYPHER, variables={"min": 1})
     return await cypher_query(body, request, query_id=None, x_provisa_stats=None)
 
 
@@ -859,3 +859,32 @@ def test_a_label_map_of_a_role_whose_record_is_gone_is_refused(monkeypatch):
         _build_label_map(context, "analyst", state, _CYPHER)
     ((pending, status, _state_),) = [call.args for call in written.await_args_list]
     assert (pending.role_id, pending.query_text, status) == ("analyst", _CYPHER, 403)
+
+
+def test_the_columns_a_role_does_not_read_as_stored_are_its_own_and_any_member_roles():
+    # REQ-665: what decides whether a write of a key may say where a row points.
+    from provisa.api.rest.cypher_plan import GraphModel
+    from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, RLSContext
+
+    state = _state()
+    state.masking_rules = {(1, "analyst"): {"amount": object()}, (1, "admin"): {"id": object()}}
+    context = state.contexts["analyst"]
+    # A role with no row rules holds no context of them.
+    assert GraphModel(state, "analyst", context).masked() == {1: frozenset({"amount"})}
+    plain = (PLAIN, None, "integer")
+    state.rls_contexts = {
+        "analyst": RLSContext(
+            rules={},
+            member_reads={
+                1: MemberReads(("TRUE", "id = 1"), {"id": (plain, plain)}),
+                2: MemberReads(
+                    ("TRUE", "id = 1"),
+                    {"key": (plain, (HIDDEN, None, "integer")), "name": (plain, plain)},
+                ),
+            },
+        )
+    }
+    assert GraphModel(state, "analyst", state.contexts["analyst"]).masked() == {
+        1: frozenset({"amount"}),
+        2: frozenset({"key"}),
+    }

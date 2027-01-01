@@ -23,6 +23,7 @@ from unittest.mock import patch
 import pytest
 import sqlglot
 
+from provisa.agents.contract import API, SQL_CYPHER
 from provisa.executor.result import QueryResult
 from provisa.nl import executor, runner
 from provisa.nl.answered import Account, ModelInput
@@ -57,7 +58,7 @@ def _account(sql, row_filters=None, role=_ROLE):
     state.roles = {"analyst": role}
     account = Account("analyst")
     account.add(_plan(ctx, row_filters), sqlglot.parse_one(sql, read="postgres"), state)
-    return account.to_dict(ModelInput(), "")
+    return account.to_dict(ModelInput(), "", "total per customer")
 
 
 def test_it_names_the_tables_and_the_join():
@@ -145,7 +146,7 @@ def test_several_roles_asked_as_one_are_each_named(capabilities, constant, rule)
     }
     account = Account(meta)
     account.add(_plan(ctx, {"2": _RULE}), sqlglot.parse_one(_JOINED, read="postgres"), state)
-    how = account.to_dict(ModelInput(), "")
+    how = account.to_dict(ModelInput(), "", "total per customer")
     assert how["row_security"] == {
         "roles": ["analyst", "steward"],
         "applied": True,
@@ -172,12 +173,12 @@ class _Model(LLMClient):
         return "NOT_APPLICABLE"
 
 
-async def _job(state, *, strict):
+async def _job(state, *, choice):
     store = InMemoryJobStore()
     job_id = new_job_id()
     await store.put(NlJob(job_id=job_id, nl_query="total per customer", role="analyst"))
     await runner.run_nl_job(
-        job_id, "total per customer", "analyst", state, store, _Model(), strict, deliver=None
+        job_id, "total per customer", "analyst", state, store, _Model(), choice, deliver=None
     )
     # As the poll and a Redis store give it.
     return NlJob.from_dict(json.loads(json.dumps((await store.get(job_id)).to_dict()))).branches
@@ -210,7 +211,7 @@ async def test_the_job_records_what_it_sent_the_model(monkeypatch, failure):
     # Not by monkeypatch, which is undone after ``_recorder``'s own patch of the same name and would
     # leave its stand-in to every later test.
     with patch("provisa.llm.client.ProvisaLLMClient", _Sql):
-        how = (await _job(state, strict=False))["sql"].how
+        how = (await _job(state, choice=SQL_CYPHER))["sql"].how
     assert how["tables"] == ["orders", "customers"]
     assert how["joins"] == [_ON_CUSTOMER]
     # Every table by name, to choose from; the chosen two described; an attempt that failed as it
@@ -226,8 +227,8 @@ async def test_the_job_records_what_it_sent_the_model(monkeypatch, failure):
 
 
 @pytest.mark.asyncio
-async def test_stricts_languages_share_the_account_of_its_graphql(monkeypatch):
-    """Strict's SQL and Cypher are compiled from its GraphQL, the one query the model wrote: what
+async def test_the_api_choices_languages_share_the_account_of_its_graphql(monkeypatch):
+    """The API choice's SQL and Cypher are compiled from its GraphQL, the one query the model wrote: what
     the answer used is that query's account, never one read again from the compiled SQL."""
     state, _schema, ctx = _state()
     graphql = "{ orders { id } }"
@@ -259,7 +260,7 @@ async def test_stricts_languages_share_the_account_of_its_graphql(monkeypatch):
     monkeypatch.setattr(executor, "execute", _execute)
     monkeypatch.setattr(executor, "execute_own_sql", _own)
     with patch.object(runner, "_generate_graphql_sql_from_nl", _chain):
-        branches = await _job(state, strict=True)
+        branches = await _job(state, choice=API)
     how = branches["graphql"].how
     assert how["tables"] == ["orders", "customers"]
     assert how["row_security"]["tables"] == [{"table": "customers", "rule": None}]

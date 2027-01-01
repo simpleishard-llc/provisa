@@ -100,10 +100,28 @@ async def purge_acting_place(state: Any) -> int:
 
 def acting_scope() -> str:
     """:func:`cache_tenant` for the process's own state: for a caller that keeps a cache and
-    was not handed the state (a source adapter, the API cache's table naming)."""
+    was not handed the state (a source adapter)."""
     from provisa.api.app import state
 
     return cache_tenant(state)
+
+
+def acting_call_scope() -> str:
+    """The scope a source call's answer is kept under in the store (``engine_cache``): the acting
+    org and environment, and the ``build`` stamp the model in force for this work was read at
+    (``GovernedModel.read_at``, REQ-1914).
+
+    A call is made from what a build reads: the source's connection and the table's definition.
+    A change no build reads (the type a source first gives a column, a data product's status)
+    advances the ``model`` stamp alone and leaves every call what it was, so its answer is still
+    the one to serve within its TTL (REQ-318). Workers at the same ``build`` stamp share it.
+
+    A model copied from another environment's was read at no ``build`` stamp of this one
+    (``read_at`` is None): its calls are kept under the ``model`` stamp, as every cache is."""
+    from provisa.api.app import state
+
+    read_at = state._active_runtime().model.read_at
+    return cache_tenant(state) if read_at is None else f"{cache_place(state)}:b{read_at}"
 
 
 async def invalidate_tables(state: Any, table_ids: Iterable[int]) -> int:

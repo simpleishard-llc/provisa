@@ -15,13 +15,16 @@ statement (events/app_wiring.wire_event_loop): a view whose read reports no type
 scheduler, so it is never built. The engine's description of a result names each column's type
 whether or not a row comes back."""
 
-# Requirements: REQ-846
+# Requirements: REQ-846, REQ-788
 
 from __future__ import annotations
 
+import psycopg
 import pytest
+import sqlglot
 
 from provisa.federation.pg_runtime import PgFederationRuntime
+from provisa.mv.store_shape import shape_probe
 from tests.bound_statements import pg
 
 pytestmark = pytest.mark.unit
@@ -42,6 +45,34 @@ async def test_a_read_reports_its_columns_types_with_no_row_returned(runtime):
     assert result.rows == []
     assert result.column_names == ["region", "total", "n"]
     assert result.column_types == ["text", "int8", "int8"]
+
+
+async def test_a_views_columns_are_read_without_opening_its_source(embedded_postgres_fdw):
+    """The foreign table's server listens nowhere: a probe that opened it would fail."""
+    ddl = (
+        "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
+        "CREATE SERVER unopened FOREIGN DATA WRAPPER postgres_fdw "
+        "OPTIONS (host '127.0.0.1', port '1', dbname 'none')",
+        "CREATE USER MAPPING FOR CURRENT_USER SERVER unopened OPTIONS (user 'u', password 'p')",
+        "CREATE FOREIGN TABLE unopened_t (id bigint, amount numeric) SERVER unopened",
+    )
+    with psycopg.connect(embedded_postgres_fdw.dsn(), autocommit=True) as conn:
+        for statement in ddl:
+            conn.execute(statement)
+    rt = PgFederationRuntime(engine_dsn=embedded_postgres_fdw.dsn())
+    try:
+        for read in (
+            "SELECT id, amount FROM unopened_t",
+            "SELECT id, SUM(amount) AS amount FROM unopened_t GROUP BY id",
+        ):
+            probe = shape_probe(sqlglot.parse_one(read, dialect="postgres"))
+            result = await rt.run(pg(probe.sql(dialect="postgres")))
+            assert (result.rows, result.column_names) == ([], ["id", "amount"])
+            assert result.column_types == ["int8", "numeric"]
+    finally:
+        rt.close()
+        with psycopg.connect(embedded_postgres_fdw.dsn(), autocommit=True) as conn:
+            conn.execute("DROP SERVER unopened CASCADE")
 
 
 async def test_a_read_reports_the_same_types_as_the_streamed_read(runtime):

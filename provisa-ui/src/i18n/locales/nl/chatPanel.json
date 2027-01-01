@@ -54,6 +54,8 @@
     "confirm": "Bevestigen",
     "confirmed": "Bevestigd. Ga je gang.",
     "cancelled": "Geannuleerd.",
+    "refused": "Geweigerd: {{reason}}",
+    "refusedBefore": "Vorige keer geweigerd: {{reason}}",
     "chooseFile": "Te verzenden bestand",
     "graphCaption": "Knopen: {{nodes}} · Relaties: {{relationships}}",
     "downloadPng": "PNG downloaden",

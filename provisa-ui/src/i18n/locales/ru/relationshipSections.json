@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "Разделы связи",
+    "overview": "Обзор",
+    "join": "Соединение",
+    "names": "Имена",
+    "meaning": "Значение",
+    "direct": "Прямое соединение, без связующей таблицы",
+    "refresh": "Материализация",
+    "chooseTable": "Выберите таблицу.",
+    "chooseColumn": "Выберите столбец.",
+    "chooseFunction": "Выберите функцию.",
+    "junctionSourceUnpaired": "Выберите столько столбцов, сколько в ключе источника: {{columns}}.",
+    "junctionTargetUnpaired": "Выберите столько столбцов, сколько в ключе назначения: {{columns}}."
+  }
+}

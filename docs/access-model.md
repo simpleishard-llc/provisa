@@ -26,7 +26,7 @@ Scope is decided first. The column's restriction (`visible_to`) then picks reade
 
 The difference between `own-domain` and `domain` shows up only in a domain hierarchy. A role granted `legal` reaches every domain under `legal`, so a `domain` column in a child domain is open to it. An `own-domain` column is not. Reach inherited from a parent domain does not count, even when the column restriction names the role. Only a role granted the child domain itself, or `"*"`, is served the column. The check runs when roles load, at each schema rebuild, so a change to a role's domain access takes effect at the next rebuild.
 
-Viewer holds no meta grant: `catalog_read` is held by a role that names it. On SQL, a role with no meta grant still sees core metadata for the tables of non-system domains it can read, write or list, on the pgwire catalog and in meta. List means metadata only, and querying a table a role only lists is refused by name. The gRPC proto, JSON:API, GraphQL, Cypher, SPARQL and OpenAPI show what a role can read or write. Every catalog is scoped to a role's data domains, and shows a system domain only to a role holding it.
+Viewer holds no meta grant: `catalog_read` is held by a role that names it. On SQL, a role with no meta grant still sees core metadata for the tables of non-system domains it can read, write or list, on the pgwire catalog and in meta. List means metadata only, and querying a table a role only lists is refused. The gRPC proto, JSON:API, GraphQL, Cypher, SPARQL and OpenAPI show what a role can read or write. Every catalog is scoped to a role's data domains, and shows a system domain only to a role holding it.
 
 Use `listed` to make a table discoverable. Someone in another domain can find its keys and ask its owners for access, and still reads nothing until they are granted a role the column restriction names. A table appears outside its domain only through its listed or public columns.
 
@@ -126,7 +126,7 @@ Rights and role lists inherit differently.
 | **Rights** (capabilities, domains, regions) | What the child is given, narrowed to what its parent roles hold |
 | **Role lists** (column restrictions, and the roles a metric, function or webhook names) | Every list that names a parent role admits the child too, beside the lists that name the child |
 
-A role stores what it is given. What the role holds is that set, narrowed to the union of what its parent roles hold. A parent role's narrowing reaches every child and grandchild below it. A role with no parents holds exactly what it is given. Saving a right no parent holds is refused by name, whether through the UI, the admin API or a configuration file on load.
+A role stores what it is given. What the role holds is that set, narrowed to the union of what its parent roles hold. A parent role's narrowing reaches every child and grandchild below it. A role with no parents holds exactly what it is given. Saving a right no parent holds is refused, whether through the UI, the admin API or a configuration file on load.
 
 The role form lists all rights the parent roles hold, pre-selected, for you to unselect. Rights no parent holds are shown disabled.
 
@@ -135,6 +135,8 @@ The role form lists all rights the parent roles hold, pre-selected, for you to u
 A child role reads only the rows its parent roles could read. The child's row predicate is the child's own rule AND the OR of each parent's rules. A parent role with no row rule allows every row, so one permissive parent removes that restriction for the child role. When a child role has no row rule of its own, the child role reads under its parent roles' rules. A property (rate limit, session variables) comes from the role itself first. When the role sets none, the first ancestor that declares one supplies it. Parents are searched depth-first, in the order the parents are declared.
 
 A role with no capabilities can do nothing with data. It may carry a name or session values for row rules, be named by a command, or serve as a building block that only role lists name.
+
+<a id="grants"></a>
 
 ## Read constraints and grants
 
@@ -200,7 +202,7 @@ A role can also carry limits. A rate limit caps how many requests per second the
 
 ## Three layers of administration
 
-The boundary between the platform and an organization is not a recommendation: the platform admin holds no data capability. It decides which organizations exist and who their org admins are, and otherwise never acts inside an organization's data, members, or model. Below that boundary, the layers are carried by the standard roles' default capabilities — what is enforced is capabilities themselves, not role names. An organization may group them differently. A small org's admin may hold all of them. A larger org may define a dedicated role for source and table registration, or separate out load management. The layers below describe what the standard roles do.
+The boundary between the platform and an organization is enforced: the platform admin holds no data capability. It decides which organizations exist and who their org admins are, and otherwise never acts inside an organization's data, members, or model. Below that boundary, the layers come from the standard roles' default capabilities. Provisa enforces the capabilities and pays no attention to a role's name, so an organization may group them differently. A small org's admin may hold all of them. A larger org may define a dedicated role for source and table registration, or separate out load management. The layers below describe what the standard roles do.
 
 **Platform admin** sets up the physical infrastructure. The work covers the regions the deployment runs in, the nodes in those regions, each organization's stores and engines within its granted regions, and mail providers.
 
@@ -210,16 +212,16 @@ The boundary between the platform and an organization is not a recommendation: t
 
 *Load management.* Every source is read either live, replicated, or load-protected, and each is a trade-off between freshness and the load placed on the source.
 
-- **Live read** — every query hits the source directly. Data is as fresh as the source; every request adds load.
-- **Replicate** — the engine keeps a copy. Queries read the copy; only refreshes hit the source. Staleness equals the refresh interval, set by `cache_ttl` or a change signal. `replicate: 0` forces a copy always; `replicate: N` above 0 promotes a table once traffic passes N governed statements per interval (Hot-N). See [The `replicate` setting](configuration.md#the-replicate-setting).
-- **Load-protected** — the source is never read live. Queries serve the last snapshot; the scheduler refreshes it only on its gates — `off_peak_window`, a `cache_ttl` cadence, or a change signal. At least one gate is required. Per-table `load_protected` overrides the source default.
-- **Response cache** — `cache_ttl` on a source or table governs the response cache: repeat queries within the TTL are answered without touching any source.
-- **Concurrency cap** — `max_live_concurrency` on a source caps live reads across all instances at once. Replica reads take no permit.
-- **Per-role caps** — `rate_limit` limits requests per second from a role. `max_rows` injects a LIMIT on every result, applied even when the query names none.
+- **Live read.** Every query hits the source directly. Data is as fresh as the source, and every request adds load.
+- **Replicate.** The engine keeps a replica and queries read it, so only refreshes hit the source. Staleness equals the refresh interval, set by `cache_ttl` or a change signal. `replicate: 0` always keeps a replica; `replicate: N` above 0 promotes a table once traffic passes N governed statements per interval (Hot-N). See [The `replicate` setting](configuration.md#the-replicate-setting).
+- **Load-protected.** The source is never read live. Queries serve the last snapshot, which the scheduler refreshes when a gate allows it. The gates are `off_peak_window`, a `cache_ttl` cadence and a change signal, and at least one is required. Per-table `load_protected` overrides the source default.
+- **Response cache.** With `cache_ttl` set on a source or table, repeat queries within the TTL are answered without touching any source.
+- **Concurrency cap.** `max_live_concurrency` on a source caps live reads across all instances at once. Replica reads take no permit.
+- **Per-role caps.** `rate_limit` limits requests per second from a role. `max_rows` injects a LIMIT on every result, applied even when the query names none.
 
 See [Freshness and load: who decides](configuration.md#freshness-and-load-who-decides) for the full picture.
 
-*Roles.* The org admin defines each role — its capabilities and parents — and assigns members to roles.
+*Roles.* The org admin defines each role, with its capabilities and parents, and assigns members to it.
 
 *Outbound syncs.* External catalog connections and metadata exports.
 

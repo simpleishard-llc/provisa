@@ -27,6 +27,7 @@ import time
 from array import array
 from bisect import bisect_right
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -37,6 +38,7 @@ from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind
 
 if TYPE_CHECKING:
     from provisa.api.rest.cypher_plan import CypherTranslation
+    from provisa.bolt.kept import Ran
 
 #: What the encoder writes a column of each kind as; one of any other is Python's to write.
 _HOLDS = {
@@ -52,6 +54,8 @@ _HOLDS = {
     GraphVarKind.ZONED: "zoned",
     GraphVarKind.POINT: "point",
 }
+#: Those written from JSON.
+_FROM_JSON = frozenset({"node", "edge", "path", "either", "json", "properties"})
 #: Those whose nodes and relationships have numbers (REQ-394).
 _NUMBERED = frozenset({"node", "edge", "path", "either", "numbers"})
 #: The PostgreSQL types JSON comes in; a value read from a column of lists comes as itself.
@@ -60,6 +64,18 @@ _JSON_OIDS = frozenset({25, 114, 3802})
 _DECIMALS = frozenset({"numeric", "money"})
 #: The most rows of a result read whole whose cells are held at once.
 _ROWS = 8192
+
+
+@dataclass(frozen=True)
+class Read:
+    """A governed read answered from its cursor (:func:`_from_cursor`)."""
+
+    plan: Any
+    #: ``_pipeline.PlanRows``: its columns, and how libpq holds them.
+    rows: Any
+    translation: CypherTranslation
+    #: Whether an instant is told by its offset.
+    offsets: bool
 
 
 class Records:
@@ -165,15 +181,20 @@ class _Packer:
 
 
 async def read(
-    plan: Any, state: Any, translation: CypherTranslation, version: tuple[int, int]
+    plan: Any,
+    state: Any,
+    translation: CypherTranslation,
+    version: tuple[int, int],
+    ran: Ran | None = None,
 ) -> tuple[list[str], Records] | QueryResult:
     """``plan``'s answer, a governed Cypher read's: its columns and its records for a client of
     Bolt ``version``, or the result Python answers from -- one landed in a sink, or one holding
-    what only Python writes."""
+    what only Python writes. ``ran``: the RUN it answers, told of a read of a cursor the adapter
+    may answer the next like (REQ-2404)."""
     from provisa.pgwire._pipeline import _execute_plan
 
     if _reads_batches(plan, state):
-        return await _from_cursor(plan, state, translation, version)
+        return await _from_cursor(plan, state, translation, version, ran)
     result = await _execute_plan(plan)
     if result.redirect is not None:
         return result
@@ -188,7 +209,7 @@ async def _packed(
     result: QueryResult,
 ) -> tuple[list[str], Records] | QueryResult:
     """:func:`read` of a ``result`` read whole, whose limits the terminal has looked at."""
-    columns = await _columns(plan, translation, result, None, _holds_a_decimal(result))
+    columns = await columns_of(plan, translation, result, None, _holds_a_decimal(result))
     if columns is None:
         return result
     packer = _Packer(columns, version)
@@ -224,7 +245,7 @@ def _kinds(types: Sequence[Any] | None) -> list[str | None] | None:
     return [None if t is None else str(t) for t in types] if types else None
 
 
-async def _columns(
+async def columns_of(
     plan: Any,
     translation: CypherTranslation,
     result: Any,
@@ -259,6 +280,11 @@ async def _columns(
     return columns
 
 
+def is_json(holds: str) -> bool:
+    """Whether a column that :func:`columns_of` says ``holds`` this is written from JSON."""
+    return holds in _FROM_JSON
+
+
 def _answered(names: list[str], records: Records) -> list[str]:
     """The columns the client is told, as ``session._execute_cypher`` tells them of rows."""
     if not len(records):
@@ -275,8 +301,9 @@ def _reads_batches(plan: Any, state: Any) -> bool:
     result, and so the engine's where it lends its connection (``runtime.lends``); any other batch of
     the engine's is its driver's rows.
     Only where that terminal does all the buffered one does for the same plan: a landing, the
-    response cache, a tier's ceiling, a role's own time limit, a replica to wait for and an engine
-    to wake are the buffered terminal's (``_execute_plan``)."""
+    response cache, a tier's ceiling, a role's own time limit, rows to fetch by key and an engine to
+    wake are the buffered terminal's (``_execute_plan``). A replica to wait for is waited for here
+    as it does (:func:`_from_cursor`)."""
     from provisa.core import request_deadline
     from provisa.core.json_refusal import NON_FINITE
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
@@ -295,7 +322,7 @@ def _reads_batches(plan: Any, state: Any) -> bool:
     # A list held to the row limit may have been cut: the buffered terminal looks and says so.
     if plan.writes_tables or plan.audit is None or plan.list_limit is not None:
         return False
-    if not plan.reads_its_source and answers.asks_residency(plan):
+    if not plan.reads_its_source and (answers.row_level or plan.pk_bounds):
         return False
     # The deadline a role's own time limit sets is the buffered terminal's, when it is the
     # tighter one, and so is that of a statement of no request.
@@ -317,16 +344,26 @@ def _reads_batches(plan: Any, state: Any) -> bool:
 
 
 async def _from_cursor(
-    plan: Any, state: Any, translation: CypherTranslation, version: tuple[int, int]
+    plan: Any,
+    state: Any,
+    translation: CypherTranslation,
+    version: tuple[int, int],
+    ran: Ran | None,
 ) -> tuple[list[str], Records] | QueryResult:
     """:func:`read` of the batches of ``plan``'s cursor, taken to their end: its audit record is
     written, its permits given back and what its limits cut said before the answer is."""
     from provisa.audit.pipeline import failed_status
     from provisa.executor.plan_stats import record_plan_execution
     from provisa.otel_compat import annotate_request
-    from provisa.pgwire._pipeline import finalize_audit, open_plan_rows
+    from provisa.federation.model_answers import answers_in_force
+    from provisa.pgwire._pipeline import finalize_audit, have_resident, open_plan_rows
     from provisa.transpiler.router import Route
 
+    answers = answers_in_force(state)
+    if not plan.reads_its_source and (answers is None or answers.asks_residency(plan)):
+        # Outside the statement, as at the buffered terminal: a wait that fails is no read of it.
+        await have_resident(plan, state)
+        plan.resident = True
     started = time.perf_counter()
     direct = plan.route == Route.DIRECT
     batches: list[Any] = []
@@ -345,7 +382,7 @@ async def _from_cursor(
                         None if rows.libpq_columns is None else [o for o, _ in rows.libpq_columns]
                     )
                     decimals = kinds is None or not _DECIMALS.isdisjoint(kinds)
-                    columns = await _columns(plan, translation, rows, oids, decimals)
+                    columns = await columns_of(plan, translation, rows, oids, decimals)
                     packer = None if columns is None else _Packer(columns, version, offsets=zoned)
                 if packer is not None:
                     packer.add(row_batches([batch], kinds))
@@ -359,9 +396,11 @@ async def _from_cursor(
     annotate_request(db__row_count=count)  # REQ-1910
     elapsed_ms = (time.perf_counter() - started) * 1000
     record_plan_execution(plan, state, rows=count, elapsed_ms=elapsed_ms)
+    records = None if packer is None else await packer.finished(state.model_db)
+    if ran is not None and (records is not None or not count):
+        ran.read = Read(plan, rows, translation, offsets=zoned)
     if not count:
         return answered_columns(rows.column_names), Records()
-    records = None if packer is None else await packer.finished(state.model_db)
     if records is not None:
         return _answered(rows.column_names, records), records
     return QueryResult(

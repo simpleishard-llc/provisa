@@ -24,15 +24,14 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Collection, Iterator
 
-import networkx as nx
+from provisa.graph_analytics.arrays import View
 
 type Neighbours = dict[int, list[int]]
 
 
-def neighbours(graph: nx.MultiDiGraph) -> Neighbours:
+def neighbours(graph: View) -> Neighbours:
     """The nodes each node leads to, in the projection's order, each once."""
-    at = {node: i for i, node in enumerate(graph)}
-    return {node: sorted(graph.successors(node), key=at.__getitem__) for node in graph}
+    return graph.led_to()
 
 
 def breadth_first(

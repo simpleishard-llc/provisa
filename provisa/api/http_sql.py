@@ -32,6 +32,7 @@ decides stays Python's: its answer is that caller's."""
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -49,6 +50,7 @@ from provisa.api.http_graphql import (
     Begun,
     answer_headers,
     begun,
+    engine_statement_field,
     held_at,
     hit_headers,
     refuse_from_now,
@@ -64,8 +66,10 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _PATH = "/data/sql"
+#: What of the document stands before its rows.
+_OPENS = b'{"data":{"sql":'
 #: What stands before each part of an answer the response cache keeps, and after the last.
-_AROUND = [b'{"data":{"sql":', b'},"columns":', b',"column_types":', b"}"]
+_AROUND = [_OPENS, b'},"columns":', b',"column_types":', b"}"]
 _COMPARES = (exp.EQ, exp.NEQ, exp.GT, exp.GTE, exp.LT, exp.LTE)
 
 
@@ -76,6 +80,9 @@ class ObservedStatement(Begun):
 
     #: The transport the request's metrics name; its time limit is ``<transport>_http``'s.
     transport: ClassVar[str]
+
+    #: Whether a read an engine runs is kept too, as GraphQL's is (REQ-2404).
+    engines: ClassVar[bool] = False
 
     #: Each statement's plan and result, as they ran.
     ran: list[tuple[Any, Any]] = field(default_factory=list)
@@ -118,6 +125,7 @@ class ObservedStatement(Begun):
         from provisa.core.statement_warnings import raised
         from provisa.mv.load_window import has_windowed_views
         from provisa.pgwire.served_plan import tables_read
+        from provisa.transpiler.router import Route
 
         serving = serving_for(self)
         plan, result = self.ran[0]
@@ -138,7 +146,7 @@ class ObservedStatement(Begun):
         if has_windowed_views(state):
             raise kept_reads.Pythons("a view is read only within its window")  # REQ-2066
         if self.hit is None:
-            _check_plan(plan, result, state)
+            _check_plan(plan, result, state, engines=self.engines)
         else:
             _check_hit(plan)
         if len(self.records) != 1:
@@ -180,6 +188,14 @@ class ObservedStatement(Begun):
             return
         with refuse_from_now(serving, self, org_id, principal):
             kept = await read(role)
+            if plan.route == Route.ENGINE:
+                # REQ-2404: read by the engine's own driver, or on a connection its read pool lends.
+                engine = state.federation_engine
+                line = engine.kept_line()
+                source_id, lends = "", engine.lent_pool() if line is None else line
+            else:
+                source_id = plan.source_id
+                lends = plan.handles(state).get(source_id)
             self.give(
                 serving,
                 raw_request,
@@ -189,8 +205,8 @@ class ObservedStatement(Begun):
                 (kept.bound, [kept.field]),
                 record=None,  # the statement's is the request's
                 statement=(kept.tail, kept.constants, kept.says_warnings, kept.close),
-                source_id=plan.source_id,
-                pool=plan.handles(state).get(plan.source_id).pool_name,
+                source_id=source_id,
+                pool=lends.pool_name,
                 valid_until=None,
                 **more,
             )
@@ -201,21 +217,38 @@ class ObservedStatement(Begun):
         role: dict[str, Any],
         given: list[Any],
         names: Mapping[int, tuple[str, str]],
+        lowered: Any = None,
     ) -> tuple[Any, list[tuple[Any, ...]], list[tuple[str, str]]]:
         """The statement with a parameter for each value of it, what each is bound to, and the
         role's own session values. ``given``: the values the request gives it, in the order it
-        binds them; ``names``: of each it binds anew, by its number, the variable and its type."""
-        values = list(plan.exec_params or [])
-        if len(values) < len(given) or not all(map(_same, values, given)):
-            raise kept_reads.Pythons("the pipeline changed the values the request gave")
-        slots: list[tuple[Any, ...]] = [
-            ("variable", names[at][0], [], names[at][1]) if at in names else ("constant", value)
-            for at, value in enumerate(values, 1)
-        ]
-        statement, read = _session_values(plan, len(values))
-        constants = _constants(role, read, secured=self.secured)
-        slots += [("session", name) for name, _value in read]
-        return statement, slots, constants
+        binds them; ``names``: of each it binds anew, by its number, the variable and its type;
+        ``lowered``: the statement as an engine runs it, where that is not the source's own."""
+        return statement_slots(plan, role, given, names, secured=self.secured, lowered=lowered)
+
+
+def statement_slots(
+    plan: Any,
+    role: dict[str, Any],
+    given: list[Any],
+    names: Mapping[int, tuple[str, str]],
+    *,
+    secured: bool,
+    lowered: Any = None,
+) -> tuple[Any, list[tuple[Any, ...]], list[tuple[str, str]]]:
+    """:meth:`ObservedStatement.slots`, for a caller that signed in or not (``secured``)."""
+    values = list(plan.exec_params or [])
+    if len(values) < len(given) or not all(map(_same, values, given)):
+        raise kept_reads.Pythons("the pipeline changed the values the request gave")
+    slots: list[tuple[Any, ...]] = [
+        ("variable", names[at][0], [], names[at][1]) if at in names else ("constant", value)
+        for at, value in enumerate(values, 1)
+    ]
+    statement, read = _session_values(
+        plan, plan.direct if lowered is None else lowered, len(values)
+    )
+    constants = _constants(role, read, secured=secured)
+    slots += [("session", name) for name, _value in read]
+    return statement, slots, constants
 
 
 @dataclass(frozen=True)
@@ -238,6 +271,7 @@ class ObservedSql(ObservedStatement):
     """A SQL request the Python pipeline answers, and what it was answered by."""
 
     transport: ClassVar[str] = "sql"
+    engines: ClassVar[bool] = True
 
     async def keep(
         self,
@@ -254,6 +288,7 @@ class ObservedSql(ObservedStatement):
         cache, the field its encoded form is kept as; None for an answer with neither."""
         from provisa.api.errors import SourceBeingRebuilt
         from provisa.compiler.directives import extract_directives_from_sql_comments
+        from provisa.transpiler.router import Route
 
         async def read(role: dict[str, Any]) -> Read:
             assert isinstance(written, Written)  # any but a hit's
@@ -265,8 +300,16 @@ class ObservedSql(ObservedStatement):
             given = params or []
             operands = _operands(state, role_id, sql, given)
             names = {at: (f"${at}", kind) for at, kind in operands.items()}
-            statement, slots, constants = self.slots(plan, role, given, names)
-            kept = _field(plan, result, state, statement, slots, written, self.records[0])
+            if plan.route == Route.ENGINE:
+                ran = _on_engine(plan, state)
+                statement, slots, constants = self.slots(plan, role, given, names, ran)
+                kept = await _engine_field(
+                    plan, ran, state, statement, slots, written, self.records[0]
+                )
+            else:
+                statement, slots, constants = self.slots(plan, role, given, names)
+                columns = result.libpq_columns
+                kept = _field(plan, columns, state, statement, slots, written, self.records[0])
             return Read(
                 [name for name, _kind in names.values()],
                 kept,
@@ -319,25 +362,47 @@ async def observe(raw_request: Request) -> ObservedSql | None:
     return await begun(raw_request, _PATH, ObservedSql)
 
 
-def _check_plan(plan: Any, result: Any, state: Any) -> None:
+def _check_plan(plan: Any, result: Any, state: Any, *, engines: bool = False) -> None:
     """Whether the request was one read on a PostgreSQL source's own connection, whose rows the
-    encoder reads from libpq."""
-    from provisa.pgwire.served_plan import NOT_KEPT
+    encoder reads from libpq, or, with ``engines``, one the engine ran."""
+    from provisa.pgwire.served_plan import tables_read
     from provisa.transpiler.router import Route
+
+    _check_shared(plan)  # first: a caller's own answer is refused as that, whatever ran it
+    on_engine = engines and plan.route == Route.ENGINE
+    if (
+        (plan.route != Route.DIRECT and not on_engine)
+        or plan.source_id == "provisa-admin"
+        or "provisa-admin" in (plan.sources or ())
+    ):
+        raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
+    hot = state.hot_manager if on_engine else None
+    if hot is not None and hot.held_or_loading(tables_read(plan)):
+        # REQ-236: SQL the engine runs is answered from the rows held hot of a small table. The
+        # read that has them loaded is not given them, and kept it never would be.
+        raise kept_reads.Pythons("a table it reads is held in memory for the engine's reads")
+    if not on_engine and kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
+        raise kept_reads.Pythons("its source's Python driver runs its statement")
+    # A buffered read of the PostgreSQL engine says nothing of libpq: _engine_field asks.
+    engine = state.federation_engine if on_engine else None
+    asks = engine is not None and engine.keeps_reads and engine.kept_line() is None
+    check_kept_plan(plan, result.libpq_columns, state, asks=asks)
+
+
+def check_kept_plan(plan: Any, libpq_columns: Any, state: Any, *, asks: bool = False) -> None:
+    """Whether nothing but ``plan`` answers its statement, and any caller of its role: Bolt's kept
+    reads too, whose plan may be an engine's. ``asks``: as :func:`kept_reads.check_route` has it."""
+    from provisa.pgwire.served_plan import NOT_KEPT
 
     kept_reads.check_answer(plan, cached=False, probed=True, sessions=True)
     _check_shared(plan)
-    if plan.route != Route.DIRECT or plan.source_id == "provisa-admin":
-        raise kept_reads.Pythons(f"its route is {plan.route}, its source {plan.source_id}")
     # What a front checks of itself or the adapter judges on each request; pgwire's kept plans,
     # which nothing judges, hold none of them.
     judged = {"auto_deliver", "engine_landing", "replicas_read", "reads_session"}
     for name in NOT_KEPT:
         if name not in judged and getattr(plan, name):
             raise kept_reads.Pythons(f"its plan has {name}")
-    if kept_reads.run_by_python(plan.handles(state).get(plan.source_id)):
-        raise kept_reads.Pythons("its source's Python driver runs its statement")
-    kept_reads.check_route(plan, result.libpq_columns, state)
+    kept_reads.check_route(plan, libpq_columns, state, asks=asks)
 
 
 def _check_shared(plan: Any) -> None:
@@ -434,9 +499,12 @@ def _decided_by_role() -> frozenset[str]:
     return frozenset(decided)
 
 
-def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | None]]]:
-    """``plan``'s statement with parameters, numbered after its ``before`` values, in the places of
-    the literals of the caller's session, and for each the variable it is of and the value it was.
+def _session_values(
+    plan: Any, lowered: Any, before: int
+) -> tuple[Any, list[tuple[str, str | None]]]:
+    """``lowered``, ``plan``'s statement as it is run (``transpile.Lowered``), with parameters,
+    numbered after its ``before`` values, in the places of the literals of the caller's session,
+    and for each the variable it is of and the value it was.
 
     One parameter stands in every place that reads the same variable the same way
     (:func:`_place`): PostgreSQL groups by an expression, and orders a DISTINCT, only where the
@@ -449,10 +517,10 @@ def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | 
 
     read = plan.session_read - _decided_by_role()
     if not read:
-        return plan.direct, []
+        return lowered, []
     if OWNED_PRODUCTS_VAR in read:
         raise kept_reads.Pythons("it reads a list of the caller's own")
-    tree = plan.direct.tree.copy()
+    tree = lowered.tree.copy()
     marked = _marked(tree, read)
     governed = _marked(plan.governed_tree, read)
     if Counter(n for n, _ in marked) != Counter(n for n, _ in governed) or {
@@ -475,7 +543,7 @@ def _session_values(plan: Any, before: int) -> tuple[Any, list[tuple[str, str | 
             at = numbers[name, place] = before + len(numbers) + 1
             values.append((name, node.name if isinstance(node, exp.Literal) else None))
         node.replace(exp.Parameter(this=exp.Literal.number(at)))
-    return dataclasses.replace(plan.direct, tree=tree), values
+    return dataclasses.replace(lowered, tree=tree), values
 
 
 def _place(node: exp.Expr) -> tuple[exp.Expr, int | None]:
@@ -558,33 +626,106 @@ def _constants(
 # -- the statement, kept --------------------------------------------------------------------------
 
 
-def _field(
+def _on_engine(plan: Any, state: Any) -> Any:
+    """``plan``'s statement as a kept read has the engine run it (``transpile.Lowered``): where a
+    result over the threshold is delivered elsewhere (REQ-1224), it reads one row past it and no
+    more, as a read probed on its own source does, and Python answers the request."""
+    from provisa.compiler.stage2 import apply_row_cap
+    from provisa.transpiler.transpile import Lowered
+
+    tree = plan.physical_tree
+    if plan.auto_deliver is not None:
+        if not isinstance(tree, exp.Select | exp.Union):
+            raise kept_reads.Pythons("the rows it reads cannot be bounded")
+        tree = apply_row_cap(tree.copy(), plan.auto_deliver.config.threshold + 1)
+    return Lowered(tree, state.federation_engine.dialect)
+
+
+async def _engine_field(
     plan: Any,
-    result: Any,
+    ran: Any,
     state: Any,
     statement: Any,
     slots: list[tuple[Any, ...]],
     written: Written,
     record: Any,
 ) -> http_graphql.Field:
-    """The statement as the adapter runs it, and its rows as it writes them."""
-    from provisa.core.settings_catalog_responses import exact_decimals
+    """The statement as the adapter has the engine run it: on a connection its read pool lends,
+    or by its own driver. ``ran``: :func:`_on_engine`'s, before :meth:`ObservedStatement.slots`."""
+    if state.federation_engine.kept_line() is None:
+        _check_constants(statement.tree, slots)
+        columns = await asyncio.to_thread(kept_reads.lent_columns, plan, ran.tree, state)
+        return _field(plan, columns, state, statement, slots, written, record)
+    if any(slot[0] == "session" for slot in slots):
+        # As GraphQL's read of it is: how the engine's driver compares a parameter with a column
+        # is not how it compares the literal Python writes.
+        raise kept_reads.Pythons("it reads its session's values, and the engine's driver runs it")
+    names = _names(written)
+    return engine_statement_field(
+        plan,
+        ran.tree,
+        state,
+        _OPENS,
+        template_of(statement, slots),
+        list(zip(names, written.integers, written.jsons, strict=True)),
+        cut_at=cut_at(plan),
+        record=kept_reads.owed(record),
+    )
 
+
+def _check_constants(tree: exp.Expr, slots: list[tuple[Any, ...]]) -> None:
+    """``Pythons`` unless each value the read keeps means in a lent read what it means in Python's.
+    Python's buffered read of the PostgreSQL engine writes a value into the statement's text, where
+    ``1.5`` is a numeric and ``7`` an integer; a lent one binds it, as a double and a smallint, so
+    what is computed of it may be of another type. Text, a null and a boolean are of one type either
+    way, and a row count is a bigint wherever it comes from. (A value each request gives is only
+    compared with a column: :func:`_operands`.)"""
+    counted = {
+        node.name
+        for node in tree.find_all(exp.Parameter)
+        if not isinstance(node.parent, exp.Limit | exp.Offset)
+    }
+    for at, slot in enumerate(slots, 1):
+        if slot[0] != "constant" or slot[1] is None or isinstance(slot[1], str | bool):
+            continue
+        if type(slot[1]) is not int or str(at) in counted:
+            raise kept_reads.Pythons(f"it computes with a value of its own, ${at}")
+
+
+def _names(written: Written) -> list[str]:
+    """The names of its columns, when each is written of its own, by the encoder."""
     names = written.names
     if not names or len(set(names)) != len(names):
         raise kept_reads.Pythons("two of its columns have one name")
     if written.decimal_arrays:
         raise kept_reads.Pythons("one of its columns is an array of decimals")
-    if any(not isinstance(kind, int) for _oid, kind in result.libpq_columns):
+    return names
+
+
+def _field(
+    plan: Any,
+    columns: list[tuple[int, Any]],
+    state: Any,
+    statement: Any,
+    slots: list[tuple[Any, ...]],
+    written: Written,
+    record: Any,
+) -> http_graphql.Field:
+    """The statement as the adapter runs it, and its rows as it writes them. ``columns``: how the
+    encoder reads them from libpq."""
+    from provisa.core.settings_catalog_responses import exact_decimals
+
+    names = _names(written)
+    if any(not isinstance(kind, int) for _oid, kind in columns):
         # Written as a compiled read is (transpiler.nested_reads.row_shapes): Python's rows hold
         # its JSON, and the statement's encoder reads columns of a type alone.
         raise kept_reads.Pythons("one of its columns is a nested list's rows")
     return http_graphql.Field.of_statement(
-        b'{"data":{"sql":',
+        _OPENS,
         template_of(statement, slots),
         kept_reads.rows_run_of(plan, state),
         list(zip(names, written.integers, written.jsons, strict=True)),
-        result.libpq_columns,
+        columns,
         exact=exact_decimals(),  # REQ-2171
         cut_at=cut_at(plan),
         replicas=kept_reads.judged_replicas(plan),

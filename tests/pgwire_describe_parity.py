@@ -63,7 +63,7 @@ class PassthroughEngine(RuntimeEngine):
         self.passthrough: list[str] = []
 
     def execute_pg_engine_passthrough(
-        self, sql, params, result_formats, *, described_oids, authorization
+        self, sql, params, result_formats, *, tree, described_oids, authorization
     ):
         from provisa.federation.execution_auth import verify_governed_authorization
         from provisa.federation.runtime import EngineRuntime

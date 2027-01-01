@@ -40,9 +40,12 @@ async def governed_statement(
     """One translated write statement (its tree, carrying ``bound`` as its provisa-params,
     REQ-913) through the one pipeline, admitted for ``role_id``. ``label_map``: the one it was
     translated over, by which an ``id(n)`` of its WHERE is put in place (REQ-394), and
-    the rows a WHERE reading a list is true of are read as the role first (REQ-913)."""
+    the rows a WHERE reading a list is true of are read as the role first (REQ-913). Where the
+    statement is only judged (ephemeral.judge), it is admitted and not done: one row, as one it
+    would write."""
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.compiler.params import entry_statement
+    from provisa.ephemeral.judge import judging
     from provisa.graph_analytics import node_numbers
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
@@ -55,6 +58,8 @@ async def governed_statement(
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,
     )
+    if judging():
+        return QueryResult(rows=[], column_names=[], rowcount=1)
     return await _execute_plan(plan, state)
 
 
@@ -126,7 +131,7 @@ class CypherReads:
         from provisa.api.rest.cypher_router import CypherRequest, RowsAnswer, _answer
 
         response = await _answer(
-            CypherRequest(query=query, params=params),
+            CypherRequest(query=query, variables=params),
             self.request,
             self.x_provisa_stats,
             written_by=self.statement,
@@ -145,6 +150,11 @@ def write_refusal(exc: Exception, surface: str) -> Response:
     (``cypher``, ``sparql``); a refusal the app answers by name is raised on to its handler."""
     from provisa.api.errors import ApiError
     from provisa.api.rest.cypher_router import cypher_error
+    from provisa.compiler.write_admission import (
+        ReturningNotSupported,
+        WriteFormNotSupported,
+        WriteNotSupported,
+    )
     from provisa.core.parameter_binding import ParameterBindingRefused
     from provisa.core.read_refusal import ReadRefused
     from provisa.cypher.params import CypherParamError
@@ -160,6 +170,13 @@ def write_refusal(exc: Exception, surface: str) -> Response:
         return cypher_error(400, f"{surface}.refused", str(exc), reason=str(exc))
     if isinstance(exc, PermissionError):
         return cypher_error(403, f"{surface}.permission_denied", str(exc), reason=str(exc))
-    if isinstance(exc, (ApiError, ReadRefused)):
+    by_name = (
+        ApiError,
+        ReadRefused,
+        WriteNotSupported,
+        WriteFormNotSupported,
+        ReturningNotSupported,
+    )
+    if isinstance(exc, by_name):
         raise exc  # REQ-1350: a refusal by name is answered by the app's handler for it
     return cypher_error(500, f"{surface}.write_failed", f"Write failed: {exc}", error=str(exc))

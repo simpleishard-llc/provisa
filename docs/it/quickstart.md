@@ -2,6 +2,17 @@
 
 Per provare Provisa senza compilare dai sorgenti, vedi l'[Avvio rapido](index.md): scaricate il programma di installazione per macOS, Windows o Linux ed eseguite `provisa start`.
 
+Per provare invece la demo da PyPI, su Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install provisa
+provisa run --demo
+```
+
+Gli extra aggiungono funzionalità: `provisa[vector]` aggiunge la libreria su cui girano i modelli di embedding locali (la ricerca nel catalogo, la biblioteca di riferimento) e `provisa[demo]` il controllore che esegue la scansione di qualità dei dati della demo. Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` a un'installazione con `vector` per ottenere torch solo CPU. Il [riferimento della CLI](cli.md) descrive l'installazione più in dettaglio.
+
 Questa guida spiega come eseguire Provisa **dal repository**, quando sviluppate, fate debug o contribuite.
 
 ---
@@ -34,7 +45,7 @@ cd provisa
 ./start-ui.sh
 ```
 
-Prima dell'avvio dei servizi Docker, lo script verifica che `.venv` sia allineato a `uv.lock`. Se non lo è, per esempio dopo un `git pull` che ha aggiunto o modificato una dipendenza, termina subito e stampa il comando di correzione:
+Prima dell'avvio dei servizi Docker, lo script verifica che `.venv` sia allineato a `uv.lock`. Se non lo è, per esempio dopo un `git pull` che ha modificato una dipendenza, termina subito e stampa il comando di correzione:
 
 ```
 .venv is out of step with uv.lock. Run:
@@ -101,7 +112,7 @@ Origini fornite:
 
 ## 3. Connettere un'origine dati {: #3-connect-a-data-source }
 
-Provisa legge la sua configurazione da `config/`. Aggiungete un file di origine, per esempio `config/sources/my-db.yaml`:
+Provisa legge un solo file di configurazione, quello indicato da `PROVISA_CONFIG`. Aggiungete l'origine sotto il suo elenco `sources:` di primo livello e ogni tabella sotto l'elenco `tables:` di primo livello. Un'installazione nuova gira senza domini, quindi ogni tabella viene salvata sotto il dominio predefinito, `default`; Admin > Domains attiva i domini in seguito:
 
 ```yaml
 sources:
@@ -111,16 +122,21 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+tables:
+  - source_id: my-pg
+    domain_id: default
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+Ogni colonna nomina i ruoli che possono leggerla (`visible_to`) e dichiara il suo `data_type`. Il caricatore non assegna tipi: una colonna che il file lascia senza tipo viene rifiutata all'avvio. Per far individuare i tipi dall'origine, registrate invece la tabella dalla UI.
 
 Impostare la variabile d'ambiente e il backend la rileverà al successivo reload:
 

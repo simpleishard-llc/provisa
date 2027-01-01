@@ -485,7 +485,7 @@ async def _bid(conn: Any, status: str, why: str | None) -> int:
             offer_version=1,
             terms={"role_id": "people"},
             requester=BEA,
-            reason="churn study",
+            purpose="churn study",
             hook="provisa",
             payload={},
             status=status,

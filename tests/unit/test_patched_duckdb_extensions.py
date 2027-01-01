@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """REQ-294, REQ-1142, REQ-2014: postgres_scanner is the extension Provisa builds itself, from
-duckdb-postgres at the commit DuckDB 2.0.0 pins with Provisa's patch (two scans of one attached
+duckdb-postgres at the commit DuckDB 2.0.1 pins with Provisa's patch (two scans of one attached
 catalog in a statement never use the transaction's connection at once), and loads from its own
 ``provisa`` repository, the signature checked against the key in that repository's trust anchor."""
 
@@ -20,11 +20,14 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tarfile
 from pathlib import Path
 
+import duckdb
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -42,13 +45,13 @@ def _patched():
     return module
 
 
-def test_postgres_scanner_is_pinned_to_the_commit_duckdb_2_0_0_builds_with_its_patch():
+def test_postgres_scanner_is_pinned_to_the_commit_duckdb_2_0_1_builds_with_its_patch():
     pin = _patched().load_pin("postgres_scanner")
-    # DuckDB v2.0.0's .github/config/extensions/postgres_scanner.cmake GIT_TAG, and the v2.0.0 tag.
-    assert pin.commit == "c0f5a3c0c4b68b02afbf669d36d7f0e503985c88"
+    # DuckDB v2.0.1's .github/config/extensions/postgres_scanner.cmake GIT_TAG, and the v2.0.1 tag.
+    assert pin.commit == "8b9d0bbe8de4c57fb90d9e2530f9ce39f8c4baf3"
     assert (pin.duckdb_version, pin.duckdb_commit) == (
-        "v2.0.0",
-        "d54cbbe3df17e8e5ce68312f483b4155836112aa",
+        "v2.0.1",
+        "8d78114e90a53823803660bf821f6073ac87da8c",
     )
     [patch] = pin.patches
     text = patch.read_text()
@@ -72,7 +75,7 @@ def test_a_changed_patch_names_a_new_release(tmp_path):
     changed.write_bytes(pin.patches[0].read_bytes() + b"\n")
     other = patched.Pin(**{**pin.__dict__, "patches": (changed,)})
     assert other.release_tag() != pin.release_tag()
-    assert pin.release_tag().startswith("duckdb-ext-postgres_scanner-v2.0.0-c0f5a3c0c4-")
+    assert pin.release_tag().startswith("duckdb-ext-postgres_scanner-v2.0.1-8b9d0bbe8d-")
     assert pin.asset_url("osx_arm64") == (
         "https://github.com/simpleishard-llc/provisa/releases/download/"
         f"{pin.release_tag()}/postgres_scanner-osx_arm64.tar.gz"
@@ -81,7 +84,7 @@ def test_a_changed_patch_names_a_new_release(tmp_path):
 
 def test_the_repository_is_the_one_the_runtime_loads_from():
     from provisa.federation.duckdb_extensions import (
-        CORE_EXTENSION_WHEELS,
+        CORE_EXTENSIONS,
         PATCHED_EXTENSIONS,
         PROVISA_REPOSITORY,
         load_statement,
@@ -93,8 +96,8 @@ def test_the_repository_is_the_one_the_runtime_loads_from():
     assert set(PATCHED_EXTENSIONS.values()) == set(patched.patched_names())
     assert load_statement("postgres") == "LOAD postgres FROM provisa"
     assert load_statement("postgres_scanner") == "LOAD postgres_scanner FROM provisa"
-    # Never the third-party wheel's unpatched build as well.
-    assert "postgres_scanner" not in CORE_EXTENSION_WHEELS
+    # Never DuckDB's unpatched build as well.
+    assert "postgres_scanner" not in CORE_EXTENSIONS
     assert "postgres_scanner" in required_extensions()
 
 
@@ -177,10 +180,10 @@ def test_the_release_tag_is_the_same_for_lf_and_crlf_checkouts(tmp_path):
 
 
 def test_the_published_postgres_scanner_release_tag_is_unchanged():
-    # The tag of the pin with upstream's PR 676 backported (0001-upstream-pr-676-copy-locking.patch);
+    # The tag of the pin with upstream's PR 676 applied (0001-upstream-pr-676-copy-locking.patch);
     # build-duckdb-extensions.yml publishes it, and the digest must keep naming it.
     assert _patched().load_pin("postgres_scanner").release_tag() == (
-        "duckdb-ext-postgres_scanner-v2.0.0-c0f5a3c0c4-584487e248fd"
+        "duckdb-ext-postgres_scanner-v2.0.1-8b9d0bbe8d-65c40e4ab798"
     )
 
 
@@ -229,6 +232,220 @@ def test_the_stage_command_with_patched_stages_only_the_patched_extensions(monke
     assert stage.main(["--bogus"]) == 2
 
 
+def _only_the_patched_one(stage, tmp_path, monkeypatch, refused=()):
+    """An extension directory that holds, for the running DuckDB, only the patched extension, and a
+    DuckDB double that writes what an INSTALL writes there; return (the directory, the statements).
+    An INSTALL of a name in ``refused`` fails as DuckDB's download does."""
+    patched = stage._packaging("patched_extensions")
+    version, platform = stage.running_version_platform()
+    monkeypatch.setenv("PROVISA_DUCKDB_EXT_DIR", str(tmp_path / "ext"))
+    held = tmp_path / "ext" / version / platform
+    ran: list[str] = []
+
+    def put(path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"X")
+        path.with_name(f"{path.name}.info").write_bytes(b"I")
+
+    put(patched.installed_path("postgres_scanner", tmp_path / "ext", version, platform))
+    anchors = Path(str(stage.extension_config()["extension_repository_directory"]))
+
+    class Connection:
+        def execute(self, statement: str) -> None:
+            ran.append(statement)
+            words = statement.split()
+            if words[:3] == ["CREATE", "EXTENSION", "REPOSITORY"]:
+                anchors.mkdir(parents=True, exist_ok=True)
+                (anchors / f"{words[6]}.duckdb_extension.repo.json").write_text("{}")
+            if words[0] != "INSTALL":
+                return
+            if words[1] in refused:
+                raise duckdb.HTTPException(f"Failed to download extension {words[1]}")
+            named = words[1] in stage.EXTENSION_REPOSITORIES
+            put(
+                (held / "repositories" / words[3] if named else held)
+                / f"{words[1]}.duckdb_extension"
+            )
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(stage, "connect", Connection)
+    return held, ran
+
+
+def _installs(ran: list[str]) -> list[str]:
+    return sorted(s.split()[1] for s in ran if s.startswith("INSTALL"))
+
+
+def test_a_start_fills_in_every_extension_the_running_duckdb_lacks_once(tmp_path, monkeypatch):
+    # DuckDB moved to 2.0.1 and the start staged only postgres_scanner for it: the backend died
+    # loading the demo's sqlite.
+    from provisa.federation.duckdb_extensions import CORE_EXTENSIONS, staged_extensions
+
+    stage = _stager()
+    held, ran = _only_the_patched_one(stage, tmp_path, monkeypatch)
+    assert stage.main(["--missing"]) == 0
+    assert {*CORE_EXTENSIONS, "crypto", "airport", "snowflake"} <= set(_installs(ran))
+    assert _installs(ran) == sorted(stage.wanted())
+    assert "postgres_scanner" not in _installs(ran)
+    assert (held / "sqlite_scanner.duckdb_extension").is_file()
+    # A named directory is read by its manifest: what was filled in is attachable.
+    assert {"sqlite", "postgres", "crypto"} <= (staged_extensions() or set())
+    # The second start installs nothing and opens no connection.
+    ran.clear()
+    assert stage.main(["--missing"]) == 0
+    assert ran == []
+
+
+def test_a_start_stages_again_only_an_extension_duckdb_could_not_load(tmp_path, monkeypatch):
+    stage = _stager()
+    held, ran = _only_the_patched_one(stage, tmp_path, monkeypatch)
+    assert stage.main(["--missing"]) == 0
+    ran.clear()
+    (held / "sqlite_scanner.duckdb_extension.info").unlink()
+    assert stage.main(["--missing"]) == 0
+    assert _installs(ran) == ["sqlite_scanner"]
+    ran.clear()
+    # Without the repository's trust anchor DuckDB does not know where crypto and airport are from.
+    (held / "extension_repositories" / "query_farm.duckdb_extension.repo.json").unlink()
+    assert stage.main(["--missing"]) == 0
+    assert _installs(ran) == ["airport", "crypto"]
+
+
+def test_an_extension_that_cannot_be_staged_is_named_with_the_command(
+    tmp_path, monkeypatch, capsys
+):
+    stage = _stager()
+    _only_the_patched_one(stage, tmp_path, monkeypatch, refused=("sqlite_scanner",))
+    assert stage.main(["--missing"]) == 1
+    said = capsys.readouterr().err
+    assert "sqlite_scanner: " in said and "Failed to download" in said
+    assert "scripts/stage_duckdb_extensions.py --missing" in said
+    assert "delta" not in said  # only what failed is named
+
+
+def test_what_a_checkout_stages_does_not_depend_on_what_is_staged(tmp_path, monkeypatch):
+    stage = _stager()
+    monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
+    every = stage.wanted()
+    assert "motherduck" in every
+    assert not {"mongo", "gsheets", "postgres", "postgres_scanner"} & set(every)
+    monkeypatch.setenv("PROVISA_DUCKDB_EXT_DIR", str(tmp_path))  # no manifest in it
+    assert stage.wanted() == every
+
+
+_START_FUNCTIONS = {"start-ui-install.sh": "start_backend", "start-ui.sh": "_start_backend"}
+
+
+@pytest.mark.parametrize("script", _START_FUNCTIONS)
+def test_the_start_fills_in_the_missing_extensions_before_the_backend(script):
+    body = _function_body(REPO / script, _START_FUNCTIONS[script])
+    before = body[: body.index("serve_backend.py")]
+    stage = before.index('scripts/stage_duckdb_extensions.py" --missing')
+    assert before.index('scripts/stage_duckdb_extensions.py" --patched') < stage
+    assert "|| {" in before[stage:].splitlines()[1] and "exit 1" in before[stage:].splitlines()[1]
+
+
+#: The start's Python: the real stager over the DuckDB double of _only_the_patched_one, and nothing
+#: for the other stage commands. REFUSED names the extensions no download serves.
+_START_PYTHON = """
+import os, sys
+from pathlib import Path
+import pytest
+from tests.unit import test_patched_duckdb_extensions as doubles
+if sys.argv[1] == "-m":
+    sys.exit(0)
+stage = doubles._stager()
+with pytest.MonkeyPatch.context() as patch:
+    doubles._only_the_patched_one(
+        stage, Path(os.environ["SCRATCH"]), patch, refused=os.environ["REFUSED"].split()
+    )
+    patch.setattr(stage, "install_patched", lambda: None)
+    sys.exit(stage.main(sys.argv[2:]))
+"""
+
+
+def _start(script: str, tmp_path: Path, config: dict, refused: str) -> subprocess.CompletedProcess:
+    """Run ``script``'s own start function up to its backend launch, which is an echo here, with
+    ``config`` as its config file and no download of ``refused``. Everything staged goes to
+    ``tmp_path``."""
+    body = _function_body(REPO / script, _START_FUNCTIONS[script])
+    staging = body[
+        : body.index("\n", body.index("|| {", body.rindex("stage_duckdb_extensions.py")))
+    ]
+    driver = tmp_path / "start_python.py"
+    driver.write_text(_START_PYTHON)
+    python = tmp_path / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "{driver}" "$@"\n')
+    python.chmod(0o755)
+    # The sources come through an include, as --source and a named demo's fragment add them.
+    (tmp_path / "fragment.yaml").write_text(yaml.safe_dump(config))
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"includes": ["fragment.yaml"]}))
+    program = (
+        f'set -euo pipefail\nSCRIPT_DIR="{tmp_path}"\nDEMO=false\n'
+        f"{staging}\n}}\n{_START_FUNCTIONS[script]}\necho BACKEND STARTED\n"
+    )
+    return subprocess.run(
+        ["bash", "-c", program],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(REPO),
+            "PROVISA_CONFIG": "config.yaml",
+            "PROVISA_DUCKDB_EXT_DIR": str(tmp_path / "ext"),
+            "SCRATCH": str(tmp_path),
+            "REFUSED": refused,
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+def _sources(*types: str) -> dict:
+    return {"sources": [{"id": f"s{i}", "type": t} for i, t in enumerate(types)]}
+
+
+@pytest.mark.parametrize("script", _START_FUNCTIONS)
+def test_a_start_goes_on_without_an_extension_no_source_of_its_config_loads(script, tmp_path):
+    started = _start(script, tmp_path, _sources("sqlite", "bigquery"), refused="snowflake")
+    assert started.returncode == 0, started.stderr
+    assert "BACKEND STARTED" in started.stdout
+    assert "snowflake: " in started.stderr and "Failed to download" in started.stderr
+    assert "scripts/stage_duckdb_extensions.py --missing" in started.stderr
+    assert "bigquery" not in started.stderr  # only what could not be staged is named
+
+
+@pytest.mark.parametrize("script", _START_FUNCTIONS)
+@pytest.mark.parametrize(
+    ("source", "extension"),
+    [("snowflake", "snowflake"), ("motherduck", "motherduck"), ("postgresql", "httpfs")],
+)
+def test_a_start_ends_without_an_extension_it_loads(script, source, extension, tmp_path):
+    # A configured source's own extension, or a core one whatever the sources are.
+    started = _start(script, tmp_path, _sources(source), refused=f"{extension} delta firebird")
+    assert started.returncode == 1, started.stderr
+    assert "BACKEND STARTED" not in started.stdout
+    fatal = [line for line in started.stderr.splitlines() if line.startswith("FAIL: ")]
+    assert {line.split()[3] for line in fatal} == {f"{extension}:", "delta:"}
+    assert "firebird: " in started.stderr
+    assert "scripts/stage_duckdb_extensions.py --missing" in started.stderr
+
+
+def test_a_first_start_with_no_config_file_yet_needs_only_the_core_extensions(tmp_path):
+    from provisa.federation.duckdb_extensions import CORE_EXTENSIONS
+
+    assert _stager().needed(tmp_path / "provisa.yaml") == set(CORE_EXTENSIONS)
+
+
+def test_a_run_by_hand_fails_on_any_extension_it_could_not_stage(tmp_path, monkeypatch, capsys):
+    stage = _stager()
+    _only_the_patched_one(stage, tmp_path, monkeypatch, refused=("snowflake",))
+    assert stage.main(["--missing"]) == 1
+    assert "FAIL: DuckDB extension snowflake: " in capsys.readouterr().err
+
+
 def _installed(patched, pin, tmp_path, release):
     ext_dir, repositories = tmp_path / "extensions", tmp_path / "repositories"
     installed = patched.installed_path(pin.extension, ext_dir, "v2.0.0", "osx_arm64")
@@ -269,6 +486,60 @@ def test_a_moved_release_or_a_missing_anchor_stages_the_patched_extension_again(
     assert patched.is_installed(*installed)
     (repositories / patched.ANCHOR).unlink()
     assert not patched.is_installed(*installed)
+
+
+def test_an_anchor_keeps_the_key_of_the_build_staged_for_another_duckdb(tmp_path):
+    # Every DuckDB on a machine reads anchors from one directory (~/.duckdb/extension_repositories),
+    # and each release is signed with its own key: staging the next one keeps the last one's.
+    patched = _patched()
+    repositories = tmp_path / "repositories"
+
+    def release(key: str) -> Path:
+        anchor = tmp_path / key / patched.ANCHOR
+        anchor.parent.mkdir()
+        anchor.write_text(json.dumps({"name": "provisa", "url": "u", "public_keys": [key]}))
+        return anchor
+
+    extension = tmp_path / "postgres_scanner.duckdb_extension"
+    extension.write_bytes(b"EXT")
+    for key in ("first", "second"):
+        anchor = release(key)
+        patched.stage_repository(extension, anchor, "v2.0.1", "osx_arm64", repositories)
+        patched.restore_anchor(anchor, repositories)
+    held = json.loads((repositories / patched.ANCHOR).read_text())
+    assert held == {"name": "provisa", "url": "u", "public_keys": ["second", "first"]}
+
+
+def test_an_extension_duckdb_knows_under_the_same_name_is_seen_to_load(tmp_path):
+    """DuckDB 2.0.1 lists its own build of a name beside the ``provisa`` one, not installed and
+    first: the build that LOAD loaded is the one asked about."""
+    from provisa.federation import duckdb_extensions
+
+    patched = _patched()
+    raw_version, platform = duckdb_extensions.running_version_platform()
+    named = duckdb_extensions.extension_directory()
+    root = Path(named) if named else Path.home() / ".duckdb" / "extensions"
+    con = duckdb.connect()
+    listed = {
+        name for (name,) in con.execute("SELECT extension_name FROM duckdb_extensions()").fetchall()
+    }
+    con.close()
+    staged = [
+        p
+        for p in (root / raw_version / platform).glob("*.duckdb_extension")
+        if p.name.removesuffix(".duckdb_extension") in listed
+    ]
+    assert staged, f"no extension of DuckDB's own is staged in {root / raw_version / platform}"
+    own = min(staged, key=lambda p: p.stat().st_size)
+    build = tmp_path / own.name
+    build.write_bytes(own.read_bytes())
+    anchor = tmp_path / patched.ANCHOR
+    anchor.write_text(json.dumps(patched.sign_builds([build], "https://example.test")))
+    name = own.name.removesuffix(".duckdb_extension")
+    installed, info = patched.install(
+        name, build, anchor, tmp_path / "extensions", tmp_path / "repositories"
+    )
+    assert installed.is_file() and info.is_file()
 
 
 def _stager():
@@ -326,8 +597,6 @@ def test_from_wheel_takes_the_extension_and_anchor_out_of_the_part(tmp_path):
 
 
 def test_from_wheel_refuses_a_part_without_the_extension_by_name(tmp_path):
-    import pytest
-
     patched = _patched()
     wheel = _part_wheel(
         patched, tmp_path / "w.whl", "v2.0.0", "linux_amd64", {patched.ANCHOR: "{}"}
@@ -427,7 +696,6 @@ def test_loading_postgres_where_the_provisa_repository_is_unknown_names_the_stag
     tmp_path,
 ):
     import duckdb
-    import pytest
 
     from provisa.core.engine_memory import ExtensionNotStaged
     from provisa.federation.duckdb_extensions import PATCHED_STAGE_FIX, load_extension

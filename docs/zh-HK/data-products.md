@@ -14,14 +14,14 @@
 
 ## 方案 {: #offers }
 
-存取數據產品是透過方案進行的。產品起初有一個方案 `default`：`viewer` 角色、完整數據、附數據品質結果、不含剖析、非公開。任何其他方案都由擁有者新增。
+存取數據產品是透過方案進行的。產品起初有一個方案 `default`：`viewer` 角色、完整數據、附數據品質結果、不含剖析。它沒有標記為公開。任何其他方案都由擁有者新增。
 
 每個方案有：
 
 | 欄位 | 備註 |
 | --- | --- |
 | `name` | 在產品內唯一 |
-| `role_id` | 接受方案所授予的角色。它必須是擁有者可以授予的角色：即其 `roles` 權利清單所涵蓋的角色，透過他們所扮演的、持有 `assign_entitlements` 或 `user_management` 的角色。儲存任何其他角色會按名稱被拒絕 |
+| `role_id` | 接受方案所授予的角色。它必須是擁有者可以授予的角色：即其 `roles` 權利清單所涵蓋的角色，透過他們所扮演的、持有 `assign_entitlements` 或 `user_management` 的角色。儲存任何其他角色會被拒絕 |
 | `data_level` | `full`（產品的數據集）、`sample`（一個或多個在數據集之上的現有檢視，列於 `sample_views`，它們合起來讀取每個數據集，且不讀取其他任何東西）或 `synthetic`（每個數據集都必須有剖析器） |
 | `dq_results` | 是否包含產品的數據品質結果 |
 | `profiles` | 是否包含數據集的剖析。合成方案沒有剖析 |
@@ -42,7 +42,7 @@
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 取消帶有申請的條款，即 `"kind": "cancel"`，以及它所取消的請求的 id（在 `cancels` 中）。
@@ -58,6 +58,18 @@
 被接受的取消，會移除僅由該申請的授權所新增的內容：它的項目連同其到期日，以及如果是該授權建立的角色。它不會恢復已延長的日期。當身分提供者持有存取權時，決定只會更新請求的狀態。
 
 數據不再公開的公開方案會被列入覆核（`review`）。接受合成方案目前會被拒絕，因為尚無任何讀取為角色提供產品的合成數據。
+
+### 角色請求和欄位請求 {: #role-and-column-requests }
+
+在 **Admin > Requests** 中，**Request access** 用一個表單要求新角色、讀取欄位，或兩者兼有。請求者可以指明的欄位，就是目錄向其列出的那些欄位。
+
+- 對新角色的請求會送交 `user_management` 的持有者。接受請求會建立該角色並把它指派給請求者。在獲授予欄位之前，該角色不能讀取任何內容。
+- 對欄位的請求會送交這些欄位所屬網域的數據管家，每個網域一個請求。接受請求會把該角色加入這些欄位的讀取者。沒有數據管家的網域會被拒絕。
+- 與新角色一起傳送的欄位請求會被擱置，直到該角色獲接受。拒絕或撤回角色請求會使它們終止。
+
+設定了請求掛鈎時，兩者會分別以 `"kind": "role"` 和 `"kind": "columns"` 傳送給它，其決定透過同一個決定端點傳回。被擱置的請求在解除擱置時傳送。
+
+決定欄位請求或申購的人可以看到其角色的影響範圍：擁有該角色的人，以及指派它的規則。他們可以因為角色範圍過闊而拒絕。隨後會向請求者提供一個已填好相同欄位的角色請求。
 
 ## 合約 {: #contracts }
 
@@ -84,7 +96,7 @@ ODPS 匯出會為每個方案和數據集寫出一個輸出埠，由該方案的
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | 各方案，每個方案附其合約和呼叫者的延長摘要 |
 | `GET /admin/data-products/{id}/grantable-roles` | 網域中的 `data_product_rw` | 呼叫者可以放入方案的角色 |
 | `POST /admin/data-products/{id}/offers`、`PUT .../offers/{offer_id}`、`DELETE .../offers/{offer_id}` | 網域中的 `data_product_rw`，以及產品的列規則 | 新增、更改或移除方案。移除方案會拒絕其待處理的申請 |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登入的申請者 | 申請，並說明 `reason`；觸發請求掛鉤。對公開方案（`query_now`）會被拒絕 |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登入的申請者 | 申請，並說明 `purpose`；觸發請求掛鉤。對公開方案（`query_now`）會被拒絕 |
 | `GET /admin/data-products/{id}/bids` | 擁有者角色看到每個申請，其他人只看到自己的 | 申請，最新的在前 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`、`.../decline`（附 `reason`） | `data_product_read` 以及產品的擁有者角色 | 在本地佇列中決定申請，經由決定掛鉤 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`、`.../cancel`（附 `reason`） | `data_product_read`，以申請者身分 | 取消待處理或已被接受的申請 |

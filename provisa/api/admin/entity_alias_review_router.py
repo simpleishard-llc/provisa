@@ -65,7 +65,8 @@ async def _each_alone(conn: Connection, request: Request) -> list[_Reader]:
     members = acting_roles(state, role)
     alone = {role: identity}
     if members != (role,):
-        alone = {m: replace(identity, acting_roles=[m]) for m in members}
+        # One of several: not every role held, so nothing owning the environment adds (REQ-1528).
+        alone = {m: replace(identity, acting_roles=[m], acts_as_all=False) for m in members}
     return [
         _Reader(await kept_reads(conn, r), allowed_domains_of(i))
         for r, i in alone.items()

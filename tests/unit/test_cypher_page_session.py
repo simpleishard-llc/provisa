@@ -602,11 +602,14 @@ async def test_a_session_that_holds_only_a_projection_is_not_empty(dbs, monkeypa
 
     import provisa.api.app as appmod
     from provisa.graph_analytics import catalog
+    from tests.unit.gds_graphs import compiled_graph
 
     state = _state(dbs)
     monkeypatch.setattr(appmod, "state", state)
     async with graph_session.session_for(state, "ada", ["analyst"], writes=True):
-        await catalog.add(state, catalog.Projection("g", nx.MultiDiGraph(), {}, {}, {}))
+        await catalog.add(
+            state, catalog.Projection("g", compiled_graph(nx.MultiDiGraph()), {}, {}, {})
+        )
     held = _body(await cypher_session.describe(_request()))
     assert held == {"labels": [], "types": [], "statements": 0, "empty": False}
     assert _body(await cypher_session.describe(_request("bo")))["empty"] is True
@@ -725,8 +728,8 @@ def _http_session(dbs, monkeypatch, *, drawn: bool = True) -> Session:
         if not internal:
             return await real_answer(body, request, stats)
         lm = seam.label_map(h.model, h.session)
-        _, _, graph_vars = cypher_to_sql(parse_cypher(body.query, lm), lm, body.params)
-        rows = await h.read(body.query, body.params)
+        _, _, graph_vars = cypher_to_sql(parse_cypher(body.query, lm), lm, body.variables)
+        rows = await h.read(body.query, body.variables)
         content = {"columns": list(rows[0]) if rows else [], "rows": rows, "type": "cypher"}
         if drawn:
             content["graph_columns"] = graph_columns(graph_vars)

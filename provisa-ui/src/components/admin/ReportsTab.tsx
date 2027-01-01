@@ -198,6 +198,7 @@ export function ReportsTab({ title }: { title: string }) {
           value={addSql}
           onChange={setAddSql}
           language="sql"
+          tables={tables}
           data-testid="report-sql-input"
           {...required.field("sql")}
         />

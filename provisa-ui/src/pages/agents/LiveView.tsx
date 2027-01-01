@@ -47,6 +47,7 @@ function LivePage({ drawn }: { drawn: Drawn }) {
         made: { question: t("agents.sampleQuestion"), plan: undefined },
         changed: new Set(),
         onSeen: () => {},
+        started: false,
         held: true,
         onAsk: () => {},
         typed: openingTyped(ask, null),

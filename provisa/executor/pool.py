@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     import sqlglot.expressions as exp
 
     from provisa.compiler.sql_types import CompilationContext
+    from provisa.transpiler.procedure_call import ProcedureCall
     from provisa.transpiler.transpile import Lowered
 
 # Requirements: REQ-027, REQ-031, REQ-052, REQ-053, REQ-586, REQ-1914
@@ -396,6 +397,10 @@ class SourceHandles:  # REQ-1914
     ) -> QueryResult:  # REQ-2167
         """A write on a source's driver, its connection reporting the value it generated."""
         return await self.get(source_id).execute_reporting_generated(statement)
+
+    async def call_procedure(self, source_id: str, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """Call a stored procedure of the source (:meth:`DirectDriver.call_procedure`)."""
+        return await self.get(source_id).call_procedure(call)
 
     async def open_stream(  # REQ-1190
         self, source_id: str, statement: BoundStatement

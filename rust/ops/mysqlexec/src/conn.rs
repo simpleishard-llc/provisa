@@ -14,6 +14,9 @@ use crate::{cr, Error, Opts, Result};
 
 const COM_QUERY: u8 = 0x03;
 const COM_QUIT: u8 = 0x01;
+const COM_PING: u8 = 0x0E;
+/// SERVER_STATUS_IN_TRANS.
+const IN_TRANSACTION: u16 = 0x0001;
 /// SERVER_STATUS_AUTOCOMMIT.
 const AUTOCOMMIT: u16 = 0x0002;
 /// SERVER_MORE_RESULTS_EXISTS.
@@ -107,9 +110,34 @@ impl Conn {
         self.status & NO_BACKSLASH_ESCAPES != 0
     }
 
-    /// Whether it can serve the next statement: not broken, and no result left unread.
+    /// Whether it can serve the next statement: not broken, no result left unread, and not inside
+    /// a transaction, in which another caller's write would be answered and never committed.
     pub fn reusable(&self) -> bool {
-        self.state == State::Idle
+        self.state == State::Idle && !self.in_transaction()
+    }
+
+    /// Whether the server last said a transaction is open. An error says nothing of one: `ping`
+    /// asks.
+    pub fn in_transaction(&self) -> bool {
+        self.status & IN_TRANSACTION != 0
+    }
+
+    /// Whether the server last said each statement commits by itself.
+    pub fn autocommit(&self) -> bool {
+        self.status & AUTOCOMMIT != 0
+    }
+
+    /// Ask the server for its status (COM_PING), which runs no statement.
+    pub fn ping(&mut self) -> Result<()> {
+        if self.state != State::Idle {
+            return Err(Error::client(cr::MALFORMED_PACKET, "a ping sent before the last statement's rows were read"));
+        }
+        self.wire.reset();
+        let answered = self.wire.write(&[COM_PING]).and_then(|()| self.result());
+        match answered {
+            Ok(_) => Ok(()),
+            Err(e) => self.broken(e),
+        }
     }
 
     /// Whether a result's rows are still arriving.

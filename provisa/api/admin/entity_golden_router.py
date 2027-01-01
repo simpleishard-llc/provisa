@@ -156,6 +156,7 @@ async def adopted(request: Request, name: str) -> dict:
         made = [r for r in rows if r.golden_record["entity"] == name]
         shown = [r for r in made if allowed is None or r.domain_id in allowed]
         related = await _related(request, c, {r.id for r in shown})
+        kept = {r.id: await _kept(request, c, r.id) for r in shown}
     adoptable = _adoptable(request, [r.id for r in known if r.id != ENTITIES_DOMAIN_ID])
     return {
         "views": [
@@ -167,6 +168,8 @@ async def adopted(request: Request, name: str) -> dict:
                 "made_at": r.golden_record["made_at"],
                 "refresh_interval": r.mv_refresh_interval,
                 "relationships": related[r.id],
+                "kept": kept[r.id][0],
+                "kept_hidden": kept[r.id][1],
             }
             for r in shown
         ],
@@ -174,6 +177,28 @@ async def adopted(request: Request, name: str) -> dict:
         "domains": adoptable,
         "request_domains": await _request_domains(request, name, adoptable),
     }
+
+
+async def _kept(
+    request: Request, conn: "Connection", table_id: int
+) -> tuple[list[dict], int]:  # REQ-2152
+    """REQ-2281: each column an adopted view keeps, empty, that its entity no longer has, with what
+    uses it, by name; ``others`` counts the users the caller may not read. And how many it keeps
+    that the caller is not served, which are counted, never named."""
+    from provisa.api.admin.read_rights import readable_dependents, reader_for_request
+    from provisa.entities.adopted import column_users, kept_columns
+
+    reader = reader_for_request(request)
+    columns = await kept_columns(conn, table_id)
+    served = [c for c in columns if reader.column(table_id, c)]
+    out = []
+    for column in served:
+        dependents, computed = await column_users(conn, table_id, column)
+        used_by = [d.label for d in await readable_dependents(conn, reader, dependents)]
+        used_by += [name for name in computed if reader.column(table_id, name)]
+        others = len(dependents) + len(computed) - len(used_by)
+        out.append({"column": column, "used_by": used_by, "others": others})
+    return out, len(columns) - len(served)
 
 
 async def _related(request: Request, conn: "Connection", table_ids: set[int]) -> dict[int, list]:
@@ -420,7 +445,10 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
     adopted_view.mv_refresh_interval = interval
     adopted_view.declined_tags = declined
     record = GoldenRecord(
-        entity=name, made_by=by, made_at=datetime.now(UTC).isoformat(timespec="seconds")
+        entity=name,
+        made_by=by,
+        made_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        columns=golden.column_names(columns),
     )
     queued = await _requested(info, adopted_view, record)
     if queued is not None:

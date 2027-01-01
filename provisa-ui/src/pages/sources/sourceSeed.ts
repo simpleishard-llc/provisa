@@ -130,9 +130,9 @@ function parsed<T>(json: string): T | null {
 }
 
 /** The warehouses whose settings beside host, port, database and credentials are their
- * federation hints: each one's hints, and its password field as held, into the form. */
+ * federation hints: each one's hints, and its sign-in as held, into the form. */
 const WAREHOUSE_SEEDS: Record<string, (hints: Record<string, string>, s: Source) => AuthSeed> = {
-  [SNOWFLAKE]: (hints, s) => snowflakeSeed(hints, s.passwordRef),
+  [SNOWFLAKE]: (hints, s) => snowflakeSeed(hints, s.username, s.passwordRef),
   [DATABRICKS]: (hints, s) => databricksSeed(hints, s.passwordRef),
   [BIGQUERY]: (hints) => bigquerySeed(hints),
   [EXASOL]: (hints) => exasolSeed(hints),

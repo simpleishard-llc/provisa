@@ -497,7 +497,7 @@ _TO_JSON = (
 #: What already is JSON, or holds a value that was written on its way in.
 _JSON_NODES = (exp.JSONObject, exp.JSONArray, exp.JSONArrayAgg)
 #: What _TO_JSON's typeof test can never find to be a timestamp.
-_NEVER_AN_INSTANT = (exp.Map, exp.Array)
+_NEVER_AN_INSTANT = (exp.Map, exp.Array, exp.Transform)
 _JSON_CALLS = frozenset(
     {
         "json_group_array",
@@ -529,9 +529,14 @@ def json_encoded(value: exp.Expr) -> exp.Expr:
 
 def json_member(value: exp.Expr) -> exp.Expr:
     """A value going into a JSON object or array on DuckDB. A literal has no timestamp to write,
-    and one holding JSON has had its own members written: wrapped again, a statement's text would
-    multiply at each level of nesting."""
+    nor has an object or a key's text a Cypher walk's rows hold, and one holding JSON has had its
+    own members written: wrapped again, a statement's text would multiply at each level of
+    nesting."""
+    from provisa.compiler.sql_selection import is_walk_json, is_walk_key
+
     if isinstance(value, (exp.Literal, exp.Null, exp.Boolean)):
+        return value
+    if is_walk_json(value) or is_walk_key(value):
         return value
     if value.find(*_JSON_NODES) or any(_is_json_call(n) for n in value.find_all(exp.Anonymous)):
         return value

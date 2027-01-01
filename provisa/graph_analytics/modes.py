@@ -34,10 +34,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-import networkx as nx
-
 from provisa.api.errors import ApiError
 from provisa.graph_analytics import algorithms, catalog, communities, projection, write_back
+from provisa.graph_analytics.arrays import MISSING, View
 
 CONFIG: dict[str, Any] = {
     "nodeLabels": ["*"],
@@ -92,7 +91,7 @@ class Call:
     """What an algorithm runs over."""
 
     procedure: str
-    graph: nx.MultiDiGraph
+    graph: View
     config: dict[str, Any]
     #: Whether every relationship type it reads was projected UNDIRECTED.
     undirected: bool
@@ -211,18 +210,17 @@ class Algorithm:
     async def _stream(self, args: dict, state: Any, _role: str) -> list[dict]:
         extra = {self.least_size: 0} if self.least_size else {}
         _held, call, answer, _clock = await self._run(args, state, "stream", extra)
-        rows = [
+        return await asyncio.to_thread(self._rows, call, answer)
+
+    def _rows(self, call: Call, answer: Answer) -> list[dict]:
+        return [
             {
                 "nodeId": node,
                 self.column: value,
                 **{column: values[node] for column, values in answer.beside.items()},
             }
-            for node, value in answer.values.items()
+            for node, value in self._large_enough(call, answer.values).items()
         ]
-        if self.least_size is None:
-            return rows
-        kept = self._large_enough(call, answer.values)
-        return [row for row in rows if row["nodeId"] in kept]
 
     def _large_enough(self, call: Call, values: dict[int, Any]) -> dict[int, Any]:
         """``values`` without those of the groups below the size asked for."""
@@ -239,12 +237,12 @@ class Algorithm:
 
     async def _stats(self, args: dict, state: Any, _role: str) -> list[dict]:
         _held, call, answer, clock = await self._run(args, state, "stats", {})
-        row = self._summed(call, answer, clock)
+        row = await asyncio.to_thread(self._summed, call, answer, clock)
         return [{**row, **clock.millis}]
 
     async def _mutate(self, args: dict, state: Any, _role: str) -> list[dict]:
         held, call, answer, clock = await self._run(args, state, "mutate", {"mutateProperty": None})
-        row = self._summed(call, answer, clock)
+        row = await asyncio.to_thread(self._summed, call, answer, clock)
         with clock.phase("mutateMillis"):
             row["nodePropertiesWritten"] = await catalog.mutate(
                 state,
@@ -262,8 +260,8 @@ class Algorithm:
         if self.least_size:
             extra[self.least_size] = 0
         _held, call, answer, clock = await self._run(args, state, "write", extra)
-        row = self._summed(call, answer, clock)
-        kept = self._large_enough(call, answer.values)
+        row = await asyncio.to_thread(self._summed, call, answer, clock)
+        kept = await asyncio.to_thread(self._large_enough, call, answer.values)
         # What mutate sets, as Neo4j writes it: each level's community, with
         # includeIntermediateCommunities, for the nodes of a group large enough at the last.
         written = kept if answer.mutates is None else {n: answer.mutates[n] for n in kept}
@@ -567,7 +565,7 @@ leiden_stream, leiden_stats, leiden_mutate, leiden_write = Algorithm(
 
 def _triangle_count(call: Call) -> Answer:
     asked = call.config["labelFilter"]
-    held = {label for _, labels in call.graph.nodes(data="labels") for label in labels}
+    held = {label for labels in set(call.graph.labels) for label in labels}
     if not isinstance(asked, list) or len(asked) > 3 or any(a not in held for a in map(str, asked)):
         raise call.refused(
             "labelFilter", f"a list of up to three of the labels {', '.join(sorted(held))}"
@@ -587,9 +585,9 @@ def _local_clustering_coefficient(call: Call) -> Answer:
         triangles = algorithms.triangle_count(call.graph)
     else:
         held = {
-            node: properties[prop]
-            for node, properties in call.graph.nodes(data="properties")
-            if prop in properties
+            node: count
+            for node, count in zip(call.graph, call.graph.property(str(prop)))
+            if count is not MISSING
         }
         # triangleCount answers -1 for a node above its maxDegree, whose triangles it did not count.
         if len(held) != len(call.graph) or any(

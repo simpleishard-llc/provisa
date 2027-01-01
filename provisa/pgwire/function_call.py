@@ -29,15 +29,14 @@ def _literal_value(node):
     import sqlglot.expressions as exp
 
     from provisa.api.data.argument_literals import UnknownLiteral
+    from provisa.executor.command_localize import written_number
 
     if isinstance(node, exp.Literal):
         if node.is_string:
             return UnknownLiteral(node.this)
-        text = node.this
-        try:
-            return int(text)
-        except ValueError:
-            return float(text)
+        return written_number(node)
+    if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal) and node.this.is_number:
+        return -written_number(node.this)
     if isinstance(node, exp.Boolean):
         return bool(node.this)
     if isinstance(node, exp.Null):
@@ -81,7 +80,8 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     # the function name as written, and that name is in the text. Asked on every execution, so
     # the common statement — an ordinary read — is answered without a parse.
     # REQ-913: walk-test, decides only whether the statement's tree is read
-    if not any(name in statement.text for name in callables):
+    text = statement.text.lower()
+    if not any(name.lower() in text for name in callables):
         return None
     import sqlglot.expressions as exp
     from sqlglot.errors import SqlglotError
@@ -132,16 +132,38 @@ def standalone_call(statement: ClientStatement, state, role_id: str) -> tuple[st
     scalar_call = scalar is node
     if not (len(exprs) == 1 and isinstance(exprs[0], exp.Star)) and not scalar_call:
         return None
+    if not scalar_call and not _is_what_it_reads(node, tree):
+        return None  # part of a value the statement makes: a VALUES row, an expression
     # REQ-2168: written as its SQL command binding; answered as the command it names.
     called = called_name(node, callables)
     assert called is not None  # selected above
-    if not scalar_call and _shaped_by_its_statement(tree, node, callables[called], state):
+    if not scalar_call and _shaped_by_its_statement(tree, node, called, callables[called], state):
         return None
     return callables[called]["name"], list(node.expressions)
 
 
-def _shaped_by_its_statement(tree, node, command: dict, state) -> bool:
-    """Whether the statement orders, cuts or groups the rows of the call ``node`` of ``command``
+def _is_what_it_reads(node, tree) -> bool:
+    """Whether the call ``node`` is all that the ``SELECT *`` ``tree`` reads: a relation in FROM, or
+    the one item of the SELECT read there, in parentheses or not."""
+    import sqlglot.expressions as exp
+
+    held = node
+    while held is not tree:
+        parent = held.parent
+        if isinstance(parent, exp.Select):
+            if held.arg_key == "expressions" and len(parent.expressions) != 1:
+                return False
+        elif isinstance(parent, exp.Dot):
+            if held.arg_key != "expression":
+                return False
+        elif not isinstance(parent, (exp.Alias, exp.Table, exp.From, exp.Subquery)):
+            return False
+        held = parent
+    return True
+
+
+def _shaped_by_its_statement(tree, node, called: str, command: dict, state) -> bool:
+    """Whether the statement orders, cuts or groups the rows of ``node``, ``called``, of ``command``
     that localization composes (REQ-1159): its path, where the statement is answered as written
     and the role's row cap bounds its answer (REQ-005). A client's own LIMIT round the whole call
     (the SQL Explorer's sample) does not; nor is a call localization does not compose -- a
@@ -153,7 +175,7 @@ def _shaped_by_its_statement(tree, node, command: dict, state) -> bool:
 
     if command["name"] in (getattr(state, "tracked_webhooks", None) or {}):
         return False
-    if writes_called_in(tree, {node.name: command}):
+    if writes_called_in(tree, {called: command}):
         return False
     held = node.find_ancestor(exp.Select)
     shaped = ("order", "offset", "distinct", "group", "having")
@@ -167,17 +189,20 @@ def _shaped_by_its_statement(tree, node, command: dict, state) -> bool:
 def _argument(node, params: list | None):
     """A call's argument as a value: a ``$N`` parameter is the value bound to it, read as its
     literal would be (REQ-913: bound on the tree, never substituted into the text)."""
-    import sqlglot.expressions as exp
+    from provisa.executor.command_localize import bound_argument
 
-    if isinstance(node, exp.Parameter):
-        from provisa.compiler.params import ParametersDoNotFit
-        from provisa.compiler.sql_literals import literal_expr
+    return _literal_value(bound_argument(node, params))
 
-        number = int(node.name)
-        if params is None or not 1 <= number <= len(params):
-            raise ParametersDoNotFit(f"placeholder ${number} has no value")
-        return _literal_value(literal_expr(params[number - 1]))
-    return _literal_value(node)
+
+def typed_arguments(name: str, values: list, state, role_id: str) -> dict:
+    """A SQL call's argument ``values`` as the executor takes them: the command admitted, their
+    count checked against its signature and each read as its declared type, then passed on by
+    position (a0, a1 …), the form the executor reads a SQL call's arguments in
+    (function_dispatch), each argument left out taking its default there (REQ-2168)."""
+    from provisa.api.data.action_exec import bind_command_args
+
+    bound = list(bind_command_args(name, values, state, role_id).values())
+    return {f"a{i}": bound[i] for i in range(len(values))}
 
 
 def rows_to_query_result(
@@ -226,15 +251,10 @@ async def maybe_invoke_registered_function(
     hit = detect_sql_function_call(statement, state, role_id, params)
     if hit is None:
         return None
-    from provisa.api.data.action_exec import bind_command_args, invoke_command
+    from provisa.api.data.action_exec import invoke_command
 
     name, values = hit
-    # Admitted, its count checked against the signature and each argument read as its declared
-    # type here; passed on by position (a0, a1 …), the form the executor reads a SQL call's
-    # literal arguments in (function_dispatch), each argument left out taking its default there
-    # (REQ-2168).
-    bound = list(bind_command_args(name, values, state, role_id).values())
-    args = {f"a{i}": bound[i] for i in range(len(values))}
+    args = typed_arguments(name, values, state, role_id)
     rows, enforcement = await invoke_command(name, args, state, role_id)
     if enforcement is None:
         return rows_to_query_result(rows)  # no column contract: the rows are all there is to read

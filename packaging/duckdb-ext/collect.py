@@ -9,8 +9,8 @@
 provisa-duckdb-ext stays one PyPI project, split across version parts ``<release>.<part>``, each
 published as one wheel per platform and every wheel under PyPI's 100 MB per-file limit. PARTS names
 which extensions each part holds, the same on every platform, so every part exists for every platform
-and pip finds it. It carries what the duckdb-extension-* wheels lack: crypto and the community
-extensions. CI runs scripts/ci/mirror_duckdb_extensions.py on each platform of the matrix; each mirror
+and pip finds it. It carries every extension Provisa loads: DuckDB's own, crypto, airport, the
+community ones and the ones Provisa builds. CI runs scripts/ci/mirror_duckdb_extensions.py on each platform of the matrix; each mirror
 is extracted as ``<label>/<version>/<duckdb_platform>/`` (a named repository's extension, crypto's or
 airport's, under ``repositories/<repo>/`` with its ``.info``).
 
@@ -57,15 +57,17 @@ HEADROOM_BYTES = 2 * 1000 * 1000
 #: The extensions of each version part, part 1 first (provisa.federation.duckdb_extensions.
 #: EXT_PACKAGE_PARTS is their count; tests/unit/test_duckdb_ext_collect.py holds the two equal, and
 #: tests/unit/test_mirror_duckdb_extensions.py that every community extension the connectors declare
-#: is here). gsheets has no DuckDB 2.0 build (REQ-1998), so no part names it. Measured for DuckDB 2.0
-#: (compressed, largest platform linux_amd64) with gsheets: part 1 is 77.1 MB and part 2 68.6 MB,
-#: before postgres_scanner (Provisa's patched build, packaging/duckdb-ext/patched_extensions.py)
-#: joined part 2. A part that passes its budget stops the build, by name, as does a mirrored
+#: is here). gsheets has no DuckDB 2.0 build (REQ-1998) and mongo none for 2.0.1, so no part names
+#: them (provisa.federation.duckdb_extensions.NO_BUILD_FROM). Measured for DuckDB 2.0.1 (compressed,
+#: largest platform linux_amd64): 78.3, 68.1, 67.3 and 37.6 MB. A part that passes its budget stops the build, by name, as does a mirrored
 #: extension no part names.
 PARTS: tuple[tuple[str, ...], ...] = (
     ("crypto", "mssql", "snowflake", "bigquery"),
     # Beside postgres_scanner, the Rust driver (driver_extension.py): one trust anchor knows both.
-    ("mongo", "airport", "firebird", "provisa_driver", "postgres_scanner"),
+    ("airport", "firebird", "provisa_driver", "postgres_scanner"),
+    # DuckDB's own (provisa.federation.duckdb_extensions.CORE_EXTENSIONS).
+    ("delta", "iceberg", "avro", "azure", "httpfs"),
+    ("sqlite_scanner", "vss", "inet"),
 )
 PRIORITY = tuple(name for part in PARTS for name in part)
 

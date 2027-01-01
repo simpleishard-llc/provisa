@@ -549,6 +549,7 @@ async def test_the_engine_fetch_carries_the_admission_predicate_in_its_own_diale
 
     class _Engine:
         dialect = "duckdb"
+        engine = types.SimpleNamespace(catalog_qualified=True)
 
         def bound(self, physical, values, wrap=None):
             from tests.bound_statements import physical_bound

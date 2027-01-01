@@ -20,6 +20,7 @@ outbound-only (REQ-1068). A catalog adapter that can read its glossary implement
 from provisa.api.catalog_import.reader import (
     CatalogReader,
     CatalogTerm,
+    GlossaryListingFailed,
     GlossaryListingUnsupported,
 )
 from provisa.api.catalog_import.registry import catalog_reader
@@ -27,6 +28,7 @@ from provisa.api.catalog_import.registry import catalog_reader
 __all__ = [
     "CatalogReader",
     "CatalogTerm",
+    "GlossaryListingFailed",
     "GlossaryListingUnsupported",
     "catalog_reader",
 ]

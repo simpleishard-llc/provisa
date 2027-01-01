@@ -99,6 +99,10 @@ class WriteNotAdmitted(PermissionError):
     """A data write the role's rights, or its row filter, do not admit."""
 
 
+class ViewTakesNoWrite(PermissionError):  # REQ-1157
+    """A data write to a view, which is query-only whatever the role holds."""
+
+
 class WriteNotSupported(NotAvailableHere):
     """A data write the table's source cannot take (executor/write_capability.py) — refused
     whatever the role holds, naming the table and the operation."""

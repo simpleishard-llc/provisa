@@ -1,6 +1,6 @@
 # Fake methods
 
-A fake is a rule that says what a column's values look like in place of its real ones. Fake as little as you can: the identifying columns (names, emails, phones, addresses, identifiers). Every column you leave unfaked keeps its real values, so every real relationship, edge case and distribution survives. A column has a **fake** and, optionally, a **synthetic rule** laid over it. The fake is what a read shows in a Test (fake) environment; a column with none shows its real value. The synthetic rule applies only when a synthetic dataset is generated, and where declared it takes the place of the fake there. Every kind below may be either, except `sql_group` and `sequence`, which make sense only over a generated table: they are synthetic rules, and declaring one as a fake is refused by name.
+A fake is a rule that says what a column's values look like in place of its real ones. Fake as little as you can: the identifying columns (names, emails, phones, addresses, identifiers). Every column you leave unfaked keeps its real values, so every real relationship, edge case and distribution survives. A column has a **fake** and, optionally, a **synthetic rule** laid over it. The fake is what a read shows in a Test (fake) environment; a column with none shows its real value. The synthetic rule applies only when a synthetic dataset is generated, and where declared it takes the place of the fake there. Every kind below may be either, except `sql_group` and `sequence`, which make sense only over a generated table: they are synthetic rules, and declaring one as a fake is refused.
 
 A column declares one fake in the table editor's **Fake** field, as one call: `email()`, `categories((new, paid, shipped))`, `after(placed_at, 1 to 10 days)`. The [test-data guide](test-data.md) shows where fakes fit; this page defines each one.
 
@@ -23,13 +23,13 @@ Any name that is not one of Provisa's own kinds below names a [general fake meth
 
 **Consistency.** A fake that replaces a real value is a keyed function of that value: the same real value always shows the same fake, and different real values show different fakes. Joins, grouping and distinct counts through the column give the results they would give on the real values. The key is one platform key; without it a fake cannot be turned back into the value. A method's fake is drawn from the value's keyed digest mixed with a hash of the column's fake as declared (the method, its arguments, for a stable fake its definition version, and the column's type family: every integer type is one family and every text type another, a decimal keeps its precision and scale, and timestamps with and without a time zone differ), so two columns faked from the same value by different methods do not draw alike, and changing a column's fake changes all of its values.
 
-**Where it is computed.** The engine of the region serving the read computes every fake at the read. Ordering, filtering, grouping, joining and aggregating through a faked column work on the fakes the reader sees, never on the real values.
+**Where it is computed.** The engine of the region serving the read computes every fake at the read. Ordering, filtering, grouping, joining and aggregating through a faked column work on the fakes the reader sees.
 
 **Stable fakes.** Tick **Stable** and a column's fake is computed from Provisa's portable definition, so it is the same on every engine, in every region and after an engine is replaced. A fake that is not stable is computed by the serving engine's own method and is consistent within its region only. In a Test (fake) environment a fake is stable unless declared otherwise, since test data is extracted, kept and compared over time. A stable fake must declare a fake. These methods can be stable, and no others:
 
 `city`, `company`, `country`, `email`, `first_name`, `job`, `last_name`, `name`, `phone_number`, `postcode`, `sentence`, `state`, `street_address`, `user_name`, `uuid4`, `word`
 
-Every distribution kind below, and `bucket`, `truncate`, `prefix`, `hash` and `encrypt`, is a pure function of its arguments and can be stable. A stable `profile()` must pin its run: `profile(run=<id>)`. A stable method takes no arguments. A stable fake cannot be one that reads what is measured where it is read: `pattern()`, `categories()` with no values, `bool()` with no share, or `after`, `before`, `greater_than` and `less_than` with no distance. A stable fake that names another column, such as `after(created_at, 1 day)` or `sql(quantity * price)`, needs each faked column it names to be stable too. Each of these is refused by name when saved.
+Every distribution kind below, and `bucket`, `truncate`, `prefix`, `hash` and `encrypt`, is a pure function of its arguments and can be stable. A stable `profile()` must pin its run: `profile(run=<id>)`. A stable method takes no arguments. A stable fake cannot be one that reads what is measured where it is read: `pattern()`, `categories()` with no values, `bool()` with no share, or `after`, `before`, `greater_than` and `less_than` with no distance. A stable fake that names another column, such as `after(created_at, 1 day)` or `sql(quantity * price)`, needs each faked column it names to be stable too. Each of these is refused when saved.
 
 A stable fake is pinned to the version of Provisa's portable definition it was saved under, and the column editor shows that version. A later release that adds a new version leaves the column on its pinned version, so its fakes do not change. The column moves to the newest version only when its fake is changed, or when it is made stable again after being made not stable.
 
@@ -73,7 +73,7 @@ Each draws a uniform point and maps it through the distribution. Masking draws t
 | `poisson(mean=3)` | Integer counts. `mean` must be above zero. Integer column only. |
 | `profile()` | The column's profiled distribution (numeric or temporal). `profile(run=<id>)` pins one profile run. A column with few distinct values draws from the profile's value frequencies instead of its sketch. A serving region with no run of the named profile refuses the read, naming it. |
 
-An integer column that declares `lognormal(median=40, p95=300)` gets whole numbers; a decimal column gets values at its scale. Arguments that cannot describe a distribution (points out of order, a minimum above a maximum, a standard deviation not above zero) are refused by name.
+An integer column that declares `lognormal(median=40, p95=300)` gets whole numbers; a decimal column gets values at its scale. Arguments that cannot describe a distribution (points out of order, a minimum above a maximum, a standard deviation not above zero) are refused.
 
 Over dates and times, write each point as a quoted ISO date or timestamp and each spread as an interval:
 
@@ -111,7 +111,7 @@ The exact text of a bucket label is the engine's.
 | `hash()` | A keyed digest of the value, under the platform key held inside the engine. The same value gives the same digest, so joins on it still match. Cannot be reversed. |
 | `encrypt()` | A deterministic encryption under the same key that keeps the value's format: digits stay digits and the length is kept, so it passes the column's type and joins still match. Reversed only inside Provisa, for a reader granted the column unmasked. Never by a client. |
 
-Both fake a text or integer column. A synthetic dataset applies them to generated values, never to real ones. Shuffling a column's values between rows is not a kind: it is not a function of the value and still shows the real ones.
+Both fake a text or integer column. A synthetic dataset applies them to generated values only. Shuffling a column's values between rows is not a kind: it is not a function of the value and still shows the real ones.
 
 ### After, before, greater than, less than
 
@@ -187,7 +187,7 @@ Pass arguments by name: `date_between(start_date='-5y', end_date='today')`, `pyi
 
 A method not listed under Stable fakes above is computed by the serving engine's own implementation, seeded by the keyed digest of the real value. It is consistent within its region. Declaring such a method stable is refused, naming the methods that can be.
 
-**Now and today.** A method whose range starts or ends at now or today, by default or through an argument such as `end_date='now'` or `start_date='-30d'`, counts from one fixed reference instant, 15 July 2026 at 12:00 UTC, never from the clock. A value is the same at every read, on every engine and in every time zone. `date_time_this_month()` gives a time between 1 and 15 July 2026, and `date_time_between(start_date='-30d', end_date='now')` a time between 15 June and 15 July 2026.
+**Now and today.** A method whose range starts or ends at now or today, by default or through an argument such as `end_date='now'` or `start_date='-30d'`, counts from one fixed reference instant, 15 July 2026 at 12:00 UTC, so the same fake comes back every day. A value is the same at every read, on every engine and in every time zone. `date_time_this_month()` gives a time between 1 and 15 July 2026, and `date_time_between(start_date='-30d', end_date='now')` a time between 15 June and 15 July 2026.
 
 ### Names
 
@@ -575,13 +575,13 @@ These methods make a list or a pair. Provisa shows the list as one text, joined 
 
 ### Methods no column can declare
 
-These 29 methods make bytes, several values at once (a coordinate pair is two columns, and Provisa has no point type), structures of mixed values, objects or generators, or need a class argument. Declaring one is refused by name, on every engine: `binary`, `color_hsl`, `color_hsv`, `color_rgb`, `color_rgb_float`, `enum`, `image`, `json_bytes`, `latlng`, `local_latlng`, `location_on_land`, `passport_dates`, `passport_owner`, `profile`, `pydict`, `pyiterable`, `pylist`, `pyobject`, `pyset`, `pystruct`, `pytimezone`, `pytuple`, `simple_profile`, `tar`, `time_delta`, `time_object`, `time_series`, `xml`, `zip`.
+These 29 methods make bytes, several values at once (a coordinate pair is two columns, and Provisa has no point type), structures of mixed values, objects or generators, or need a class argument. Declaring one is refused, on every engine: `binary`, `color_hsl`, `color_hsv`, `color_rgb`, `color_rgb_float`, `enum`, `image`, `json_bytes`, `latlng`, `local_latlng`, `location_on_land`, `passport_dates`, `passport_owner`, `profile`, `pydict`, `pyiterable`, `pylist`, `pyobject`, `pyset`, `pystruct`, `pytimezone`, `pytuple`, `simple_profile`, `tar`, `time_delta`, `time_object`, `time_series`, `xml`, `zip`.
 
 For a single value from a pair, use the single-value method: `latitude` or `longitude`; `color` or `hex_color`; `first_name` or `last_name`.
 
 ## Method arguments
 
-A method takes the arguments below, by name, and no others. The same arguments work on every engine, which is why any other is refused by name, with the list the method does take. A method not listed takes none.
+A method takes the arguments below, by name, and no others. The same arguments work on every engine, which is why any other is refused, with the list the method does take. A method not listed takes none.
 
 | Method | Arguments |
 | --- | --- |

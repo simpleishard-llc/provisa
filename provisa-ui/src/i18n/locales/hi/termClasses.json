@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "क्लास",
+    "section_class": "प्रॉपर्टी और संबंधित क्लास",
+    "classes": "इनकी प्रॉपर्टी",
+    "noClass": "कोई क्लास नहीं",
+    "properties": "प्रॉपर्टी",
+    "noProperties": "कोई प्रॉपर्टी नहीं",
+    "refersTo": "इन्हें संदर्भित करता है",
+    "referredToBy": "इनके द्वारा संदर्भित",
+    "more": "+{{count}} और"
+  }
+}

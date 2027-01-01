@@ -1,8 +1,6 @@
 # הפניית Admin GraphQL API {: #admin-graphql-api-reference }
 
-ה-API של Admin GraphQL הוא מישור ההגדרות של Provisa. זהו ה-API שאפליקציית ה-Web של הניהול קוראת לו בכל פעולת ניהול: יצירת מקורות, רישום טבלאות, הגדרת קשרים, הגדרת כללי RLS, וכל דבר אחר שמעצב את המודל.
-
-**נקודת עגינה (Mount point):** `POST /admin/graphql`
+API הניהול של GraphQL הוא מישור התצורה של Provisa. יישום הניהול באינטרנט קורא לו לכל פעולת ניהול, מיצירת מקור ועד קביעת כלל שורות. שלחו בקשות ל-`POST /admin/graphql`.
 
 זהו API שונה מזה של מישור הנתונים ב-`/data/graphql`. מישור הנתונים משרת שאילתות משתמש-קצה מעל תחומים רשומים ומתואר על ידי ה-SDL תחת `/data/sdl`. ה-API של הניהול מגדיר כיצד נראית אותה סכמה ומי רשאי לראות מה.
 
@@ -14,19 +12,19 @@
 
 כל בקשה נושאת אסימון bearer (הנשלף מחדש מספק האימות בכל קריאה), כותרת `X-Org-Id` בסביבת ריבוי-דיירים, וכותרת `X-Env` בעת שירות סביבת ענף.
 
-הסכמה מורכבת משתי מחלקות `@strawberry.type` — `Query` מ-`schema_query.py` ו-`Mutation` מ-`schema_mutation.py` — ועטופה ב-`ModelCommitExtension` הרושם כל mutation כנגד ענף הסביבה הנוכחי.
+כל mutation נרשמת כ-commit בענף של הסביבה הנוכחית.
 
 ---
 
 ## הרשאה {: #authorization }
 
-**מצב פיתוח:** כאשר אין אימות מוגדר וכל בקשה מגיעה כעקרון אנונימי, כל בדיקות היכולת מדולגות. זה שומר על התקנה מקומית פונקציונלית ללא הגדרת אימות.
+**מצב פיתוח.** כשאין אימות מוגדר, כל בקשה מגיעה כישות אנונימית ובדיקות היכולת מדולגות, ולכן התקנה מקומית עובדת בלי הגדרת אימות.
 
-**שערי יכולת (Capability gates):** פריסות ייצור אוכפות יכולות בעלות שם. הזכות הספציפית הנדרשת לכל שדה מצוינת בתוך הטקסט. קריאה ל-mutation ללא היכולת הנדרשת מעלה `PermissionError`. תפקיד מנהל הפלטפורמה עוקף את כל בדיקות היכולת.
+**יכולות.** פריסה עם אימות אוכפת יכולות בעלות שם. כל שדה שלהלן נוקב בזכות שהוא צריך. קריאה ל-mutation ללא היכולת הנדרשת מעלה `PermissionError`. תפקיד מנהל הפלטפורמה עוקף את כל בדיקות היכולת.
 
-**שערי תחום (Domain gates):** מספר mutations בודקות גם את התחום שהאובייקט שייך אליו. קורא המוגבל לתחום `sales` אינו יכול לרשום טבלה לתוך `finance`, להעמיד בתור כלל RLS עבורה, או ליצור קשר שהטבלת המקור שלו נמצאת בתחום שאין הוא מחזיק. Views מוגבלים עוד יותר: כל טבלה ש-SQL של ה-view קורא ממנה חייבת להיות בתוך התחומים של הקורא, מכיוון ש-SQL חופשי אחרת מעניק לחבר גישה לנתונים מחוץ להיקפו.
+**תחומים.** מספר mutations בודקות גם את התחום שהאובייקט שייך אליו. קורא המוגבל לתחום `sales` אינו יכול לרשום טבלה לתוך `finance`, להעמיד בתור כלל RLS עבורה, או ליצור קשר שטבלת המקור שלו נמצאת בתחום שאינו שלו. גם כל טבלה שה-SQL של תצוגה קורא חייבת להיות בתוך התחומים של הקורא. אחרת SQL חופשי היה נותן לחבר נתונים מחוץ להיקף שלו.
 
-**הורשת תפקיד:** יכולות של תפקיד הורה נורשות על ידי תפקידי הצאצא. `createRole` ו-`deleteRole` דוחים מעגלים ומונעים מחיקת תפקיד שיש לו יורשים.
+**הורשת תפקיד.** יכולות של תפקיד הורה נורשות על ידי תפקידי הצאצא. `createRole` ו-`deleteRole` דוחים מעגלים ומונעים מחיקת תפקיד שיש לו יורשים.
 
 ---
 
@@ -73,7 +71,7 @@ query {
 }
 ```
 
-`passwordRef` הוא הפניית `${secret:NAME}` לתוך כספת הארגון, ולעולם לא האישור המילולי.
+`passwordRef` הוא הפניית `${secret:NAME}` לתוך כספת הארגון. האישור עצמו לא מוחזר לעולם.
 
 #### `source(id: String!) → SourceType`
 
@@ -124,13 +122,17 @@ query {
 
 #### `refreshPolicyPreview(...) → RefreshPolicySummaryType`
 
-תצוגה מקדימה של סיכום הרענון/השירות האפקטיבי עבור ידיות טבלה *טיוטה* (שאינן שמורות), כך שסיכום ראש הטופס מתעדכן ככל שהשדות משתנים ללא שמירה של דבר. אותה גזירה כמו `refreshPolicySummary` לעיל.
+תצוגה מקדימה של סיכום הרענון/השירות האפקטיבי עבור הגדרות טבלה *טיוטה* (שאינן שמורות), כך שסיכום ראש הטופס מתעדכן ככל שהשדות משתנים ללא שמירה של דבר. אותה גזירה כמו `refreshPolicySummary` לעיל.
 
 ארגומנטים: `sourceId`, `domainId`, `schemaName`, `tableName`, `cacheTtl`, `replicate`, `loadProtected`, `offPeakWindow`, `offPeakTz`, `changeSignal`.
 
 #### `columnDependents(tableId: String!, renamed: [String!], removed: [String!]) → [ColumnDependentsType!]!`
 
 מוצרים שהמרה ממתינה של כינוי או מחיקת עמודה תשבור. ייעוצי בלבד: ה-UI של הניהול מציג זאת לפני השמירה והמנהל מחליט. חייב להיקרא *לפני* השמירה, מכיוון שהתלויות נכתבו כנגד השם החשוף שהעמודה נושאת כרגע.
+
+#### `embeddingEstimate(sourceId: String!, schemaName: String!, tableName: String!, columns: [String!]!) → EmbeddingEstimateType!`
+
+מה יידרש כדי ליצור הטמעות לטקסט של העמודות האלה. לכל עמודה יש מספר הטקסטים שלה ובערך כמה אסימונים הם. התשובה נותנת גם את קצב העבודה של המודל, את המחיר שלו כשמוגדר מחיר ואת השירות שהטקסט נשלח אליו. `status` אומר אם השורות נספרו, הוערכו או לא נקראו. דורש `table_registration`.
 
 #### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
 
@@ -211,7 +213,7 @@ query {
 
 #### `cacheStats → CacheStatsType`
 
-סטטיסטיקות מטמון. מחזיר `storeType: "redis"` עם מדדים תפעוליים מלאים כאשר Redis מוגדר, `storeType: "memory"` עבור חנות ה-fakeredis המוטבעת, ו-`storeType: "noop"` כאשר לא מוגדר מטמון.
+סטטיסטיקות מטמון. מחזיר `storeType: "redis"` עם מדדים תפעוליים מלאים כאשר Redis מוגדר, כולל `skippedWrites`, כתיבות המטמון שדולגו כי ל-Redis [לא היה מקום עבורן](configuration.md#size-redis-for-large-graphql-answers), `storeType: "memory"` עבור חנות ה-fakeredis המוטבעת, ו-`storeType: "noop"` כאשר לא מוגדר מטמון.
 
 #### `cacheTableStats → [CacheTableStatType!]!`
 
@@ -251,6 +253,10 @@ query {
 #### `scheduledTasks → [ScheduledTaskType!]!`
 
 טריגרים מתוזמנים מקובץ ההגדרות עם מצב ריצה. כל רשומה נושאת את ביטוי ה-cron שלה, `kind` (`webhook` או `sql`), האם היא מופעלת כרגע, חותמת הזמן של ההרצה האחרונה (תמיד `null`; המתזמן עוקב אחריו), וזמן ההרצה המתוזמן הבא מ-APScheduler.
+
+#### `textEmbeddings(tableId: Int) → [TextEmbeddingType!]!`
+
+ההטמעות של כל עמודת `natural_language` שמוגשת לקורא, או של אלה בטבלה אחת: מצב, טקסטים שטופלו מתוך הסך הכול, טקסטים שהשירות דחה, קצב, זמן שנותר, הריצה האחרונה שהסתיימה עם מה שהוסיפה, שינתה והסירה, מודל, שירות, והשגיאה של ריצה שנכשלה. `canManage` אומר אם הקורא רשאי להריץ או להשהות אותן.
 
 ---
 
@@ -324,7 +330,7 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 ### עוזרי AI {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!], domainId: String, domains: [String!]) → String!`
 
 השתמש ב-LLM המוגדר ליצירת תיאור של משפט אחד עד שניים עבור טבלה. נקבו בטבלה באחת משתי דרכים:
 
@@ -333,7 +339,9 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 כל שילוב אחר של ארגומנטים נדחה עם הודעה שנוקבת בארגומנטים שניתנו או חסרים. הקורא צריך `table_registration` וחייב להיות מסוגל לקרוא את המקור: מקור הפתוח לדומיינים בשם נקרא בידי קורא שמגיע לאחד מהם. `tableId` שאינו תואם לאף טבלה רשומה מחזיר הודעה הנחייתית.
 
-#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+`domains` הוא הבחירה במסנן התחומים; הממשק שולח אותו כשחלק מהתחומים נבחרו וחלק לא. התחום של הטבלה חייב להיות אחד מהם ואחד שהקורא מגיע אליו, אחרת הבקשה נדחית ושום דבר לא נשלח למודל. עבור טבלה שעוד לא נרשמה, `domainId` נוקב בתחום שאליו היא נרשמת, והוא נדרש כשניתן `domains`.
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!], domainId: String, domains: [String!]) → String!`
 
 השתמש ב-LLM המוגדר ליצירת תיאור של משפט אחד עבור עמודה בודדת. הטבלה נקובה כמו ב-`generateTableDescription`, ואותן זכויות חלות. ה-Prompt מפרט את שאר עמודות הטבלה מתוך `columns`, או מתוך עמודות הטבלה הרשומה כש-`tableId` ניתן.
 
@@ -344,6 +352,12 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 #### `creationRequests → [CreationRequestType!]!`
 
 בקשות יצירה ממתינות, הגלויות לקוראים שיש להם יכולת היצירה המתאימה. משמש כשחבר ללא `create_relationship` או `create_view` שולח בקשה שמחזיק הזכות צריך לאשר. בקשת קשר מוצגת למשתמשים שזכות ה-`create_relationship` שלהם מגיעה לתחום של טבלת המקור או היעד שלה, ולמשתמש שהגיש אותה.
+
+### hook אישור {: #approval-hook }
+
+#### `approvalHook → ApprovalHookStatusType!`
+
+האם [hook אישור](security.md#abac-approval-hook) בתוקף (`configured`), והאם ההיקף שלו הוא כל טבלה רשומה (`coversAll`). הטפסים של טבלה ושל מקור מציגים זאת לצד דגל האישור. דורש `table_registration` או `source_registration`.
 
 ---
 
@@ -357,7 +371,7 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 #### `updateSource(input: SourceInput!) → MutationResult`
 
-מעדכן את פרמטרי החיבור, התיאור והקונפיגורציה של מקור קיים, ואז מכין אותו מחדש על המנוע הקשור, בונה מחדש את הסכמות ומיישב את הטבלאות הטעונות שלו, כך שמקור שנשמר תחת מנוע אחד מוגש על ידי מנוע שעברו אליו מאוחר יותר. מנתק ומחבר מחדש את נקודת הקצה של pgwire למקורות קבצים/SharePoint כדי ששינוי נתיב ייכנס לתוקף מיד. דורש `source_registration`.
+מעדכן את פרמטרי החיבור, התיאור והקונפיגורציה של מקור קיים, ואז מכין אותו מחדש על המנוע הקשור, בונה מחדש את הסכמות ומיישב את הטבלאות הטעונות שלו, כך שמקור שנשמר תחת מנוע אחד מוגש על ידי מנוע שעברו אליו מאוחר יותר. מנתק ומחבר מחדש את נקודת הקצה של pgwire למקורות קבצים/SharePoint כדי ששינוי נתיב ייכנס לתוקף מיד. `approvalHook` שהושמט שומר על הדגל השמור; null נדחה (`schema.source_setting_null`). דורש `source_registration`.
 
 #### `deleteSource(id: String!) → MutationResult`
 
@@ -383,9 +397,9 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 קביעת מוסכמת השמות של GraphQL לכל מקור.
 
-#### `updateSourceAllowedDomains(sourceId: String!, allowedDomains: [String!]!) → MutationResult`
+#### `updateSourceAllowedDomains(sourceId: String!, allowedDomains: [String!]!, approvalHook: Boolean) → MutationResult`
 
-קביעת אילו תחומים רשאים להשתמש במקור (רשימה ריקה = ללא הגבלה). דורש `source_registration`.
+קובע אילו תחומים רשאים להשתמש במקור (רשימה ריקה = ללא הגבלה), וכשניתן `approvalHook`, האם הטבלאות שלו צריכות את האישור של [hook האישור](security.md#abac-approval-hook). דורש `source_registration`.
 
 #### `stageKaggleDataset(token, owner, ref, idPrefix) → KaggleStageResultType`
 
@@ -413,7 +427,9 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
-מעדכן את הכינוי, התיאור, מטא-נתוני העמודות, הגדרות ה-MV ותצורת המסירה החיה של טבלה קיימת, ואת ההגדרות שהקלט נושא (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), בטרנזקציה אחת: אם אחת מהן נדחית, שום דבר לא נשמר. הגדרה שהושמטה שומרת את הערך השמור שלה. דורש `table_registration`.
+מעדכן את הכינוי, התיאור, מטא-נתוני העמודות, הגדרות ה-MV ותצורת המסירה החיה של טבלה קיימת, ואת ההגדרות שהקלט נושא (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `approvalHook`, `draft`), בטרנזקציה אחת: אם אחת מהן נדחית, שום דבר לא נשמר. הגדרה שהושמטה, של הטבלה או של אחת העמודות שלה, שומרת את הערך השמור שלה. null, או רשימה ריקה, מנקה אותו; null בהגדרה שלא יכולה להיות ריקה (`enableAggregates`, `materialize`, `approvalHook`) נדחה (`schema.table_setting_null`). דורש `table_registration`.
+
+הקלט נושא את ה-`version` שבה הטבלה נקראה (השדה `version` של `tables`). העדכון נדחה, ולא שומר דבר, כשהוא לא נוקב בגרסה (`schema.version_missing`) או כשהטבלה השתנתה מאז אותה גרסה (`schema.version_stale`, ש-`params.changed` שלו נוקב במה שהשתנה). שינוי בהרשאות הכתיבה של הטבלה דוחה רק עדכון שנושא `writeGrants`. ה-`params.version` של התשובה הוא הגרסה שיש לשלוח עם העדכון הבא.
 
 #### `deleteTable(id: Int!) → MutationResult`
 
@@ -461,7 +477,7 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 #### `createRelationship(input: RelationshipInput!) → MutationResult`
 
-יוצר קשר. הבדיקה מסתכלת על התחום של טבלת המקור (לא היעד). קשת בין תחומים נשמרת עם `needsReview: true`. קורא ללא `create_relationship` נכנס לתור כבקשת יצירה. קשתות junction (רבים-לרבים) דורשות רשימות מפתחות באורך שווה. נדחה בשמו לפני כל כתיבה: מזהה שכבר קיים (`schema.relationship_id_taken`); שם טבלה שאינו מתפענח לאף טבלה רשומה או מתפענח לכמה (`schema.relationship_unknown_source`, `_target`, `_junction`, `schema.relationship_ambiguous_table`); כינוי Cypher או GraphQL שכבר תפוס על ידי קשר אחר של אותה טבלת מקור (`schema.relationship_alias_taken`, `schema.relationship_graphql_alias_taken`). טבלה נקובה בשמה הווירטואלי: הכינוי שלה, כשיש לה.
+יוצר קשר. הבדיקה מסתכלת על התחום של טבלת המקור (לא היעד). קשת בין תחומים נשמרת עם `needsReview: true`. קורא ללא `create_relationship` נכנס לתור כבקשת יצירה. קשתות junction (רבים-לרבים) דורשות רשימות מפתחות באורך שווה. נדחה לפני כל כתיבה: מזהה שכבר קיים (`schema.relationship_id_taken`); שם טבלה שאינו מתפענח לאף טבלה רשומה או מתפענח לכמה (`schema.relationship_unknown_source`, `_target`, `_junction`, `schema.relationship_ambiguous_table`); כינוי Cypher או GraphQL שכבר תפוס על ידי קשר אחר של אותה טבלת מקור (`schema.relationship_alias_taken`, `schema.relationship_graphql_alias_taken`). טבלה נקובה בשמה הווירטואלי: הכינוי שלה, כשיש לה.
 
 #### `updateRelationship(input: RelationshipInput!) → MutationResult`
 
@@ -541,7 +557,7 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 #### `createTag(input: TagInput!) → MutationResult`
 
-יוצר הגדרת תג. מזהה שכבר קיים נדחה (`schema.tag_id_taken`). תגי מערכת ותגים נגזרים אינם ניתנים להגדרה מחדש. `appliesTo` חייב להיות תת-קבוצה לא ריקה של `["source", "table", "column", "relationship", "command"]`.
+יוצר הגדרת תג. מזהה שכבר קיים נדחה (`schema.tag_id_taken`). תגי מערכת ותגים נגזרים אינם ניתנים להגדרה מחדש. `appliesTo` חייב להיות תת-קבוצה לא ריקה של `["source", "domain", "table", "column", "relationship", "command", "command_column", "product", "term", "rls_rule", "role", "metric", "agent", "document", "section"]`.
 
 #### `updateTag(input: TagInput!) → MutationResult`
 
@@ -561,7 +577,7 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 mutation { assignTag(input: {tagId: "pii", objectType: "term", termId: 12}) { success code params } }
 ```
 
-על עמודה, `alsoTerm: true` שם את התג במקום זאת על המונח של העמודה. `params.covers` בתוצאה אומר לכמה עמודות התג מגיע: עבור עמודה, כמה עמודות אחרות מחזיק המונח שלה; עבור מונח, כמה הוא מחזיק. נדחים בשמם: תג שאינו `pii` על מונח (`tag.not_on_terms`), מונח שאינו תכונה (`tag.term_not_property`), מונח בטיוטה (`tag.term_not_live`, "הגדירו את *מונח* כדי לסמן אותו") ועם `alsoTerm`, עמודת מפתח (`tag.key_column`) או עמודה ללא מונח (`tag.column_has_no_term`). עמודה שמסומנת ישירות צריכה סיבה.
+על עמודה, `alsoTerm: true` שם את התג במקום זאת על המונח של העמודה. `params.covers` בתוצאה אומר לכמה עמודות התג מגיע: עבור עמודה, כמה עמודות אחרות מחזיק המונח שלה; עבור מונח, כמה הוא מחזיק. נדחים: תג שאינו `pii` על מונח (`tag.not_on_terms`), מונח שאינו תכונה (`tag.term_not_property`), מונח בטיוטה (`tag.term_not_live`, "הגדירו את *מונח* כדי לסמן אותו") ועם `alsoTerm`, עמודת מפתח (`tag.key_column`) או עמודה ללא מונח (`tag.column_has_no_term`). עמודה שמסומנת ישירות צריכה סיבה.
 
 #### `unassignTag(input: TagAssignmentInput!) → MutationResult`
 
@@ -642,6 +658,18 @@ mutation { assignTag(input: {tagId: "pii", objectType: "term", termId: 12}) { su
 #### `toggleScheduledTask(taskId: String!, enabled: Boolean!) → MutationResult`
 
 הפעלה או השבתה של משימה מתוזמנת בקובץ ההגדרות.
+
+#### `runTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+מתחיל ברקע רענון של ההטמעות של העמודה. נדחה כל עוד העמודה מושהית. דורש `table_registration` בתחום של הטבלה.
+
+#### `pauseTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+משהה את ההטמעות של העמודה, ועוצר ריצה שמתבצעת. השהיה נשמרת אחרי הפעלה מחדש. דורש `table_registration` בתחום של הטבלה.
+
+#### `resumeTextEmbedding(tableId: Int!, columnName: String!) → MutationResult`
+
+מחדש את ההטמעות המושהות של העמודה ומריץ אותן. דורש `table_registration` בתחום של הטבלה.
 
 ---
 
@@ -759,6 +787,8 @@ mutation {
 | `mvGrain` | גרעיניות תמונת מצב: `daily`, `weekly`, `monthly`, `annual`, או מותאם `3WE` / `LFR` |
 | `viewSql` | SQL עבור view נגזר |
 | `viewMetrics` | מפרט view הצהרתי מורכב-מדד — בלעדי הדדית עם `viewSql` |
+| `computedColumns` | ה[עמודות המחושבות](modeling.md#computed-columns) של הטבלה, `[{ name, expression }]`, נבדקות בשמירה |
+| `freshnessGate` | האם כל קריאה בודקת קודם שהרפליקה עדכנית; `null` יורש את הערך של המקור |
 | `dqContract` | טקסט חוזה איכות-נתונים YAML/JSON |
 | `queryTemplate` | Cypher עבור טבלת Neo4j |
 | `live` | הגדרת אספקה חיה עבור דחיפת SSE/Kafka |
@@ -766,6 +796,7 @@ mutation {
 | `gqlNamingConvention` | מוסכמת השמות של GraphQL לטבלה; `null` יורש. אם הושמטה, טבלה חדשה יורשת ועדכון שומר את השמורה |
 | `roleTtl` | כל רשימת התפקיד ל-TTL, `[{ role, ttl }]` |
 | `replicate` | מתי הטבלה מוגשת מהעותק שלה; `null` יורש את ערך המקור |
+| `mdmMapping` | הטבלה היא [טבלת crosswalk קנונית של MDM](entity-resolution.md#the-canonical-mdm-crosswalk-table), שכל ישות שהיא נוקבת בה קוראת אותה. שמירה בלי אחת מהעמודות שלה נדחית, תוך ציון העמודה |
 | `writeGrants` | כל קבוצת הרשאות הכתיבה של הטבלה; דורש `masking_config` |
 | `draft` | `false` משחרר את הטבלה; אחרת רישום מתחיל כטיוטה |
 | `cacheTtl` | ה-Cache TTL של הטבלה עצמה; `null` – אין לה משלה |

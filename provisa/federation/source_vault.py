@@ -35,17 +35,17 @@ from pydantic import BaseModel
 _ORG_SECRET_REF = "${secret:"
 
 #: The connection fields an attach resolves (``EngineBackend._merged_source``).
-_CONNECTION_FIELDS = ("host", "base_url", "database", "username", "password", "path")
-_CONNECTION_MAPS = ("federation_hints", "mapping")
+CONNECTION_FIELDS = ("host", "base_url", "database", "username", "password", "path")
+CONNECTION_MAPS = ("federation_hints", "mapping")
 
 
 def names_org_secret(source: Any) -> bool:
     """Whether any connection value of ``source`` is a reference into an org's vault."""
-    for name in _CONNECTION_FIELDS:
+    for name in CONNECTION_FIELDS:
         value = getattr(source, name, None)
         if isinstance(value, str) and _ORG_SECRET_REF in value:
             return True
-    for name in _CONNECTION_MAPS:
+    for name in CONNECTION_MAPS:
         if _refers(getattr(source, name, None)):
             return True
     return False

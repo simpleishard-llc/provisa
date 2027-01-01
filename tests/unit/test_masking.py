@@ -28,7 +28,7 @@ assert apply_mask_to_value  # used in TestApplyMaskToValue below
 class TestValidateMaskingRule:
     def test_regex_on_varchar_passes(self):
         rule = MaskingRule(mask_type=MaskType.regex, pattern="^(.{2}).*$", replace="$1***")
-        result = validate_masking_rule(rule, "email", "varchar", True)
+        result = validate_masking_rule(rule, "email", "varchar")
         assert result is None
 
     def test_regex_on_integer_raises(self):
@@ -36,33 +36,33 @@ class TestValidateMaskingRule:
         with pytest.raises(
             MaskingValidationError, match="regex masking is only supported on string"
         ):
-            validate_masking_rule(rule, "amount", "integer", True)
+            validate_masking_rule(rule, "amount", "integer")
 
     def test_regex_on_bigint_raises(self):
         rule = MaskingRule(mask_type=MaskType.regex, pattern=".*", replace="X")
         with pytest.raises(
             MaskingValidationError, match="regex masking is only supported on string"
         ):
-            validate_masking_rule(rule, "id", "bigint", True)
+            validate_masking_rule(rule, "id", "bigint")
 
     def test_regex_missing_pattern_raises(self):
         rule = MaskingRule(mask_type=MaskType.regex, pattern=None, replace="X")
         with pytest.raises(MaskingValidationError, match="requires 'pattern' and 'replace'"):
-            validate_masking_rule(rule, "email", "varchar", True)
+            validate_masking_rule(rule, "email", "varchar")
 
     def test_regex_missing_replace_raises(self):
         rule = MaskingRule(mask_type=MaskType.regex, pattern=".*", replace=None)
         with pytest.raises(MaskingValidationError, match="requires 'pattern' and 'replace'"):
-            validate_masking_rule(rule, "email", "varchar", True)
+            validate_masking_rule(rule, "email", "varchar")
 
     def test_truncate_on_timestamp_passes(self):
         rule = MaskingRule(mask_type=MaskType.truncate, precision="month")
-        result = validate_masking_rule(rule, "created_at", "timestamp", True)
+        result = validate_masking_rule(rule, "created_at", "timestamp")
         assert result is None
 
     def test_truncate_on_date_passes(self):
         rule = MaskingRule(mask_type=MaskType.truncate, precision="year")
-        result = validate_masking_rule(rule, "birthday", "date", True)
+        result = validate_masking_rule(rule, "birthday", "date")
         assert result is None
 
     def test_truncate_on_integer_raises(self):
@@ -70,42 +70,39 @@ class TestValidateMaskingRule:
         with pytest.raises(
             MaskingValidationError, match="truncate masking is only supported on date"
         ):
-            validate_masking_rule(rule, "amount", "integer", True)
+            validate_masking_rule(rule, "amount", "integer")
 
     def test_truncate_missing_precision_raises(self):
         rule = MaskingRule(mask_type=MaskType.truncate, precision=None)
         with pytest.raises(MaskingValidationError, match="requires 'precision'"):
-            validate_masking_rule(rule, "created_at", "timestamp", True)
+            validate_masking_rule(rule, "created_at", "timestamp")
 
-    def test_constant_null_on_nullable_passes(self):
+    @pytest.mark.parametrize("data_type", ["varchar", "integer", "timestamp"])
+    def test_constant_null_passes_on_any_type(self, data_type):
+        """REQ-742 (amended 2026-11-20): nor does NOT NULL refuse it; the load of a NOT NULL
+        column's mask is test_masked_column_nullable's."""
         rule = MaskingRule(mask_type=MaskType.constant, value=None)
-        result = validate_masking_rule(rule, "email", "varchar", is_nullable=True)
-        assert result is None
-
-    def test_constant_null_on_not_null_raises(self):
-        rule = MaskingRule(mask_type=MaskType.constant, value=None)
-        with pytest.raises(MaskingValidationError, match="NOT NULL"):
-            validate_masking_rule(rule, "email", "varchar", is_nullable=False)
+        assert validate_masking_rule(rule, "email", data_type) is None
 
     def test_constant_zero_on_integer_refused_by_name(self):
         # REQ-2131 (amended 8fa0d1c262): a constant other than NULL on a non-text column can only
         # read as NULL, so it is refused, naming the column and its type.
         rule = MaskingRule(mask_type=MaskType.constant, value=0)
         with pytest.raises(MaskConstantNotText, match=r"amount \(integer\)"):
-            validate_masking_rule(rule, "amount", "integer", True)
+            validate_masking_rule(rule, "amount", "integer")
 
     def test_constant_null_on_integer_passes(self):
         rule = MaskingRule(mask_type=MaskType.constant, value=None)
-        assert validate_masking_rule(rule, "amount", "integer", True) is None
+        assert validate_masking_rule(rule, "amount", "integer") is None
 
     def test_constant_string_on_varchar_passes(self):
         rule = MaskingRule(mask_type=MaskType.constant, value="***@***.***")
-        result = validate_masking_rule(rule, "email", "varchar", True)
+        result = validate_masking_rule(rule, "email", "varchar")
         assert result is None
 
     def test_regex_on_parameterized_varchar_passes(self):
         rule = MaskingRule(mask_type=MaskType.regex, pattern=".*", replace="X")
-        result = validate_masking_rule(rule, "name", "varchar(255)", True)
+        result = validate_masking_rule(rule, "name", "varchar(255)")
         assert result is None
 
 

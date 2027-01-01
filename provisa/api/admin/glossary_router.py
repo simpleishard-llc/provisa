@@ -47,11 +47,14 @@ from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.api.admin.definition_context import BoundColumn
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.llm.client import Completion
     from datetime import date as _date
 
+    from provisa.core.class_attributes import PropertyClass, RelatedClass
     from provisa.core.database import Connection, Database
 
 # REQ-2253: the navbar filter's selection, as repeated ``domains=`` parameters (see _view_scope).
@@ -463,6 +466,8 @@ async def get_term(request: Request, term_id: int) -> dict:
     term["ref_count"] = len(term["refs"])
     # REQ-1159: and the command output columns of the commands it reads.
     term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
+    # REQ-2178: and of the commands that carry it out, those its caller's role may call.
+    term["commands"] = [name for name in term["commands"] if reader.command(name)]
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
     # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
     term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
@@ -691,9 +696,11 @@ async def term_for_ref(
     from provisa.api.admin.read_rights import reader_for_request
 
     # REQ-2152: a column the caller is not served is answered as one no term is bound to.
-    if term is None or not reader_for_request(request).column(table_id, physical):
+    reader = reader_for_request(request)
+    if term is None or not reader.column(table_id, physical):
         raise ApiError(404, "glossary.ref_not_found", "no term for that column")
-    return term
+    # REQ-2178: only the commands its caller's role may call.
+    return term | {"commands": [name for name in term["commands"] if reader.command(name)]}
 
 
 @router.get("/related-to-tables")
@@ -1411,14 +1418,61 @@ async def _readable_command(request: Request, conn: "Connection", name: str) -> 
 
 @router.get("/commands/{name}/terms")
 async def command_column_terms(request: Request, name: str) -> dict:
-    """The term each of the command's output columns means, by column."""
+    """The term each of the command's output columns means, by column, and the terms it carries out
+    that its caller reads (REQ-2178)."""
+    from provisa.api.admin.read_rights import reader_for_request
+
     _require_glossary_read(request)
     require_active_org_id(request)
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         await _readable_command(request, _conn, name)
-        return {"terms": await glossary_repo.command_column_terms(_conn, name)}
+        reader = reader_for_request(request)
+        return {
+            "terms": await glossary_repo.command_column_terms(_conn, name),
+            "carries_out": [
+                {"id": t["id"], "name": t["name"]}
+                for t in await glossary_repo.terms_of_command(_conn, name)
+                if reader.term(t["domains"])
+            ],
+        }
+
+
+@router.put("/terms/{term_id}/commands/{name}")
+async def link_term_command(request: Request, term_id: int, name: str) -> dict:
+    """Link the term to a command that carries it out (REQ-2178); the link grounds nothing."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _readable_command(request, _conn, name)
+        await _require_term_curatable(_conn, term_id, request)
+        try:
+            await glossary_repo.link_command(_conn, term_id, name)
+        except glossary_repo.TermNotFound as exc:
+            raise ApiError(404, "glossary.term_not_found", str(exc)) from exc
+    await _notify(org_id, "ontology term linked to a command")
+    return {"ok": True}
+
+
+@router.delete("/terms/{term_id}/commands/{name}")
+async def unlink_term_command(request: Request, term_id: int, name: str) -> dict:
+    """Take the link to a command off the term (REQ-2178)."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _readable_command(request, _conn, name)
+        await _require_term_curatable(_conn, term_id, request)
+        if not await glossary_repo.unlink_command(_conn, term_id, name):
+            raise ApiError(
+                404, "glossary.ref_not_found", f"the term is not linked to the command {name!r}"
+            )
+    await _notify(org_id, "ontology term unlinked from a command")
+    return {"ok": True}
 
 
 @router.put("/commands/{name}/columns/{column}/term")
@@ -2291,6 +2345,77 @@ async def list_class_tables(request: Request, term_id: int) -> list[dict]:
             }
         )
     return out
+
+
+@router.get("/terms/{term_id}/class-properties")
+async def class_properties(request: Request, term_id: int) -> dict:
+    """REQ-2141 (amended 2026-12-07, CLASSES AND PROPERTIES SHOWN): what a term's card and its page
+    list. ``classes``: the Classes a Property is a Property of. ``properties``: a Class's Properties,
+    each the Property term naming it (``term_id``) or, where none does, its column. ``refers_to`` and
+    ``referred_to_by``: the Classes related to it. Whole lists, of what the caller reads (REQ-2152):
+    a column it is not served lists nothing, a Class it does not read is left out, and a Property
+    term it does not read is named by its column."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.core.class_attributes import (
+        class_attribute_columns,
+        property_classes,
+        related_classes,
+    )
+
+    reader = reader_for_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        if not await glossary_repo.term_exists(_conn, term_id):
+            raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
+        await _require_term_readable(_conn, term_id, request)
+        scopes = await glossary_repo.term_domains(_conn)
+        attributes = await class_attribute_columns(_conn, term_id)
+        classes = await property_classes(_conn, term_id)
+        related = await related_classes(_conn, term_id)
+
+    def reads(term: int) -> bool:
+        return reader.term(scopes.get(term, set()))
+
+    properties: dict[object, dict] = {}
+    for a in attributes:
+        if not reader.column(a.table_id, a.column_name):
+            continue
+        named = a.property_term_id is not None and reads(a.property_term_id)
+        # One Property over several of the Class's tables is one entry.
+        properties.setdefault(
+            a.property_term_id if named else (a.table_id, a.column_name),
+            {
+                "term_id": a.property_term_id if named else None,
+                "name": a.property_term if named else None,
+                "table_id": a.table_id,
+                "table_name": a.table_name,
+                "alias": a.table_alias,
+                "domain_id": a.domain_id,
+                "column_name": a.column_name,
+                "column_alias": a.column_alias,
+            },
+        )
+
+    def once(found: "Iterable[PropertyClass | RelatedClass]") -> list[dict]:
+        return [
+            {"term_id": i, "name": n}
+            for i, n in dict.fromkeys(
+                (c.term_id, c.name)
+                for c in found
+                if reads(c.term_id) and reader.column(c.table_id, c.column_name)
+            )
+        ]
+
+    shown = [r for r in related if reader.column(r.target_table_id, None)]
+    return {
+        "classes": once(classes),
+        "properties": list(properties.values()),
+        "refers_to": once(r for r in shown if r.direction == "refers_to"),
+        "referred_to_by": once(r for r in shown if r.direction == "referred_to_by"),
+    }
 
 
 @router.post("/terms/{term_id}/tables")

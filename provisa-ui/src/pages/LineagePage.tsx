@@ -37,7 +37,7 @@ import { ModalLayout } from "../components/modal/ModalLayout";
 import { CollapsibleItem, Collapsibles } from "../components/collapsible/Collapsible";
 import CodeMirror from "@uiw/react-codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { sql as sqlLang, PostgreSQL } from "@codemirror/lang-sql";
+import { semanticSql } from "../components/semanticSql";
 import { EditorView } from "@codemirror/view";
 import { LineageDag } from "../components/lineage/LineageDag";
 import { filterLineage } from "../components/lineage/lineage-filter";
@@ -213,8 +213,8 @@ export function LineagePage(): React.ReactElement {
   );
 
   const sqlExtensions = useMemo(
-    () => [sqlLang({ dialect: PostgreSQL }), EditorView.lineWrapping],
-    [],
+    () => [semanticSql(registeredTables), EditorView.lineWrapping],
+    [registeredTables],
   );
 
   // What the surface shows now: nothing yet, a trace under way, a failure, or which lineage.

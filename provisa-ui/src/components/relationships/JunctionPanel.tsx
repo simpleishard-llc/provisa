@@ -13,7 +13,8 @@ import { Checkbox, Paper, Stack, TextInput } from "@mantine/core";
 import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { keyList } from "../../naming";
 import type { ListedTable } from "../../types/admin";
-import { tableRef, type RelForm } from "./relationship-types";
+import { refusedFields } from "./relationshipErrors";
+import { keyColumns, tableRef, type RelForm } from "./relationship-types";
 import { FormChecks, FormField, FormLayout } from "../form/FormLayout";
 import { KeyColumnSizes } from "./KeyColumnSizes";
 
@@ -31,7 +32,8 @@ interface JunctionPanelProps {
  * sit inline: one checkbox carries the declaration and the mapping fields appear only once it is
  * checked. The checkbox is the storage discriminator (via_table_id IS NOT NULL) made visible rather
  * than a disclosure control, so clearing it discards the mapping instead of leaving values behind a
- * closed panel; the surface a steward sees for an ordinary FK/PK edge is unchanged.
+ * closed panel; the surface a steward sees for an ordinary FK/PK edge is unchanged. What the
+ * relationship is named from is with its other names (LabelSourceField).
  */
 export function JunctionPanel({ form, setForm, tables, testIdPrefix }: JunctionPanelProps) {
   const { t } = useTranslation();
@@ -42,6 +44,7 @@ export function JunctionPanel({ form, setForm, tables, testIdPrefix }: JunctionP
   ).map((c) => ({ value: c.columnName, label: c.columnName }));
 
   const checked = Boolean(form.viaTable) || form.junctionDeclared;
+  const refused = refusedFields(form);
 
   return (
     <Stack gap="xs" data-testid={`${testIdPrefix}-junction-panel`}>
@@ -113,6 +116,13 @@ export function JunctionPanel({ form, setForm, tables, testIdPrefix }: JunctionP
                 data={viaColumnOptions}
                 disabled={!form.viaTable}
                 value={keyList(form.viaSourceColumn)}
+                error={
+                  refused.has("viaSourceColumn")
+                    ? t("relationshipSections.junctionSourceUnpaired", {
+                        columns: keyColumns(form.sourceColumn).length,
+                      })
+                    : undefined
+                }
                 onChange={(v) => setForm({ ...form, viaSourceColumn: v.join(",") })}
                 data-testid={`${testIdPrefix}-via-source-column`}
               />
@@ -124,6 +134,13 @@ export function JunctionPanel({ form, setForm, tables, testIdPrefix }: JunctionP
                 data={viaColumnOptions}
                 disabled={!form.viaTable}
                 value={keyList(form.viaTargetColumn)}
+                error={
+                  refused.has("viaTargetColumn")
+                    ? t("relationshipSections.junctionTargetUnpaired", {
+                        columns: keyColumns(form.targetColumn).length,
+                      })
+                    : undefined
+                }
                 onChange={(v) => setForm({ ...form, viaTargetColumn: v.join(",") })}
                 data-testid={`${testIdPrefix}-via-target-column`}
               />
@@ -157,21 +174,6 @@ export function JunctionPanel({ form, setForm, tables, testIdPrefix }: JunctionP
                 value={form.viaTypeValue}
                 onChange={(e) => setForm({ ...form, viaTypeValue: e.currentTarget.value })}
                 data-testid={`${testIdPrefix}-via-type-value`}
-              />
-            </FormField>
-            <FormField size="medium">
-              <Select
-                label={t("addRelationshipForm.viaLabelSourceLabel")}
-                placeholder={t("addRelationshipForm.selectPlaceholder")}
-                data={[
-                  { value: "column", label: t("addRelationshipForm.viaLabelSourceColumn") },
-                  { value: "table", label: t("addRelationshipForm.viaLabelSourceTable") },
-                  { value: "fixed", label: t("addRelationshipForm.viaLabelSourceFixed") },
-                ]}
-                disabled={!form.viaTable}
-                value={form.viaLabelSource || null}
-                onChange={(v) => setForm({ ...form, viaLabelSource: v ?? "" })}
-                data-testid={`${testIdPrefix}-via-label-source`}
               />
             </FormField>
           </FormLayout>

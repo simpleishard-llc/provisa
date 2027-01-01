@@ -191,7 +191,6 @@
       "accepted": "Aliases adicionados: {{count}}.",
       "declined": "Aliases rejeitados: {{count}}.",
       "empty": "Nenhuma sugestão de alias.",
-      "hidden": "Ocultas para a sua função: {{count}}",
       "signal": {
         "match": "Pontuação da correspondência",
         "similarity": "Semelhança dos nomes",
@@ -202,7 +201,8 @@
         "fuzzy": "{{column}} (correspondência próxima)",
         "column": "{{column}} (alias de dois nomes)",
         "mention": "Texto analisado"
-      }
+      },
+      "hidden": "Ocultas para a sua função: {{count}}"
     },
     "foundNames": {
       "title": "Nomes encontrados no texto",
@@ -264,6 +264,10 @@
     "definitionGenerated": "Gerada",
     "textSource": "nomes encontrados no texto",
     "textSourceOf": "Os nomes encontrados no texto analisado são registros desta entidade: {{type}}.",
-    "textHandling": "Como os nomes encontrados no texto são tratados"
+    "textHandling": "Como os nomes encontrados no texto são tratados",
+    "goldenKept": "A coluna {{column}} está vazia: a entidade já não a tem. É mantida porque é usada por: {{users}}",
+    "goldenKeptOthers": "objetos que não pode ver ({{count}})",
+    "hubSizeLimitLabel": "Limite de tamanho da mesclagem",
+    "hubSizeLimitHelp": "As linhas que se mesclariam em um registro com mais linhas do que este limite ficam separadas e são listadas em Context Health, onde um steward as libera ou as mantém separadas."
   }
 }

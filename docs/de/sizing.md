@@ -11,15 +11,15 @@ Ein einzelner Dimensionierungslauf besteht aus mehreren Benchmark-Läufen gegen 
 | Lauf | Was sich ändert | Was er liefert |
 |---|---|---|
 | Baseline | Nichts: eine Spalte, eine Zeile, kein Filter, kein Join, ungecacht | Die Grundkosten einer Anfrage |
-| Stellschrauben-Läufe | Eine Anfrage-Stellschraube nach der anderen: Felder, Filter, Zeilen, Joins innerhalb einer Quelle, Joins über Quellen hinweg | Die Kosten, die jede Stellschraube pro Einheit hinzufügt |
+| Anfrageläufe | Ein Teil der Anfrage nach dem anderen: Felder, Filter, Zeilen, Joins innerhalb einer Quelle, Joins über Quellen hinweg | Die Kosten, die jeder Teil pro Einheit hinzufügt |
 | Läufe mit quellenübergreifenden Joins | Die Werte der quellenübergreifenden Joins, einmal mit beiden Enden live gelesen, einmal mit beiden aus Replikaten, einmal mit je einem von beiden | Die Kosten eines quellenübergreifenden Joins je nachdem, wie seine Enden gelesen werden, und der Break-even zwischen Live- und Replikat-Enden |
 | Cache-Läufe | Jede Anfrage nimmt am Antwort-Cache teil, dann keine | Die Kosten eines Cache-Treffers und eines Fehlgriffs |
 | Replikationsläufe | Eine Quelle live gelesen, dann aus einem Replikat | Die Rate, ab der ein Replikat weniger kostet |
 | Worker-Läufe | Worker-Prozesse und laufende Anfragen pro Worker | Worker pro physischem Kern, laufende Anfragen pro Worker, was ein Kern leistet |
 
-Stellschrauben-, Cache- und Replikationsläufe werden pro Transport und pro Quelle gemacht, sowie einmal pro Föderations-Engine, die Sie nennen. Worker-Läufe werden pro Transport gemacht.
+Anfrage-, Cache- und Replikationsläufe werden pro Transport und pro Quelle gemacht, sowie einmal pro Föderations-Engine, die Sie nennen. Worker-Läufe werden pro Transport gemacht.
 
-Kosten bedeutet hier die CPU-Zeit von Provisa pro Anfrage, in Millisekunden. Die Stellschrauben-Läufe sind ungecacht, daher enthalten die Kosten einer Stellschraube nie die Wirkung des Caches.
+Kosten bedeutet hier die CPU-Zeit von Provisa pro Anfrage, in Millisekunden. Die Anfrageläufe sind ungecacht, daher enthält das, was sie messen, nie die Wirkung des Caches.
 
 Aus den Läufen passt `bench_report.py` pro Engine, Transport und Quelle ein Kostenmodell an: Grundkosten plus Kosten pro Feld, Filter, Zeile und Join, wobei ein quellenübergreifender Join danach bewertet wird, wie seine beiden Enden gelesen werden. Läuft die Engine als eigener Server und wird die CPU ihres Containers gemessen, erhält auch die Engine ein Kostenmodell. `sizing_guide.py` macht aus dem Bericht den Leitfaden. Mit einem Vertrag, der Ihre Last beschreibt, dimensioniert es auch diese Last.
 
@@ -159,9 +159,9 @@ Lassen Sie den Lastgenerator nach Möglichkeit auf einer eigenen Maschine laufen
   --setup acme.yaml --server-cpu-url http://10.0.0.5:9555/ --output-dir results/first
 ```
 
-Der Agent beantwortet genau eine Zahl, dieselbe, die `--server-pid` liest: `GET /` liefert `{"pid": ..., "cpu_seconds": ...}`, die kumulierten CPU-Sekunden des Serverprozesses und seiner Worker. Jeder andere Pfad antwortet mit 404, und jede andere Methode wird abgelehnt. Geben Sie einem Lauf entweder `--server-pid` oder `--server-cpu-url`, nie beides.
+Der Agent beantwortet genau eine Zahl, dieselbe, die `--server-pid` liest: `GET /` liefert `{"pid": ..., "cpu_seconds": ...}`, die kumulierten CPU-Sekunden des Serverprozesses und seiner Worker. Jeder andere Pfad antwortet mit 404, und jede andere Methode wird abgelehnt. Geben Sie einem Lauf entweder `--server-pid` oder `--server-cpu-url`.
 
-`--listen` ist erforderlich, denn der Agent hat keine Standardadresse. Binden Sie ihn an eine private Adresse, die nur der Lastgenerator erreichen kann, nie an eine öffentliche Schnittstelle, und beenden Sie ihn (Strg+C), wenn die Läufe abgeschlossen sind.
+`--listen` ist erforderlich, denn der Agent hat keine Standardadresse. Binden Sie ihn an eine private Adresse, die nur der Lastgenerator erreichen kann, und beenden Sie ihn (Strg+C), wenn die Läufe abgeschlossen sind.
 
 ### 2. Die Läufe planen {: #2-plan-the-runs }
 
@@ -174,11 +174,11 @@ Der Agent beantwortet genau eine Zahl, dieselbe, die `--server-pid` liest: `GET 
   --engines pg,duckdb --engine-container pg=perf-engine-postgresql-1
 ```
 
-- `--physical-cores`: die physischen Kerne des Servers, nicht seine Hardware-Threads. Unter Linux zeigt `lscpu` Kerne pro Sockel und Sockel; multiplizieren Sie beides. Das Werkzeug rät diesen Wert nie.
+- `--physical-cores`: die physischen Kerne des Servers. Hardware-Threads zählen nicht. Unter Linux zeigt `lscpu` Kerne pro Sockel und Sockel; multiplizieren Sie beides. Das Werkzeug rät diesen Wert nie.
 - `--shared-host`: `yes`, wenn Ihre Quellen oder der Lastgenerator auf dem Host des Servers laufen. Sie konkurrieren dann mit Provisa um dessen Kerne, und der Leitfaden weist darauf hin.
 - `--workers` und `--request-threads`: die Worker-Prozesse und die laufenden Anfragen pro Worker, die ausprobiert werden sollen. Geben Sie beide an oder keinen.
 - `--replication` und `--ttl`: fügen für jede Quelle die Live- und Replikat-Läufe hinzu, wobei das Replikat alle `--ttl` Sekunden aktualisiert wird. Auch die quellenübergreifenden Join-Läufe, die aus Replikaten lesen, brauchen `--ttl`.
-- `--engines`: die Föderations-Engines, die gemessen werden sollen, standardmäßig `pg`. Jeder Stellschrauben-Lauf wird einmal pro Engine geplant; die Engine wird beim Start des Servers festgelegt, daher muss der Server für die Läufe jeder Engine mit ihr neu gestartet werden.
+- `--engines`: die Föderations-Engines, die gemessen werden sollen, standardmäßig `pg`. Jeder Anfragelauf wird einmal pro Engine geplant; die Engine wird beim Start des Servers festgelegt, daher muss der Server für die Läufe jeder Engine mit ihr neu gestartet werden.
 - `--engine-container`: `ENGINE=CONTAINER` für eine Engine, die als Server in einem eigenen Container läuft und deren CPU jeder Lauf dann meldet. Lassen Sie eine Engine weg, die innerhalb von Provisa läuft (DuckDB).
 
 Der Plan schreibt einen Vertrag pro Lauf und eine `manifest.json`. Ein Lauf, den das Deployment nicht bedienen kann, etwa Joins über gRPC oder eine Tabelle, die ein Transport nicht bereitstellt, wird mit dem Grund im Manifest aufgeführt. Er wird nie stillschweigend verworfen.
@@ -200,7 +200,7 @@ Verwenden Sie von einem anderen Host aus `--server-cpu-url` anstelle von `--serv
 
 Fügen Sie `--apply-replication` zu jedem Lauf hinzu, dessen Manifest-Eintrag `"apply_replication": true` hat (die Replikationsläufe und die quellenübergreifenden Join-Läufe). Es setzt die Replikation, die der Vertrag des Laufs deklariert, und stellt sie danach wieder her.
 
-Jeder Lauf trägt im Manifest ein `server_env`, und der Server muss damit laufen. Bei einem Stellschrauben-Lauf ist das seine Engine, `{"PROVISA_ENGINE": "duckdb"}`; führen Sie alle Läufe einer Engine aus und starten Sie den Server dann mit der nächsten neu. Bei einem Worker-Lauf kommen seine Worker und die Obergrenze laufender Anfragen hinzu, zum Beispiel `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`: `PROVISA_WORKERS` ist die Anzahl der Worker-Prozesse, und `PROVISA_REQUEST_THREADS` setzt `concurrency.request_threads`, die laufenden Anfragen, die jeder Worker gleichzeitig bearbeitet. Warten Sie, bis jeder Worker bedient (`/health` meldet `workers.ready` von `workers.expected`), bevor Sie den Lauf starten.
+Jeder Lauf trägt im Manifest ein `server_env`, und der Server muss damit laufen. Bei einem Anfragelauf ist das seine Engine, `{"PROVISA_ENGINE": "duckdb"}`; führen Sie alle Läufe einer Engine aus und starten Sie den Server dann mit der nächsten neu. Bei einem Worker-Lauf kommen seine Worker und die Obergrenze laufender Anfragen hinzu, zum Beispiel `{"PROVISA_WORKERS": "16", "PROVISA_REQUEST_THREADS": "2", "PROVISA_ENGINE": "pg"}`. `PROVISA_WORKERS` ist die Anzahl der Worker-Prozesse, und `PROVISA_REQUEST_THREADS` setzt `concurrency.request_threads`, die laufenden Anfragen, die jeder Worker gleichzeitig bearbeitet. Warten Sie, bis jeder Worker bedient (`/health` meldet `workers.ready` von `workers.expected`), bevor Sie den Lauf starten.
 
 ### 4. Den Bericht erstellen {: #4-build-the-report }
 
@@ -225,14 +225,14 @@ Ohne `--setup` enthält der Leitfaden nur die Tuning-Abschnitte. Mit `--setup` d
 
 Der Leitfaden beendet diesen Abschnitt mit einer Zeile, zum Beispiel: **12 physical cores, 24 worker processes, 2 in-flight requests per worker.** Darüber zeigt eine Tabelle jeden Transport und jede Quelle: den Anteil der Anfragen, die mittleren Felder, Filter, Zeilen und Joins, den Anteil der Cache-Treffer und die CPU, die eine Anfrage kostet.
 
-Eine Anfrage kostet bei einem Fehlgriff das Kostenmodell an den Mittelwerten ihrer Stellschrauben und bei einem Treffer die gemessenen Trefferkosten. Die Provisa-CPU eines Transports pro Sekunde, geteilt durch das, was ein physischer Kern leistet, ergibt seine physischen Kerne. Der Leitfaden addiert diese über die Transporte und rundet auf. Worker sind die Kerne mal die größte Worker-pro-Kern-Zahl, die einer der Transporte braucht. Die laufenden Anfragen pro Worker sind ebenso das Größte, was einer von ihnen braucht. Eine Einstellung bedient alle.
+Eine Anfrage kostet bei einem Fehlgriff das Kostenmodell bei den Mittelwerten der Last für Felder, Filter, Zeilen und Joins und bei einem Treffer die gemessenen Trefferkosten. Die Provisa-CPU eines Transports pro Sekunde, geteilt durch das, was ein physischer Kern leistet, ergibt seine physischen Kerne. Der Leitfaden addiert diese über die Transporte und rundet auf. Worker sind die Kerne mal die größte Worker-pro-Kern-Zahl, die einer der Transporte braucht. Die laufenden Anfragen pro Worker sind ebenso das Größte, was einer von ihnen braucht. Eine Einstellung bedient alle.
 
 Das Werkzeug dimensioniert nichts, was es nicht gemessen hat. Ein Teil der Last, für den die Läufe kein Modell haben, stoppt die Dimensionierung mit einer Meldung, die ihn nennt:
 
 - eine Engine, die die Läufe nicht gemessen haben
 - ein Transport ohne Worker-Läufe
 - eine Quelle ohne Kostenmodell auf diesem Transport
-- eine Stellschraube, die die Läufe nicht variiert haben (variieren Sie sie und führen Sie erneut aus)
+- einen Teil der Anfrage, den die Läufe nicht variiert haben (fügen Sie Läufe hinzu, die ihn variieren, und führen Sie erneut aus)
 - ein Routing-Hinweis (`direct` oder `federated`) an einer Quelle
 - eine andere Replikationseinstellung oder TTL als die gemessene
 - Cache-Treffer, wenn die Läufe keine Cache-Zahlen haben
@@ -245,7 +245,7 @@ Der Kapazitätsfaktor sind die Anfragen pro Sekunde, die ein physischer Kern lei
 
 ### Was eine Anfrage kostet {: #what-a-request-costs }
 
-Für jede Engine, jeden Transport und jede Quelle nebeneinander: die Grundkosten einer ungecachten Anfrage, die Kosten, die jedes Feld, jeder Filter, jede Zeile und jeder Join hinzufügt, und wie gut das Modell zu den Messungen passt (R², 1 ist eine perfekte Anpassung). Ein quellenübergreifender Join hat drei Kosten, je nachdem, wie seine beiden Enden gelesen werden: beide live, beide aus Replikaten oder eines von jedem. Ein Strich bedeutet, dass die Läufe diese Stellschraube nicht variiert haben. Läuft die Engine als eigener Server, gibt eine zweite Tabelle die CPU der Engine auf dieselbe Weise an, sodass eine Anfrage, die die Engine bedient, etwa ein quellenübergreifender Join, dort ihre Engine-Zeit zeigt. Anhand dieser Zahlen sehen Sie, was eine Änderung Ihrer Anfragen kosten würde, bevor Sie sie vornehmen. Zwei Felder mehr in jeder Anfrage fügen zum Beispiel das Doppelte der Kosten pro Feld hinzu.
+Für jede Engine, jeden Transport und jede Quelle nebeneinander: die Grundkosten einer ungecachten Anfrage, die Kosten, die jedes Feld, jeder Filter, jede Zeile und jeder Join hinzufügt, und wie gut das Modell zu den Messungen passt (R², 1 ist eine perfekte Anpassung). Ein quellenübergreifender Join hat drei Kosten, je nachdem, wie seine beiden Enden gelesen werden: beide live, beide aus Replikaten oder eines von jedem. Ein Strich bedeutet, dass die Läufe diesen Teil nicht variiert haben. Läuft die Engine als eigener Server, gibt eine zweite Tabelle die CPU der Engine auf dieselbe Weise an, sodass eine Anfrage, die die Engine bedient, etwa ein quellenübergreifender Join, dort ihre Engine-Zeit zeigt. Anhand dieser Zahlen sehen Sie, was eine Änderung Ihrer Anfragen kosten würde, bevor Sie sie vornehmen. Zwei Felder mehr in jeder Anfrage fügen zum Beispiel das Doppelte der Kosten pro Feld hinzu.
 
 ### Was die Funktionen von Provisa einer Abfrage hinzufügen {: #what-provisas-features-add-to-a-query }
 
@@ -284,8 +284,8 @@ Provisa führt eine Anweisung nur dann direkt auf ihrer Quelle aus, wenn sie jed
 |-------|------------|
 | eine Quelle | die Anweisung mehr als eine Quelle liest, außer sie teilen eine Datenbank und eine Anmeldung |
 | Dialekt | der Dialekt der Quelle ein Konstrukt der Anweisung nicht schreiben kann, einschließlich JSON-Pfadzugriff und einer SQL-Ausdrucksfunktion, die er nicht schreiben kann |
-| Zugriffspfad | der Quellentyp keinen direkten Treiber hat (MongoDB, Cassandra, Redis, Neo4j, SQLite, JDBC, Lakehouse, Kafka und einige andere) |
-| nicht erzwungen | eine Betreiber-Untergrenze eine Tabelle auf ein Replikat legt, die Anweisung gefakte Spalten liest oder einer der unten genannten Gründe zutrifft |
+| Zugriffspfad | der Quellentyp keinen direkten Treiber hat (MongoDB, Cassandra, Redis, Neo4j, JDBC, Lakehouse, Kafka und einige andere) |
+| nicht erzwungen | eine Betreiber-Untergrenze eine Tabelle auf ein Replikat legt, die Anweisung gefakte Spalten liest, eine SQLite-Datei entfernt liegt oder die Anweisung anders beantworten würde als die Engine, oder einer der unten genannten Gründe zutrifft |
 | vollständiger Datensatz | die Quelle einen Proxy hat und dieser den Lesevorgang nicht als vollständigen Datensatz der Tabelle planen kann |
 
 „Nicht erzwungen“ schlägt auch fehl, wenn eine materialisierte Sicht die Anweisung beantwortet, wenn die Anweisung geladene Zeilen liest und wenn eine Quelle auf dem Knoten, der die Anfrage bedient, keine direkte Verbindung hat. Ein Hinweis `route=engine` schickt sie ohne die Prüfungen an die Engine. Ein Hinweis `route=direct` versucht sie und wird mit Begründung ignoriert, wenn eine fehlschlägt.
@@ -295,6 +295,8 @@ Auf der Engine-Route führt die Engine die Anweisung über Zeilen aus, die sie g
 In einem Fall wird abgelehnt, statt eine Quelle ganz zu lesen. Eine reine Live-Quelle (heute Qdrant) hat kein Replikat. Wenn die Engine eine Anweisung über eine solche beantwortet, liest sie den Teil dieser Tabelle live und übergibt die Zeilen. Der Teil besteht aus den Spalten der Tabelle, den Bedingungen, die nur diese Tabelle betreffen (darunter ihre Zeilenregeln), und einer Ähnlichkeitssortierung mit ihrem `LIMIT`, wenn die Tabelle in ihrem `SELECT` allein gelesen wird. Ein Teil ohne Bedingung und ohne Top-k würde die ganze Tabelle lesen, ein Replikat unter anderem Namen. Provisa lehnt ihn ab und nennt die Tabelle. Fügen Sie eine Bedingung auf der Tabelle hinzu oder ein `LIMIT` mit einer Ähnlichkeitssortierung.
 
 #### Materialisierte Sichten {: #materialized-views }
+
+Eine materialisierte Sicht hilft am meisten bei einer einfachen Abfrage über einen teuren Join. Je komplexer die Abfrage von vornherein ist oder je mehr Governance ihr hinzufügt, desto unwahrscheinlicher passt sie zu einer Sicht. Eine Abfrage, die nicht passt, liest die Basistabellen.
 
 Provisa gleicht eine Sicht nach der Governance ab, auf der Anweisung, die bereits die Zeilenregeln und Maskierungen der Rolle trägt. Die eigenen Berechtigungen der Sicht werden nicht herangezogen. Eine Sicht bringt Geschwindigkeit, ohne zu ändern, was eine Rolle sieht.
 

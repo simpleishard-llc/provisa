@@ -24,6 +24,7 @@ import pytest
 
 import provisa.api.app as app_mod
 from provisa.core import env_changes, environments, request_context
+from provisa.core.pg_error import PostgresError
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
@@ -289,6 +290,122 @@ async def test_each_read_of_a_kept_merge_is_under_the_filter(writes):
     # Zone 1, which would match trip 2, is not read; zone 2 matches none.
     assert p.kept == [("upsert", []), ("upsert", [(2, 7)])]
     assert len(p.hook.asked) == 1
+
+
+def _source_rows(*rows: tuple[int, str | None]) -> str:
+    values = ", ".join(
+        f"({i}, {'CAST(NULL AS VARCHAR)' if v is None else repr(v)})" for i, v in rows
+    )
+    return f"(VALUES {values}) AS s(id, v)"
+
+
+def _merge(rows: str, *whens: str, on: str = "t.id = s.id") -> str:
+    return f"MERGE INTO s.trips AS t USING {rows} ON {on} {' '.join(whens)}"
+
+
+_TWO = _source_rows((1, "a"), (1, "b"), (2, "c"))
+_SET = "THEN UPDATE SET fare = 7"
+_ADD = "WHEN NOT MATCHED THEN INSERT (id, fare) VALUES (s.id, 7)"
+_TWICE = {
+    "updated twice": _merge(_TWO, f"WHEN MATCHED {_SET}"),
+    "deleted twice": _merge(_TWO, "WHEN MATCHED THEN DELETE"),
+    "updated, then deleted": _merge(
+        _TWO, f"WHEN MATCHED AND s.v = 'a' {_SET}", "WHEN MATCHED THEN DELETE"
+    ),
+    "beside an insert": _merge(_TWO, f"WHEN MATCHED {_SET}", _ADD),
+    "given two keys": _merge(
+        _TWO, "WHEN MATCHED THEN UPDATE SET id = CASE WHEN s.v = 'a' THEN 8 ELSE 9 END, fare = 7"
+    ),
+    "past a condition that is null": _merge(
+        _source_rows((1, None), (1, "b")),
+        "WHEN MATCHED AND s.v = 'b' THEN DELETE",
+        f"WHEN MATCHED {_SET}",
+    ),
+    "by two rows of a table": _merge("s.zones AS z", f"WHEN MATCHED {_SET}", on="t.id = 1"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sql", list(_TWICE.values()), ids=list(_TWICE))
+async def test_a_kept_merge_that_would_write_a_row_twice_is_refused(writes, sql):
+    """As PostgreSQL refuses it, with nothing kept."""
+    p = writes(None)
+    with pytest.raises(PostgresError) as refused:
+        await _direct(sql)
+    assert (refused.value.sqlstate, str(refused.value)) == (
+        "21000",
+        "MERGE command cannot affect row a second time",
+    )
+    assert p.kept == []
+
+
+_ONCE = {
+    "one row passes the condition": (
+        _merge(_TWO, f"WHEN MATCHED AND s.v <> 'b' {_SET}"),
+        [("upsert", [(1, 7), (2, 7)])],
+    ),
+    "an earlier clause does nothing": (
+        _merge(_TWO, "WHEN MATCHED AND s.v = 'b' THEN DO NOTHING", f"WHEN MATCHED {_SET}"),
+        [("upsert", [(1, 7), (2, 7)])],
+    ),
+    "nothing is done with a match": (
+        _merge(_TWO, "WHEN MATCHED THEN DO NOTHING", _ADD),
+        [("upsert", [])],
+    ),
+    "an earlier condition is null": (
+        _merge(
+            _source_rows((1, None), (2, "b")),
+            "WHEN MATCHED AND s.v = 'b' THEN DELETE",
+            f"WHEN MATCHED {_SET}",
+        ),
+        [("delete", [(2,)]), ("upsert", [(1, 7)])],
+    ),
+    "an earlier condition of an insert is null": (
+        _merge(
+            _source_rows((8, None), (9, "b")),
+            "WHEN NOT MATCHED AND s.v = 'b' THEN INSERT (id, fare) VALUES (s.id, 6)",
+            _ADD,
+        ),
+        [("upsert", [(9, 6)]), ("upsert", [(8, 7)])],
+    ),
+    "one source row writes each target row": (
+        _merge(_source_rows((2, "z")), f"WHEN MATCHED {_SET}", on="t.id <= s.id"),
+        [("upsert", [(1, 7), (2, 7)])],
+    ),
+    "two rows given one key": (
+        _merge(_source_rows((1, "a"), (2, "b")), "WHEN MATCHED THEN UPDATE SET id = 9, fare = 7"),
+        [("upsert", [(9, 7), (9, 7)])],
+    ),
+    "source rows that match nothing": (
+        _merge(_source_rows((8, "a"), (8, "b")), f"WHEN MATCHED {_SET}", _ADD),
+        [("upsert", []), ("upsert", [(8, 7), (8, 7)])],
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("sql", "kept"), list(_ONCE.values()), ids=list(_ONCE))
+async def test_a_kept_merge_that_writes_each_row_once_is_kept(writes, sql, kept):
+    p = writes(None)
+    result = await _direct(sql)
+    assert p.kept == kept
+    assert result.rowcount == sum(len(rows) for _op, rows in kept)
+
+
+@pytest.mark.asyncio
+async def test_the_source_rows_a_kept_merge_may_read_alone_are_counted(writes):
+    p = writes(_ZONE_B)
+    await _direct(_TWICE["by two rows of a table"])
+    assert p.kept == [("upsert", [(1, 7)])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", list(_SURFACES))
+async def test_every_surface_refuses_a_kept_merge_that_would_write_a_row_twice(writes, surface):
+    p = writes(None)
+    with pytest.raises(PostgresError, match="cannot affect row a second time"):
+        await _SURFACES[surface](_TWICE["updated twice"])
+    assert p.kept == []
 
 
 @pytest.mark.asyncio

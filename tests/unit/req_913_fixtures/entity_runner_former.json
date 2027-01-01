@@ -73,5 +73,9 @@
  ],
  "broker_prepare_duckdb": [
   "CREATE SCHEMA IF NOT EXISTS mat_store.\"org_acme_entities\""
+ ],
+ "held": [
+  "SELECT hub_key, size, size_limit, name, key_space, source_table, source_column, raw_value FROM \"s\".\"entity_held\" WHERE entity = 'comp''any' ORDER BY hub_key, key_space, raw_value",
+  "SELECT hub_key, size, size_limit, name, key_space, source_table, source_column, raw_value FROM \"s\".\"entity_held\" WHERE entity = 'comp''any' ORDER BY hub_key, key_space, raw_value"
  ]
 }

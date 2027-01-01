@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2465, REQ-2427: Ask your data, the agent Provisa ships: the question box with the domains, the
-// role and Strict at its foot, the example chips, the answer as a chart or a table with how it was
+// role and what answers may use at its foot, the example chips, the answer as a chart or a table with how it was
 // reached beside it, and one tab per language with its own state. Every part of it is a widget of
 // the layout, so what is drawn here is drawn for a copy of it too.
 
@@ -92,7 +92,7 @@ const LAYOUT = [
 ];
 
 let kept: Record<string, AgentValue>;
-let strictFixed: boolean;
+let choices: string[];
 let saved: Record<string, AgentValue>[];
 let refusal: string | null;
 let pages: number;
@@ -104,13 +104,13 @@ const page = () => {
     options,
     default: byDefault,
     setter: "person",
-    fixed: name === "strict" && strictFixed,
-    value: name === "strict" && strictFixed ? true : (kept[name] ?? byDefault),
+    fixed: false,
+    value: kept[name] ?? byDefault,
   });
   return {
     settings: [
       setting("domains", "domains", DOMAINS, DOMAINS),
-      setting("strict", "boolean", true, []),
+      setting("strict", "choice", "api", choices),
       setting("languages", "choices", LANGUAGES, LANGUAGES),
     ],
     page: "own",
@@ -181,6 +181,7 @@ const how = (over: object = {}) => ({
       right: { table: "users", column: "id" },
     },
   ],
+  left_out: [],
   terms: [],
   by_name_only: false,
   model_input: {
@@ -289,10 +290,15 @@ function open() {
   return render(tree(), { initialEntries: [`/agents/${NAME}`] });
 }
 
+/** The one place to type: the question box, and the conversation's own once there is one. */
+const prompt = () =>
+  screen.queryByTestId("agent-question") ??
+  within(screen.getByTestId("agent-conversation")).getByRole("textbox");
+
 async function askFor(text: string): Promise<Turn> {
   const before = turns.length;
-  await userEvent.type(await screen.findByTestId("agent-question"), text);
-  await userEvent.click(screen.getByTestId("agent-ask"));
+  await screen.findByTestId("agent-results");
+  await userEvent.type(prompt(), `${text}{Enter}`);
   await waitFor(() => expect(turns).toHaveLength(before + 1));
   return turns[before];
 }
@@ -318,7 +324,7 @@ beforeEach(() => {
   removeStored("nl-language");
   idb.clear();
   kept = {};
-  strictFixed = false;
+  choices = ["api", "sql_cypher", "any_join"];
   saved = [];
   refusal = null;
   pages = 0;
@@ -332,7 +338,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("the question box", () => {
-  it("holds the domains, the role, Strict, the languages and the send button", async () => {
+  it("holds the domains, the role, what answers may use, the languages and the send button", async () => {
     open();
     expect(await screen.findByRole("heading", { name: "Ask your data" })).toBeInTheDocument();
     const box = within(screen.getByTestId("agent-question-box"));
@@ -365,53 +371,55 @@ describe("the question box", () => {
 
   it("keeps a setting apart from the others, which follow the agent", async () => {
     open();
-    await userEvent.click(await screen.findByTestId("agent-value-strict"));
-    await waitFor(() => expect(saved).toEqual([{ strict: false }]));
-    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).not.toBeChecked());
+    const choice = await screen.findByTestId("agent-value-strict");
+    expect(choice).toHaveValue("API");
+    await userEvent.click(choice);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "SQL / Cypher, any join", hidden: true }),
+    );
+    await waitFor(() => expect(saved).toEqual([{ strict: "any_join" }]));
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-value-strict")).toHaveValue("SQL / Cypher, any join"),
+    );
     await userEvent.click(screen.getByTestId("agent-value-languages"));
     await userEvent.click(await screen.findByTestId("agent-value-languages-grpc"));
     await waitFor(() =>
       expect(saved.at(-1)).toEqual({
-        strict: false,
+        strict: "any_join",
         languages: LANGUAGES.filter((l) => l !== "grpc"),
       }),
     );
   });
 
-  it("holds Strict on for a role that may only use approved relationships, and says so", async () => {
-    strictFixed = true;
-    kept = { strict: false }; // the person last chose non-strict, as another role
+  it("offers any join only to a role that may bypass approved relationships", async () => {
+    choices = ["api", "sql_cypher"];
     open();
-    const strict = await screen.findByTestId("agent-value-strict");
-    expect(strict).toBeChecked();
-    expect(strict).toBeDisabled();
-    await userEvent.hover(strict.closest("span") as HTMLElement);
-    expect(await screen.findByText("This role may only use approved relationships")).toBeTruthy();
+    await userEvent.click(await screen.findByTestId("agent-value-strict"));
+    const offered = await screen.findAllByRole("option", { hidden: true });
+    expect(offered.map((o) => o.textContent)).toEqual(["API", "SQL / Cypher"]);
   });
 
-  it("is free for a role that may bypass the relationship guard, from the person's own choice", async () => {
-    kept = { strict: false }; // the person last chose non-strict
+  it("is the person's own choice, left out once it is back at the agent's own", async () => {
+    kept = { strict: "any_join" };
     open();
-    const strict = await screen.findByTestId("agent-value-strict");
-    expect(strict).not.toBeChecked();
-    expect(strict).not.toBeDisabled();
-    await userEvent.click(strict);
-    // Back at its default, the choice is left out and follows the agent.
+    const choice = await screen.findByTestId("agent-value-strict");
+    expect(choice).toHaveValue("SQL / Cypher, any join");
+    await userEvent.click(choice);
+    await userEvent.click(await screen.findByRole("option", { name: "API", hidden: true }));
     await waitFor(() => expect(saved).toEqual([{}]));
-    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toBeChecked());
+    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toHaveValue("API"));
   });
 
-  it("takes Strict as the roles now acted as hold it", async () => {
+  it("offers what the roles now acted as may use", async () => {
     const { rerender } = open();
-    const free = await screen.findByTestId("agent-value-strict");
-    expect(free).not.toBeDisabled();
+    await screen.findByTestId("agent-value-strict");
     expect(pages).toBe(1);
-    strictFixed = true;
+    choices = ["api", "sql_cypher"];
     acting.roles = "analyst";
     rerender(tree());
     await waitFor(() => expect(pages).toBe(2));
-    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toBeDisabled());
-    expect(screen.getByTestId("agent-value-strict")).toBeChecked();
+    await userEvent.click(screen.getByTestId("agent-value-strict"));
+    await waitFor(() => expect(screen.getAllByRole("option", { hidden: true })).toHaveLength(2));
   });
 
   it("asks as the selected set of roles, in the header alone", async () => {
@@ -429,7 +437,7 @@ describe("the question box", () => {
     await userEvent.type(input, "pets{Enter}");
     await waitFor(() => expect(turns).toHaveLength(1));
     expect(turns[0].body.messages.at(-1)!.content).toBe("pets");
-    expect(input).toHaveValue("");
+    expect(prompt()).toHaveValue("");
   });
 
   it("sends on Cmd or Ctrl+Enter, once", async () => {
@@ -461,7 +469,9 @@ describe("the question box", () => {
     await userEvent.click(await screen.findByRole("button", { name: EXAMPLES[1] }));
     await waitFor(() => expect(turns).toHaveLength(1));
     expect(turns[0].body.messages.at(-1)!.content).toBe(EXAMPLES[1]);
-    expect(screen.getByTestId("agent-question")).toHaveValue("something else");
+    // In the conversation's box, the one place to type now.
+    expect(screen.queryByTestId("agent-question")).not.toBeInTheDocument();
+    expect(prompt()).toHaveValue("something else");
   });
 });
 
@@ -549,7 +559,7 @@ describe("the answer", () => {
 
   it("keeps the asked question as its title while the next is typed", async () => {
     await askedAnd("pets", PETS);
-    await userEvent.type(screen.getByTestId("agent-question"), "and owners");
+    await userEvent.type(prompt(), "and owners");
     expect(screen.getByTestId("agent-answer-title")).toHaveTextContent(/^Pets$/);
   });
 
@@ -691,11 +701,11 @@ describe("the kept conversation", () => {
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.getByTestId("agent-queries")).toHaveTextContent("sql query");
     // A question typed and not sent is there again with the answer.
-    await userEvent.type(screen.getByTestId("agent-question"), "how many pets");
+    await userEvent.type(prompt(), "how many pets");
     second.unmount();
     const third = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
-    expect(screen.getByTestId("agent-question")).toHaveValue("how many pets");
+    expect(prompt()).toHaveValue("how many pets");
     await userEvent.click(screen.getByTestId("agent-new-conversation"));
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toBeNull());
     third.unmount();
@@ -742,19 +752,19 @@ describe("the page as it was left", () => {
   it("is set aside for the tour's answer and put back after it", async () => {
     const own = await askedAnd("how many owners", BY_USER);
     await waitFor(async () => expect(await readBulk(conversationKey(NAME))).toHaveLength(2));
-    await userEvent.type(screen.getByTestId("agent-question"), "and pets");
+    await userEvent.type(prompt(), "and pets");
     own.unmount();
     showDemoAnswer();
     const tour = open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent(
       "How many pets per species",
     );
-    expect(screen.getByTestId("agent-question")).toHaveValue("");
+    expect(prompt()).toHaveValue("");
     tour.unmount();
     await restoreOwnAnswer();
     open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
-    expect(screen.getByTestId("agent-question")).toHaveValue("and pets");
+    expect(prompt()).toHaveValue("and pets");
   });
 });
 
@@ -768,8 +778,8 @@ describe("a turn left unfinished", () => {
     open();
     expect(await screen.findByTestId("agent-answer-title")).toHaveTextContent("How many owners");
     expect(screen.queryByLabelText("Working")).not.toBeInTheDocument();
-    await userEvent.type(screen.getByTestId("agent-question"), "pets");
-    expect(screen.getByTestId("agent-ask")).not.toBeDisabled();
+    await userEvent.type(prompt(), "pets");
+    expect(screen.getByTestId("chat-panel-send")).not.toBeDisabled();
   });
 });
 
@@ -888,6 +898,32 @@ describe("how this was answered", () => {
       joins: [{ left: { table: "a", column: null }, right: { table: "b", column: null } }],
     });
     expect(fact("joins")).toHaveTextContent("a and b, by a condition other than equal columns");
+  });
+
+  it("lists at the table the served columns the answer leaves out, and none when there are none", async () => {
+    await answeredHow();
+    expect(screen.queryByTestId("agent-columns-left-out")).not.toBeInTheDocument();
+    screen.getByTestId("agent-new-conversation").click();
+    await waitFor(() => expect(screen.queryByTestId("nl-how")).toBeNull());
+    await answerAgain({
+      left_out: [{ table: "employees", columns: ["department", "hire_date", "ssn"] }],
+    });
+    const card = screen.getByTestId("agent-result-answer");
+    expect(within(card).getByTestId("agent-columns-left-out")).toHaveTextContent(
+      "Columns not shown: department, hire_date, and ssn",
+    );
+  });
+
+  it("names the table of each column left out where the answer shows several", async () => {
+    await answeredHow({
+      left_out: [
+        { table: "employees", columns: ["ssn"] },
+        { table: "shifts", columns: ["id", "starts"] },
+      ],
+    });
+    expect(screen.getByTestId("agent-columns-left-out")).toHaveTextContent(
+      "Columns not shown: employees (ssn) and shifts (id, starts)",
+    );
   });
 
   it("counts the rows the agent read to write its answer", async () => {

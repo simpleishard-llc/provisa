@@ -24,7 +24,7 @@ from chdb.session import Session
 import provisa.api.app as app_mod
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.pgwire import _pipeline
-from provisa.transpiler.clickhouse_column_lists import placed
+from provisa.transpiler.clickhouse_column_lists import outputs_named, placed
 from provisa.transpiler.function_macros import RowRefused
 from tests.unit import test_governed_relation_source_name as source
 from tests.unit import test_rule_column_list_names as names
@@ -167,3 +167,50 @@ def test_a_list_that_leaves_two_columns_one_name_is_refused():
     )
     with pytest.raises(RowRefused, match="two columns named 'i'"):
         placed(tree)
+
+
+_JOINED = "FROM s.trips t JOIN s.zones z ON z.id = t.id"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sql", "columns", "rows"),
+    [
+        (f"SELECT v.id FROM (SELECT z.id {_JOINED}) v WHERE v.id = 2", ["id"], [[2]]),
+        (
+            f"WITH v AS (SELECT z.*, t.fare {_JOINED}) SELECT v.id, v.name, v.fare FROM v"
+            " WHERE v.id = 2",
+            ["id", "name", "fare"],
+            [[2, "b", 20]],
+        ),
+        (
+            "SELECT v.id FROM (SELECT t.id FROM s.trips t LEFT JOIN s.zones z USING (id)) v"
+            " WHERE v.id = 2",
+            ["id"],
+            [[2]],
+        ),
+        (
+            f"SELECT v.id FROM (SELECT z.id {_JOINED} UNION ALL SELECT 7) v WHERE v.id > 6",
+            ["id"],
+            [[7]],
+        ),
+    ],
+)
+async def test_a_column_of_a_join_is_read_by_its_own_name(
+    monkeypatch, clickhouse, sql, columns, rows
+):
+    assert await _given(monkeypatch, clickhouse, sql) == (columns, rows)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Two outputs of one name, which nothing can read; the merged column of an outer join.
+        f"SELECT * FROM (SELECT z.id, t.id {_JOINED}) AS v",
+        "SELECT * FROM (SELECT z.id, id AS k FROM s.t AS t LEFT JOIN s.z AS z USING (id)) AS v",
+        f"SELECT z.id {_JOINED}",
+    ],
+)
+def test_an_output_a_name_could_not_tell_apart_is_left(sql):
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert outputs_named(tree.copy()) == tree

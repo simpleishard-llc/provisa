@@ -64,6 +64,8 @@ export interface ErdPanelProps {
   onArrange?: () => void;
   // REQ-2189: set to a reader of the diagram's places, for a save; null before the canvas is.
   placesRef?: MutableRefObject<(() => ErdPlaces | null) | null>;
+  /** What `placesRef` reads changed. Kept stable. */
+  onPlaces?: () => void;
   // REQ-2189: the Layout menu, first in the bar.
   layoutMenu?: ReactNode;
   // REQ-2189: drawn over the canvas (the tables new since the layout was saved).

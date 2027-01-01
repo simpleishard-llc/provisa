@@ -44,7 +44,7 @@ from provisa.core.schema_org import (
     glossary_terms,
 )
 from provisa.reference_library import graph, library, retrieve, store, terms
-from provisa.vector.text_search import NOT_READY
+from provisa.vector.text_search import NOT_READY, cosine
 from tests.unit.library_sections_double import caller_library, sections_of
 
 
@@ -375,7 +375,7 @@ async def test_a_reached_term_offers_at_most_two_of_its_passages_nearest_the_que
         # each of the account rules' four passages is a section of its own
         bodies = {(r[1], r[2]): r[5] for r in await sections_of(conn, None)}
         scored = sorted(
-            (-retrieve.cosine(_vector(question), _float4(_vector(bodies[(ids["rules"], o)]))), o)
+            (-cosine(_vector(question), _float4(_vector(bodies[(ids["rules"], o)]))), o)
             for o in (0, 1, 2, 3)
         )
         nearest = [(ids["rules"], o) for _, o in scored if (ids["rules"], o) not in given]
@@ -997,8 +997,8 @@ async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_r
     and the suspicious activity report's opening section (1020.320(a), a whole section since
     passages are searched as the sections the domains' tables hold, REQ-2282). Why the bank must
     file it is in none of them: the pattern is structuring (1010.100(xx)), which 1010.314
-    prohibits. Nearness reaches the definition only as a neighbour of the aggregation rule and the
-    prohibition not at all. The glossary relates deposits under the threshold to structuring and
+    prohibits. Nearness, each section ranked by its best chunk (REQ-427), reaches neither. The
+    glossary relates deposits under the threshold to structuring and
     structuring to the suspicious activity report, so the walk reaches both, and the report's
     filing procedures beside them."""
     async with db.acquire() as conn:
@@ -1012,14 +1012,10 @@ async def test_graph_retrieval_finds_structuring_where_nearness_finds_only_the_r
         sar = cited["1020.320 (a) General. (1) Every bank shall file"]
         filing = cited["1020.320 (b) Filing procedures"]
 
-        # Nearness alone gives the report's opening section; of the structuring passages, never the
-        # prohibition, and the definition only as a neighbour of a passage nearest the question.
+        # Nearness alone gives the report's opening section and neither structuring passage.
         assert sar in _keys(by_passage[:5])
         assert prohibition not in _keys(by_passage)
-        assert definition not in _keys(by_passage[:5])
-        assert [c.reached for c in by_passage if (c.document_id, c.ordinal) == definition] == [
-            "near passage 1 in '§ 1010.313 Aggregation.'"
-        ]
+        assert definition not in _keys(by_passage)
 
         # Graph retrieval gives each, labelled with the glossary path that reached it, beside the
         # question's own passages, which it keeps.

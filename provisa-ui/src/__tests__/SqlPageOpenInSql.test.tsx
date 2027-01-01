@@ -16,6 +16,10 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { useNavigate } from "react-router-dom";
 import { renderWithProviders } from "../test-utils/render";
 
+vi.mock("../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/favorites")>()),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] })),
+}));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ role: { id: "org_admin" }, selectedRoles: [{ id: "org_admin" }] }),
 }));
@@ -70,7 +74,12 @@ describe("SqlPage — Open in SQL", () => {
     localStorage.clear();
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ columns: [], rows: [] }), { status: 200 })),
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ columns: [], rows: [], choices: ["api", "sql_cypher"] }), {
+            status: 200,
+          }),
+      ),
     );
   });
 

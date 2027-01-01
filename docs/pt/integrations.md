@@ -88,9 +88,40 @@ jdbc:provisa:https://<host>
 jdbc:provisa://<host>:8001
 ```
 
-A segunda forma é HTTP sem criptografia. Sem porta na URL, o driver supõe que o Flight está em 8815. Com uma URL https, a conexão Flight também usa TLS, e o driver verifica o certificado e o nome de host do servidor.
+A segunda forma é HTTP sem criptografia. Sem porta na URL, o driver supõe que o Flight está em 8815.
+
+| Propriedade | Padrão | Descrição |
+| ----------- | --------- | ------------- |
+| `user`, `password` | nenhum | O seu login do Provisa |
+| `role` | nenhum | A função com a qual agir; omita-a para que o Provisa derive a função da sua identidade |
+| `flight_port` | a porta ao lado da porta HTTP | A porta do Arrow Flight. Defina-a quando a URL nomear uma porta como 443 |
+| `flight_tls` | segue a URL | Se o Flight usa TLS, `true` ou `false`; uma URL https significa TLS |
+
+Defina `role`, `flight_port` e `flight_tls` como propriedades de conexão ou na URL: `jdbc:provisa:https://<host>:443?flight_port=8815`.
 
 A autenticação usa as propriedades JDBC padrão `user` / `password`. O driver as troca por um token de sessão e o envia em cada requisição; um login recusado faz a conexão falhar com o status e o motivo do servidor. O Provisa deriva a função da identidade que fez login. A propriedade opcional `role` (ou `?role=` na URL) pede para agir como uma função que o usuário tem, ou um conjunto delas separado por vírgulas; uma função que o usuário não tem é recusada. Em uma implantação sem provedor de autenticação não há login, e o nome de usuário é tomado como a função solicitada.
+
+### Flight sobre TLS {: #flight-over-tls }
+
+O seu token de sessão trafega pela conexão Flight, por isso o driver criptografa essa conexão sempre que a URL é https. Ele verifica o certificado e o nome de host do servidor antes de enviar qualquer outra coisa.
+
+Se o certificado não passar na verificação, ou a porta do Flight não servir TLS, a abertura da conexão falha com o motivo. O driver não tenta de novo sem TLS. Se nada estiver escutando na porta do Flight, as consultas vão para o endereço https.
+
+Defina `flight_tls=false` quando uma API https estiver na frente de uma porta do Flight sem criptografia em uma rede privada, ou `flight_tls=true` quando só a porta do Flight servir TLS.
+
+Um servidor cujo certificado vem de uma autoridade privada, ou é autoassinado, precisa que essa autoridade esteja no repositório de confiança do runtime Java em que a sua ferramenta roda. Importe-a para um repositório de confiança:
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+Depois nomeie o repositório nas opções Java da sua ferramenta. Um único repositório cobre o login e o Flight, e toma o lugar da lista de autoridades públicas do próprio runtime:
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### Configuração de Ferramenta de BI {: #bi-tool-setup }
 
@@ -127,7 +158,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -140,6 +171,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 Veja [docs/python-client.md](python-client.md) para a referência completa incluindo DB-API 2.0, dialeto SQLAlchemy, e ADBC.
+
+### Cypher
+
+As mesmas chamadas aceitam Cypher. [Exportar resultados Cypher grandes com Arrow Flight](cypher-over-flight.md) trata do comando mágico do notebook, dos parâmetros de consulta, dos tickets brutos, da leitura lote a lote e da aparência de um nó ou caminho no Arrow.
 
 ### Python (PyArrow bruto) {: #python-raw-pyarrow }
 
@@ -292,8 +327,6 @@ subgraphs:
       subgraph_url: http://provisa:8001/data/graphql
 ```
 
-Rode `rover supergraph compose --config supergraph.yaml` para gerar o esquema do supergraph.
-
 As requisições do router ao Provisa carregam as credenciais da função declarada. Com a autenticação desabilitada, o cabeçalho `X-Provisa-Role` a seleciona; no `router.yaml` do router:
 
 ```yaml
@@ -305,6 +338,8 @@ headers:
             name: x-provisa-role
             value: partner
 ```
+
+Execute `rover supergraph compose --config supergraph.yaml` para gerar o esquema do supergraph.
 
 ### Entidades {: #entities }
 

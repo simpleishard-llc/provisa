@@ -270,7 +270,8 @@ async def test_convert_answers_the_reported_statement_on_every_surface(monkeypat
         body = await api._convert(client, _REPORTED)
     assert set(body) == {"graphql", "rest", "jsonapi", "grpc", "mcp", "cypher", "sparql"}
     for surface, answer in body.items():
-        assert answer["query"] or (answer["clause"] and answer["reason"]), (surface, answer)
+        # A refusal says why; its clause is null where the whole statement is the reason.
+        assert answer["query"] or answer["reason"], (surface, answer)
     _same_rows(_REPORTED, body["cypher"]["query"], con, demo.lm, demo.ctx)
 
 

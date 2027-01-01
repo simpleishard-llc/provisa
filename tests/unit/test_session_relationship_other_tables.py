@@ -65,7 +65,7 @@ def _junction(rel_type: str, source: str, target: str) -> RelationshipMapping:
 def _session(monkeypatch, *, foreign_key: bool = False) -> Session:
     has = _junction("HAS", "A", "B")
     if foreign_key:
-        has = RelationshipMapping("HAS", "A", "B", "b_id", "id", "has")
+        has = RelationshipMapping("HAS", "A", "B", "b_id", "id", "has", registered=True)
     rels = [has, _junction("SITS", "A", "B"), _junction("SITS", "B", "C")]
     s = Session(monkeypatch, _MODEL, relationships=rels)
     for r in rels:
@@ -229,11 +229,28 @@ def test_between_its_own_tables_it_is_the_junctions_row(monkeypatch, verb, made)
     assert _held(s, "has_a_b") == [(1, 1, 2020), (2, 2, None)]
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "MATCH (a:A {id: 2}), (b:B {id: 2}) MERGE (a)-[r:HAS]->(b) RETURN type(r) AS t",
+        "MERGE (a:A {id: 2}) ON MATCH SET a.name = 'z' RETURN a.name AS n",
+    ],
+)
+def test_a_merge_the_governed_path_takes_whole_is_left_to_it_with_its_return(
+    monkeypatch, statement
+):
+    s = _session(monkeypatch)
+    made = asyncio.run(seam.write(statement, {}, s.model, s.session, s.state, s.read, s.write))
+    assert made is None
+    assert s.sent == []
+
+
 @pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
-def test_a_foreign_keys_is_refused_by_name(monkeypatch, verb):
+def test_a_foreign_keys_is_its_rows_key_column(monkeypatch, verb):
     s = _session(monkeypatch, foreign_key=True)
-    with pytest.raises(CypherWriteParseError, match="HAS is derived from a foreign key"):
-        _do(s, f"MATCH (a:A {{id: 2}}), (b:B {{id: 2}}) {verb} (a)-[:HAS]->(b)")
+    assert not _do(s, f"MATCH (a:A {{id: 2}}), (b:B {{id: 2}}) {verb} (a)-[:HAS]->(b)")
+    assert _held(s, "a") == [(1, "a1", 1), (2, "a2", 2)]
+    assert store.graph(s.session).empty
 
 
 @pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
@@ -294,16 +311,15 @@ def test_the_row_matched_decides_an_end_of_no_one_label(monkeypatch, verb):
     assert store.graph(s.session).type_counts == {"HAS": 1}
 
 
-def test_a_row_that_is_a_foreign_keys_refuses_the_statement_before_it_writes(monkeypatch):
+def test_a_row_that_is_a_foreign_keys_is_its_key_column_and_the_other_the_sessions(monkeypatch):
     s = _session(monkeypatch, foreign_key=True)
-    with pytest.raises(CypherParseError, match="HAS is derived from a foreign key"):
-        _do(
-            s,
-            "MATCH (a:A {id: 2}), (x) WHERE x.name IN ['b2', 'c1'] "
-            "CREATE (:B {id: 9, name: 'b9'}), (a)-[:HAS]->(x)",
-        )
-    assert s.sent == []
-    assert store.graph(s.session).empty
+    _do(
+        s,
+        "MATCH (a:A {id: 2}), (x) WHERE x.name IN ['b2', 'c1'] CREATE (a)-[:HAS]->(x)",
+    )
+    assert _held(s, "a") == [(1, "a1", 1), (2, "a2", 2)]
+    assert store.graph(s.session).type_counts == {"HAS": 1}
+    assert _pairs(s, "MATCH (:A {id: 2})-[:HAS]->(x) RETURN x.name AS x") == [("b2",), ("c1",)]
 
 
 @pytest.mark.parametrize("verb", ["CREATE", "MERGE"])
@@ -372,13 +388,13 @@ def test_merges_of_both_kinds_are_done_one_at_a_time(monkeypatch):
     assert store.graph(s.session).type_counts == {"HAS": 1}
 
 
-def test_merges_of_both_kinds_with_a_foreign_keys_write_nothing(monkeypatch):
+def test_merges_of_both_kinds_with_a_foreign_keys_are_done_one_at_a_time(monkeypatch):
     s = _session(monkeypatch, foreign_key=True)
-    with pytest.raises(CypherParseError, match="HAS is derived from a foreign key"):
+    for _ in range(2):
         _do(
             s,
             "MERGE (a:A {id: 8, name: 'a8'}) MERGE (b:B {id: 2}) MERGE (c:C {id: 2}) "
             "MERGE (a)-[:HAS]->(c) MERGE (a)-[:HAS]->(b)",
         )
-    assert s.sent == []
-    assert store.graph(s.session).empty
+    assert _held(s, "a") == [(1, "a1", 1), (2, "a2", None), (8, "a8", 2)]
+    assert store.graph(s.session).type_counts == {"HAS": 1}

@@ -68,7 +68,7 @@ async def domains_involved(conn: "Connection", payload: dict) -> frozenset[str]:
 
     domains: set[str] = set()
     for name in tables_named(payload):
-        row = await table_repo.find_by_table_name(conn, name)
+        row = await table_repo.find_named_or_numbered(conn, name)
         if row is not None:
             domains.add(row["domain_id"])
     return frozenset(domains)

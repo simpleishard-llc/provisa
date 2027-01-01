@@ -107,6 +107,7 @@ async def test_the_engine_reads_only_the_rows_that_pass_it():
 
     engine = SimpleNamespace(
         execute_engine_stream=execute_engine_stream,
+        engine=SimpleNamespace(catalog_qualified=True),
         bound=lambda tree, values: physical_bound(tree, values, "duckdb"),
     )
     source = EngineTableSource(

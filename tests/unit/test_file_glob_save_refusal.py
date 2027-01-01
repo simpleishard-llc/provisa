@@ -38,7 +38,7 @@ def test_no_refusal_without_a_glob(monkeypatch):
 def test_differing_files_are_refused_by_name(tmp_path, monkeypatch):
     (tmp_path / "a.csv").write_text("id,name\n1,x\n")
     (tmp_path / "b.csv").write_text("id,name,extra\n2,y,z\n")
-    _patch_source(monkeypatch, {"type": "files", "path": str(tmp_path / "a.csv")})
+    _patch_source(monkeypatch, {"type": "files", "path": str(tmp_path)})
     r = asyncio.run(table_file_glob_refusal(_Conn(None), _model("*.csv")))
     assert r is not None and r.success is False
     assert r.code == "schema.file_columns_differ"
@@ -48,7 +48,7 @@ def test_differing_files_are_refused_by_name(tmp_path, monkeypatch):
 def test_matching_files_pass(tmp_path, monkeypatch):
     (tmp_path / "a.csv").write_text("id,name\n1,x\n")
     (tmp_path / "b.csv").write_text("id,name\n2,y\n")
-    _patch_source(monkeypatch, {"type": "files", "path": str(tmp_path / "a.csv")})
+    _patch_source(monkeypatch, {"type": "files", "path": str(tmp_path)})
     assert asyncio.run(table_file_glob_refusal(_Conn(None), _model("*.csv"))) is None
 
 

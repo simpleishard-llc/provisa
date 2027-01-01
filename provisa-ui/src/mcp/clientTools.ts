@@ -20,6 +20,14 @@ import {
   type PresentChoiceRequest,
 } from "../../packages/agent-react/src/index";
 import { readBack } from "./readBack";
+import {
+  mutationChanges,
+  outcomeUnasked,
+  refusalIn,
+  requestChange,
+  type Change,
+  type RefusedChanges,
+} from "./refusedChanges";
 import { readScreen } from "./screenState";
 import { parseUiActions, runUiActions } from "./uiActions";
 
@@ -60,10 +68,11 @@ export interface ClientToolContext {
   runMutation: (name: string, variables: Record<string, unknown>) => Promise<ClientToolResult>;
   // REQ-2114: any admin mutation, sent by the user's own Apollo session; and a file the user
   // chooses for a route that uploads one (null when they cancel).
-  runAdminMutation: (
-    mutation: string,
-    variables: Record<string, unknown>,
-  ) => Promise<ClientToolResult>;
+  runAdminMutation: (mutation: string, variables: Record<string, unknown>) => Promise<AdminAnswer>;
+  /** REQ-2114: the changes the server refused since the person's last question. */
+  refusals: RefusedChanges;
+  /** The sentence a corrected change is confirmed with, saying why the last one was refused. */
+  refusedBefore: (reason: string) => string;
   chooseFile: (prompt: string) => Promise<File | null>;
   // A change admin_request sent to `path`, whatever its outcome: the screens showing what it may
   // have changed read again, as after a person's edit (pollyWrites.ts).
@@ -72,6 +81,19 @@ export interface ClientToolContext {
   // answer — the same pause-the-loop-and-wait pattern `confirm` already uses for refresh_mv.
   presentChoice: (req: PresentChoiceRequest) => Promise<ChoiceAnswer>;
 }
+
+/** What a mutation sent as the user answered. `data`: its answer, each mutation's under its name. */
+export interface AdminAnswer extends ClientToolResult {
+  data?: Record<string, unknown> | null;
+}
+
+/** What a change proposed again as it was refused answers: it is not put to the person. */
+const notAskedAgain = (reason: string): ClientToolResult => ({
+  success: false,
+  message:
+    `Not put to the user again: this same change was refused. ${reason} Correct what the reason ` +
+    "names and propose the corrected change, or say what was refused and why.",
+});
 
 const CHANGE_TITLES = { makeChange: "Make this change?", sendRequest: "Send this request?" };
 
@@ -96,14 +118,80 @@ async function adminRequest(
   if (!path.startsWith("/") || path.startsWith("//"))
     return { success: false, message: "admin_request: 'path' must start with /" };
   if (method === "GET") return send(path, { method });
-  const change = await prepareChange(method, path, input, ctx);
+  // A file is chosen as it is sent, so an upload is never the same request.
+  const asked = requestChange(method, path, input.upload === true ? {} : pick(input));
+  const change = await prepareChange(method, path, input, asked, ctx);
   if ("cancelled" in change) return { success: false, message: change.cancelled };
+  if ("repeated" in change) return notAskedAgain(change.repeated);
   try {
-    return await send(change.path, change.init);
+    const { refusal, ...result } = await sendChange(change.path, change.init);
+    if (refusal === undefined) return result; // not known to be refused or made
+    ctx.refusals.answered([asked], [refusal]);
+    return refusal === null ? result : { ...result, success: false, refused: refusal };
   } finally {
     // Sent, whatever its outcome: what it may have changed is read again, as after a person's edit.
     ctx.changed(change.path);
   }
+}
+
+/** What of `input` a request to a route sends. */
+const pick = ({ body, archive }: Record<string, unknown>) => ({ body, archive });
+
+/** Send a change, and say why it was refused: null when it was made, none when the server failed
+ *  before it could say. */
+async function sendChange(
+  path: string,
+  init: RequestInit,
+): Promise<ClientToolResult & { refusal?: string | null }> {
+  const res = await fetch(path, init);
+  const said = await res.clone().text();
+  const result = await answered(path, res);
+  if (res.status >= 500) return result;
+  const json = (res.headers.get("content-type") ?? "").includes("json") && said !== "";
+  const body: unknown = json ? JSON.parse(said) : said;
+  if (res.ok) return { ...result, refusal: refusalIn(body) };
+  // A route states its reason as `detail`; one that states it otherwise is told as it answered.
+  const detail = body !== null && typeof body === "object" && "detail" in body && body.detail;
+  const reason = typeof detail === "string" ? detail : said;
+  return { ...result, refusal: (reason || result.message).slice(0, ANSWER_LIMIT) };
+}
+
+/** That a change like `changes` was refused and why, for the dialog of the one correcting it. */
+function correction(changes: Change[], ctx: ClientToolContext): Pick<ConfirmRequest, "refused"> {
+  const reason = ctx.refusals.correcting(changes);
+  return reason === undefined ? {} : { refused: ctx.refusedBefore(reason) };
+}
+
+/** What a mutation sent as the user came to. A refusal is one whether it is an error of the API or
+ *  an answer whose success is false. */
+function madeOrRefused(
+  changes: Change[],
+  { data, ...result }: AdminAnswer,
+  ctx: ClientToolContext,
+): ClientToolResult {
+  if (result.refused !== undefined) {
+    ctx.refusals.answered(
+      changes,
+      changes.map(() => result.refused!),
+    );
+    return result;
+  }
+  if (!result.success) return result; // it did not reach the server, or got no answer
+  const answers = changes.map(({ answeredAs }) => data?.[answeredAs]);
+  if (answers.some(outcomeUnasked)) {
+    return {
+      success: false,
+      message:
+        "The mutation did not select success, message and code, so whether the change was made " +
+        "is not known. Read what is there now before proposing anything.",
+    };
+  }
+  const refusals = answers.map(refusalIn);
+  ctx.refusals.answered(changes, refusals);
+  const reasons = refusals.filter((reason) => reason !== null);
+  if (reasons.length === 0) return result;
+  const refused = reasons.join(" ");
+  return { success: false, message: `Refused: ${refused}\n${result.message}`, refused };
 }
 
 /** A change admin_request sends, once the user confirmed it and chose any file it uploads. */
@@ -111,8 +199,11 @@ async function prepareChange(
   method: string,
   path: string,
   input: Record<string, unknown>,
+  asked: Change,
   ctx: ClientToolContext,
-): Promise<{ path: string; init: RequestInit } | { cancelled: string }> {
+): Promise<{ path: string; init: RequestInit } | { cancelled: string } | { repeated: string }> {
+  const repeated = input.upload === true ? null : ctx.refusals.repeated([asked]);
+  if (repeated !== null) return { repeated };
   const summary = String(input.summary ?? "");
   const body =
     input.body && typeof input.body === "object"
@@ -130,6 +221,7 @@ async function prepareChange(
   const ok = await ctx.confirm({
     title: changeTitle(path, CHANGE_TITLES),
     message: summary,
+    ...correction([asked], ctx),
     detail: [`${method} ${path}`, body ? JSON.stringify(body, null, 2) : "", ...files]
       .filter(Boolean)
       .join("\n"),
@@ -228,15 +320,19 @@ export async function executeClientTool(
       input.variables && typeof input.variables === "object"
         ? (input.variables as Record<string, unknown>)
         : {};
+    const changes = mutationChanges(mutation, variables);
+    const repeated = ctx.refusals.repeated(changes);
+    if (repeated !== null) return notAskedAgain(repeated);
     const ok = await ctx.confirm({
       title: "Make this change?",
       message: summary,
+      ...correction(changes, ctx),
       detail: Object.keys(variables).length
         ? `${mutation}\n\n${JSON.stringify(variables, null, 2)}`
         : mutation,
     });
     if (!ok) return { success: false, message: "Cancelled by the user." };
-    return ctx.runAdminMutation(mutation, variables);
+    return madeOrRefused(changes, await ctx.runAdminMutation(mutation, variables), ctx);
   }
 
   if (name === "admin_request") return adminRequest(input, ctx);

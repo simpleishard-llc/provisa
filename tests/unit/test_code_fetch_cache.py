@@ -104,7 +104,7 @@ class _Sidecar:
             {"op": "hello"},
             "test-bridge",
             lambda: {},
-            FetchCache("acme", source_id, _TYPES[source_id], content_hash, reads_with),
+            FetchCache("acme", "prod", source_id, _TYPES[source_id], content_hash, reads_with),
         )
         assert json.loads(front.read_body(self.mine)[1:])["op"] == "hello"
 
@@ -155,7 +155,7 @@ def test_another_pushed_request_is_its_own_entry(state, worker):
 
 
 def test_the_entry_is_held_for_the_tables_ttl_in_the_orgs_place(state):
-    kept = FetchCache("acme", "hasura", _TYPES["hasura"], "h1", "account-a").plan(
+    kept = FetchCache("acme", "prod", "hasura", _TYPES["hasura"], "h1", "account-a").plan(
         _call(1, "albums")
     )
     assert kept is not None
@@ -179,14 +179,16 @@ def test_a_code_source_not_built_in_is_not_kept(state):
     read live by default through its built-in code (REQ-2491 (4))."""
     assert fetch_cache.FETCH_CACHED_TYPES == frozenset({"openapi", "graphql_remote", "grpc_remote"})
     assert (
-        FetchCache("acme", "shop", _TYPES["shop"], "h1", "account-a").plan(_call(1, "orders"))
+        FetchCache("acme", "prod", "shop", _TYPES["shop"], "h1", "account-a").plan(
+            _call(1, "orders")
+        )
         is None
     )
 
 
 def test_a_stream_call_is_not_kept(state):
     assert (
-        FetchCache("acme", "hasura", _TYPES["hasura"], "h1", "account-a").plan(
+        FetchCache("acme", "prod", "hasura", _TYPES["hasura"], "h1", "account-a").plan(
             _call(1, "albums", kind="stream")
         )
         is None

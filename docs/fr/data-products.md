@@ -14,14 +14,14 @@ Les tables et commandes membres d'un produit de données constituent ses **ports
 
 ## Offres {: #offers }
 
-L'accès à un produit de données se fait par des offres. Un produit démarre avec une offre, `default` : le rôle `viewer`, les données complètes, avec les résultats de qualité des données, sans profils, non ouverte. Toute autre offre est à ajouter par le propriétaire.
+L'accès à un produit de données se fait par des offres. Un produit démarre avec une offre, `default` : le rôle `viewer`, les données complètes, avec les résultats de qualité des données et sans profils. Elle n'est pas marquée comme ouverte. Toute autre offre est à ajouter par le propriétaire.
 
 Chaque offre comporte :
 
 | Champ | Notes |
 | --- | --- |
 | `name` | Unique au sein du produit |
-| `role_id` | Le rôle que l'acceptation de l'offre accorde. Ce doit être un rôle que le propriétaire peut accorder : un rôle que sa liste de droits `roles` atteint, par un rôle dans lequel il agit et qui détient `assign_entitlements` ou `user_management`. Enregistrer tout autre rôle est refusé par son nom |
+| `role_id` | Le rôle que l'acceptation de l'offre accorde. Ce doit être un rôle que le propriétaire peut accorder : un rôle que sa liste de droits `roles` atteint, par un rôle dans lequel il agit et qui détient `assign_entitlements` ou `user_management`. Enregistrer tout autre rôle est refusé |
 | `data_level` | `full` (les jeux de données du produit), `sample` (une ou plusieurs vues existantes sur les jeux de données, nommées dans `sample_views`, qui ensemble lisent chaque jeu de données et rien d'autre) ou `synthetic` (chaque jeu de données doit avoir un profileur) |
 | `dq_results` | Si les résultats de qualité des données du produit sont inclus |
 | `profiles` | Si les profils des jeux de données sont inclus. Une offre synthétique n'en a pas |
@@ -42,7 +42,7 @@ Le hook de demande de l'organisation est une URL et un secret, définis à `PUT 
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 Une annulation porte les termes du bid, `"kind": "cancel"` et l'id de la demande qu'elle annule dans `cancels`.
@@ -58,6 +58,18 @@ Avec une durée, les entrées prennent fin après elle, tout comme un octroi de 
 Une annulation acceptée retire ce que l'octroi du bid a seul ajouté : ses entrées, avec leur expiration, et le rôle si l'octroi l'a créé. Elle ne rétablit pas une date prolongée. Là où le fournisseur d'identité détient l'accès, une décision ne met à jour que le statut de la demande.
 
 Une offre ouverte dont les données cessent d'être publiques est listée pour examen (`review`). Accepter une offre synthétique est refusé pour l'instant, car aucune lecture ne sert encore à un rôle les données synthétiques du produit.
+
+### Demandes de rôles et de colonnes {: #role-and-column-requests }
+
+Sous **Admin > Requests**, **Request access** demande un nouveau rôle, la lecture de colonnes, ou les deux dans un même formulaire. Les colonnes qu'un demandeur peut nommer sont celles que le catalogue lui liste.
+
+- Une demande de nouveau rôle va aux titulaires de `user_management`. L'accepter crée le rôle et l'affecte au demandeur. Le rôle ne lit rien tant que des colonnes ne lui sont pas accordées.
+- Une demande de colonnes va aux data stewards du domaine des colonnes, une demande par domaine. L'accepter ajoute le rôle aux lecteurs de ces colonnes. Un domaine sans data steward est refusé.
+- Les demandes de colonnes envoyées avec un nouveau rôle sont retenues jusqu'à ce que ce rôle soit accepté. Refuser ou retirer la demande de rôle y met fin.
+
+Avec un hook de demande configuré, les deux lui sont envoyées comme `"kind": "role"` et `"kind": "columns"`, et leurs décisions reviennent par le même point de terminaison de décision. Une demande retenue est envoyée quand elle est libérée.
+
+La personne qui tranche une demande de colonnes ou une offre d'achat voit jusqu'où porte le rôle concerné : les personnes qui le détiennent et les règles qui l'affectent. Elle peut refuser parce que le rôle est trop large. Le demandeur se voit alors proposer une demande de rôle préremplie avec les mêmes colonnes.
 
 ## Contrats {: #contracts }
 
@@ -84,7 +96,7 @@ L'export ODPS écrit un port de sortie par offre et par jeu de données, version
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Les offres, chacune avec ses contrats et le résumé d'extension de l'appelant |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` dans le domaine | Les rôles que l'appelant peut mettre dans une offre |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` dans le domaine, et les règles de lignes du produit | Ajouter, modifier ou retirer une offre. En retirer une refuse ses bids en attente |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un demandeur connecté | Soumettre un bid, en indiquant `reason` ; déclenche le hook de demande. Refusé pour une offre ouverte (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un demandeur connecté | Soumettre un bid, en indiquant `purpose` ; déclenche le hook de demande. Refusé pour une offre ouverte (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | le rôle propriétaire voit chaque bid, tout autre les siens | Les bids, du plus récent au plus ancien |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (avec `reason`) | `data_product_read` et le rôle propriétaire du produit | Décider d'un bid dans la file locale, par le hook de décision |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (avec `reason`) | `data_product_read`, comme demandeur | Annuler un bid en attente ou accepté |
@@ -99,12 +111,12 @@ Ouvrir un produit de données dans l'interface d'administration affiche les pann
 | Panneau | Ce qu'il affiche |
 | --- | --- |
 | Ports de sortie | Tables membres et leurs colonnes ; commandes membres ; exemples de requêtes (GraphQL, SQL, Cypher, gRPC, JSON:API, REST) |
+| Contrats | Les offres du produit, chacune s'ouvrant sur le contrat qu'elle donne pour chaque jeu de données |
 | Termes associés | Termes du glossaire liés aux tables membres du produit |
 | Tables associées | Tables accessibles depuis les tables membres via des relations approuvées mais ne faisant pas encore partie du produit |
 | Relations | Relations approuvées entre les tables membres de ce produit |
 | Traçabilité | Graphe de traçabilité des colonnes montrant les tables membres comme point final publié plus chaque table en amont. Requiert la capacité `view_governance` |
 | Ports d'entrée | Entrées à un saut → transformation → sorties dérivées de la traçabilité. Requiert `view_governance` |
-| Contrats | Les offres du produit, chacune s'ouvrant sur le contrat qu'elle donne pour chaque jeu de données |
 | Qualité des données | Tables de vérification dont les contrats analysent les ports de sortie de ce produit ; une ligne par vérification et par exécution. Comprend une fenêtre modale de règles et un affichage des étiquettes DCP |
 
 ## Export de métadonnées {: #metadata-export }
@@ -141,7 +153,7 @@ Seuls les catalogues disposant d'un concept natif de produit de données le publ
 | `version` | Non | p. ex. `1.2.0` |
 | `status` | Non | `draft`, `live`, `deprecated` ou `retired` ; `draft` par défaut |
 | `support` | Non | Indications de support en texte libre |
-| `freshness` | Non | Secondes de retard qu'une lecture peut avoir sur sa source, promises par chaque contrat du produit |
 | `support_contact` | Non | E-mail ou URL ; requis par les manifestes de fiche d'organisation de Snowflake Horizon Catalog |
 | `publish` | Non | `true` pour publier immédiatement les fiches Horizon Catalog ; les nouvelles fiches sont en DRAFT par défaut |
 | `custom_properties` | Non | Métadonnées clé-valeur arbitraires non couvertes par les champs standards |
+| `freshness` | Non | Secondes de retard qu'une lecture peut avoir sur sa source, promises par chaque contrat du produit |

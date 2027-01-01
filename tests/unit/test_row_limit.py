@@ -544,16 +544,13 @@ def test_the_audit_row_says_what_the_limit_did_to_the_answer():
     audit row holds it -- in ``enforced``, beside the limit itself."""
     plan = _plan()
     was = {"row_cap": 3, "table_caps": {}}
-    assert _pipeline._enforced_with_limit_outcome(was, plan) is was  # whole: nothing added
-    plan.limit_outcome = "cut"
+    assert _pipeline._enforced_with_limit_outcome(was, plan, None) is was  # whole: nothing added
     said = {"limit": 3, "kind": "role", "outcome": "cut"}
-    assert _pipeline._enforced_with_limit_outcome(was, plan)() == {**was, "row_limit": said}
+    assert _pipeline._enforced_with_limit_outcome(was, plan, "cut")() == {**was, "row_limit": said}
     # ``enforced`` may be a resolver the audit writer calls on its own thread.
-    assert _pipeline._enforced_with_limit_outcome(lambda: was, plan)()["row_limit"] == said
-    plan.limit_outcome = "unchecked"
-    assert (
-        _pipeline._enforced_with_limit_outcome(was, plan)()["row_limit"]["outcome"] == "unchecked"
-    )
+    assert _pipeline._enforced_with_limit_outcome(lambda: was, plan, "cut")()["row_limit"] == said
+    unchecked = _pipeline._enforced_with_limit_outcome(was, plan, "unchecked")
+    assert unchecked()["row_limit"]["outcome"] == "unchecked"
 
 
 def test_the_buffered_answer_is_checked_before_its_audit_row_is_written():

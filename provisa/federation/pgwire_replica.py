@@ -32,6 +32,7 @@ import contextlib
 import contextvars
 import hashlib
 import json
+import logging
 import os
 import signal
 import socket
@@ -40,9 +41,9 @@ import subprocess  # noqa: S404 - launches the pinned first-party pgwire bundle 
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from collections.abc import Hashable, Iterator
+from collections.abc import AsyncIterator, Collection, Hashable, Iterator
 from contextlib import contextmanager
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import sqlglot.expressions as exp
 
@@ -57,6 +58,12 @@ from provisa.federation.salesforce import salesforce_login_url
 from provisa.federation.jira import jira_settings
 from provisa.federation.servicenow import servicenow_settings
 from provisa.runtime_deps import BundleResolver, BundleSpec, bundle_spec_for
+
+if TYPE_CHECKING:
+    from provisa.file_source.adapter_state import AdapterState
+    from provisa.file_source.files_glob import FilesAsRead
+
+_log = logging.getLogger(__name__)
 
 # A pgwire-replica source type (its descriptor's ``pgwire_replica``, REQ-2251) has a bundled Calcite
 # pgwire server and is landed through this module when no engine connector reaches it.
@@ -392,14 +399,21 @@ def _files_operand(source: Any) -> dict:
     # whose path is a glob is therefore given as the directory before the glob plus the adapter's
     # ``glob`` operand, matched against each file's path relative to that directory (REQ-788: the
     # source's glob decides its files, so its tables are only the files the glob matches).
-    from provisa.file_source.files_glob import split_source_path
+    from provisa.file_source.files_glob import adapter_glob, split_source_path
 
     directory, source_glob = split_source_path(raw_path)
-    if source_glob is not None:
-        operand["glob"] = source_glob
+    found_by = adapter_glob(raw_path)
+    if found_by is not None:
+        operand["glob"] = found_by
+    if crawl is not None and found_by != source_glob:
+        # The pages a crawl lands are not there yet to be named beside a link that leads out.
+        from provisa.file_source.crawl import InvalidCrawl
+
+        raise InvalidCrawl(
+            f"files source {source.id!r}: a crawl's folder holds a link that leads out of it"
+        )
     # REQ-2280: a onedrive:// or gdrive:// directory is read live by the adapter's drive storage
     # provider, signed in with the source's own credentials; its directory is within the drive.
-    from provisa.file_source.cloud_drive import drive_storage_options
     from provisa.file_source.drive_operand import drive_adapter_operand
 
     drive = drive_adapter_operand(source, directory)
@@ -420,18 +434,36 @@ def _files_operand(source: Any) -> dict:
     glob_tables = getattr(source, "file_glob_tables", None) or []
     tables = []
     for spec in glob_tables:
-        if source_glob is not None:
-            # REQ-788: a table's glob may only reach files the source's glob matches; a file
-            # past it is refused by name (FileOutsideSourceGlob) before the adapter reads it.
-            from provisa.file_source.files_glob import matched_files
-
-            matched_files(raw_path, spec["file_glob"], drive_storage_options(source))
-        # A drive table's url is within the drive, as its directory is.
-        url = (
-            "/".join(p for p in (resolved_dir, spec["file_glob"]) if p)
-            if drive is not None
-            else str(Path(resolved_dir) / spec["file_glob"])
+        # REQ-788: a table's glob reaches only files inside the source's path that the source's
+        # own glob matches; any other is refused by name (FileOutsideSourceGlob) before the
+        # adapter reads it.
+        from provisa.file_source.files_glob import (
+            FileOutsideSourceGlob,
+            inside_pattern,
+            one_file_url,
         )
+
+        try:
+            _require_inside(source, raw_path, spec["name"], spec["file_glob"])
+            # A source of one file is given to the adapter as that file, where its path leads:
+            # the pattern would reach the files beside it, one that arrives later among them.
+            alone = (
+                one_file_url(resolved_dir, spec["file_glob"])
+                if drive is None and source_glob is None and Path(resolved_dir).is_file()
+                else None
+            )
+        except FileOutsideSourceGlob as refused:
+            # The source's other tables are served; this one is refused by the same check where
+            # it is attached or landed (_require_served_inside).
+            _log.error("table %r of source %r is not served: %s", spec["name"], source.id, refused)
+            continue
+        pattern = inside_pattern(spec["file_glob"])
+        if alone is not None:
+            url = alone
+        elif drive is not None:  # within the drive, as its directory is
+            url = "/".join(p for p in (resolved_dir, pattern) if p)
+        else:
+            url = str(Path(resolved_dir) / pattern)
         entry = {"name": spec["name"], "url": url}
         if spec.get("source_file_column"):
             entry["sourceFileColumn"] = spec["source_file_column"]
@@ -940,7 +972,10 @@ class PgwireServer:  # REQ-955
         health_check: Callable[[str, int], bool] | None = None,
         port_is_free: Callable[[int], bool] | None = None,
         environment: dict[str, str] | None = None,
+        adapter_state: "AdapterState | None" = None,
     ) -> None:
+        # The file adapter's working directory (a files source's server), held while it runs.
+        self._adapter_state = adapter_state
         self._bundle_dir = Path(bundle_dir)
         self._spec = spec
         self._model = model
@@ -978,10 +1013,16 @@ class PgwireServer:  # REQ-955
         return cmd
 
     def write_model(self) -> Path:
-        """Write ``model/model.json`` into the bundle from the source config (REQ-955)."""
+        """Write ``model/model.json`` into the bundle from the source config (REQ-955).
+
+        Calcite replaces each ``${NAME}`` and ``${NAME:default}`` in the file's text, before it
+        is parsed, with a variable of the server's environment or the default. Every reference a
+        source holds is resolved before the model is built, and Provisa writes none of its own
+        there, so any left is text a user typed (a path, a table's name, a password) and is
+        written so that it is read as that text: each ``$`` as its JSON escape."""
         path = self.model_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self._model, indent=2))
+        path.write_text(json.dumps(self._model, indent=2).replace("$", "\\u0024"))
         return path
 
     def start(self) -> None:
@@ -993,10 +1034,19 @@ class PgwireServer:  # REQ-955
             )
         if self._model is not None:  # None: the installed bundle's own model, left as it is
             self.write_model()
-        if self._environment is None:
-            self._proc = self._spawn(self.command(), self._bundle_dir)
-        else:
-            self._proc = self._spawn(self.command(), self._bundle_dir, self._environment)
+        try:
+            if self._environment is None:
+                self._proc = self._spawn(self.command(), self._bundle_dir)
+            else:
+                self._proc = self._spawn(self.command(), self._bundle_dir, self._environment)
+        except BaseException:
+            self.release_state()
+            raise
+
+    def release_state(self) -> None:
+        """The server runs no more: its file adapter's working directory is another's to use."""
+        if self._adapter_state is not None:
+            self._adapter_state.release()
 
     def health(self) -> bool:
         """Whether the started server's pgwire endpoint is accepting connections."""
@@ -1029,6 +1079,7 @@ class PgwireServer:  # REQ-955
         self._proc.terminate()
         self._proc.wait(SERVER_STOP_SECONDS)
         self._proc = None
+        self.release_state()
         # The launcher exiting is not the port being free: the Python server it spawned closes
         # its listener on its own schedule. A start on this port before that would bind nothing
         # and the next attach would refuse — so stop() returns only once the port is released.
@@ -1206,7 +1257,9 @@ async def _read_information_schema(source: Any, statement: str) -> list[Any]:
 
 
 async def adapter_tables(source: Any, schema: str) -> list[str]:
-    """The tables of one schema of the source's server: one statement."""
+    """The tables of one schema of the source's server, those that may be read: one statement."""
+    import asyncio
+
     schema = _identifier(schema, "schema")
     listing = (
         exp.select("table_name")
@@ -1217,7 +1270,7 @@ async def adapter_tables(source: Any, schema: str) -> list[str]:
     rows = await _read_information_schema(source, _pg(listing))
     # Read by position: the server labels a result column in its own lexical case (TABLE_NAME
     # under its ORACLE lexer), so the label is not the name the statement wrote.
-    return [row[0] for row in rows]
+    return await asyncio.to_thread(tables_inside, source, [row[0] for row in rows])
 
 
 async def servicenow_table_list(source: Any, schema: str) -> list[tuple[str, str, str]]:
@@ -1323,7 +1376,10 @@ async def adapter_columns(
     source: Any, schema: str, table: str | None = None
 ) -> dict[str, list[tuple[str, str]]]:
     """``{table: [(column, type), ...]}`` for one schema of the source's server — every table
-    of it, or ``table`` alone — in one statement, columns in their order."""
+    of it, or ``table`` alone — in one statement, columns in their order. A files source's columns
+    are what its files name, so those of a table that may not be read are left out."""
+    import asyncio
+
     schema = _identifier(schema, "schema")
     which = [exp.column("table_schema").eq(exp.Literal.string(schema))]
     if table is not None:
@@ -1338,7 +1394,8 @@ async def adapter_columns(
     columns: dict[str, list[tuple[str, str]]] = {}
     for row in rows:  # by position, as in adapter_tables
         columns.setdefault(row[0], []).append((row[1], row[2]))
-    return columns
+    inside = await asyncio.to_thread(tables_inside, source, list(columns))
+    return {name: columns[name] for name in inside}
 
 
 async def schema_columns(source: Any, schema: str) -> dict[str, list[str]]:
@@ -1443,6 +1500,14 @@ class ConnectorReplica:  # REQ-954/955/956
             else bundle_spec_for(_source_type(source))
         )
         self._server: PgwireServer | None = None
+        # The local folder, or one file, a files source's server was given: its path's links
+        # followed when the server's model was written. None for a remote one.
+        self._reads_from: str | None = None
+        # The links out of a files source's folder that its server was started without.
+        self._withheld: frozenset[str] = frozenset()
+        # A files source as its server was given it, each secret it names resolved: what a check
+        # of a running server reads, on whichever thread a statement runs and with no vault bound.
+        self._given: Any = None
         # The server's catalog, prepared once per server off any request (:meth:`await_catalog`).
         self._prepare_catalog = prepare_catalog if prepare_catalog is not None else _prepare_catalog
         self._catalog_ready = False
@@ -1477,8 +1542,13 @@ class ConnectorReplica:  # REQ-954/955/956
     def source_type(self) -> str:
         return _source_type(self._source)
 
-    def _ensure_server(self) -> PgwireServer:
-        self._refuse_brotli()
+    def _ensure_server(self, *, asked_next: bool = False) -> PgwireServer:
+        """The server, started if it does not run. ``asked_next``: the caller asks a running one of
+        its files next, before it reads any. Of a remote source each check lists the whole folder,
+        so its files are asked of here only where nothing else asks before they are read: a start
+        asks for itself."""
+        if not (self._lists_a_remote() if self._server is None else asked_next):
+            self._refuse_brotli()
         with self._start_lock:
             return self._ensure_server_locked()
 
@@ -1490,6 +1560,7 @@ class ConnectorReplica:  # REQ-954/955/956
         bundle_dir = self._resolver.resolve(self._spec)  # REQ-956 (resolve + cache)
         ports = self._allocator.allocate(self._key)  # REQ-955 (unique ports), REQ-1992
         model: dict | None
+        adapter_state: AdapterState | None = None
         if _source_type(self._source) in BUNDLE_MODEL_TYPES:
             # The installed bundle, started by its own launcher as it is: its model and the
             # catalog prebuilt for that model are used where they were installed.
@@ -1506,7 +1577,24 @@ class ConnectorReplica:  # REQ-954/955/956
             # The server runs from its own state directory, the bundle's code linked in: the
             # shared bundle is never written to (one model and one adapter state per server).
             run_dir = server_state_dir(bundle_dir, self._spec.version, *self._key)
+            if self.source_type == "files":
+                from provisa.file_source.files_glob import links_out
+
+                self._given = _with_secrets(self._source)
+                # Before the model, which leaves out each link that is there when it is written.
+                self._withheld = links_out(_rs(self._source.path) or "")
             model = build_model_json(self._source, state_dir=run_dir)  # REQ-955 (config)
+            if self.source_type == "files":
+                operand = model["schemas"][0]["operand"]
+                self._reads_from = None if "storageType" in operand else operand["directory"]
+                # Where the path's links lead now.
+                self._refuse_brotli_in(self._given, self._reads_from)
+                # REQ-788: what the adapter made of the source's files is found again only by a
+                # server started on the same files.
+                from provisa.file_source.adapter_state import hold_adapter_state
+
+                adapter_state = hold_adapter_state(Path(operand["baseDirectory"]), operand)
+                operand["baseDirectory"] = str(adapter_state.path)
         environment = server_environment(self._source, Path(bundle_dir))
         if _source_type(self._source) not in BUNDLE_MODEL_TYPES:
             environment = {**(environment or {}), **calcite_state_environment(run_dir)}
@@ -1523,6 +1611,7 @@ class ConnectorReplica:  # REQ-954/955/956
                 **(environment or {}),
                 **org_jvm_environment(self._key[0]),
             },
+            adapter_state=adapter_state,
         )
         server.start()  # REQ-955 (lifecycle)
         with self._server_lock:
@@ -1538,17 +1627,114 @@ class ConnectorReplica:  # REQ-954/955/956
 
     def _refuse_brotli(self) -> None:
         """A files source's server is not given a Brotli Parquet file to read (CVE-2026-111497):
-        asked before each start or use of the server and before each statement on the source, since a file may arrive or be replaced while it runs."""
+        asked before each start of the server, before its catalog is first read and before each
+        statement on the source (:meth:`refuse_files`), since a file may arrive or be replaced
+        while it runs. A running one is asked of where it reads from, not of where the source's
+        path leads by now."""
         if self.source_type == "files":
-            from provisa.file_source.parquet_brotli import refuse_brotli
+            if self._server is None:
+                self._refuse_brotli_in(self._source, None)
+            else:
+                self._refuse_brotli_in(self._given, self._reads_from)
 
-            refuse_brotli(self._source, same_host=True)
+    def _lists_a_remote(self) -> bool:
+        """Whether the source is a files source whose files are not on a filesystem of this host."""
+        if self.source_type != "files":
+            return False
+        path = _rs(self._source.path) or ""
+        stored = (getattr(self._source, "mapping", None) or {}).get("storage_type")
+        return bool(stored) or ("://" in path and not path.startswith("file://"))
+
+    @staticmethod
+    def _refuse_brotli_in(source: Any, directory: str | None) -> None:
+        from provisa.file_source.parquet_brotli import refuse_brotli
+
+        refuse_brotli(source, same_host=True, directory=directory)
+
+    def refuse_files(self, tables: Collection[str]) -> bool:
+        """Before a statement that reads ``tables`` of a files source from its running server:
+        refuse by name the source if a Parquet file of it is Brotli (``ParquetRefused``), and each
+        of ``tables`` that is reached through a link that leads out of its folder by now, or whose
+        pattern is not inside it (REQ-788, ``FileOutsideSourceGlob``): the rule an attach is held
+        to. One walk of the local folder for them all; no remote is listed for a link. Asked of
+        where the server reads from. False, with nothing asked, when no server runs: the start and
+        the attach a read then needs ask for themselves (:meth:`_ensure_server`,
+        :func:`_require_served_inside`)."""
+        if self._server is None:
+            return False
+        self._refuse_brotli_in(self._given, self._reads_from)
+        path = self._given.path
+        if not path:  # a source of mapping.storage_type names no path and serves no glob table
+            return True
+        from provisa.federation.served_tables import served_glob_tables
+        from provisa.file_source.files_glob import require_tables_inside
+
+        globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(self._source.id)}
+        require_tables_inside(
+            path,
+            {name: globs.get(name) for name in sorted(tables)},
+            directory=self._reads_from,
+            withheld=self._withheld,
+        )
+        return True
+
+    def files_as_read(self, tables: Collection[str]) -> FilesAsRead | None:
+        """What ``tables`` of a files source are read through as its running server reads them now
+        (``files_glob.files_as_read``); None when no server runs."""
+        from provisa.federation.served_tables import served_glob_tables
+        from provisa.file_source.files_glob import files_as_read
+
+        if self._server is None:
+            return None
+        globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(self._source.id)}
+        return files_as_read(
+            self._given.path or "",
+            {name: globs.get(name) for name in sorted(tables)},
+            directory=self._reads_from,
+        )
+
+    def tables_inside(self, names: list[str]) -> list[str] | None:
+        """Of ``names``, the tables the running server of a files source lists, those
+        :meth:`refuse_files` refuses no statement; None when no server runs. One walk for them
+        all."""
+        from provisa.federation.served_tables import served_glob_tables
+        from provisa.file_source.files_glob import tables_inside
+
+        if not self.refuse_files(()):
+            return None
+        globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(self._source.id)}
+        return tables_inside(
+            self._given.path or "",
+            {name: globs.get(name) for name in names},
+            directory=self._reads_from,
+            withheld=self._withheld,
+        )
+
+    @contextlib.asynccontextmanager
+    async def _asked_read_of(self, table_name: str) -> AsyncIterator[None]:
+        """The block a SELECT of ``table_name`` is sent to the source's server in, past the engine's
+        terminals, which ask of theirs: :meth:`refuse_files` just before it, and again before its
+        rows are handed on, with what the table is read through unmoved between the two, since a
+        file replaced as it was read is in them and a landing would keep them. The rule is a files
+        source's alone."""
+        import asyncio
+
+        if self.source_type != "files":
+            yield
+            return
+        stood = await asyncio.to_thread(self.files_as_read, {table_name})
+        if stood is None or not await asyncio.to_thread(self.refuse_files, {table_name}):
+            raise _not_asked(self._source.id)
+        yield
+        if not await asyncio.to_thread(self.refuse_files, {table_name}):
+            raise _not_asked(self._source.id)
+        await asyncio.to_thread(stood.require_unmoved)
 
     def start(self) -> None:
         """Start the server if it is not running; does not wait for it to listen."""
         self._ensure_server()
 
-    def endpoint(self, *, timeout: float | None = None) -> PortPair:
+    def endpoint(self, *, timeout: float | None = None, asked_next: bool = False) -> PortPair:
         """The healthy server's endpoint: start it if needed and wait for its listener (the JVM
         takes seconds to bind); a server that never answers is loud (REQ-955).
 
@@ -1558,8 +1744,10 @@ class ConnectorReplica:  # REQ-954/955/956
         pass a short value and treat the resulting ``ServerLifecycleError`` as "still starting",
         not a hard failure. Never starts a SECOND server or restarts a slow one: the JVM keeps
         booting in the background regardless of this call's own timeout, cached in ``_ENDPOINTS``,
-        so a later poll (same or longer timeout) picks up wherever it actually is."""
-        server = self._ensure_server()
+        so a later poll (same or longer timeout) picks up wherever it actually is.
+
+        ``asked_next``: see :meth:`_ensure_server`."""
+        server = self._ensure_server(asked_next=asked_next)
         wait = SERVER_READY_SECONDS if timeout is None else timeout
         deadline = time.monotonic() + wait
         while not server.health():
@@ -1571,6 +1759,7 @@ class ConnectorReplica:  # REQ-954/955/956
                 with self._server_lock:
                     if self._server is server:
                         self._server = None
+                server.release_state()
                 raise ServerExited(self._source.id, code, server.log_tail())
             if time.monotonic() >= deadline:
                 raise ServerLifecycleError(
@@ -1585,20 +1774,23 @@ class ConnectorReplica:  # REQ-954/955/956
         ``table`` may be a registered Table (``.table_name``) or a bare table-name string."""
         from provisa.core.landing_filter import predicate as landing_predicate
 
-        ports = self.endpoint()
         table_name = getattr(table, "table_name", table)
+        _require_served_inside(self._source, table_name)
+        ports = self.endpoint(asked_next=True)
         # REQ-2062: a registered table's landing filter, read by the server as PostgreSQL; a bare
         # name is no registered table and has none.
         where = None if isinstance(table, str) else landing_predicate(table)
-        return await land_via_select(
-            ports,
-            self._schema_of(table),
-            table_name,
-            password=sign_in_password(self._source),
-            connect=self._connect,
-            where=where,
-            columns=_registered_columns(table),
-        )
+        async with self._asked_read_of(table_name):
+            rows = await land_via_select(
+                ports,
+                self._schema_of(table),
+                table_name,
+                password=sign_in_password(self._source),
+                connect=self._connect,
+                where=where,
+                columns=_registered_columns(table),
+            )
+        return rows
 
     def _schema_of(self, table: Any) -> str:
         """The server schema ``table`` is read from (:func:`remote_schema`)."""
@@ -1609,26 +1801,31 @@ class ConnectorReplica:  # REQ-954/955/956
     ) -> list[dict]:
         """Exactly the rows whose ``pk_columns`` match one of ``keys`` (REQ-1865 keyed fetch) —
         the ``load_keys`` counterpart to :meth:`load`, same server-start-if-needed shape."""
-        ports = self.endpoint()
         table_name = getattr(table, "table_name", table)
-        return await land_via_select_keys(
-            ports,
-            self._schema_of(table),
-            table_name,
-            pk_columns,
-            keys,
-            password=sign_in_password(self._source),
-            connect=self._connect,
-        )
+        _require_served_inside(self._source, table_name)
+        ports = self.endpoint(asked_next=True)
+        async with self._asked_read_of(table_name):
+            rows = await land_via_select_keys(
+                ports,
+                self._schema_of(table),
+                table_name,
+                pk_columns,
+                keys,
+                password=sign_in_password(self._source),
+                connect=self._connect,
+            )
+        return rows
 
     def require_serving(self) -> None:
         """Raise if a server was started for the source and cannot be read through yet: not
         accepting connections (``SourceStillStartingError``), exited (``ServerExited``, with its
         log's end), or listening with its catalog still being prepared (:meth:`await_catalog`).
-        A files source with a Brotli Parquet file is refused by name, its server started or not
-        (``ParquetRefused``). Starts no server and waits for nothing."""
-        self._refuse_brotli()
+        A files source with a Brotli Parquet file is refused by name (``ParquetRefused``) until
+        its catalog is prepared, which reads its files; from then on by the statement that reads
+        them (:meth:`refuse_files`). Starts no server and waits for nothing."""
         server = self._server
+        if server is None or not self._catalog_ready:
+            self._refuse_brotli()
         if server is None:
             return
         # A statement reads the source: its first use by the engine (REQ-540).
@@ -1903,6 +2100,24 @@ def _with_served_globs(source: Any) -> Any:
     return SimpleNamespace(**{**vars(source), "file_glob_tables": globs})
 
 
+def _with_secrets(source: Any) -> Any:
+    """``source`` with each secret reference in its connection resolved."""
+    from types import SimpleNamespace
+
+    from provisa.federation.source_vault import CONNECTION_FIELDS, CONNECTION_MAPS
+
+    held: dict[str, Any] = {}
+    for name in CONNECTION_FIELDS:
+        if isinstance(value := getattr(source, name, None), str):
+            held[name] = _rs(value, credential=name == "password")
+    for name in CONNECTION_MAPS:
+        if value := getattr(source, name, None):
+            held[name] = resolve_secret_fields(value)
+    if hasattr(source, "model_copy"):
+        return source.model_copy(update=held)
+    return SimpleNamespace(**{**vars(source), **held})
+
+
 def _endpoint_replica(source: Any) -> ConnectorReplica:
     """The one replica for ``source``."""
     from provisa.core.org_scope import source_key
@@ -1988,6 +2203,66 @@ def use_catalog_of(source: Any) -> None:
 STATEMENT_START_WAIT_SECONDS = 20
 
 
+def _served_by(source_id: str) -> ConnectorReplica | None:
+    """The replica the bound org's source is read through; None when this process made none."""
+    from provisa.core.org_scope import source_key
+
+    with _ENDPOINTS_LOCK:
+        key = _SERVED_BY.get(source_key(source_id))
+        return None if key is None else _ENDPOINTS[key]
+
+
+def refuse_files(source_id: str, tables: Collection[str]) -> bool:
+    """:meth:`ConnectorReplica.refuse_files` of the files source ``source_id``; False when no
+    server of it runs in this process."""
+    replica = _served_by(source_id)
+    return replica is not None and replica.refuse_files(tables)
+
+
+def files_as_read(source_id: str, tables: Collection[str]) -> FilesAsRead | None:
+    """:meth:`ConnectorReplica.files_as_read` of the files source ``source_id``; None when no server
+    of it runs in this process."""
+    replica = _served_by(source_id)
+    return None if replica is None else replica.files_as_read(tables)
+
+
+@contextlib.contextmanager
+def asked_read_of(source: Any) -> Iterator[None]:
+    """The block the table ``source`` names is read in through an engine's attach, past the engine's
+    terminals: asked of as ``ConnectorReplica._asked_read_of`` asks. Asks nothing of a source that
+    is not a files source."""
+    if _source_type(source) != "files":
+        yield
+        return
+    tables = {source.table_name}
+    stood = files_as_read(source.id, tables)
+    if stood is None or not refuse_files(source.id, tables):
+        raise _not_asked(source.id)
+    yield
+    if not refuse_files(source.id, tables):
+        raise _not_asked(source.id)
+    stood.require_unmoved()
+
+
+def tables_inside(source: Any, names: list[str]) -> list[str]:
+    """Of ``names``, the tables ``source``'s running server lists, those a statement may read
+    (``ConnectorReplica.tables_inside``): all of them for a source that is not a files source."""
+    if _source_type(source) != "files" or not names:
+        return names
+    replica = _served_by(source.id)
+    inside = None if replica is None else replica.tables_inside(names)
+    if inside is None:
+        raise _not_asked(source.id)
+    return inside
+
+
+def _not_asked(source_id: str) -> ServerLifecycleError:
+    """The server stopped since it was started for the read: with none, no file is asked of."""
+    return ServerLifecycleError(
+        f"the connector server for {source_id!r} stopped as its table was read"
+    )
+
+
 def await_serving(source_id: str, source_type: str, timeout: float) -> None:
     """Return once the server this process started for the source serves, waiting at most
     ``timeout`` seconds; past it ``SourceStillStartingError`` names the source, and a server that
@@ -1995,13 +2270,9 @@ def await_serving(source_id: str, source_type: str, timeout: float) -> None:
     no server was started for, is answered at once: the engine's attach starts it."""
     if source_type not in types_with("pgwire_replica"):
         return
-    from provisa.core.org_scope import source_key
-
-    with _ENDPOINTS_LOCK:
-        key = _SERVED_BY.get(source_key(source_id))
-        if key is None:  # no server was started for the source: the engine's attach starts it
-            return
-        replica = _ENDPOINTS[key]
+    replica = _served_by(source_id)
+    if replica is None:  # no server was started for the source: the engine's attach starts it
+        return
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -2017,10 +2288,10 @@ def server_start_errors() -> tuple[type[BaseException], ...]:
     """What starting a source's server, or waiting for it, raises when the source cannot be
     read through it: the server is not serving, its bundle is not available for this host, its
     configuration is incomplete or its crawl settings are refused (one saved before
-    CVE-2026-111497 may name Parquet), one of its files is refused, or (AskAmerica)
-    its key is missing or refused. An engine's attach treats each as "this table is not
-    queryable now" — logged by name and skipped, so one source's server never fails a statement
-    that does not read it."""
+    CVE-2026-111497 may name Parquet), one of its files is refused, a files table's pattern
+    reaches past the source's files, or (AskAmerica) its key is missing or refused. An engine's
+    attach treats each as "this table is not queryable now" — logged by name and skipped, so one
+    source's server never fails a statement that does not read it."""
     from provisa.federation.askamerica import (
         AskAmericaKeyMissing,
         AskAmericaKeyRefused,
@@ -2028,11 +2299,13 @@ def server_start_errors() -> tuple[type[BaseException], ...]:
         BundleSeedMissing,
     )
     from provisa.file_source.crawl import InvalidCrawl
+    from provisa.file_source.files_glob import FileOutsideSourceGlob
     from provisa.file_source.parquet_brotli import ParquetRefused
     from provisa.govdata.subjects import BundleSchemasChanged
     from provisa.runtime_deps.pgwire_bundles import BundleUnavailable
 
     return (
+        FileOutsideSourceGlob,
         ServerNotServing,
         ParquetRefused,
         InvalidCrawl,
@@ -2076,6 +2349,39 @@ def _reap_on_exit() -> None:
     _ATEXIT_REGISTERED = True
 
 
+def _require_inside(source: Any, path: str, table_name: str, file_glob: str | None) -> None:
+    """Raise ``FileOutsideSourceGlob`` when ``table_name`` of the files source ``source``, whose
+    resolved path is ``path``, reads a file that is not the source's (REQ-788)."""
+    from provisa.file_source.cloud_drive import drive_storage_options
+    from provisa.file_source.drive_schemes import scheme_of
+    from provisa.file_source.files_glob import (
+        matched_files,
+        require_table_inside,
+        split_source_path,
+    )
+
+    require_table_inside(path, table_name, file_glob)
+    # A drive with no glob has no links to follow: its pattern is enough, and it is not listed.
+    if file_glob and (split_source_path(path)[1] is not None or scheme_of(path) is None):
+        matched_files(path, file_glob, drive_storage_options(source))
+
+
+def _require_served_inside(source: Any, table_name: str | None) -> None:
+    """Refuse by name ``table_name`` of a files source when it reads a file that is not inside the
+    source's path (REQ-788), by the pattern it is registered with or, with none, through a link:
+    its server is started without it (``_files_operand``). ``table_name`` is None, or empty, for a
+    caller that asks for the source's server and no one table."""
+    if not table_name or _source_type(source) != "files":
+        return
+    from provisa.federation.served_tables import served_glob_tables
+
+    path = _rs(source.path)
+    if not path:  # a source of mapping.storage_type names no path and serves no glob table
+        return
+    globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(source.id)}
+    _require_inside(source, path, table_name, globs.get(table_name))
+
+
 def ensure_endpoint(source: Any, *, timeout: float | None = None) -> PortPair:
     """Start (once) the source's Calcite pgwire server and return the endpoint the engine attaches
     (REQ-1690). The server must be healthy before the ATTACH, so an unhealthy start is loud here.
@@ -2091,6 +2397,7 @@ def ensure_endpoint(source: Any, *, timeout: float | None = None) -> PortPair:
     once rather than holding its caller — and the engine's attach pass — for the wait. Its
     catalog is not prepared for an attach until the source is in use (``use_catalog_of``,
     ``ConnectorReplica.require_serving``, :func:`serve_for_build`)."""
+    _require_served_inside(source, getattr(source, "table_name", None))
     replica = _endpoint_replica(source)
     if _source_type(source) not in STARTED_WHEN_SAVED:
         # A server that starts in seconds is waited for -- and its catalog within the same bound.

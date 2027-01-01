@@ -123,6 +123,8 @@ class EntityPlan:
     #: and the tables their observations in each domain are read from.
     crosswalks: tuple[Crosswalk, ...] = ()
     crosswalked: tuple[CrosswalkTable, ...] = ()
+    #: REQ-2375: the held hub rows a steward released, by hub key.
+    released: tuple[str, ...] = ()
 
     @property
     def groundings(self) -> list[Grounding]:
@@ -396,6 +398,7 @@ async def load_plans(
                 checks=await _attribute_checks(conn, mine, table_node),
                 crosswalks=crosswalks,
                 crosswalked=crosswalked,
+                released=await store.released(conn, name),
             )
         )
     return plans

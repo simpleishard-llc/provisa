@@ -1190,8 +1190,8 @@
         "description": "An outfitter's storefront and support desk ran on Hasura v2 over this PostgreSQL database: customers, the catalog, orders and their lines, with roles for customers, support staff and analysts. The team moves the app to Provisa, and gains the sales team's Salesforce accounts beside the orders, under the same rules."
       },
       "hasuramigrationImport": {
-        "title": "One import, and it works",
-        "description": "Admin › Import read the app's Hasura metadata export and showed what it became before applying anything. <strong>Carried as it is</strong>: the tables, their custom names, every relationship, the select, insert, update and delete permissions as row rules, column restrictions and writes. <strong>Mapped to a better Provisa feature</strong>, each saying why: the inherited role, the action as a command, the event trigger as a trigger on the table's changes, the session variable and the claim that supplies it. <strong>Redo by hand</strong>, each saying what to do: the computed field and the trigger retries."
+        "title": "One migration, and it works",
+        "description": "Admin › Migrations read the app's Hasura metadata export and showed what it became before applying anything. <strong>Carried as it is</strong>: the tables, their custom names, every relationship, the select, insert, update and delete permissions as row rules, column restrictions and writes. <strong>Mapped to a better Provisa feature</strong>, each saying why: the inherited role, the action as a command, the event trigger as a trigger on the table's changes, the session variable and the claim that supplies it. <strong>Redo by hand</strong>, each saying what to do: the computed field and the trigger retries."
       },
       "hasuramigrationTables": {
         "title": "The tables, as the app knew them",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "The order history, unchanged",
-        "description": "Ana is a customer. Her token carried <strong>x-hasura-user-id: 1</strong>, and Provisa reads that claim as the session value <strong>hasura_user_id</strong>, which the imported row rules compare against. The role picker is now on <strong>ana</strong>. The storefront's order-history query runs exactly as the app sent it to Hasura: the root field <strong>orders</strong>, Hasura's column names, its order_by, and the relationships <strong>items</strong> and <strong>product</strong>. Run as Ana, it answers her four orders and no one else's."
+        "description": "Ana is a customer. Her token carried <strong>x-hasura-user-id: 1</strong>, and Provisa reads that claim as the session value <strong>hasura_user_id</strong>, which the migrated row rules compare against. The role picker is now on <strong>ana</strong>. The storefront's order-history query runs exactly as the app sent it to Hasura: the root field <strong>orders</strong>, Hasura's column names, its order_by, and the relationships <strong>items</strong> and <strong>product</strong>. Run as Ana, it answers her four orders and no one else's."
       },
       "hasuramigrationProfile": {
         "title": "A read by key",
-        "description": "Hasura's <strong>customers_by_pk</strong> runs as it did, with the custom names <strong>givenName</strong> and <strong>familyName</strong>. Only the <strong>full_name</strong> computed field is left out: it is the two names the screen puts together, and the import listed it as one to redo by hand. The row rule still limits Ana to her own row."
+        "description": "Hasura's <strong>customers_by_pk</strong> runs as it did, with the custom names <strong>givenName</strong> and <strong>familyName</strong>. Only the <strong>full_name</strong> computed field is left out: it is the two names the screen puts together, and the migration listed it as one to redo by hand. The row rule still limits Ana to her own row."
       },
       "hasuramigrationSalesforce": {
         "title": "Joining Salesforce",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "One more relationship",
-        "description": "<strong>BUYS_FOR</strong> joins a customer to their Salesforce account, approved like the relationships the import carried. From here the account is one field away from every customer, in every interface, under every role's rules."
+        "description": "<strong>BUYS_FOR</strong> joins a customer to their Salesforce account, approved like the relationships the migration carried. From here the account is one field away from every customer, in every interface, under every role's rules."
       },
       "hasuramigrationSupportScreen": {
         "title": "Orders with their accounts",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "Revenue by industry",
-        "description": "Analysts can read order totals and account links, but no names or emails, and never cancelled orders. Those are the row rule and column lists the import carried over. The SQL explorer now runs as <strong>analyst</strong>. One SQL statement over the store and Salesforce gives revenue by the industry of the account behind each order. The analyst's rules apply as they do in GraphQL: cancelled orders are left out, and no name or email is read."
+        "description": "Analysts can read order totals and account links, but no names or emails, and never cancelled orders. Those are the row rule and column lists the migration carried over. The SQL explorer now runs as <strong>analyst</strong>. One SQL statement over the store and Salesforce gives revenue by the industry of the account behind each order. The analyst's rules apply as they do in GraphQL: cancelled orders are left out, and no name or email is read."
       },
       "hasuramigrationRecap": {
         "title": "What you saw",
-        "description": "The Hasura app imported in one step and worked at once, with its tables, names, relationships, roles, row rules, write permissions, the action and the triggers. Its queries ran unchanged, and so did its rules. One relationship later, the app reads its Salesforce accounts beside its orders, with nothing to keep in sync."
+        "description": "The Hasura app migrated in one step and worked at once, with its tables, names, relationships, roles, row rules, write permissions, the action and the triggers. Its queries ran unchanged, and so did its rules. One relationship later, the app reads its Salesforce accounts beside its orders, with nothing to keep in sync."
       },
       "reproduceScenario": {
         "title": "What this demo is",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "Moving a Hasura app",
-        "summary": "A Hasura v2 storefront imported in one step, its queries running unchanged, then joined to the sales team's Salesforce accounts under the same rules."
+        "summary": "A Hasura v2 storefront migrated in one step, its queries running unchanged, then joined to the sales team's Salesforce accounts under the same rules."
       },
       "reproduce": {
         "title": "Reproduce a report",

@@ -54,6 +54,8 @@
     "confirm": "確認",
     "confirmed": "確認しました。続行してください。",
     "cancelled": "キャンセルしました。",
+    "refused": "拒否されました: {{reason}}",
+    "refusedBefore": "前回は拒否されました: {{reason}}",
     "chooseFile": "送信するファイル",
     "graphCaption": "ノード: {{nodes}} · リレーションシップ: {{relationships}}",
     "downloadPng": "PNG をダウンロード",

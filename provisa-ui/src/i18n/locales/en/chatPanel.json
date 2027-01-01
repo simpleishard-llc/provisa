@@ -54,6 +54,8 @@
     "confirm": "Confirm",
     "confirmed": "Confirmed. Go ahead.",
     "cancelled": "Cancelled.",
+    "refused": "Refused: {{reason}}",
+    "refusedBefore": "Refused last time: {{reason}}",
     "chooseFile": "File to send",
     "graphCaption": "Nodes: {{nodes}} · Relationships: {{relationships}}",
     "downloadPng": "Download PNG",

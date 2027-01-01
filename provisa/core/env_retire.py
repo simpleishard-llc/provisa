@@ -298,6 +298,7 @@ async def retire_environment(
     # that names the environment is forgotten.
     files_discarded = discard_file_sources(org_id, name)
     store_schema_dropped = await _drop_store_schema(org_id, name)
+    await _stop_code_sources(org_id, name)
     members_removed = await _remove_parts(admin_db, org_id, name)
     await forget_env(admin_db, org_id, name)
     dropped = delete_branch(org_id, name) if drop_branch else False
@@ -308,6 +309,19 @@ async def retire_environment(
         "store_schema_dropped": store_schema_dropped,
         "members_removed": members_removed,
     }
+
+
+async def _stop_code_sources(org_id: str, name: str) -> None:
+    """Stop what this process runs for ``name``'s code sources (REQ-2267): each one's pgwire
+    sidecar, which is the environment's own, and what its schema builds told the engines."""
+    import asyncio
+
+    from provisa.codesource.pgwire_sidecar import stop_environment
+    from provisa.federation.codehost_connectors import forget_environment
+
+    forget_environment(org_id, name)
+    # A sidecar's stop waits for the statements reading through it, then for its process to end.
+    await asyncio.to_thread(stop_environment, org_id, name)
 
 
 async def _drop_store_schema(org_id: str, name: str) -> str | None:

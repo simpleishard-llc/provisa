@@ -38,7 +38,7 @@ vi.mock("../api/admin", async (importOriginal) => ({
   convertSql: vi.fn(async () => {
     const has = (query: unknown) => ({ query, clause: null, reason: null });
     return {
-      graphql: has("{ orders { id } }"),
+      graphql: { ...has("{ orders { id } }"), missing: [] },
       rest: has("/data/rest/sales/orders"),
       jsonapi: has("/data/jsonapi/sales/orders"),
       grpc: { query: null, clause: "LIMIT 1", reason: "no equivalent" },
