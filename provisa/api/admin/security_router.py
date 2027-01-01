@@ -102,7 +102,9 @@ async def explain_effective_access(request: Request, body: EffectiveAccessBody):
     roles whose definition the caller may read, on the columns the caller may read, and with the
     grants, masks and rules named only to a caller holding the governance right. Anything else is
     not found, so it is not marked as existing."""
+    from provisa._encoders.token import role_names
     from provisa.api.admin.catalog_scope import catalog_scope
+    from provisa.api.admin.derived_roles_router import may_list_derived_roles
     from provisa.api.admin.roles_router import _active_org, _pool
     from provisa.api.app import state
     from provisa.core.db import STANDARD_ROLES
@@ -113,6 +115,8 @@ async def explain_effective_access(request: Request, body: EffectiveAccessBody):
     org_id = _active_org(request)
     identity = getattr(request.state, "identity", None)
     full = role_definitions_visible(request, getattr(identity, "roles", []))
+    # An id of no served table is not looked up: it is not found below, whatever its size.
+    served = [t["id"] for t in state.tables if t["id"] in body.tables]
     async with _pool(request).acquire() as conn:
         rows = [
             dict(r._mapping)
@@ -132,37 +136,44 @@ async def explain_effective_access(request: Request, body: EffectiveAccessBody):
                         table_columns.c.table_id,
                         table_columns.c.column_name,
                         table_columns.c.visible_to,
-                    ).where(table_columns.c.table_id.in_(body.tables))
+                    ).where(table_columns.c.table_id.in_(served))
                 )
             ).fetchall()
         }
         domain_parents = domain_tree.parent_map(await domain_repo.list_all(conn))
     asked = effective_access.asked(state, body.roles, body.session)
     known = {r["id"] for r in rows}
-    stored = [r for r in asked.roles if r not in asked.derived]
-    if not stored or not all(r in known and full(r) for r in stored):
+    lists_derived = may_list_derived_roles(request)
+
+    def found_role(name: str) -> bool:
+        # A name a request cannot carry (X-Provisa-Role is comma-separated, trimmed) is no role.
+        if role_names(name) != [name]:
+            return False
+        return full(name) if name in known else lists_derived and name in asked.derived
+
+    if all(r in asked.derived for r in asked.roles) or not all(map(found_role, asked.roles)):
         raise ApiError(404, "roles.not_found", "Role not found")
+    scope = catalog_scope(types.SimpleNamespace(context={"request": request}))
+    model = effective_access.Model(
+        roles=rows,
+        grants=grants,
+        domain_parents=domain_parents,
+        sources={s.id: s for s in await registered_sources(state)},
+        tables={t.id: t for t in await registered_tables(state)},
+    )
     try:
-        region = effective_access.reader_region(state, body.region)
+        explained = effective_access.explain(
+            state,
+            asked,
+            region=effective_access.reader_region(state, body.region),
+            table_ids=body.tables,
+            model=model,
+            readable=lambda tid, column: scope.whole or column in scope.served.get(tid, set()),
+            governance=scope.governance,
+            standard=STANDARD_ROLES,
+        )
     except effective_access.RegionNotServed as refused:
         raise ApiError(422, "regions.refused", str(refused), field="region") from refused
-    scope = catalog_scope(types.SimpleNamespace(context={"request": request}))
-    explained = effective_access.explain(
-        state,
-        asked,
-        region=region,
-        table_ids=body.tables,
-        model=effective_access.Model(
-            roles=rows,
-            grants=grants,
-            domain_parents=domain_parents,
-            sources={s.id: s for s in await registered_sources(state)},
-            tables={t.id: t for t in await registered_tables(state)},
-        ),
-        readable=lambda tid, column: scope.whole or column in scope.served.get(tid, set()),
-        governance=scope.governance,
-        standard=STANDARD_ROLES,
-    )
     found = {t["table_id"] for t in explained["tables"]}
     for table_id in body.tables:
         if table_id not in found:

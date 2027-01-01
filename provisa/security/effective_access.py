@@ -22,9 +22,12 @@ into it, a row rule what ``stage2`` puts in its WHERE with the session values bo
 pipeline binds them, a write what ``write_admission`` admits it by, and a homed table's read is
 judged as ``query_residency.ensure_resident`` judges it (``replica_routing.read_from_home``).
 
+A set of roles is resolved aside (``meta_role.set_aside``): asking changes nothing a request reads.
+
 The viewer's own entitlements and session values take no part; what the viewer may be shown does:
 only columns it may read are listed, and without the governance right (REQ-1134) no grant, mask,
-rule or session value is named.
+rule, preset or session value is named. A role constant's reference (REQ-2086) is never resolved
+here: it is shown as written.
 """
 
 # Requirements: REQ-2211, REQ-2161, REQ-2162
@@ -32,7 +35,9 @@ rule or session value is named.
 from __future__ import annotations
 
 import dataclasses
+import uuid
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -52,7 +57,8 @@ HOME_COPY = "home_copy"
 
 
 class RegionNotServed(ValueError):
-    """The region asked about is not one the organisation is served in."""
+    """The region asked about, or the one a table asked about names, is not one the organisation is
+    served in here."""
 
 
 @dataclass(frozen=True)
@@ -106,11 +112,8 @@ def reader_region(state: Any, region: str | None) -> str | None:
         return None
     if region is None:
         return here
-    served = sorted({here, *state.foreign_regions})
-    if region not in served:
-        raise RegionNotServed(
-            f"region {region!r} is not one the organisation is served in: {', '.join(served)}"
-        )
+    if region not in {here, *state.foreign_regions}:
+        raise RegionNotServed(f"region {region!r} is not one the organisation is served in")
     return region
 
 
@@ -143,11 +146,9 @@ def explain(
     tables = []
     for table_id in dict.fromkeys(table_ids):
         table = next((t for t in reader.tables if t["id"] == table_id), None)
-        if table is None:
-            continue
-        shown = reader.table(table, readable)
-        if shown["columns"]:
-            tables.append(shown)
+        # Asked before anything else of the table, so nothing of a hidden one is judged.
+        if table is not None and any(readable(table_id, name) for name in _names(table)):
+            tables.append(reader.table(table, readable))
     return {
         "roles": list(request.roles),
         "acting": reader.acting,
@@ -179,7 +180,7 @@ class _Reader:
         from provisa.core.request_context import REGION_VAR, session_vars_for
         from provisa.entitlements.runtime import bound_request_scope
         from provisa.pgwire.governed_plan import role_governance
-        from provisa.security.meta_role import acting_roles, reader_chain, resolve_requested_role
+        from provisa.security.meta_role import acting_set, reader_chain, set_aside
 
         self.state = state
         self.region = region
@@ -192,43 +193,68 @@ class _Reader:
         self.gov: Any = None
         self.context: Any = None
         self._read: set[str] = set()
-        self._secrets: dict[str, str] = {}
+        # A role constant's reference -> what stands for it until it is shown (:meth:`_as_written`).
+        self._stand_ins: dict[str, str] = {}
         named = [r for r in request.roles if r not in request.derived]
         if not any(r in state.surfaces for r in named):
             return  # no role of the set has a data surface (REQ-1327): it reads nothing
-        self.acting = acting = resolve_requested_role(
-            state, set(named), ",".join(request.roles), lambda: dict(request.derived)
+        # A derived role enters the set with its parent, as a request names it (REQ-2057).
+        derived = (
+            q for r in request.roles if r in request.derived for q in (r, request.derived[r])
         )
-        self.members = acting_roles(state, acting)
-        self.chain = reader_chain(state, acting)
+        data, qualifiers = acting_set(state, named, tuple(q for q in derived if q))
+        self.members = tuple(data)
+        if len(data) == 1 and not qualifiers:
+            [acting] = data
+            surface = role_surface(state, acting)
+            assert surface is not None  # it is a role with a surface
+            if surface.model is not None:
+                self.tables = surface.model.tables  # what this surface is governed by
+            self.roles, self.surfaces = state.roles, state.surfaces
+            self.role = state.roles[acting]
+            self.chain = reader_chain(state, acting)
+            reading = nullcontext()
+        else:
+            aside = set_aside(state, data, qualifiers, self._as_written)
+            acting = aside.named
+            # Governed by the model this work is bound to: the set is a role of no other.
+            surface = dataclasses.replace(aside.surface, model=None)
+            self.tables = aside.model.tables
+            self.roles, self.surfaces = aside.model.roles, aside.model.surfaces
+            self.role = aside.role
+            self.chain = [aside.role["id"], *aside.role["acting_chain"]]
+            reading = state._active_runtime().reading(aside.model)
+        self.acting = acting
         if acting not in self.parents:
             self.parents[acting] = [*self.members, *(r for r in request.derived if r in self.chain)]
-        surface = role_surface(state, acting)
-        assert surface is not None  # it resolved to a role with a surface
         self.context = surface.context
-        if surface.model is not None:
-            self.tables = surface.model.tables  # what this surface is governed by
         # No person: neither the viewer's entitlements nor its session values take part.
         with (
+            reading,
             bound_request_scope(None),
             session_vars_scope(principal_session_vars(None, request.session, acting)),
         ):
-            self.gov = role_governance(state, surface, acting)
-            self.values = session_vars_for(state.roles[acting])
+            self.gov = role_governance(state, surface, self.role["id"])
+            self.values = session_vars_for(self._as_written(self.role))
         if region is not None:
             # REQ-1922: the answering node's region, which is the one asked about.
             self.values[REGION_VAR] = region
-        self._note_secrets()
 
-    def _note_secrets(self) -> None:
-        """REQ-2086: what a role constant's reference resolved to is shown as the reference."""
-        from provisa.core.secrets import resolve_role_constant
+    def _as_written(self, role: dict) -> dict:
+        """``role`` with a stand-in for each constant that holds a reference (REQ-2086), made here
+        and equal to nothing a caller can send: where it ends up, the reference is shown. So a
+        value is known for the role's by where it came from, and what the reference resolves to
+        is never read."""
+        constants = {
+            name: self._stand_ins.setdefault(str(value), uuid.uuid4().hex)
+            if "${" in str(value)
+            else value
+            for name, value in (role.get("session_vars") or {}).items()
+        }
+        return {**role, "session_vars": constants}
 
-        for member in self.members:
-            for name, value in (self.state.roles[member].get("session_vars") or {}).items():
-                resolved = resolve_role_constant(str(name), str(value))
-                if resolved != str(value):
-                    self._secrets[resolved] = str(value)
+    def _shown(self, value: str) -> str:
+        return next((ref for ref, stand_in in self._stand_ins.items() if stand_in == value), value)
 
     # --- predicates ---------------------------------------------------------------------------
 
@@ -236,11 +262,11 @@ class _Reader:
         from provisa.compiler.rls import rule_text
 
         def referenced(node: Any) -> Any:
-            if isinstance(node, exp.Literal) and node.is_string and node.this in self._secrets:
-                return exp.Literal.string(self._secrets[node.this])
+            if isinstance(node, exp.Literal) and node.is_string:
+                return exp.Literal.string(self._shown(node.this))
             return node
 
-        return rule_text(tree.transform(referenced) if self._secrets else tree)
+        return rule_text(tree.transform(referenced) if self._stand_ins else tree)
 
     def _rule(self, written: Any, applied: Any) -> dict:
         """A predicate as written and, from ``applied`` (what the statement holds before its
@@ -276,7 +302,7 @@ class _Reader:
         out: dict[str, str | None] = {}
         for name in sorted(self._read):
             value = self.values.get(name)
-            out[name] = None if value is None else self._secrets.get(value, value)
+            out[name] = None if value is None else self._shown(value)
         return out
 
     # --- one table ----------------------------------------------------------------------------
@@ -320,7 +346,7 @@ class _Reader:
 
         if self.acting is None:
             return NO_DATA_ROLE
-        reach = self.state.roles[self.acting]["domain_access"]
+        reach = self.role["domain_access"]
         return (
             NO_COLUMN_GRANTED if reaches_domain(reach, table["domain_id"]) else DOMAIN_NOT_REACHED
         )
@@ -339,7 +365,7 @@ class _Reader:
         above = [domain, *ancestors(domain, dict(self.model.domain_parents)), ALL_DOMAINS]
         out = []
         for member in self.members:
-            role = self.state.roles[member]
+            role = self.roles[member]
             if not reaches_domain(role["domain_access"], domain):
                 continue
             capability = SYSTEM_DOMAIN_CAPABILITIES.get(domain)
@@ -425,12 +451,13 @@ class _Reader:
     def _member_context(self, member: str) -> Any:
         from provisa.api.role_surface import reading_surface
 
-        return reading_surface(self.state.surfaces[member]).context
+        return reading_surface(self.surfaces[member]).context
 
     def _writes(self, table: dict, readable: Callable[[int, str], bool]) -> list[dict]:
         """Each operation the set holds a grant for, admitted as ``write_admission.admit_write``
         admits it: the source takes it, the ``write`` right, the grant and its columns, and the
-        rows it may touch and leave."""
+        rows it may touch and leave. Without the governance right its presets are not named, nor is
+        a write of columns the viewer reads none of."""
         from provisa.compiler.write_admission import (
             WriteNotAdmitted,
             WriteNotSupported,
@@ -459,6 +486,8 @@ class _Reader:
                 for name in ([] if operation == "delete" else grant["columns"])
                 if readable(tid, name)
             ]
+            if not (self.governance or columns or operation == "delete"):
+                continue
             out.append(
                 {
                     "operation": operation,
@@ -469,7 +498,9 @@ class _Reader:
                         p["column"]
                         for p in grant.get("presets") or []
                         if readable(tid, p["column"])
-                    ],
+                    ]
+                    if self.governance
+                    else None,
                     # A DELETE names no column: its rows are the grant's own.
                     "rows": self._write_rules(table, operation, grant)["rows"]
                     if operation == "delete"
@@ -531,9 +562,7 @@ class _Reader:
 
     def _covering(self, home: str) -> list[str]:
         """The set's roles whose data_residency grant covers ``home``."""
-        return [
-            m for m in self.members if home in (self.state.roles[m].get("residency_values") or [])
-        ]
+        return [m for m in self.members if home in (self.roles[m].get("residency_values") or [])]
 
 
 def residency(state: Any, table: Any, source: Any, region: str) -> tuple[bool, str, str | None]:
@@ -564,6 +593,9 @@ def _region(state: Any, region: str) -> Any:
 
     if region == process_region.region():
         return SimpleNamespace(engine_kind=state.federation_engine.selected_key)
+    if region not in state.foreign_regions:
+        # Named by a table before this node has bound the region (REQ-1921).
+        raise RegionNotServed("a table asked about is kept in a region not served here yet")
     return state.foreign_regions[region]
 
 

@@ -228,10 +228,24 @@ class _Routed(Exception):
     pass
 
 
+def _resolve(role: str) -> None:
+    """Resolve the set ``role`` spells as a request acting as it does: explaining it does not."""
+    import provisa.api.app as appmod
+    from provisa.security.meta_role import META_PREFIX, ensure_meta_role, is_meta_role_id
+
+    state = appmod.state
+    if is_meta_role_id(role):
+        named = role.removeprefix(META_PREFIX).split("+")
+        members = [n for n in named if n in state.roles]
+        derived = tuple(n for n in named if n not in state.roles)
+        assert ensure_meta_role(state, members, derived) == role
+
+
 async def _governed(role: str, session: dict[str, str], sql: str) -> exp.Expr:
     """The governed statement the pipeline hands to routing for a request acting as ``role``."""
     from provisa.pgwire import _pipeline
 
+    _resolve(role)
     seen: list[str] = []
 
     async def _route(*args: Any, **kwargs: Any) -> None:
@@ -694,8 +708,9 @@ def test_a_platform_with_no_regions_has_no_residency_to_decide(build):
 
 def test_a_region_the_organisation_is_not_served_in_is_refused(build, monkeypatch, region_launch):
     built = _regional(build, monkeypatch, region_launch, None)
-    with pytest.raises(effective_access.RegionNotServed, match="eu, us"):
+    with pytest.raises(effective_access.RegionNotServed, match="'apac'") as refused:
         built.explain(["analyst"], region="apac")
+    assert "'eu'" not in str(refused.value) and "eu, us" not in str(refused.value)
 
 
 # --- POST /admin/security/effective-access --------------------------------------------------------

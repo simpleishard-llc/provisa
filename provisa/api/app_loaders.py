@@ -2280,6 +2280,13 @@ def register_role_surface(state: Any, role: dict, rls: Any) -> None:
     install_surface(runtime, role["id"], unbuilt())
 
 
+def reading_parts(state: Any, role: dict, rls: Any) -> Any:
+    """``role``'s context and row filters from the build inputs of the model this work reads,
+    registered nowhere: what a set of roles resolved aside (meta_role.set_aside) is read by."""
+    runtime = state._active_runtime()
+    return _RoleParts(state, runtime, state.role_build_inputs, role, rls).reading()
+
+
 class _RoleParts:
     """One role's surface from one generation's build inputs. What the role reads -- its schema
     input and context -- is built once, for the reading parts a meta-role's build takes of a
