@@ -8,6 +8,9 @@
     "firstPage": "Diese Anfrage liest die ersten {{rows}} Zeilen. Für die übrigen folgen Sie links.next in jeder Antwort.",
     "firstPageOfLimit": "Diese Anfrage liest die ersten {{rows}} Zeilen. Für die übrigen folgen Sie links.next in jeder Antwort und hören bei {{limit}} Zeilen auf, dem LIMIT der Anweisung.",
     "firstGroups": "Diese Anfrage liest die ersten {{rows}} Zeilen. Erhöhen Sie page[number] für jede weitere Seite um eins.",
-    "firstGroupsOfLimit": "Diese Anfrage liest die ersten {{rows}} Zeilen. Erhöhen Sie page[number] für jede weitere Seite um eins und hören Sie bei {{limit}} Zeilen auf, dem LIMIT der Anweisung."
+    "firstGroupsOfLimit": "Diese Anfrage liest die ersten {{rows}} Zeilen. Erhöhen Sie page[number] für jede weitere Seite um eins und hören Sie bei {{limit}} Zeilen auf, dem LIMIT der Anweisung.",
+    "createRelationship_one": "Beziehung erstellen",
+    "createRelationship_other": "{{count}} Beziehungen erstellen",
+    "createStep": "Beziehung {{step}} von {{total}}"
   }
 }

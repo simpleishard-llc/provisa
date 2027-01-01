@@ -378,7 +378,7 @@ mutation {
 
 ### ייבוא Hasura / DDN ‏ {: #hasura-ddn-import }
 
-המירו פרויקט Hasura v2 או Hasura DDN קיים לתצורת Provisa דרך ממשק הניהול או ה-API, מבלי ששום דבר ינחת עד שתאשרו זאת.
+המירו פרויקט Hasura v2 או Hasura DDN קיים לתצורת Provisa דרך ממשק הניהול (Admin ← הגירות) או ה-API, מבלי ששום דבר ינחת עד שתאשרו זאת.
 
 ```http
 POST /admin/import/hasura/preview

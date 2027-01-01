@@ -8,6 +8,10 @@
     "firstPage": "Esta solicitação lê as primeiras {{rows}} linhas. Para as demais, siga links.next em cada resposta.",
     "firstPageOfLimit": "Esta solicitação lê as primeiras {{rows}} linhas. Para as demais, siga links.next em cada resposta e pare em {{limit}} linhas, o LIMIT da instrução.",
     "firstGroups": "Esta solicitação lê as primeiras {{rows}} linhas. Aumente page[number] em um para cada página seguinte.",
-    "firstGroupsOfLimit": "Esta solicitação lê as primeiras {{rows}} linhas. Aumente page[number] em um para cada página seguinte e pare em {{limit}} linhas, o LIMIT da instrução."
+    "firstGroupsOfLimit": "Esta solicitação lê as primeiras {{rows}} linhas. Aumente page[number] em um para cada página seguinte e pare em {{limit}} linhas, o LIMIT da instrução.",
+    "createRelationship_one": "Criar relacionamento",
+    "createRelationship_many": "Criar {{count}} relacionamentos",
+    "createRelationship_other": "Criar {{count}} relacionamentos",
+    "createStep": "Relacionamento {{step}} de {{total}}"
   }
 }

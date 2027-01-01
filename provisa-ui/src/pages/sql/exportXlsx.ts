@@ -130,7 +130,7 @@ export function provenanceSheet(
   ]);
   for (const c of columns) {
     sheet.push([
-      { value: c, type: String },
+      { value: columnLabel(c), type: String },
       { value: typeLabel[columnType(rows.map((r) => r[c]))], type: String },
     ]);
   }

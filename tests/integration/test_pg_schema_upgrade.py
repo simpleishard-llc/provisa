@@ -705,6 +705,7 @@ _CREATE_ONLY = {
     ),
     "graph_projections": "user_id name described graph created_at modified_at",
     "graph_session_statements": "id user_id statement params",
+    "paused_agent_answers": "ref user_id role_id agent_name rounds used_at",
     "text_entity_names": (
         "entity norm_value display_value confidence mentions examples approved rejected "
         "found_by decided_by decided_at first_found tenant_id"

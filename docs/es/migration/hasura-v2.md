@@ -25,8 +25,8 @@
      -d '{"type":"export_metadata","args":{}}' > metadata.json
    ```
 
-   Funcionan tanto el objeto simple como el sobre `{resource_version, metadata}`. La importación
-   de administración (Admin, Import Hasura Config) admite esta forma; el conversor de línea de
+   Funcionan tanto el objeto simple como el sobre `{resource_version, metadata}`. La migración
+   de administración (Admin → Migraciones) admite esta forma; el conversor de línea de
    comandos que sigue lee directorios.
 3. Python 3.11+ con el paquete `provisa` instalado.
 
@@ -83,7 +83,7 @@ La conversión termina con un informe en tres partes:
 2. **Asignado a una función mejor de Provisa.** Cada elemento dice por qué la función de Provisa hace mejor el trabajo.
 3. **Rehacer a mano.** Cada elemento dice qué hacer. Estas son las advertencias.
 
-El conversor de línea de comandos imprime el informe en stderr como `Carried as`, `Mapped to` y `Redo by hand`, cada una con un recuento, cuando queda algo por rehacer. La importación de administración devuelve las tres listas con la vista previa.
+El conversor de línea de comandos imprime el informe en stderr como `Carried as`, `Mapped to` y `Redo by hand`, cada una con un recuento, cuando queda algo por rehacer. La migración de administración devuelve las tres listas con la vista previa.
 
 ## Matriz de paridad de funciones {: #feature-parity-matrix }
 
