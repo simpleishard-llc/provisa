@@ -47,6 +47,10 @@ def full_mix(raw: dict[str, Any]) -> None:
     k["cache"]["probability"] = 0.6
     k["fields"] = {"probability": 0.5, "distribution": {"kind": "uniform", "min": 1, "max": 4}}
     k["filters"] = {"probability": 0.5, "distribution": {"kind": "uniform", "min": 0, "max": 2}}
+    # up to two filters on every table: the contract gives order_docs one, its key (REQ-1915)
+    (docs,) = raw["sources"]["bench-mongodb"]["tables"]
+    (customer,) = [c for c in docs["columns"] if c["name"] == "customer_id"]
+    customer["domain"] = {"kind": "int_range", "min": 1, "max": 2_500_000}
     k["rows"] = {"probability": 0.3, "distribution": {"kind": "zipf", "exponent": 1.3, "max": 50}}
     k["joins_same_source"] = {"probability": 0.3, "distribution": {"kind": "constant", "value": 1}}
     k["joins_cross_source"] = {
