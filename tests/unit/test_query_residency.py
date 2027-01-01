@@ -1427,6 +1427,44 @@ async def test_a_row_level_table_its_region_keeps_by_key_is_refused_naming_it(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("row_level", "engine_kind", "decided_by", "readable"),
+    [
+        (True, "snowflake", "keyed", False),
+        (False, "snowflake", "replica", True),
+        (False, "duckdb", "in_place", False),
+    ],
+)
+async def test_the_effective_access_explainer_answers_residency_as_the_read_does(
+    wiring, plane, node_in_us, monkeypatch, row_level, engine_kind, decided_by, readable
+):
+    """REQ-2211: the explainer's residency verdict on a table eu keeps is what a us read meets."""
+    from provisa.core.region_stores import ForeignRegion, HomeRegionUnavailable
+    from provisa.federation import query_residency
+    from provisa.security.effective_access import residency
+
+    async def _read_home_replica(_state, _backend, _table, _home):
+        return SimpleNamespace(completed_at=datetime(2026, 1, 2, tzinfo=UTC))
+
+    monkeypatch.setattr(query_residency, "read_home_replica", _read_home_replica)
+    source = _source("pets-db")
+    pets = _table("pets-db", "pets", row_materialize=row_level)
+    pets.region = "eu"
+    state = _state([source], [pets], _Backend(), plane)
+    state.foreign_regions = {
+        "eu": ForeignRegion(
+            "eu", "postgresql://eu/db", plane, engine_kind, "postgresql://eu/db", "replicas"
+        )
+    }
+    assert residency(state, pets, source, "us") == (readable, decided_by, "eu")
+    if readable:
+        await _ensure(state, {"pets-db"})
+    else:
+        with pytest.raises(HomeRegionUnavailable):
+            await _ensure(state, {"pets-db"})
+
+
+@pytest.mark.asyncio
 async def test_a_row_level_table_kept_in_another_region_lands_no_row_here(
     wiring, plane, node_in_us
 ):

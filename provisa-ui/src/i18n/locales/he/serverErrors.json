@@ -663,7 +663,8 @@
       "unknown_mode": "מצב אבטחה לא מוכר '{{mode}}'",
       "data_residency_refused": "לא ניתן להגדיר את האזור של {{object}}: הרשאת data_residency אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
       "data_residency_missing": "לא ניתן להגדיר את האזור של {{object}}: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
-      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת"
+      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת",
+      "session_value_refused": "ערך סשן מכיל תו שאף משפט אינו יכול להכיל"
     },
     "settings": {
       "auth_required": "לא ניתן לשנות את {{field}} עד שהאימות יוגדר.",

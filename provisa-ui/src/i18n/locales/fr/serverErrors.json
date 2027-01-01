@@ -663,7 +663,8 @@
       "unknown_mode": "mode de sécurité « {{mode}} » inconnu",
       "data_residency_refused": "La région de {{object}} ne peut pas être définie : l'autorisation data_residency ne couvre pas {{value}} ; une autorisation data_residency qui l'inclut le permet",
       "data_residency_missing": "La région de {{object}} ne peut pas être définie : aucune autorisation data_residency de l'appelant ne couvre {{value}} ; une autorisation data_residency qui l'inclut le permet",
-      "withdraw_residency_refused": "{{object}} ne peut pas être retiré : aucune autorisation data_residency de l'appelant ne couvre {{value}}, où il est conservé ; une autorisation data_residency qui l'inclut le permet"
+      "withdraw_residency_refused": "{{object}} ne peut pas être retiré : aucune autorisation data_residency de l'appelant ne couvre {{value}}, où il est conservé ; une autorisation data_residency qui l'inclut le permet",
+      "session_value_refused": "une valeur de session contient un caractère qu'aucune instruction ne peut contenir"
     },
     "settings": {
       "auth_required": "{{field}} ne peut pas être modifié tant que l'authentification n'est pas configurée.",
