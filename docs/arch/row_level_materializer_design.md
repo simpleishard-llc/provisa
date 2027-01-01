@@ -116,10 +116,9 @@ A query against a row-materialized table must supply a filter. Three kinds are a
 
 - **Key bound**: `pk = $1`, `pk IN ($1, $2, ...)`, or an OR-chain of PK equalities. Resolved by
   `extract_pk_bounds` into a `PkBound` and served by `ensure_rows_resident`.
-- **Join pushdown**: a JOIN whose ON condition is a single equality between the table's PK and a
-  column on the other relation. `pushdown_row_materialize` runs the statement through the engine
-  with a LEFT OUTER join, reads back the key values that appeared on the join's far side, and
-  fetches those rows.
+- **Join pushdown**: a JOIN whose ON condition equates one of the table's columns with a column on
+  the other relation, on a table with a single-column PK. `pushdown_row_materialize` asks the engine
+  for the values on the join's far side and fetches the rows that hold them.
 - **Column filter**: any predicate on the table's own columns (`=`, `<>`, `<`, `<=`, `>`, `>=`,
   `IN`, `BETWEEN`, `LIKE`, `IS NULL`, combined with `AND`, `OR`, `NOT`). Resolved into a
   `FilterBound` by `extract_pk_bounds` and served by `ensure_filtered_rows_resident`
@@ -154,11 +153,10 @@ alias, so a statement rewritten to an alias matches correctly.
 
 ### 3c. Functions that serve bound queries
 
-`ensure_rows_resident` (`provisa/federation/query_residency.py`) handles `PkBound` entries.
-`ensure_filtered_rows_resident` (`provisa/federation/row_filter.py`) handles `FilterBound`
-entries. `pushdown_row_materialize` handles join pushdown. All three are called from
-`prepare_engine_residency`, in this order: `ensure_rows_resident` first, then
-`pushdown_row_materialize`, then `ensure_resident` (whole-table residency, unchanged).
+`prepare_engine_residency` calls `ensure_rows_resident` (`provisa/federation/query_residency.py`)
+first, then `pushdown_row_materialize` for join pushdown, then the whole-table residency step.
+`ensure_rows_resident` serves `PkBound` entries itself and passes `FilterBound` entries to
+`ensure_filtered_rows_resident` (`provisa/federation/row_filter.py`).
 
 The `force=True` flag on `ensure_rows_resident` is for CDC background refresh only. It treats
 already-cached keys as stale regardless of age; the caller guarantees those keys are already
@@ -180,9 +178,13 @@ For each `PkBound`, `ensure_rows_resident`:
 Each fetch is guarded by the per-key `row_lock` (section 4): after acquiring, the caller re-checks
 `_row_cached_at` and skips its own fetch if the first waiter already refreshed the key.
 
-For the join-pushdown path, `pushdown_row_materialize` runs the statement through the engine with
-a LEFT OUTER join, collects the actual key values from the result, and calls `land_rows` for any
-not already fresh. The probe skips any table whose cache already holds at least one unexpired row.
+For the join-pushdown path, `pushdown_row_materialize` asks the engine for the join values the
+statement's other tables hold, then fetches the rows of the values that are missing or stale.
+A join on the primary key takes its freshness from the cached row's own stamp, as a key bound does.
+A join on any other column cannot, because one cached row says nothing about the other rows that
+hold the same value. Its freshness comes from a record that every row of that value was fetched,
+and when (`value_fetch` in `provisa/federation/row_filter.py`). That record is judged by the TTL
+alone.
 
 #### Source type declarations
 
@@ -191,12 +193,11 @@ Each source type declares its keyed-fetch capability in `SourceTypeDescriptor.ro
 tests the declaration. A table whose source type declares none is refused at config load and on
 save, naming the table and the reason.
 
-Remote GraphQL sources are handled per table rather than per type. The field
-`row_fetch_by_keys_per_table` on the descriptor signals this. A given table has a keyed fetch only
-when its remote schema offers a field that returns the table's rows for a list of its primary key.
-Lacking that field, the table is refused by name at registration. This is genuinely per-table:
-two tables on the same remote GraphQL source may have different outcomes depending on what the
-remote schema exposes for each.
+Remote GraphQL, remote gRPC and OpenAPI sources are handled per table rather than per type. The
+field `row_fetch_by_keys_per_table` on the descriptor signals this. A given table has a keyed
+fetch only when its source offers a way to read that table's rows by key, such as a GraphQL field
+that takes a list of primary keys. Lacking one, the table is refused by name. Two tables on the
+same source may therefore have different outcomes.
 
 For SQL sources read through their own driver, the keyed fetch is a `WHERE (pk) IN (...)`
 statement pushed directly to the source. Keys are batched to fit within the source's
@@ -244,8 +245,8 @@ The row-level query-driven path (this document) pulls exactly the keys or rows e
 
 `apply_cdc_events` becomes, for a `row_materialize` table with a push change signal, the
 background counterpart. The handler (`provisa/federation/row_materialize_cdc.py`) filters events
-to keys already present in the cache, builds a `PkBound` for those keys, and posts a
-`row_refresh` event to the event queue in the same transaction as the CDC batch. It does not
+to keys already present in the cache and posts one `row_refresh` event naming those keys to the
+event queue. It does not
 call `ensure_rows_resident` inline. A background processor (`provisa/events/row_materialize_lifecycle.py`)
 drains these events and calls `ensure_rows_resident(state, [bound], force=True)`, re-fetching
 those keys from the live source. The event's own pushed payload is discarded. Only a live
@@ -266,8 +267,9 @@ other sources (MongoDB, Cosmos DB, PostgreSQL), the native feed says the table c
 which row, and those rows are judged by the TTL alone. Any other change signal (probe, ttl_probe,
 signal) judges rows by the TTL.
 
-For a table whose rows follow changes, a cached row is considered permanently fresh once it is
-stored: `_row_stale` returns false when `change_fed` is true, regardless of age.
+For a table whose rows follow changes, a cached row read by its key stays fresh whatever its age:
+`_row_stale` returns false when `change_fed` is true. Rows selected by a filter, or by a join on a
+non-key column, are still judged by the TTL, since no event says that a new row has joined the set.
 
 ## 6. Storage lifecycle: tombstone in-path, everything else out-of-band
 
@@ -279,8 +281,7 @@ the source has deleted the row.
 
 ### 6b. CDC-triggered refresh — out-of-band
 
-`apply_cdc_events` posts a `row_refresh` work item to `provisa/events/queue.py` in the same
-transaction as the CDC batch. A dedicated background processor (wired in
+`apply_cdc_events` posts a `row_refresh` work item to `provisa/events/queue.py`. A dedicated background processor (wired in
 `provisa/events/row_materialize_lifecycle.py`) drains these and calls
 `ensure_rows_resident(..., force=True)`. This decouples source-fetch latency from CDC ingestion.
 
