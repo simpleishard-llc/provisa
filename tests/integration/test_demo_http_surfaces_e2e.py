@@ -70,6 +70,22 @@ def _cypher_ok(inst: Instance, query: str) -> dict:
     return body
 
 
+#: How long the demo's entities may take to be built first, on a machine shared with other lanes.
+_FIRST_BUILDS_SECONDS = 180
+
+
+def _walk_of_entities(inst: Instance, query: str) -> dict:
+    """``query``'s answer once the entity views it reads are built: they are built after the
+    instance is ready (REQ-2281), and a read is refused by name until they are (REQ-1920)."""
+    deadline = time.monotonic() + _FIRST_BUILDS_SECONDS
+    while time.monotonic() < deadline:
+        resp = _cypher(inst, query)
+        if resp.status_code == 200 or "their build has no completion time" not in resp.text:
+            break
+        time.sleep(1)
+    return _cypher_ok(inst, query)
+
+
 def _admin_gql(inst: Instance, query: str) -> dict:
     resp = httpx.post(
         f"{inst.url}/admin/graphql", json={"query": query}, headers=_ADMIN, timeout=_TIMEOUT
@@ -122,28 +138,40 @@ def test_a_variable_length_cross_source_path_reaches_its_nodes(instance):
     """Inquiries -> Pets -> AnimalBreeds -> Assignments -> Employees, within five hops, and
     Inquiries -> Users -> Party (or its golden record) -> EmployeeDirectory -> Employees.
 
-    Through a party (REQ-2475): the inquiries of Casey, an employee, and of Bob, whom the employee
-    Robert is suggested for, add 13 to the 65 below: 2 seeded inquiries, 2 users, 3 parties, their
-    3 golden records, 2 directory rows and Robert's employee row, who has no assignment.
+    REQ-348: a walk taken either way is every path of the data within its bound, no relationship
+    twice, not the shortest routes of the model alone: an inquiry also reaches an employee by
+    another inquiry about the same pet, or by the user who made another."""
+    walk = "(n:PetStore:Inquiries)-[*..5]-(mEmployees:Shelter:Employees)"
+    paths = [
+        row["r"]
+        for row in _walk_of_entities(instance, f"MATCH r = {walk} RETURN r LIMIT 2500")["rows"]
+    ]
+    assert paths
+    for path in paths:
+        nodes, edges = path["nodes"], path["edges"]
+        assert (nodes[0]["tableLabel"], nodes[-1]["tableLabel"]) == ("Inquiries", "Employees")
+        assert len(edges) == len(nodes) - 1 <= 5, path
+        assert len({e["identity"] for e in edges}) == len(edges), path
+        for i, edge in enumerate(edges):
+            met = {(n["label"], n["id"]) for n in (edge["startNode"], edge["endNode"])}
+            assert met == {(n["label"], n["id"]) for n in nodes[i : i + 2]}, path
 
-    65 unique nodes since J750 removed the pets<->assignments breed_name relationships: an
-    inquiry's pet reaches the employees through animal_breeds (BREED_INFO, then ASSIGNMENT_BREED
-    and ASSIGNMENT_EMPLOYEE). Observed alike in CI (run 42187604573) and a local core-lane run; not
-    derived independently of the engine."""
-    body = _cypher_ok(
-        instance,
-        "MATCH r = (n:PetStore:Inquiries)-[*..5]-(mEmployees:Shelter:Employees) RETURN r LIMIT 2500",
+    def pairs(pattern: str) -> set[tuple]:
+        read = f"MATCH {pattern} RETURN DISTINCT n.id AS n, mEmployees.id AS e"
+        return {(row["n"], row["e"]) for row in _cypher_ok(instance, read)["rows"]}
+
+    reached = pairs(walk)
+    by_pet = pairs(
+        "(n:PetStore:Inquiries)-[:HAS_PETS]->(:Pets)-[:BREED_INFO]->()-[:BREED_ASSIGNMENTS]->()"
+        "-[:ASSIGNMENT_EMPLOYEE]->(mEmployees:Shelter:Employees)"
     )
-    nodes = {
-        f"{node['label']}:{node['id']}"
-        for row in body["rows"]
-        for node in (row.get("r") or {}).get("nodes", [])
-    }
-    assert len(nodes) == 78, sorted(nodes)
+    assert by_pet and by_pet <= reached, by_pet - reached
+    # Through a party (REQ-2475): Robert, whom the user Bob is suggested for, has no assignment.
+    assert {e for _, e in reached} - {e for _, e in by_pet}, reached
 
 
 def test_a_variable_length_path_returning_its_ends_answers_nodes(instance):
-    body = _cypher_ok(
+    body = _walk_of_entities(
         instance,
         "MATCH r = ((a:PetStore:Inquiries)-[*..5]-(b:Shelter:Employees)) RETURN a, b LIMIT 5",
     )
