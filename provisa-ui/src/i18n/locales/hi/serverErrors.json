@@ -185,7 +185,10 @@
       "statement_failed": "सर्वर के भीतर स्टेटमेंट विफल हुआ ({{kind}}): {{error}}",
       "view_being_rebuilt": "व्यू {{view}} फिर से बनाया जा रहा है: इसकी पंक्तियाँ बनने के बाद इसे, या किसी ऐसे व्यू को जिसे यह पढ़ता है, फिर से परिभाषित किया गया। वह बिल्ड पूरा होने पर इसे पढ़ा जा सकता है।",
       "view_not_built": "व्यू {{view}} अभी तक नहीं बनाया गया है। इसका पहला बिल्ड पूरा होने पर इसे पढ़ा जा सकता है।",
-      "statement_not_served": "यह स्टेटमेंट समर्थित नहीं है: केवल क्वेरी, डेटा लेखन (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) और सत्र की अपनी अस्थायी टेबल समर्थित हैं।"
+      "statement_not_served": "यह स्टेटमेंट समर्थित नहीं है: केवल क्वेरी, डेटा लेखन (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) और सत्र की अपनी अस्थायी टेबल समर्थित हैं।",
+      "question_not_answered": "उत्तर नहीं दिया गया: {{reason}}",
+      "invalid_field_args": "अमान्य फ़ील्ड आर्ग्युमेंट: {{error}}",
+      "not_an_object": "{{name}} एक ऑब्जेक्ट होना चाहिए"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' का अडैप्टर discover_schema लागू नहीं करता",
@@ -1073,7 +1076,11 @@
       "unknown_kind": "{{kind}} अंतर का कोई प्रकार नहीं है।",
       "unknown_choice": "{{choice}} कोई स्थायी विकल्प नहीं है।",
       "import_cron_not_importing": "{{entry}} आयात नहीं करता, इसलिए उसका कोई आयात शेड्यूल नहीं है।",
-      "import_cron_invalid": "{{cron}} Cron अभिव्यक्ति नहीं है, जैसे 0 3 * * *।"
+      "import_cron_invalid": "{{cron}} Cron अभिव्यक्ति नहीं है, जैसे 0 3 * * *।",
+      "new_term_not_exported": "Provisa के पास भेजने के लिए कोई पद {{term}} नहीं है।",
+      "term_name_taken": "{{term}} नाम का पद पहले से मौजूद है, इसलिए उस नाम का ड्राफ़्ट नहीं बनाया जा सकता। इसके बजाय उसमें मर्ज करें।",
+      "merge_not_a_term": "{{difference}} नया पद नहीं है, इसलिए इसे मर्ज नहीं किया जा सकता।",
+      "merge_not_proposed": "{{term}} को केवल इसके लिए सुझाए गए पद में मर्ज किया जा सकता है। सूची फिर से पढ़ें।"
     },
     "wikidata": {
       "no_credential": "विकिडेटा क्वेरी सेवा को किसी क्रेडेंशियल की आवश्यकता नहीं है",

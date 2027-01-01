@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import sqlglot
+
 from provisa.api.rest import cypher_router
 from provisa.api.rest.cypher_router import CypherRequest, _build_sql_from_ast, access_violations
 from provisa.compiler.sql_validator import ValidationViolation as Violation
@@ -44,7 +46,7 @@ def test_an_access_refusal_is_403_naming_each_violation_and_joining_them(monkeyp
     view = SimpleNamespace(role_id="all", role={}, state=SimpleNamespace(tables=[]), statement="")
     surface = SimpleNamespace(context=None, rls=None)
 
-    refused = access_violations("SELECT 1", surface, view)
+    refused = access_violations(sqlglot.parse_one("SELECT 1"), surface, view)
 
     assert refused is not None and refused.status_code == 403
     assert _body(refused) == {

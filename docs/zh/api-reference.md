@@ -290,7 +290,6 @@ Cypher 查询也可以提交到仅支持 Cypher 的 `POST /data/cypher` 端点�
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }

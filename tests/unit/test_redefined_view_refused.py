@@ -263,6 +263,49 @@ async def test_rows_nothing_says_the_definition_of_are_refused(
     assert started == [f"first: build of {mv.id}"]  # by the read refused, once
 
 
+async def test_the_graph_page_counts_the_other_labels_while_a_view_awaits_its_first_build(
+    readers,
+    record,
+    monkeypatch,
+) -> None:
+    """REQ-392: a label is counted or said uncounted with its reason. One view not built yet is its
+    own label's entry, and that of the Class grounded in it; the page is not refused for it."""
+    import json
+
+    from starlette.requests import Request
+
+    from provisa.api.rest import cypher_router
+
+    mv = _store_alone(readers, monkeypatch, "sales.customer", CUSTOMER_SQL, "stored")
+    mv.status, mv.settled = MVStatus.STALE, None  # as a view just registered
+    _model_built(readers)
+    monkeypatch.setattr(
+        "provisa.core.connection_loop.spawn_background", lambda work, *, name: work.close()
+    )
+    monkeypatch.setattr("provisa.mv.view_rebuild._ASKED", set())
+    monkeypatch.setattr(cypher_router, "_resolve_role_id", lambda _request, _state: "analyst")
+
+    async def run(plan: Any, _state: Any, *, sql_shown: bool) -> Any:
+        return await readers.engine.read(plan)
+
+    monkeypatch.setattr(cypher_router, "_run_plan", run)
+    asked = Request({"type": "http", "method": "GET", "headers": [], "query_string": b""})
+    answer = await cypher_router.graph_counts(asked)
+    assert answer.status_code == 200
+    body = json.loads(bytes(answer.body))
+    counts = body["label_counts"]
+    people = [entry for label, entry in counts.items() if label.endswith("People")]
+    assert people == [{"count": 2}], counts
+    unbuilt = {
+        "count": None,
+        "error": "the view 'customer' has not been built yet; it can be read once its first "
+        "build has finished",
+    }
+    assert counts["Sales:Customer"] == unbuilt, counts
+    assert counts["Ontology:Customer"] == unbuilt, counts
+    assert body["node_count"] is None
+
+
 # --- the rebuild ----------------------------------------------------------------------------------
 
 

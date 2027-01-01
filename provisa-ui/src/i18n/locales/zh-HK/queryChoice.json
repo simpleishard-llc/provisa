@@ -1,0 +1,12 @@
+{
+  "queryChoice": {
+    "label": "回答可以使用",
+    "help": "回答可以使用甚麼",
+    "api": "API",
+    "sql_cypher": "SQL / Cypher",
+    "any_join": "SQL / Cypher，任意聯結",
+    "api_help": "API：API 語言能夠表達的查詢，僅沿已核准的關係。不會在其上加入任何內容。",
+    "sql_cypher_help": "SQL / Cypher：SQL 和 Cypher 的全部功能，僅沿已核准的關係。",
+    "any_join_help": "SQL / Cypher，任意聯結：SQL 和 Cypher 的全部功能，並且無需已核准的關係即可聯結資料表。"
+  }
+}

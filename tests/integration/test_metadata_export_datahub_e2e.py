@@ -212,6 +212,8 @@ async def _the_glossary_listing_scrolls_to_every_term(published: dict) -> None:
     assert customer.ref == glossary_term_urn(ORG, GLOSSARY_TERM)
     assert customer.broader == ()
     assert CLASS_TERM in terms
+    # REQ-2247: both are of the glossary Provisa publishes, so neither is new from the catalog.
+    assert reader.publishes(ORG, customer) and reader.publishes(ORG, terms[CLASS_TERM])
 
 
 async def test_datahub_holds_what_the_production_publish_sent():

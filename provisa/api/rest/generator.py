@@ -46,12 +46,22 @@ from provisa.api._query_helpers import (
     RequestVariables,
     build_graphql_query as _build_graphql_query_shared,
     get_scalar_fields as _get_scalar_fields_shared,
+    group_order_entry,
+    parse_field_args,
     parse_params,
+    parse_where,
     request_variables,
 )
 from provisa.api.generated_plan import compile_generated_graphql
 from provisa.compiler.naming import apply_gql_name
 from provisa.compiler.parser import GraphQLValidationError
+from provisa.compiler.request_names import (
+    DIRECTIONS,
+    REST_NAMES,
+    FieldArgumentError,
+    UnknownName,
+    with_field_args,
+)
 from provisa.compiler.sql_types import answer_names
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.compiler.complexity import ComplexityLimitExceeded
@@ -95,7 +105,9 @@ def _parse_order_by_params(params: dict[str, str]) -> list[dict[str, str]]:
     """Parse orderBy=JSON query param.
 
     Accepts JSON string: orderBy=[{"field":"col","direction":"asc"}]
-    Returns [{"field": col, "dir": "asc"|"desc"}, ...].
+    A field is a dot-path through to-one relationships (``breed.name``); a direction is GraphQL's,
+    its null placements included (``asc_nulls_first``).
+    Returns [{"field": col, "dir": <direction>}, ...].
     """
     import json
 
@@ -112,7 +124,7 @@ def _parse_order_by_params(params: dict[str, str]) -> list[dict[str, str]]:
         direction = (entry.get("direction") or "asc").lower()
         if not field:
             continue
-        if direction not in ("asc", "desc"):
+        if direction not in DIRECTIONS:
             direction = "asc"
         ordering.append({"field": field, "dir": direction})
     return ordering
@@ -505,14 +517,15 @@ def _build_group_by_graphql_query(
     args_parts.extend(variables.arguments)
     if order_by:
         # REQ-2007: a group-by is ordered by its group keys; a sort on any other field is refused.
+        # Or by an aggregate of the group, named ``aggregate.<function>[.<field>]``.
         keys = {apply_gql_name(c) for c in by_cols}
         for o in order_by:
-            if o["field"] not in keys:
+            if o["field"] not in keys and not o["field"].startswith("aggregate."):
                 raise HTTPException(
                     status_code=400,
                     detail=f"orderBy field {o['field']!r} is not one of the groupBy columns",
                 )
-        ob_parts = [f"{{groupKey: {{{o['field']}: {o['dir']}}}}}" for o in order_by]
+        ob_parts = [group_order_entry(o["field"], o["dir"]) for o in order_by]
         args_parts.append("order_by: [" + ", ".join(ob_parts) + "]")
     if limit is not None:
         args_parts.append(f"limit: {limit}")
@@ -675,6 +688,11 @@ def rest_read_graphql(  # REQ-222, REQ-2222
     try:
         # REQ-1986: ?params= gives the table's parameters, by argument name.
         params = parse_params(raw_params.get("params"))
+        # REQ-1929: ?where= is the whole condition GraphQL takes, which ?filter= cannot hold.
+        condition = parse_where(raw_params.get("where"), "where")
+        if condition and where:
+            raise RequestRefused("give filter or where, not both")
+        where = condition or where
     except RequestRefused as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -756,6 +774,14 @@ def rest_read_graphql(  # REQ-222, REQ-2222
             limit,
             offset,
         )
+    try:
+        field_args = parse_field_args(raw_params.get("fieldArgs"))
+        if field_args:
+            gql_query = with_field_args(
+                gql_query, field_args, schema, ctx, ctx.tables[table], REST_NAMES
+            )
+    except (RequestRefused, FieldArgumentError, UnknownName) as e:
+        raise HTTPException(status_code=400, detail=f"fieldArgs: {e}")
     log.debug("REST → GraphQL: %s", gql_query)
     return RestRead(table, gql_query, variables, is_group_by, is_aggregate)
 

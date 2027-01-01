@@ -140,6 +140,7 @@ beforeEach(() => {
           status: 200,
           headers: { "content-type": "application/json" },
         });
+      if (url.includes("/query/nl/mode")) return answer({ choices: ["api", "sql_cypher"] });
       if (url === "/data/graph-schema") return answer(MODEL);
       if (url === "/data/sparql/vocabulary") return answer(VOCABULARY);
       if (url.startsWith("/data/cypher")) return answer({ results: [], labels: [], types: [] });

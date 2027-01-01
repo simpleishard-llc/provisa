@@ -290,7 +290,6 @@ data: {"type":"done"}
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }

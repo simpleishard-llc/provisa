@@ -12,7 +12,11 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import json
 import re
+from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -88,37 +92,125 @@ def _encrypted_columns(body: Any) -> list[str]:
 _TIMEOUT = 10.0
 
 
+#: What a deployment with no password sign-in answers /auth/login with (a 404, REQ-1393).
+_NO_SIGN_IN = "auth.no_password_sign_in"
+
+
+def _json_object(r: httpx.Response) -> dict[str, Any]:
+    """The JSON object ``r`` answers with; empty when its body is anything else."""
+    try:
+        body = r.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def _auth_login(base_url: str, username: str, password: str) -> tuple[str | None, str | None]:
-    """POST /auth/login and return (token, role), or (None, None) on failure."""
+    """POST /auth/login and return (token, role). A refused sign-in, and a server that cannot be
+    reached, raise :class:`OperationalError` with the reason.
+
+    (None, None) says one thing: the deployment has no password sign-in to refuse."""
     try:
         r = httpx.post(
             f"{base_url}/auth/login",
             json={"username": username, "password": password},
             timeout=_TIMEOUT,
         )
-        if r.status_code == 200:
-            body = r.json()
-            # The key is ``access_token`` — both the basic and simple providers' /auth/login
-            # answer with the OAuth2 field name. Reading ``token`` here always yielded None,
-            # so every authenticated connection silently fell through to the unauthed path.
-            return body.get("access_token"), body.get("role")
-    except (httpx.HTTPError, httpx.TimeoutException):
-        pass
-    return None, None
+    except httpx.HTTPError as exc:
+        raise OperationalError(f"sign-in failed: cannot reach {base_url}: {exc}") from exc
+    body = _json_object(r)
+    if r.status_code == 404 and body.get("code") == _NO_SIGN_IN:
+        return None, None
+    if r.status_code != 200:
+        reason = body["detail"] if "detail" in body else r.text
+        raise OperationalError(f"sign-in to {base_url} refused: HTTP {r.status_code}: {reason}")
+    if not body.get("access_token"):
+        raise OperationalError(f"sign-in to {base_url} was answered without an access_token")
+    return body["access_token"], body.get("role")
 
 
-def _apply_parameters(query: str, parameters: dict | None) -> str:
-    """Substitute :name placeholders with values (named paramstyle)."""
-    if not parameters:
-        return query
-    for key, value in parameters.items():
-        placeholder = f":{key}"
-        if isinstance(value, str):
-            replacement = f"'{value}'"
-        else:
-            replacement = str(value)
-        query = query.replace(placeholder, replacement)
-    return query
+# A ``:name`` placeholder, and what one can stand inside without being one: a string, a quoted
+# identifier, a comment, a dollar-quoted body. The server reads its ``$N`` past the same ones
+# (provisa/compiler/params.py, PLACEHOLDER_SCAN). A name holds a letter, so a slice's bound
+# (``x[1:2]``) is none, and follows no word or colon, so a cast (``x::date``) is none.
+_PLACEHOLDERS = re.compile(
+    r"""
+      (?<!\w)[eE]'(?:[^'\\]|\\.|'')*'      # a string with backslash escapes
+    | '(?:[^']|'')*'                      # a string; a quote inside it is doubled
+    | "(?:[^"]|"")*"                      # a quoted identifier
+    | --[^\n]*                            # a line comment
+    | /\*.*?\*/                           # a block comment
+    | \$(?P<tag>(?:[A-Za-z_]\w*)?)\$.*?\$(?P=tag)\$   # a dollar-quoted body
+    | \$(?P<number>\d+)                   # the server's own placeholder
+    | (?<![:\w]):(?P<name>\w*[^\W\d]\w*)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+
+
+def _sent_as(name: str, value: Any) -> tuple[Any, str | None]:
+    """``value`` as the request's JSON carries it, and the SQL type to read it as when that is
+    text JSON has no type for."""
+    if isinstance(value, dt.datetime):  # before date, which it is too
+        zoned = value.tzinfo is not None
+        return value.isoformat(sep=" "), "TIMESTAMP WITH TIME ZONE" if zoned else "TIMESTAMP"
+    if isinstance(value, dt.date):
+        return value.isoformat(), "DATE"
+    if isinstance(value, dt.time):
+        return value.isoformat(), "TIME"
+    if isinstance(value, Decimal) and value.is_finite():
+        digits = f"{value:f}"
+        whole, _, fraction = digits.lstrip("-").partition(".")
+        scale = len(fraction)
+        precision = max(len(whole.lstrip("0")) + scale, 1)
+        return digits, f"DECIMAL({precision}, {scale})"
+    return _json_value(name, value), None
+
+
+def _json_value(name: str, value: Any) -> Any:
+    """``value``, refused (:class:`DataError`) when JSON has no form for it."""
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise DataError(f"parameter {name!r} cannot be sent: {exc}") from exc
+    return value
+
+
+def _require_named(parameters: Any) -> None:
+    if parameters and not isinstance(parameters, Mapping):
+        raise ProgrammingError("parameters are given by name: a mapping, not a sequence")
+
+
+def _variables(parameters: Mapping[str, Any]) -> dict[str, Any]:
+    """``parameters`` as a GraphQL or Cypher query's variables, in a request's JSON."""
+    return {name: _json_value(name, value) for name, value in parameters.items()}
+
+
+def _bind_parameters(query: str, parameters: Mapping[str, Any]) -> tuple[str, list[Any]]:
+    """``query`` with each ``:name`` as the ``$N`` the server binds, and the values ``$1``…``$n``
+    take, in order. No value is written into the text."""
+    numbers: dict[str, int] = {}
+    values: list[Any] = []
+    types: dict[str, str | None] = {}
+
+    def _placeholder(found: re.Match[str]) -> str:
+        if found["number"]:
+            raise ProgrammingError(
+                f"{found.group()} beside named parameters: write every placeholder as :name"
+            )
+        name = found["name"]
+        if name is None:
+            return found.group()
+        if name not in parameters:
+            raise ProgrammingError(f"placeholder {name!r} has no value")
+        if name not in numbers:
+            value, types[name] = _sent_as(name, parameters[name])
+            values.append(value)
+            numbers[name] = len(values)
+        written = f"${numbers[name]}"
+        return written if types[name] is None else f"CAST({written} AS {types[name]})"
+
+    return _PLACEHOLDERS.sub(_placeholder, query), values
 
 
 # ── Connection ────────────────────────────────────────────────────────────────
@@ -145,14 +237,16 @@ def connect(
     REQ-691: when ``kms_provider`` and ``kms_key_arn`` are supplied, result columns
     the server flags encrypted are decrypted client-side with a DEK cached for
     ``dek_cache_ttl`` seconds. ``_kms_client`` injects a KMS SDK client (tests).
+
+    A refused sign-in, or a server that cannot be reached, raises :class:`OperationalError`.
     """
-    token, auth_role = _auth_login(url, username, password)
+    base_url = url.rstrip("/")
+    token, auth_role = _auth_login(base_url, username, password)
     if token:
         resolved_role: str | None = role or auth_role
     else:
-        resolved_role = role or (
-            username if username else None
-        )  # design: username is role for unauthed access (REQ-AK5)
+        # REQ-486: a deployment with no sign-in is asked for the username as the role.
+        resolved_role = role or username or None
     encryption = build_client_encryption(
         kms_provider=kms_provider,
         kms_key_arn=kms_key_arn,
@@ -160,7 +254,7 @@ def connect(
         _client=_kms_client,
     )
     return Connection(
-        base_url=url.rstrip("/"),
+        base_url=base_url,
         token=token,
         role=resolved_role,
         org=org,
@@ -251,30 +345,36 @@ class Cursor:
         if self._closed:
             raise OperationalError("Cursor is closed")
 
-    def execute(self, query: str, parameters: dict | None = None) -> None:
+    def execute(self, query: str, parameters: Mapping[str, Any] | None = None) -> None:
+        """Run ``query``. ``parameters`` are the values of a SQL statement's ``:name``
+        placeholders, or a GraphQL query's variables. They are sent beside the text, never in it
+        (REQ-1937)."""
         self._check_open()
         self._conn._check_open()
-        query = _apply_parameters(query, parameters)
+        _require_named(parameters)
         if _is_graphql(query):
-            self._execute_graphql(query)
+            self._execute_graphql(query, parameters)
         else:
-            self._execute_sql(query)
+            self._execute_sql(query, parameters)
 
-    def _execute_graphql(self, query: str) -> None:
+    def _execute_graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> None:
+        body: dict[str, Any] = {"query": query}
+        if variables:
+            body["variables"] = _variables(variables)
         try:
             r = httpx.post(
                 f"{self._conn._base_url}/data/graphql",
-                json={"query": query, "role": self._conn._role},
+                json=body,
                 headers=self._conn._headers(),
                 timeout=_TIMEOUT,
             )
             r.raise_for_status()
         except httpx.HTTPStatusError as exc:
             raise OperationalError(str(exc)) from exc
-        body = r.json()
-        if "errors" in body:
-            raise ProgrammingError(str(body["errors"]))
-        data = body.get("data", {})
+        answer = r.json()
+        if "errors" in answer:
+            raise ProgrammingError(str(answer["errors"]))
+        data = answer.get("data", {})
         root_field = next(iter(data), None)
         if root_field is None:
             self._rows = []
@@ -284,13 +384,18 @@ class Cursor:
         rows_raw = data[root_field]
         if not isinstance(rows_raw, list):
             rows_raw = [rows_raw]
-        self._set_rows(rows_raw, _encrypted_columns(body))
+        self._set_rows(rows_raw, _encrypted_columns(answer))
 
-    def _execute_sql(self, query: str) -> None:
+    def _execute_sql(self, query: str, parameters: Mapping[str, Any] | None = None) -> None:
+        sent: dict[str, Any] = {"sql": query}
+        if parameters:
+            sent["sql"], values = _bind_parameters(query, parameters)
+            if values:
+                sent["params"] = values
         try:
             r = httpx.post(
                 f"{self._conn._base_url}/data/sql",
-                json={"sql": query, "role": self._conn._role},
+                json=sent,
                 headers=self._conn._headers(),
                 timeout=_TIMEOUT,
             )

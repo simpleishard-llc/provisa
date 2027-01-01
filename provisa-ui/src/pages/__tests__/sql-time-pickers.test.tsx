@@ -93,7 +93,7 @@ async function editorHolding(text: string) {
     "fetch",
     vi.fn(
       async () =>
-        new Response(JSON.stringify({ joins: [] }), {
+        new Response(JSON.stringify({ joins: [], choices: ["api", "sql_cypher"] }), {
           headers: { "content-type": "application/json" },
         }),
     ),
