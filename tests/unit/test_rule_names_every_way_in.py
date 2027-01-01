@@ -530,9 +530,9 @@ async def test_an_import_meeting_a_refused_rule_answers_with_the_reason(control_
 
     plane = control_plane.org()
 
-    async def _apply(config: Any, *, applied_by: str) -> None:
+    async def _apply(config: Any, *, applied_by: str, contract_right: Any) -> None:
         async with _store(control_plane, monkeypatch) as conn:
-            await apply_config(config, conn, naming_by=applied_by)
+            await apply_config(config, conn, naming_by=applied_by, contract_right=contract_right)
 
     monkeypatch.setattr(app_loaders, "apply_configuration", _apply)
     monkeypatch.setattr(state, "model_db", plane, raising=False)

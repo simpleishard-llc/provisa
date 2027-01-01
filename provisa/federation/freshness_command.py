@@ -20,7 +20,9 @@ loop's timer, a read that waits on freshness, and a build, so they share one ans
 - It is made no more often than the contract's minimum interval. Until that has passed everyone
   gets the last answer, a failure included.
 - It runs as the contract's role through the one governed path (``action_exec.invoke_command``),
-  outside the context of whoever needed it, within the contract's time limit.
+  on a thread and in a context of its own, within the contract's time limit. Whoever needed it
+  only waits: one that leaves, or runs out of time, ends its own wait, and how the call ended is
+  recorded all the same.
 
 A command that fails, answers late or answers outside its contract gives no token:
 :class:`FreshnessUnknown`, with its error, which the row keeps for the table's page.
@@ -34,13 +36,15 @@ import asyncio
 import contextvars
 import logging
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import DateTime, and_, case, extract, func, or_, select, update
 
-from provisa.core import freshness_contract
+from provisa.core import freshness_contract, request_deadline
+from provisa.core.connection_loop import BackgroundShuttingDown, spawn_long_lived
 from provisa.core.freshness_contract import FreshnessContract
 from provisa.core.read_refusal import FreshnessUnknown
 from provisa.core.schema_org import node_freshness_state
@@ -68,6 +72,15 @@ class _Call:
     asked_at: datetime
     age: float
     answered: bool
+    token: str | None
+    error: str | None
+
+
+@dataclass(frozen=True)
+class _Ended:
+    """How a call this server made ended: with a version token, or an error."""
+
+    asked_at: datetime
     token: str | None
     error: str | None
 
@@ -113,9 +126,16 @@ async def ask(state: Any, source: Any, table: Any) -> Answer:
     while True:
         async with state.tenant_db.acquire() as conn:
             last = await _last_call(conn, node, name)
-            mine = await _claim(conn, node, name, contract) if _due(last, contract) else None
-        if mine is not None:
-            return await _call(state, node, subject, name, contract, mine)
+        if _due(last, contract):
+            # To its end: a reader that leaves between the two would leave a call taken, not made.
+            call = await request_deadline.to_its_end(_take(state, node, subject, name, contract))
+            if call is not None:
+                ended = await asyncio.shield(asyncio.wrap_future(call))
+                if ended.token is None:
+                    assert ended.error is not None  # an ended call has one or the other (_call)
+                    raise FreshnessUnknown(subject, ended.error)
+                return Answer(f"{name}:{ended.token}", ended.asked_at)
+            continue  # another took it: its answer is the one to wait for
         if last is not None and last.answered:
             if last.token is None:
                 assert last.error is not None  # an ended call has one or the other (_record)
@@ -220,6 +240,44 @@ async def _claim(conn: Any, node: str, name: str, contract: FreshnessContract) -
     return None if row is None else row[0]
 
 
+async def _take(
+    state: Any, node: str, subject: str, name: str, contract: FreshnessContract
+) -> Future[_Ended] | None:
+    """Take the call for this server and start it; None when another took it first.
+
+    The call is no part of the read that needed it. It runs on a thread and in a context of its
+    own, so nothing of the reader (its identity, its role, its deadline) is the call's, and a
+    reader that leaves or runs out of time ends its own wait alone."""
+    from provisa.events.app_wiring import bound_to, wired_for
+
+    async with state.tenant_db.acquire() as conn:
+        made_at = await _claim(conn, node, name, contract)
+    if made_at is None:
+        return None
+    wiring = wired_for()
+    ending: Future[_Ended] = Future()
+
+    async def _run() -> None:
+        try:
+            # The record too: a state's store is that of the org bound.
+            with bound_to(wiring):
+                ending.set_result(await _call(state, node, subject, name, contract, made_at))
+        except asyncio.CancelledError:
+            ending.set_result(_Ended(made_at, None, _stopped(name)))
+            raise
+        except BaseException as failed:
+            ending.set_exception(failed)
+            raise
+
+    try:
+        contextvars.Context().run(spawn_long_lived, _run(), name=f"freshness command {name}")
+    except BackgroundShuttingDown:
+        async with state.tenant_db.acquire() as conn:
+            await _record(conn, node, made_at, token=None, error=_stopped(name))
+        ending.set_result(_Ended(made_at, None, _stopped(name)))
+    return ending
+
+
 async def _call(
     state: Any,
     node: str,
@@ -227,35 +285,30 @@ async def _call(
     name: str,
     contract: FreshnessContract,
     made_at: datetime,
-) -> Answer:
-    """Make the call this server took, and record how it ended."""
-    from provisa.events.app_wiring import wired_for
-
+) -> _Ended:
+    """Make the call this server took, and record how it ended, however it does."""
     token: str | None = None
     error: str | None = None
     try:
-        # A context of its own: nothing of the reader whose query needed the answer (its identity,
-        # its role, its deadline) is the call's.
-        token = await asyncio.create_task(
-            _invoke(state, wired_for(), node, subject, name, contract),
-            context=contextvars.Context(),
-        )
-    except TimeoutError:
-        error = _late(name, contract)
-    except Exception as failed:  # allow-ble: REQ-858: whatever the command raised, the table's freshness is unknown; recorded and raised with its error
-        error = f"command {name!r} failed: {_text(failed)}"
-    async with state.tenant_db.acquire() as conn:
-        await _record(conn, node, made_at, token=token, error=error)
-    if token is None:
-        assert error is not None  # _invoke answers a token or raises
+        try:
+            token = await _invoke(state, node, subject, name, contract)
+        except TimeoutError:
+            error = _late(name, contract)
+        except Exception as failed:  # allow-ble: REQ-858: whatever the command raised, the table's freshness is unknown; recorded and raised with its error
+            error = f"command {name!r} failed: {_text(failed)}"
+        async with state.tenant_db.acquire() as conn:
+            await _record(conn, node, made_at, token=token, error=error)
+    except asyncio.CancelledError:
+        async with state.tenant_db.acquire() as conn:
+            await _record(conn, node, made_at, token=None, error=_stopped(name))
+        raise
+    if error is not None:
         log.warning("freshness of %s is unknown: %s", subject, error)
-        raise FreshnessUnknown(subject, error)
-    return Answer(f"{name}:{token}", made_at)
+    return _Ended(made_at, token, error)
 
 
 async def _invoke(
     state: Any,
-    wiring: tuple[str, str],
     node: str,
     subject: str,
     name: str,
@@ -265,15 +318,11 @@ async def _invoke(
     from provisa.api.data.action_exec import invoke_command
     from provisa.audit.context import audit_identity_scope
     from provisa.auth.derived_roles import service_acting_role
-    from provisa.core import request_deadline
-    from provisa.events.app_wiring import bound_to
 
     with (
-        bound_to(wiring),
         audit_identity_scope(f"freshness:{node}", "scheduler"),
         request_deadline.within(contract.time_limit),
     ):
-        # Read with the org bound: the commands a state holds are those of the org it serves.
         [argument] = _commands(state)[name]["arguments"]
         async with asyncio.timeout(contract.time_limit):
             rows, _enforcement = await invoke_command(
@@ -324,6 +373,10 @@ async def _record_uncallable(conn: Any, node: str, name: str, reason: str) -> No
 
 def _late(name: str, contract: FreshnessContract) -> str:
     return f"command {name!r} did not answer within {contract.time_limit:g}s"
+
+
+def _stopped(name: str) -> str:
+    return f"command {name!r} did not answer: the server that called it stopped"
 
 
 def _text(failed: Exception) -> str:

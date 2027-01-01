@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Table, delete as _delete, func as _sa_func, select, update as _update
 
-from provisa.core import builtin_commands, domain_policy
+from provisa.core import builtin_commands, domain_policy, freshness_contract
 from provisa.core.freshness_contract import FreshnessContract
 from provisa.core.models import CommandBinding, Function, FunctionArgument, InlineType, Webhook
 from provisa.core.host_code import refuse_host_code
@@ -220,6 +220,30 @@ async def update_webhook(
     """Change the stored columns of tracked webhook ``name``: the admin edit. Returns the row
     count changed, 0 when there is no such webhook."""
     return await _update_one(conn, tracked_webhooks, name, values)
+
+
+async def freshness_contracts(conn: "Connection") -> dict[tuple[str, str], dict[str, Any]]:
+    """Every stored command and webhook that declares a freshness contract (REQ-858), its row:
+    read before a load writes, for :func:`ask_for_freshness_contracts` after."""
+    held: dict[tuple[str, str], dict[str, Any]] = {}
+    for table in (tracked_functions, tracked_webhooks):
+        rows = await conn.execute_core(
+            select(table).where(table.c.freshness_contract.is_not(None)).order_by(table.c.name)
+        )
+        held |= {(table.name, r.name): dict(r._mapping) for r in rows.fetchall()}
+    return held
+
+
+async def ask_for_freshness_contracts(
+    conn: "Connection",
+    held: dict[tuple[str, str], dict[str, Any]],
+    right: freshness_contract.ContractRight | None,
+) -> None:
+    """Asked by every load of a model once it has written, in its transaction: each freshness
+    contract stored now is one the store ``held`` before, or one ``right`` admits
+    (``freshness_contract.require_right``). A refusal takes back what the load wrote."""
+    for key, stored in (await freshness_contracts(conn)).items():
+        freshness_contract.require_right(held.get(key), stored, right)
 
 
 async def set_kind(

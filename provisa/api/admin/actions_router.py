@@ -613,7 +613,7 @@ def _check_freshness_contract(
 ) -> None:  # REQ-858
     """A command that declares the freshness contract can keep it, and its role is one the caller
     may have a command run as, as a scheduled trigger's is."""
-    from provisa.api.admin.capabilities import require_trigger_role
+    from provisa.api.admin.contract_right import request_contract_right
 
     contract = body.freshnessContract
     if contract is None:
@@ -631,7 +631,7 @@ def _check_freshness_contract(
     )
     if refused is not None:
         raise ApiError(422, "actions.freshness_contract_unkept", refused, name=name, reason=refused)
-    require_trigger_role(request, contract.role)
+    request_contract_right(request)(name, contract.role)
 
 
 def _saved_domain(request: Request, name: str, domain_id: str) -> str:  # REQ-1531

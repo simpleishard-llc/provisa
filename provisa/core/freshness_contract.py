@@ -20,7 +20,7 @@ declares how often it may be called, how long one call may take, and the role it
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,6 +32,18 @@ if TYPE_CHECKING:
 #: How a function is carried out when it takes a relation and never a value on its own
 #: (``executor.function_dispatch``): it cannot be asked about one table by name.
 _TAKES_RELATIONS = frozenset({"http", "grpc"})
+
+
+#: Asked for each command a write stores with a contract its store did not hold: the command's name
+#: and the role it is called as. It raises where the writer may not act as that role.
+ContractRight = Callable[[str, str], None]
+
+#: What of a stored command says nothing of what a call to it runs, or as whom.
+_NOT_THE_CALL = frozenset({"id", "created_at", "updated_at", "description", "hints", "domain_id"})
+
+
+class ContractNotAsked(PermissionError):
+    """A write with no one to ask brought a contract its store did not hold."""
 
 
 class FreshnessContract(BaseModel):
@@ -93,6 +105,30 @@ def of(command: Mapping[str, Any]) -> FreshnessContract | None:
     and an agent, which have no such setting, never do."""
     held = command.get("freshness_contract")
     return None if held is None else FreshnessContract.model_validate(held)
+
+
+def require_right(
+    held: Mapping[str, Any] | None, stored: Mapping[str, Any], right: ContractRight | None
+) -> None:
+    """THE ONE RULE for storing a command that declares the contract: it will be called as the
+    contract's role, so storing it is acting as that role. ``right`` is asked, unless the store
+    held the command, what it runs and its contract included, exactly so (``held``, its row
+    before; ``stored``, its row now). With nobody to ask (None) any other is refused, by name."""
+    contract = of(stored)
+    if contract is None:
+        return
+    if held is not None and _call_of(held) == _call_of(stored):
+        return
+    if right is None:
+        raise ContractNotAsked(
+            f"command {stored['name']!r} declares a freshness contract this store did not hold, "
+            f"and nobody was asked whether they may have it called as role {contract.role!r}"
+        )
+    right(stored["name"], contract.role)
+
+
+def _call_of(command: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in command.items() if k not in _NOT_THE_CALL}
 
 
 def refusal(

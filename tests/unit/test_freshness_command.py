@@ -16,6 +16,7 @@ The command is called for real over the real state store; only what it answers i
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -23,7 +24,7 @@ import pytest
 from sqlalchemy import select, update
 
 from provisa.audit.context import audit_identity_scope, current_audit_identity
-from provisa.core import freshness_contract
+from provisa.core import connection_loop, freshness_contract
 from provisa.core.freshness_contract import FreshnessContract
 from provisa.core.models import Function, FunctionArgument, ProvisaConfig, Webhook
 from provisa.core.read_refusal import FreshnessUnknown
@@ -428,6 +429,82 @@ async def test_an_answer_past_the_time_limit_is_unknown_to_whoever_waited(plane,
     assert all(isinstance(e, FreshnessUnknown) for e in ended)
     assert all("did not answer within 0.3s" in str(e) for e in ended)
     assert len(command.calls) == 1
+
+
+def _read_on_a_thread_of_its_own(server, ended) -> threading.Thread:
+    """A reader as a request is: its own thread and event loop, gone once ``ended`` says so."""
+
+    async def _read() -> None:
+        reading = asyncio.create_task(_ask(server))
+        await asyncio.to_thread(ended.wait)
+        reading.cancel()
+
+    def _main() -> None:
+        token = set_current_org("default")
+        try:
+            asyncio.run(_read())
+        finally:
+            reset_current_org(token)
+
+    thread = threading.Thread(target=_main)
+    thread.start()
+    return thread
+
+
+async def _until(held) -> None:
+    async with asyncio.timeout(10):
+        while not await held():
+            await asyncio.sleep(0.02)
+
+
+async def test_a_reader_that_leaves_ends_its_own_wait_and_not_the_call(plane, command):
+    command.takes = 0.5
+    server, left = _server(plane), threading.Event()
+    reader = _read_on_a_thread_of_its_own(server, left)
+
+    async def called():
+        return bool(command.calls)
+
+    await _until(called)
+    waiting = asyncio.create_task(_ask(_server(plane)))
+    left.set()
+    await asyncio.to_thread(reader.join)  # its thread and its loop are gone; the call is not
+    assert (await _row(server)).command_answered_at is None
+    assert await waiting == f"{NAME}:v1"
+    row = await _row(server)
+    assert (row.command_token, row.command_error) == ("v1", None)
+    assert len(command.calls) == 1
+
+
+async def test_a_readers_own_time_limit_ends_its_wait_and_the_call_is_recorded(plane, command):
+    command.takes = 0.5
+    server = _server(plane)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.2):
+            await _ask(server)
+
+    async def recorded():
+        return (await _row(server)).command_answered_at is not None
+
+    await _until(recorded)
+    assert (await _row(server)).command_token == "v1"
+    assert await _ask(server) == f"{NAME}:v1" and len(command.calls) == 1
+
+
+async def test_a_call_its_server_stops_is_recorded_as_ended(plane, command):
+    command.takes = 30
+    server = _server(plane)
+    reading = asyncio.create_task(_ask(server))
+
+    async def called():
+        return bool(command.calls)
+
+    await _until(called)
+    await asyncio.to_thread(connection_loop.shutdown_background)
+    with pytest.raises(FreshnessUnknown, match="stopped"):
+        await reading
+    row = await _row(server)
+    assert row.command_answered_at is not None and "stopped" in row.command_error
 
 
 async def test_a_call_whose_server_died_is_taken_over_once_its_time_and_interval_have_passed(

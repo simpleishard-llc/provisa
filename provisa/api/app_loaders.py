@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from provisa.api.app import AppState
     from provisa.api.org_runtime import OrgRuntime
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
     from provisa.mv.models import MVDefinition, TableIdentity
 
 from provisa.transpiler.metadata_views import CATALOG_VIEW_NAMES, NEUTRAL_VIEW_NAMES
@@ -648,7 +649,7 @@ def _publish_source_enums(rt: OrgRuntime) -> None:
 
 
 async def apply_configuration(
-    config: ProvisaConfig, *, applied_by: str
+    config: ProvisaConfig, *, applied_by: str, contract_right: ContractRight | None = None
 ) -> None:  # REQ-1919, REQ-164
     """An admin's explicit apply of a configuration to the acting org, as a one-time seed: add
     and update everything it declares through the model store, remove nothing, then issue the
@@ -658,7 +659,8 @@ async def apply_configuration(
     own engine catalogs (REQ-1266), then the apply, the catalogs, source pools/enums, PK
     resolution and the schema rebuild. The naming keys it declares become the org's own
     settings, set by ``applied_by``; the org keeps its value of every other, its domain mode
-    among them, and the configuration is registered under it."""
+    among them, and the configuration is registered under it. ``contract_right`` is theirs, asked
+    for each freshness contract the org's store did not hold (REQ-858)."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.api.org_runtime import count_source_moves, saved_to_its_end
@@ -681,7 +683,13 @@ async def apply_configuration(
         """Store it, and have this worker and its engine follow it."""
         async with model_db.acquire() as conn:
             with domain_policy.trial():
-                await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
+                await apply_config(
+                    config,
+                    conn,
+                    state.federation_engine,
+                    naming_by=applied_by,
+                    contract_right=contract_right,
+                )
             made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
         # REQ-1914: the changed sources are refused before the catalogs and pools below follow them.
         await count_source_moves(state, model_db)

@@ -82,6 +82,7 @@ from provisa.api.admin._platform_guard import (
 )
 from provisa.api.admin import materialize_right
 from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
+from provisa.api.admin.contract_right import contract_load_right
 from provisa.api.admin.env_rights import (
     EnvRights,
     rights_in,
@@ -1079,6 +1080,7 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
                 selection=body.selection,
                 agent_right=agent_change_right(held),
                 view_right=materialize_right.load_right(held),
+                contract_right=contract_load_right(held),
             )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, body.from_env, exc) from exc
@@ -1418,6 +1420,7 @@ async def deploy_into_environment(
                 ref=sha,
                 agent_right=agent_change_right(held),
                 view_right=materialize_right.load_right(held),
+                contract_right=contract_load_right(held),
             )
     except DeployError as exc:
         # REQ-1496: a tree that does not hold is refused WHOLE. Nothing partial has landed -- the
@@ -1573,6 +1576,7 @@ async def _move(
             ref=target,
             agent_right=agent_change_right(held),
             view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
         )
     except DeployError as exc:
         raise ApiError(
@@ -1720,6 +1724,7 @@ async def _decide_merge_request(
             note=body.note,
             agent_right=agent_change_right(held),
             view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
         )
     except env_approvals.MergeRequestError as exc:
         raise ApiError(
@@ -2371,6 +2376,7 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
             base_sha=base_sha,
             agent_right=agent_change_right(held),
             view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
         )
     except DeployError as exc:
         raise ApiError(
