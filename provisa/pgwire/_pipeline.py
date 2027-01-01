@@ -5856,6 +5856,7 @@ async def route_governed(
             | set(region_table_catalogs().values())
         )
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql
+        from provisa.api.data.materialization import read_apis_by_stored_names
         import sqlglot.expressions as _exp
 
         _name_kept_copies_by_schema(_tree, _known_cats_pgwire, state.federation_engine)
@@ -5922,6 +5923,15 @@ async def route_governed(
 
                     wrap_lowcardinality_columns(_tree, _affected_lowcard_cols)
             await _read_document_paths(_tree, state)
+        if state.federation_engine.dialect == "clickhouse":
+            # REQ-2267: ClickHouse materialises governed inner subqueries without the outer WHERE's
+            # _nf_* conditions.  Push them in so the sidecar receives them on its PostgreSQL COPY
+            # and calls the function with the right arguments.
+            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
+
+            push_nf_into_subqueries(_tree)
+        # REQ-301: after the push above, whose conditions read a column as governance does.
+        read_apis_by_stored_names(state, _tree)
         # REQ-1730: this ENGINE route's own catalog-qualification (unlike Route.DIRECT's own
         # `strip_catalog`, applied unconditionally a few lines below in the other branch) was never
         # engine-aware — every engine got a catalog.schema.table physical reference regardless of
@@ -5936,13 +5946,6 @@ async def route_governed(
             from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
             catalog_folded_into_schema(_tree)
-        if state.federation_engine.dialect == "clickhouse":
-            # REQ-2267: ClickHouse materialises governed inner subqueries without the outer WHERE's
-            # _nf_* conditions.  Push them in so the sidecar receives them on its PostgreSQL COPY
-            # and calls the function with the right arguments.
-            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
-
-            push_nf_into_subqueries(_tree)
         # REQ-910: a write on this route (a source the engine writes through its connector) loses
         # the target alias the engine's write grammar does not take.
         from provisa.compiler.sql_rewrite import write_target_unaliased
@@ -10621,6 +10624,7 @@ async def _route_compiled(
         )
         import sqlglot.expressions as _exp2
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql2
+        from provisa.api.data.materialization import read_apis_by_stored_names
 
         _name_kept_copies_by_schema(_tree2, _known_cats, state.federation_engine)
         try:
@@ -10642,6 +10646,16 @@ async def _route_compiled(
             # REQ-039, REQ-151: the raw-SQL path's same read of a MongoDB path column at its path
             # in the document Trino's live catalog holds (one helper, both paths).
             await _read_document_paths(_tree2, state)
+        if state.federation_engine.dialect == "clickhouse":
+            # REQ-2267: same push the raw-SQL/pgwire path applies in route_governed — the
+            # compiled path (GraphQL, Cypher, REST, gRPC, Flight SQL) also runs through
+            # _engine_form, so without this call every non-pgwire front door returned zero rows
+            # from a ClickHouse code source.  One helper (_push_nf_into_select), both paths.
+            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
+
+            push_nf_into_subqueries(_tree2)
+        # REQ-301: after the push above, whose conditions read a column as governance does.
+        read_apis_by_stored_names(state, _tree2)
         # REQ-1730: mirrors _govern_and_route_planned's identical fold — PostgreSQL cannot express
         # a catalog.schema.table reference (no cross-database queries), so an engine that declares
         # catalog_qualified=False needs the catalog folded into the schema name here too, or a
@@ -10653,14 +10667,6 @@ async def _route_compiled(
             from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
             catalog_folded_into_schema(_tree2)
-        if state.federation_engine.dialect == "clickhouse":
-            # REQ-2267: same push the raw-SQL/pgwire path applies in route_governed — the
-            # compiled path (GraphQL, Cypher, REST, gRPC, Flight SQL) also runs through
-            # _engine_form, so without this call every non-pgwire front door returned zero rows
-            # from a ClickHouse code source.  One helper (_push_nf_into_select), both paths.
-            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
-
-            push_nf_into_subqueries(_tree2)
         # REQ-913: written once, for the plan's exec_sql; the tree goes on to the engine.
         _exec_sql = _tree2.sql(dialect="postgres")
         # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR. REQ-913: the
