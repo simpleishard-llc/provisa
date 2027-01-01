@@ -20,6 +20,7 @@ import dataclasses
 
 import duckdb
 import pytest
+from rdflib import Literal as RdfLiteral
 
 from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -28,7 +29,9 @@ from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 from provisa.sparql_query.compiler import compile_sparql
+from provisa.sparql_query.results import rdf_term
 from provisa.sparql_query.vocabulary import (
+    DCTERMS,
     OWL,
     RDF,
     RDFS,
@@ -50,6 +53,7 @@ PREFIX rdfs: <{RDFS}>
 PREFIX owl: <{OWL}>
 PREFIX skos: <{SKOS}>
 PREFIX xsd: <{XSD}>
+PREFIX dcterms: <{DCTERMS}>
 PREFIX term: <{BASE}/vocab/term/>
 """
 _COLUMNS = (
@@ -74,6 +78,10 @@ _AXIOMS = [
     ("Customer", f"{SKOS}prefLabel", None, None, "Customer"),
     ("Party", f"{SKOS}prefLabel", None, None, "Party"),
     ("Customer", f"{SKOS}definition", None, None, "Someone who buys"),
+    # REQ-1387: a retired term, replaced by the one a person named.
+    ("client", f"{SKOS}prefLabel", None, None, "client"),
+    ("client", f"{OWL}deprecated", None, None, "true"),
+    ("client", f"{DCTERMS}isReplacedBy", "Customer", None, None),
 ]
 
 
@@ -191,7 +199,7 @@ def _value(term):
     return term["literal"]
 
 
-def _answer(con, query: str, readable=tuple(_DATA)) -> list[tuple]:
+def _run(con, query: str, readable) -> tuple[list[str], list[dict]]:
     graph, sparql = _maps(readable)
     vocab = build_vocabulary(graph, BASE, {}, _grounding(readable))
     compiled = compile_sparql(PREFIXES + query, vocab, sparql)
@@ -201,7 +209,16 @@ def _answer(con, query: str, readable=tuple(_DATA)) -> list[tuple]:
     cur = con.execute(transpile_to_duckdb(sql.sql(dialect="postgres"), generated=True))
     names = [d[0] for d in cur.description]
     rows = assemble_rows(take_cut([dict(zip(names, r)) for r in cur.fetchall()], []), graph_vars)
-    keep = compiled.variables or ["s", "p", "o"]
+    return compiled.variables or ["s", "p", "o"], rows
+
+
+def _terms_of(con, query: str) -> list[dict]:
+    """The answer's rows as RDF terms, each with its datatype."""
+    return _run(con, query, tuple(_DATA))[1]
+
+
+def _answer(con, query: str, readable=tuple(_DATA)) -> list[tuple]:
+    keep, rows = _run(con, query, readable)
     return sorted(
         (tuple(_value(r[k]) for k in keep) for r in rows), key=lambda t: tuple(map(str, t))
     )
@@ -325,4 +342,41 @@ def test_a_table_class_asked_by_its_iri_finds_the_terms_bound_to_it(con):
             readable=("Person",),
         )
         == []
+    )
+
+
+def test_a_retired_term_is_found_by_its_ending_and_its_successor(con):
+    """REQ-1387: an ending is published as owl:deprecated true and dcterms:isReplacedBy."""
+    assert _answer(con, "SELECT ?t WHERE { ?t owl:deprecated true }") == [(t("client"),)]
+    assert _answer(con, "SELECT ?t WHERE { ?t owl:deprecated false }") == []
+    # The value is the boolean, not its text.
+    assert _answer(con, 'SELECT ?t WHERE { ?t owl:deprecated "true" }') == []
+    assert _answer(con, "SELECT ?t ?by WHERE { ?t dcterms:isReplacedBy ?by }") == [
+        (t("client"), t("Customer"))
+    ]
+    assert _answer(con, "SELECT ?t WHERE { ?t dcterms:isReplacedBy term:Customer }") == [
+        (t("client"),)
+    ]
+
+
+def test_an_endings_value_is_a_boolean(con):
+    assert _answer(con, "SELECT ?d WHERE { term:client owl:deprecated ?d }") == [(True,)]
+    assert _answer(con, "SELECT ?t WHERE { ?t owl:deprecated ?d FILTER(?d = true) }") == [
+        (t("client"),)
+    ]
+    assert _answer(con, "SELECT ?t WHERE { ?t owl:deprecated ?d ; skos:prefLabel ?d }") == []
+    assert _answer(con, "SELECT ?t WHERE { ?t skos:prefLabel ?d ; owl:deprecated ?d }") == []
+    rows = _answer(con, "CONSTRUCT { ?t owl:deprecated ?d } WHERE { ?t owl:deprecated ?d }")
+    assert rows == [(t("client"), f"{OWL}deprecated", True)]
+    term = _terms_of(con, "SELECT ?d WHERE { ?t owl:deprecated ?d }")[0]["d"]
+    assert rdf_term(term, BASE) == RdfLiteral(True)
+
+
+def test_a_live_term_has_no_ending(con):
+    rows = _answer(
+        con, "SELECT ?t ?d WHERE { ?t skos:prefLabel ?l OPTIONAL { ?t owl:deprecated ?d } }"
+    )
+    assert rows == sorted(
+        [(t("Customer"), None), (t("Party"), None), (t("client"), True)],
+        key=lambda r: tuple(map(str, r)),
     )

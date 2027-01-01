@@ -60,6 +60,7 @@ from provisa.sparql_query.rdf_export import (
 )
 from provisa.sparql_query.results import rdf_term
 from provisa.sparql_query.vocabulary import (
+    DCTERMS,
     OWL,
     RDF_TYPE,
     RDFS,
@@ -729,6 +730,9 @@ def test_a_domain_scope_holds_every_class_of_the_domain_and_the_ontology_queries
     owl_classes = {s for s, p, o in plan.declarations if o == f"{OWL}Class"}
     assert owl_classes == {CUSTOMER, ORDER}
     assert any(f"{RDFS}subClassOf" in q for q in plan.queries)
+    # REQ-1387: a retired term's ending is in the file, as every statement of the ontology is.
+    for predicate in (f"{OWL}deprecated", f"{DCTERMS}isReplacedBy"):
+        assert any(predicate in q for q in plan.queries)
 
 
 def test_ntriples_batches_concatenate_to_one_document():

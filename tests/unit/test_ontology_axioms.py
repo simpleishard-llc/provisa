@@ -12,7 +12,9 @@
 ontology._axioms, computed in SQL over the glossary: Class terms are owl:Class, kind-of edges
 rdfs:subClassOf (and rdfs:subPropertyOf between properties), Property terms owl:DatatypeProperty
 or owl:ObjectProperty with their rdfs:domain and rdfs:range, and each term's skos:prefLabel and
-skos:definition. A retired term states nothing. The view is SQL's alone: no GraphQL field and no
+skos:definition. REQ-1387 (ENDINGS ARE PUBLISHED): a retired term stays, by its label, definition
+and imported IRI, marked owl:deprecated true, with dcterms:isReplacedBy the successor a person
+named; it states no class, property or kind-of, and no live term states one to it. The view is SQL's alone: no GraphQL field and no
 Cypher label; SPARQL reaches it by lowering these patterns to it."""
 
 from __future__ import annotations
@@ -39,8 +41,9 @@ RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 OWL = "http://www.w3.org/2002/07/owl#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 XSD = "http://www.w3.org/2001/XMLSchema#"
+DCTERMS = "http://purl.org/dc/terms/"
 
-CUSTOMER, ORDER, PARTY, SEGMENT, CUSTOMER_REF, ORDER_TOTAL, AMOUNT, OLD = range(1, 9)
+CUSTOMER, ORDER, PARTY, SEGMENT, CUSTOMER_REF, ORDER_TOTAL, AMOUNT, OLD, DROPPED = range(1, 10)
 _TERMS = {
     CUSTOMER: ("Customer", "Someone who buys", False),
     ORDER: ("Order", "A purchase", False),
@@ -50,6 +53,7 @@ _TERMS = {
     ORDER_TOTAL: ("order total", "What the order costs", False),
     AMOUNT: ("amount", "A sum of money", False),
     OLD: ("old customer", "Superseded", True),
+    DROPPED: ("dropped", None, True),  # retired with no successor named
 }
 
 
@@ -113,7 +117,10 @@ async def _seed(conn) -> None:
         (CUSTOMER, PARTY, "KIND_OF"),
         (ORDER_TOTAL, AMOUNT, "KIND_OF"),
         (CUSTOMER, ORDER, "RELATED_TO"),  # not an axiom
-        (OLD, CUSTOMER, "KIND_OF"),  # retired: states nothing
+        (OLD, CUSTOMER, "KIND_OF"),  # retired: no kind-of is stated from it
+        (CUSTOMER, OLD, "KIND_OF"),  # nor to it
+        (CUSTOMER, OLD, "REPLACES"),
+        (ORDER, AMOUNT, "REPLACES"),  # a live term: no ending
     ):
         await conn.execute_core(
             insert(glossary_term_edges).values(from_term_id=a, to_term_id=b, rel_type=rel_type)
@@ -174,7 +181,6 @@ def _lit(subject, predicate, value):
 @pytest.mark.asyncio
 async def test_the_glossary_is_stated_as_rdfs_owl_and_skos(control_plane):
     axioms = await _axioms(control_plane)
-    live = [t for t in _TERMS.values() if not t[2]]
     expected = {
         _iri("Customer", f"{RDF}type", f"{OWL}Class"),
         _iri("Order", f"{RDF}type", f"{OWL}Class"),
@@ -190,8 +196,12 @@ async def test_the_glossary_is_stated_as_rdfs_owl_and_skos(control_plane):
         _iri("segment", f"{RDFS}range", f"{XSD}string"),
         _iri("order total", f"{RDFS}range", f"{XSD}decimal"),
         _term("customer", f"{RDFS}range", "Customer"),
-        *(_lit(name, f"{SKOS}prefLabel", name) for name, _d, _r in live),
-        *(_lit(name, f"{SKOS}definition", d) for name, d, _r in live if d),
+        *(_lit(name, f"{SKOS}prefLabel", name) for name, _d, _r in _TERMS.values()),
+        *(_lit(name, f"{SKOS}definition", d) for name, d, _r in _TERMS.values() if d),
+        # REQ-1387: an ending, and its successor only where a person named one.
+        _lit("old customer", f"{OWL}deprecated", "true"),
+        _term("old customer", f"{DCTERMS}isReplacedBy", "Customer"),
+        _lit("dropped", f"{OWL}deprecated", "true"),
     }
     assert axioms == expected
 
