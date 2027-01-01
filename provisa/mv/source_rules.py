@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from provisa.core.models import Table
     from provisa.entities.served import ServedTable
     from provisa.security.copied_masks import SourceMasks
+    from provisa.security.masking import MaskingRule
 
 #: A registered column: its table's id and its name.
 _Column = tuple[int, str]
@@ -398,6 +399,19 @@ def _bare(masks: Iterable[Any]) -> list[dict]:
     return [{k: v for k, v in entry.items() if k != "why"} for entry in whole]
 
 
+def _masks_a_key(rule: "MaskingRule", data_type: str) -> bool:
+    """Whether a primary key of ``data_type`` copied into a view may be read through ``rule``: one
+    that fits its type and gives a value. One read as NULL names no row (REQ-1922), so the
+    reader is hidden the column instead, though a NULL mask may be saved on it (REQ-742)."""
+    from provisa.security.masking import MaskingValidationError, MaskType, validate_masking_rule
+
+    try:
+        validate_masking_rule(rule, "", data_type)
+    except MaskingValidationError:
+        return False
+    return not (rule.mask_type == MaskType.constant and rule.value is None)
+
+
 async def _applied(conn: "Connection") -> tuple[dict[str, dict], dict[str, dict]]:
     """The org's column transforms by name, and its code commands by the name a statement calls
     each by."""
@@ -714,12 +728,7 @@ class _Copier:
         hidden from instead: those a key that cannot be masked as NULL would be completely masked
         for."""
         from provisa.security.copied_masks import SourceMasks, copied_masks, stated_over
-        from provisa.security.masking import (
-            MaskingValidationError,
-            resolve,
-            rule_of,
-            validate_masking_rule,
-        )
+        from provisa.security.masking import resolve, rule_of
 
         data_type, own = column["data_type"], _bare(column["masks"])
         stated = SourceMasks(tuple(own), data_type)
@@ -731,16 +740,10 @@ class _Copier:
             started = copied_masks(both, data_type, carried=True, chain_of=self.chain_of)
         alone = copied_masks([stated], data_type, carried=True, chain_of=self.chain_of)
         started = own if started == alone else _bare(started)
-        if column["is_primary_key"]:
-            try:
-                for entry in started:
-                    if entry["mask"] is not None:
-                        validate_masking_rule(rule_of(entry["mask"]), "", data_type, False)
-            except MaskingValidationError:
-                masked = {
-                    r for r, chain in self.chains.items() if resolve(started, chain, data_type)
-                }
-                return [], frozenset(masked)
+        rules = [rule_of(e["mask"]) for e in started if e["mask"] is not None]
+        if column["is_primary_key"] and not all(_masks_a_key(r, data_type) for r in rules):
+            masked = {r for r, chain in self.chains.items() if resolve(started, chain, data_type)}
+            return [], frozenset(masked)
         return started, frozenset()
 
     async def _stamped(self, table_id: int, column: dict, masks: list[dict]) -> list[dict]:

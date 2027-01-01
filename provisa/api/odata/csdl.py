@@ -37,7 +37,7 @@ def _attributes(**attributes: Any) -> str:  # noqa: ANN401 — attribute values
 
 
 def _property(prop: Property, key: tuple[str, ...]) -> str:
-    # Only a key is declared non-null: a mask or a source may give any other column a NULL its
+    # Only a key is declared non-null (a key the role reads masked is none): a mask or a source may give any other column a NULL its
     # registration does not, and a client refuses a NULL in a non-nullable property.
     return "<Property{}/>".format(
         _attributes(
