@@ -9,8 +9,9 @@
 # permission from the copyright holder.
 
 """REQ-2394: what a failed entity refresh tells of its failure: a refusal of Provisa's own in its own
-words, and a driver's or an engine's error by its kind alone. A driver's text may hold the statement
-it ran, its parameters or the row it failed on, and a build's rows hold digests of values."""
+words, and a driver's or an engine's error by its kind, with the name of what the engine did not
+find where that is why it refused the statement. A driver's text may hold the statement it ran, its
+parameters or the row it failed on, and a build's rows hold digests of values: none of it is told."""
 
 # Requirements: REQ-2281, REQ-2394
 
@@ -19,13 +20,18 @@ from __future__ import annotations
 import sys
 
 from provisa.core.pg_error import PostgresError
+from provisa.security.source_errors import not_there
 
 
 def failure_kind(exc: BaseException) -> str:
-    """The kind of failure ``exc`` is: its class, with its SQLSTATE where it has one."""
+    """The kind of failure ``exc`` is: its class, with its SQLSTATE where it has one, and
+    the table (or other thing) its statement names that the engine does not have."""
     state = getattr(exc, "sqlstate", None) or getattr(getattr(exc, "orig", None), "sqlstate", None)
     kind = type(exc).__name__
-    return kind if state is None else f"{kind} (SQLSTATE {state})"
+    if state is not None:
+        kind = f"{kind} (SQLSTATE {state})"
+    missing = not_there(getattr(exc, "orig", None) or exc)
+    return kind if missing is None else f"{kind}: {missing}"
 
 
 def _of_a_driver(exc: BaseException) -> bool:

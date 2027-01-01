@@ -1555,6 +1555,44 @@ def _before_a_row(exc: Exception, text: str) -> bool:
     return _MYSQL_MISSING.fullmatch(text) is not None
 
 
+#: An engine's refusal of a statement that names what is not there, whole: DuckDB's of anything in
+#: its catalog, Trino's and PostgreSQL's of a table. A name of other characters is not read.
+_NOT_THERE = (
+    re.compile(
+        r'Catalog Error: (?P<kind>[A-Z][A-Za-z ]*) with name "?(?P<name>[\w$.-]+)"? does not exist'
+        r'(?:!| because schema "[\w$.-]+" does not exist\.)'
+    ),
+    re.compile(r"line \d+:\d+: (?P<kind>Table) '(?P<name>[\w$.-]+)' does not exist"),
+    re.compile(r'(?P<kind>relation) "(?P<name>[\w$.-]+)" does not exist'),
+)
+
+
+def not_there(exc: BaseException) -> str | None:
+    """What a statement names that its engine does not have, where ``exc`` is the engine's refusal
+    of it: the kind of thing and its name, and no other word of the engine's (its suggestions and
+    the statement it repeats). None for any other error. The refusal is of the statement itself,
+    before a row was read, so the name is the statement's and no row's."""
+    if not isinstance(exc, Exception):
+        return None
+    diag = getattr(exc, "diag", None)
+    if diag is not None:
+        fields = {name: getattr(diag, name, None) for name in _FIELDS.values()}
+        if not _of_the_statement(fields):
+            return None
+        text = fields["message_primary"] or ""
+    elif _is_duckdb(exc):
+        if type(exc).__name__ not in _BOUND:
+            return None
+        text = _text(exc)
+    elif _is_federation(exc) and _before_a_row(exc, _text(exc)):
+        text = _text(exc)
+    else:
+        return None
+    first = text.partition("\n")[0]
+    found = next((m for said in _NOT_THERE if (m := said.fullmatch(first))), None)
+    return None if found is None else f'{found["kind"].lower()} "{found["name"]}" does not exist'
+
+
 def _tell_what_led_to(
     exc: BaseException, names: _Names, seen: _Seen, *, again: bool = False
 ) -> None:
