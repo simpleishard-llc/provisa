@@ -99,6 +99,8 @@ def _config() -> dict:
     return {
         "naming": {"domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
+        # SPARQL names each subject under the public address.
+        "server": {"public_url": "http://tagged-edge.example.test"},
         "domains": [
             {"id": "sales", "description": "Sales"},
             {"id": "people", "description": "People"},
