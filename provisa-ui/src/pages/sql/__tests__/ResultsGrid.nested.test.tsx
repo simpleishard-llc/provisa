@@ -13,7 +13,7 @@
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { render, screen, waitFor, within } from "../../../test-utils/render";
+import { act, render, screen, waitFor, within } from "../../../test-utils/render";
 import { columnKeys, columnLabel, rowByKeys } from "../../../lib/columnKeys";
 import { dataSheet, downloadXlsx } from "../exportXlsx";
 import { ResultsGrid } from "../ResultsGrid";
@@ -90,7 +90,7 @@ describe("a nested record in the grid", () => {
     expect(document.body.textContent).not.toContain("[object Object]");
   });
 
-  it("filters, sorts, groups and profiles by a path as by any column", async () => {
+  it("filters, sorts and profiles by a path as by any column", async () => {
     render(<Grid />);
     await userEvent.type(screen.getByTestId("results-filter-contact.email"), "cy");
     expect(shown("id")).toEqual(["3"]);
@@ -105,6 +105,24 @@ describe("a nested record in the grid", () => {
 });
 
 describe("a list in the grid", () => {
+  it("groups by a path and by its number of items, each group's row as wide as the table", () => {
+    render(<Grid />);
+    const groups = () =>
+      state.pagedItems.flatMap((i) => (i.type === "group" ? [[i.value, i.count]] : []));
+    act(() => state.toggleGroupBy("contact.email"));
+    expect(groups()).toEqual([
+      ["ann@x.com", 1],
+      ["null", 1],
+      ["cy@x.com", 1],
+    ]);
+    const wide = screen.getAllByRole("columnheader").length + 1; // the arrows' header is hidden
+    for (const td of document.querySelectorAll("td[colspan]"))
+      expect(td).toHaveAttribute("colspan", String(wide));
+    act(() => state.toggleGroupBy("contact.email"));
+    act(() => state.toggleGroupBy("pets"));
+    expect(groups().map(([value]) => value)).toEqual(["1", "0", "2"]);
+  });
+
   it("opens under its row, a list inside it the same way, and stays with its row when sorted", async () => {
     render(<Grid />);
     expect(shown("pets")).toEqual(["1 row", "0 rows", "2 rows"]);
