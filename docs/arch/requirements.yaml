@@ -11447,18 +11447,24 @@
   feature: large-results-redirect
   priority: MUST
   type: behavioral
-  description: Large results above threshold redirect to blob storage with presigned URL and TTL. (Amended
-    2026-09-30, the operator's threshold is a floor:) A request's redirect threshold (X-Provisa-Redirect-Threshold,
-    @redirect(threshold:), Bolt provisa_redirect_threshold) may only lower the operator's large-result threshold
-    (redirect sooner); a higher one would put a larger inline body through the platform than the operator
-    allows and is rejected with RedirectFloorViolation (REQ-030). executor.redirect.request_redirect_config
-    is the one place a request threshold meets the operator's, used by the GraphQL endpoint and delivery_from_request.
+  description: 'Large results above threshold redirect to blob storage with presigned URL and TTL. (Amended
+    2026-09-30, the operator''s threshold is a floor:) A request''s redirect threshold (X-Provisa-Redirect-Threshold,
+    @redirect(threshold:), Bolt provisa_redirect_threshold) may only lower the operator''s large-result
+    threshold (redirect sooner); a higher one would put a larger inline body through the platform than the
+    operator allows and is rejected with RedirectFloorViolation (REQ-030). executor.redirect.request_redirect_config
+    is the one place a request threshold meets the operator''s, used by the GraphQL endpoint and delivery_from_request.
     With redirect disabled, a request threshold only makes that result redirect sooner than never. The request
     config keeps every operator field (encrypt, local_dir); the GraphQL path previously rebuilt it and dropped
     them. (Amended 2026-11-08, THE DEFAULT THRESHOLD IS 100,000 ROWS:) A result is written to the results
     store above 100,000 rows by default; the threshold stays editable in the settings UI. Where a result
     lands in the store, the view that asked for it keeps its controls, so the person can change the query
-    or go back. (Maintainer 2026-11-08.)
+    or go back. (Maintainer 2026-11-08.) (Amended 2027-01-01, maintainer, A HOMED TABLE TURNS REDIRECTION
+    OFF, relates to REQ-1921, REQ-137:) Whether a result redirects depends on what it reads as well as on
+    its size. An answer that includes a homed table is never redirected, whatever its row count and whatever
+    threshold applies: it is delivered inline, streamed as any result under the threshold is. The results
+    store is one per deployment and not one per region, so this holds for a reader in the home region too.
+    A request that forces a redirect of such an answer (a redirect format with no threshold, or a request
+    threshold it exceeds) is refused, naming the homed table and its home region.'
   use_case: Large-result redirect to blob storage prevents memory exhaustion on the Provisa server for
     big datasets.
   code:
@@ -74915,7 +74921,10 @@
     how many statements and rows in the day; a read of many rows repeated on a schedule is marked as a possible
     stored copy. It is a list of allowed reads for a person to judge, not of violations. So that it can
     be told, an audit row records the region the statement was asked in beside the region whose data answered
-    it, and the client''s own name for itself where the protocol carries one.'
+    it, and the client''s own name for itself where the protocol carries one. (Amended 2027-01-01, maintainer,
+    THE LARGE ANSWER RULE IS REDIRECTION''S:) That an answer which includes a homed table is never redirected
+    to the results store is a rule of large-result redirection and is stated in REQ-029. The sentence above
+    about a large answer is replaced by it.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
