@@ -105,6 +105,7 @@ def server(source_pg, duck_file, tmp_path_factory):
         "naming": {"domain_prefix": False, "rules": []},
         "cache": {"enabled": False},
         "domains": [{"id": "er", "description": "a merge writes a row once"}],
+        "roles": [],
         "sources": [
             {"id": "file-duck", "type": "duckdb", "path": str(duck_file)},
             {
