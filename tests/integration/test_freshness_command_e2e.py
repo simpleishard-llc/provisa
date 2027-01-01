@@ -46,6 +46,11 @@ pytestmark = [pytest.mark.integration]
 
 _READER = "freshness_reader"
 _TTL_S = 2
+#: The command's error as a client is told it: what the source's own routine wrote is withheld.
+_FAILED = (
+    "command 'orders_version' failed: a routine of the source refused the statement "
+    "(SQLSTATE P0001)"
+)
 _SUBJECT = "shop_pg.public.orders"
 
 
@@ -160,7 +165,7 @@ def test_the_schedule_rebuilds_on_a_new_version_and_never_on_a_failure(serve, so
 
     _version(source_pg, "broken")
     _wait(lambda: _unknown(srv) is not None, "the failure was never shown", srv)
-    assert "the version log is unreadable" in str(_unknown(srv))
+    assert _FAILED in str(_unknown(srv))
     _at_source(source_pg, "UPDATE orders SET status = 'shipped' WHERE id = 2")
     # Asked several times more, and read past its TTL: unknown is not stale, so nothing asks for a
     # build, and a table with no guarantee is answered from the copy it holds.
@@ -198,7 +203,7 @@ def test_a_read_that_waits_on_freshness_is_refused_while_it_is_unknown(serve, so
 
     _wait(_refused, "a read of unknown freshness was answered", srv)
     assert "query.freshness_unknown" in str(refused[0])
-    assert "the version log is unreadable" in str(refused[0])
+    assert _FAILED in refused[0]["params"]["reason"]
 
     _version(source_pg, "v2")
     _wait(lambda: _unknown(srv) is None, "the command was not asked again", srv)
