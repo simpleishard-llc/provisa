@@ -74892,7 +74892,16 @@
     to the deployment''s shared result store: it is sent to the client directly, and a request that asks
     for a file of it is refused with the reason. What a reader does with rows they were allowed to see,
     a download or a copy in their own tool, is not policed by homing: the row and column rules decide who
-    may have them, and the documentation says so.'
+    may have them, and the documentation says so. (Amended 2027-01-01, maintainer, COPIES A BI TOOL KEEPS
+    ARE AUDITED, NOT PREVENTED, relates to REQ-2495:) Provisa cannot control what a BI tool keeps of the
+    rows it was allowed to read. Where a Looker or Power BI source is registered, a check runs daily and
+    lists the possible issues: each model of that tool that reads a homed table and keeps, or may keep,
+    its rows outside the table''s home region. Each finding names the table and its home region, the model
+    and its workspace or instance, whether the tool stores the rows or reads them live, the region the copy
+    is in, and who opened it where the tool''s history says. What could not be told (a model whose table
+    was not resolved, a region that is not known) is listed as not known, never as clear. The documentation
+    says which common data residency rules access rules and homing meet, which they do not, and who answers
+    for the rest: BI tools and personal devices.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
