@@ -100,9 +100,7 @@
     "agentsLoadFailed": "Impossible de lire les agents : {{error}}",
     "kindTextScan": "Analyse de texte",
     "textScanName": "Analyse de texte à la recherche d'entités",
-    "everyMinutes_one": "Toutes les minutes",
-    "everyMinutes_many": "Toutes les {{count}} minutes",
-    "everyMinutes_other": "Toutes les {{count}} minutes",
+    "everyMinutes": "Toutes les {{minutes}} min",
     "intervalLabel": "Intervalle",
     "setInLabel": "Réglé dans",
     "setInEntities": "Entités, onglet Paramètres"

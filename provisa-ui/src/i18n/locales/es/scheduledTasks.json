@@ -100,9 +100,7 @@
     "agentsLoadFailed": "No se pudieron leer los agentes: {{error}}",
     "kindTextScan": "Análisis de texto",
     "textScanName": "Análisis de texto en busca de entidades",
-    "everyMinutes_one": "Cada minuto",
-    "everyMinutes_many": "Cada {{count}} minutos",
-    "everyMinutes_other": "Cada {{count}} minutos",
+    "everyMinutes": "Cada {{minutes}} min",
     "intervalLabel": "Intervalo",
     "setInLabel": "Se configura en",
     "setInEntities": "Entidades, pestaña Configuración"

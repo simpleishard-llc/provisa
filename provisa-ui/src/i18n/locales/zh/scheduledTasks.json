@@ -100,8 +100,7 @@
     "agentsLoadFailed": "无法读取代理：{{error}}",
     "kindTextScan": "文本扫描",
     "textScanName": "实体文本扫描",
-    "everyMinutes_one": "每 {{count}} 分钟",
-    "everyMinutes_other": "每 {{count}} 分钟",
+    "everyMinutes": "每 {{minutes}} 分钟",
     "intervalLabel": "间隔",
     "setInLabel": "设置位置",
     "setInEntities": "实体的“设置”标签页"

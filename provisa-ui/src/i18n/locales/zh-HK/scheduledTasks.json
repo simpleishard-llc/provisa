@@ -100,8 +100,7 @@
     "agentsLoadFailed": "無法讀取代理：{{error}}",
     "kindTextScan": "文本掃描",
     "textScanName": "實體文本掃描",
-    "everyMinutes_one": "每 {{count}} 分鐘",
-    "everyMinutes_other": "每 {{count}} 分鐘",
+    "everyMinutes": "每 {{minutes}} 分鐘",
     "intervalLabel": "間隔",
     "setInLabel": "設定位置",
     "setInEntities": "實體的「設定」分頁"

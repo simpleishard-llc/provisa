@@ -100,10 +100,7 @@
     "agentsLoadFailed": "Не удалось прочитать агентов: {{error}}",
     "kindTextScan": "Сканирование текста",
     "textScanName": "Поиск сущностей в тексте",
-    "everyMinutes_one": "Каждую {{count}} минуту",
-    "everyMinutes_few": "Каждые {{count}} минуты",
-    "everyMinutes_many": "Каждые {{count}} минут",
-    "everyMinutes_other": "Каждые {{count}} минуты",
+    "everyMinutes": "Каждые {{minutes}} мин",
     "intervalLabel": "Интервал",
     "setInLabel": "Настраивается в",
     "setInEntities": "Сущности, вкладка «Настройки»"

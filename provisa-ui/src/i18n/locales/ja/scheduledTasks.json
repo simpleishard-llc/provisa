@@ -100,8 +100,7 @@
     "agentsLoadFailed": "エージェントを読み取れませんでした: {{error}}",
     "kindTextScan": "テキストスキャン",
     "textScanName": "エンティティのテキストスキャン",
-    "everyMinutes_one": "{{count}} 分ごと",
-    "everyMinutes_other": "{{count}} 分ごと",
+    "everyMinutes": "{{minutes}} 分ごと",
     "intervalLabel": "間隔",
     "setInLabel": "設定場所",
     "setInEntities": "エンティティの「設定」タブ"

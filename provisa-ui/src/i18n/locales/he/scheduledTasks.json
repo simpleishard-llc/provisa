@@ -100,9 +100,7 @@
     "agentsLoadFailed": "לא ניתן היה לקרוא את הסוכנים: {{error}}",
     "kindTextScan": "סריקת טקסט",
     "textScanName": "סריקת טקסט לאיתור ישויות",
-    "everyMinutes_one": "כל דקה",
-    "everyMinutes_two": "כל {{count}} דקות",
-    "everyMinutes_other": "כל {{count}} דקות",
+    "everyMinutes": "כל {{minutes}} דק׳",
     "intervalLabel": "מרווח",
     "setInLabel": "מוגדר ב",
     "setInEntities": "ישויות, לשונית הגדרות"

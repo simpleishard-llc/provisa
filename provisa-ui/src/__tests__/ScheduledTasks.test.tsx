@@ -187,7 +187,7 @@ describe("ScheduledTasks — SQL trigger", () => {
     ];
     render(<ScheduledTasks title="Admin — Triggers" />);
     const row = screen.getByTestId("scheduled-task-row-entities:text_scan");
-    expect(within(row).getByText("Every 45 minutes")).toBeTruthy();
+    expect(within(row).getByText("Every 45 min")).toBeTruthy();
     expect(within(row).getByText("Text scan")).toBeTruthy();
     expect(within(row).getByText("succeeded")).toBeTruthy();
     // Nobody deletes it, so its row has no box; the trigger beside it has one.

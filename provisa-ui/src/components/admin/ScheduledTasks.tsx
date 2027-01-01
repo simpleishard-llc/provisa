@@ -199,7 +199,7 @@ export function ScheduledTasks({ title }: { title: string }) {
     task.kind === "text_scan" ? t("scheduledTasks.textScanName") : task.name;
   const firesLabel = (task: ScheduledTask) =>
     task.everyMinutes !== null
-      ? t("scheduledTasks.everyMinutes", { count: task.everyMinutes })
+      ? t("scheduledTasks.everyMinutes", { minutes: task.everyMinutes })
       : task.firesOn === "schedule"
         ? (task.cronExpression ?? "")
         : t("scheduledTasks.firesOnTable", {

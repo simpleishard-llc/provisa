@@ -100,8 +100,7 @@
     "agentsLoadFailed": "De agents konden niet worden gelezen: {{error}}",
     "kindTextScan": "Tekstscan",
     "textScanName": "Tekstscan naar entiteiten",
-    "everyMinutes_one": "Elke minuut",
-    "everyMinutes_other": "Elke {{count}} minuten",
+    "everyMinutes": "Elke {{minutes}} min",
     "intervalLabel": "Interval",
     "setInLabel": "Ingesteld in",
     "setInEntities": "Entiteiten, tabblad Instellingen"

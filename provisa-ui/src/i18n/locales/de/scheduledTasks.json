@@ -100,8 +100,7 @@
     "agentsLoadFailed": "Die Agenten konnten nicht gelesen werden: {{error}}",
     "kindTextScan": "Textscan",
     "textScanName": "Textscan nach Entitäten",
-    "everyMinutes_one": "Jede Minute",
-    "everyMinutes_other": "Alle {{count}} Minuten",
+    "everyMinutes": "Alle {{minutes}} Min.",
     "intervalLabel": "Intervall",
     "setInLabel": "Festgelegt in",
     "setInEntities": "Entitäten, Tab Einstellungen"
