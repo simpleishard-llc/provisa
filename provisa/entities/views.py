@@ -12,7 +12,8 @@
 domain's link and entity edge table is a registered materialized view.
 
 * :func:`sync` -- the registrations, a set declared from the model: a hub, a values view and a
-  golden record for each entity in service, a link view for each
+  golden record for each entity in service, a key map for each two domains grounding one
+  entity, a link view for each
   domain grounding an entity or holding a scanned text column, an edge view for each domain
   stating an entity relationship or holding an entity's document texts. A view the model no
   longer declares is removed; a changed definition registers the view again. Each is a
@@ -64,28 +65,35 @@ from provisa.entities.served import (
     HUB,
     KINDS,
     LINKS,
+    PAIRS,
     VALUES,
     VIEW_SCHEMA,
     ServedTable,
+    domain_pairs,
     edge_table,
     entity_view,
     golden_table,
     hub_table,
     link_table,
+    pair_table,
     registered_type,
     values_table,
 )
 from provisa.entities.sql_tree import (
     aliased,
+    and_all,
     cast,
     col,
+    concat,
     count,
     eq,
     lit,
+    neq,
     null_of,
     num,
     quoted_col,
     select,
+    table_as,
     union,
     union_all,
 )
@@ -222,12 +230,50 @@ def edge_definition(domain_id: str, plan: "EdgePlan") -> exp.Query:
     return found if found is not None else _none(EDGE_OBS_COLUMNS)
 
 
+def pair_definition(first: str, second: str) -> exp.Query:
+    """The key map of domains ``first`` and ``second`` (REQ-2281, amended 2026-12-20): their link
+    tables joined on ``hub_key``, read as any reader's query names them. A scored candidate is a
+    link to a record that may be another one, never the same entity's, so it links nothing here.
+    Several rows of a table holding one value are one row."""
+    from provisa.compiler.naming import apply_sql_name, domain_to_sql_name
+    from provisa.entities.build import RUNG_PROBABILISTIC
+    from provisa.entities.relationships import PAIR_SEPARATOR
+
+    def links(domain_id: str, alias: str) -> exp.Table:
+        name = apply_sql_name(link_table(domain_id).alias)
+        return table_as(exp.table_(name, db=domain_to_sql_name(domain_id), quoted=True), alias)
+
+    pair = concat(
+        [
+            col("entity", "a"),
+            lit(PAIR_SEPARATOR),
+            col("source_ref", "a"),
+            lit(PAIR_SEPARATOR),
+            col("source_ref", "b"),
+        ]
+    )
+    return select(
+        [
+            aliased(pair, "pair"),
+            aliased(col("hub_key", "a"), "hub_key"),
+            aliased(col("raw_value", "a"), "first_value"),
+            aliased(col("raw_value", "b"), "second_value"),
+        ],
+        links(first, "a"),
+        joins=[(links(second, "b"), eq(col("hub_key", "a"), col("hub_key", "b")))],
+        where=and_all([neq(col("rung", t), lit(RUNG_PROBABILISTIC)) for t in ("a", "b")]),
+        distinct=True,
+    )
+
+
 @dataclass(frozen=True)
 class Declared:
     """A view the model declares, with its definition as its registration holds it."""
 
     view: ServedTable
     sql: str
+    #: The two domains of a key map; None for any other view.
+    pair: tuple[str, str] | None = None
 
 
 def _sql(tree: exp.Query) -> str:
@@ -290,6 +336,9 @@ async def declared(conn: "Connection") -> list[Declared]:
     for domain_id in sorted(domains):
         mine = [p for p in plans if domain_id in p.domains]
         out.append(Declared(link_table(domain_id), _sql(link_definition(domain_id, mine, text))))
+    served = {p.entity.name for p in plans}
+    for pair in domain_pairs(s for s in sources if s["entity"] in served):
+        out.append(Declared(pair_table(*pair), _sql(pair_definition(*pair)), pair))
     for domain_id in sorted(edge_plan.domains):
         out.append(Declared(edge_table(domain_id), _sql(edge_definition(domain_id, edge_plan))))
     return out
@@ -305,6 +354,81 @@ async def _role_ids(conn: "Connection") -> list[str]:
 
     rows = (await conn.execute_core(sa_select(roles.c.id, roles.c.capabilities))).fetchall()
     return sorted(r.id for r in rows if Capability.CROSS_ORG.value not in (r.capabilities or []))
+
+
+#: What a key map reads of a link table: a reader not served all of it is not served the map.
+_PAIR_READS = ("entity", "hub_key", "source_ref", "raw_value", "rung")
+
+
+async def _role_definitions(conn: "Connection") -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """The environment's roles as the schema build holds them (each with what it inherits, and its
+    domains down the domain tree), by id, and each one's chain of ancestors."""
+    from provisa.core.repositories import domain as domain_repo
+    from provisa.core.repositories import role as role_repo
+    from provisa.security import domain_tree
+    from provisa.security.inheritance import flatten_role_dicts, role_chains, with_own_domains
+
+    parents = domain_tree.parent_map(await domain_repo.list_all(conn))
+    rows = await role_repo.list_all(conn)
+    held = flatten_role_dicts(domain_tree.flatten_role_domains(with_own_domains(rows), parents))
+    return {r["id"]: r for r in held}, role_chains(rows)
+
+
+async def _pair_readers(
+    conn: "Connection",
+    pair: tuple[str, str],
+    definitions: tuple[dict[str, dict], dict[str, list[str]]],
+) -> list[str]:
+    """Who is served the key map of the two domains ``pair``: each role served both link tables,
+    and each two roles that are served one each, held together (REQ-2058)."""
+    from provisa.core.schema_org import registered_tables as rt
+    from provisa.core.schema_org import table_columns as tc
+    from provisa.security.inheritance import COMPOSITE
+    from provisa.security.rights import served_roles
+
+    roles, chains = definitions
+    served: list[frozenset[str]] = []
+    for domain_id in pair:
+        rows = (
+            await conn.execute_core(
+                sa_select(tc.c.visible_to, tc.c.scope)
+                .join(rt, rt.c.id == tc.c.table_id)
+                .where(
+                    rt.c.source_id == DERIVED_SOURCE_ID,
+                    rt.c.schema_name == VIEW_SCHEMA,
+                    rt.c.table_name == link_table(domain_id).table_name,
+                    tc.c.column_name.in_(_PAIR_READS),
+                )
+            )
+        ).fetchall()
+        assert len(rows) == len(_PAIR_READS), domain_id  # registered before its key maps (KINDS)
+        served.append(
+            frozenset.intersection(
+                *(served_roles(roles, chains, domain_id, dict(r._mapping)) for r in rows)
+            )
+        )
+    first, second = served
+    together = {COMPOSITE.join(sorted((a, b))) for a in first - second for b in second - first}
+    return sorted((first & second) | together)
+
+
+async def _regrant_pair(conn: "Connection", table_id: int, readers: list[str]) -> bool:
+    """Key map ``table_id``'s columns granted to ``readers`` (:func:`_pair_readers`) and to no one
+    else: its grants follow its link tables', which a steward narrows. True when one changed."""
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import table_columns
+
+    rows = (
+        await conn.execute_core(
+            sa_select(table_columns.c.id, table_columns.c.visible_to).where(
+                table_columns.c.table_id == table_id
+            )
+        )
+    ).fetchall()
+    if all(sorted(r.visible_to or []) == readers for r in rows):
+        return False
+    await table_repo.set_column_readers(conn, {r.id: readers for r in rows})
+    return True
 
 
 async def _granted_roles(conn: "Connection", table_id: int) -> list[str] | None:
@@ -425,6 +549,7 @@ _GENERATED_AS = {
     LINKS: "entity_links",
     EDGES: "entity_edges",
     GOLDEN: "entity_golden",
+    PAIRS: "entity_pairs",
 }
 
 
@@ -477,7 +602,10 @@ async def _as_governed(
 
 
 def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
-    """The registration of ``view``, each column granted to every role of ``role_ids``."""
+    """The registration of ``view``, each column granted to every role of ``role_ids``. A key map
+    is public (REQ-1959): its readers are named by what they read of the two link tables, which may
+    themselves be published to a role that does not reach the domain."""
+    from provisa.core.column_scope import SCOPE_DOMAIN, SCOPE_PUBLIC
     from provisa.core.models import Column, Table
 
     return Table(
@@ -493,6 +621,7 @@ def _registration(view: ServedTable, sql: str, role_ids: list[str]) -> Any:
                 data_type=registered_type(kind),
                 visible_to=list(role_ids),
                 is_primary_key=name == view.primary,
+                scope=SCOPE_PUBLIC if view.kind == PAIRS else SCOPE_DOMAIN,
             )
             for name, kind in view.columns
         ],
@@ -566,10 +695,15 @@ async def _sync(conn: "Connection") -> bool:
     wanted = {d.view.table_name: d for d in await declared(conn)}
     held = await registered(conn)
     role_ids = await _role_ids(conn)
+    definitions = await _role_definitions(conn) if any(d.pair for d in wanted.values()) else None
     changed = False
     for name in sorted(wanted, key=_order):
         d = wanted[name]
         row = held.get(name)
+        readers = role_ids
+        if d.pair is not None:
+            assert definitions is not None  # read where a pair is declared
+            readers = await _pair_readers(conn, d.pair, definitions)
         if row is not None and row["retired"]:
             await table_repo.restore(conn, row["id"])
             changed = True
@@ -579,14 +713,17 @@ async def _sync(conn: "Connection") -> bool:
             and row["alias"] == d.view.alias
             and row["domain_id"] == d.view.domain_id
         ):
-            changed = await _regrant(conn, row["id"], role_ids) or changed
+            if d.pair is not None:
+                changed = await _regrant_pair(conn, row["id"], readers) or changed
+            else:
+                changed = await _regrant(conn, row["id"], role_ids) or changed
             changed = await _technical(conn, row["id"], d.view, row["source_tags"]) or changed
             changed = (
                 await _record_generated(conn, row["id"], d.view, row["generated_kind"]) or changed
             )
             continue
-        registration = _registration(d.view, d.sql, role_ids)
-        if row is not None:
+        registration = _registration(d.view, d.sql, readers)
+        if row is not None and d.pair is None:
             registration = await _as_governed(conn, row["id"], registration, role_ids)
         table_id = await table_repo.upsert(conn, registration)
         if table_id is None:
@@ -715,6 +852,26 @@ async def _checked(state: Any, plan: "EntityPlan", book: Any) -> "EntityPlan":
         now=datetime.now(timezone.utc),
         full_every=int(settings_registry.value(CHECK_INTERVAL)),
     )
+
+
+async def _have_copies(state: Any, signalled: Iterable[Any]) -> None:
+    """REQ-1915: have the store's copy of each source table a build reads (``signalled``) built and
+    fresh before it reads any, as a statement's read does, waiting no longer than a request may:
+    the entity's lock is held. A check reads none besides them."""
+    from provisa.core import request_deadline, settings_registry
+    from provisa.entities.runner import SourcesNotLanded
+    from provisa.federation import query_residency
+
+    tables = list(signalled)
+    with request_deadline.within(float(settings_registry.value("limits.request_timeout"))):
+        found = await query_residency.ensure_resident(
+            state,
+            {t.source_id for t in tables},
+            reader_role=None,
+            table_ids={t.table_id for t in tables},
+        )
+    if found.no_rows is not None:
+        raise SourcesNotLanded(found.no_rows.columns)
 
 
 def _record_failure(book: Any, names: Sequence[str], now: str, exc: BaseException) -> None:
@@ -879,6 +1036,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
             name = plan.entity.name
             async with held(ENTITY_LOCKS, (*bound(), name)):
                 try:
+                    await _have_copies(state, plan.signalled)
                     signalled = [g for g in plan.signalled if g.domain_id == key]
                     signals = await signals_read(state, signalled)
                     plan = await _checked(state, plan, book)
@@ -905,6 +1063,7 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         if plan is None:
             return
         try:
+            await _have_copies(state, plan.signalled)
             signals = await signals_read(state, plan.signalled)
             plan = await _checked(state, plan, book)
             # REQ-2281 (amended 2026-12-14): the columns it reads values from, recorded before
@@ -947,18 +1106,17 @@ async def _build_edges(state: Any, domain_id: str, store: "EntityStore", book: A
     from provisa.api._entity_tables import ENTITY_LOCKS, bound, held, signals_read
     from provisa.entities.plans import load_edge_plan
     from provisa.entities.runner import ScanStatus, refresh_edges
-    from provisa.mv.input_signals import WatermarkReadError
 
     await _ensure(store, edge_table(domain_id))
     async with state.model_db.acquire() as conn:
         plan = await load_edge_plan(conn, _physical_node(state, conn))
     now = _now()
+    mine = [d for d in plan.signalled if d.domain_id == domain_id]
     async with held(ENTITY_LOCKS, (*bound(), "")):
         try:
-            signals = await signals_read(
-                state, [d for d in plan.signalled if d.domain_id == domain_id]
-            )
-        except WatermarkReadError as unread:
+            await _have_copies(state, mine)
+            signals = await signals_read(state, mine)
+        except Exception as unread:
             error = failure_text("entity graph", unread)
             book.edges = ScanStatus("failed", now, (), error, book.edges.built_at)
             raise
@@ -1153,6 +1311,12 @@ async def first_builds(state: Any) -> list[str]:
         mine.set_result(None)
 
 
+def first_builds_running(state: Any) -> bool:
+    """Whether a run of :func:`first_builds` is under way in this process for ``state``'s org."""
+    with _FIRST_BUILDS_LOCK:
+        return id(state.mv_registry) in _FIRST_BUILDS
+
+
 async def _first_builds(state: Any) -> list[str]:
     from provisa.federation.query_residency import builds_completed
     from provisa.mv.models import MVStatus
@@ -1167,6 +1331,7 @@ async def _first_builds(state: Any) -> list[str]:
     # into it (``_entity_text``), which a read refuses until the view's build is recorded.
     completed = await builds_completed(state, [mv for _view, mv in builds])
     ran: list[str] = []
+    inputs_built = False
     for view, listed in builds:
         mv = state.mv_registry.get(listed.id)  # as registered now: a build may reload the model
         if mv is None:
@@ -1184,10 +1349,26 @@ async def _first_builds(state: Any) -> list[str]:
         again = not failed and (mv.built_for_another or mv.status == MVStatus.STALE)
         if mv.id in completed and await store.exists(view) and not again:
             continue
+        if not inputs_built:
+            # One whose build failed is left to its own retries: this runs after every schema build.
+            await _build_inputs(state, retry=False)
+            inputs_built = True
         _, built = await _refresh_on_stored_model(state, mv)
         if built:
             ran.append(mv.id)
     return ran + await _moved_on_builds(state)
+
+
+async def _build_inputs(state: Any, *, retry: bool) -> None:
+    """The materialized views the entity views read, each never built, built before any entity
+    view's build starts (``mv.view_rebuild.build_inputs``): an entity's sources are read by its
+    views' builds as any reader reads them, a materialized view from its stored rows alone
+    (REQ-1922). Of every registered entity view, not only those to be built: a domain's link view
+    checks the data of each entity it feeds in all of that entity's tables (:func:`_checked`),
+    which its own definition does not name."""
+    from provisa.mv.view_rebuild import build_inputs
+
+    await build_inputs(state, [mv for _view, mv in _registered_builds(state)], retry=retry)
 
 
 async def _moved_on_builds(state: Any) -> list[str]:
@@ -1217,8 +1398,8 @@ def start_first_builds(state: Any) -> concurrent.futures.Future[None] | None:
     """REQ-2281 (amended 2026-12-01): :func:`first_builds` on a background worker, detached from
     the build's after-answer pass that calls it, as ``mv.view_rebuild.rebuild_redefined`` starts
     its rebuilds: the pass, and a boot's answer to ``/health``, never wait on an entity build. A
-    read of a view before its first build ends answers as a read of any stored view not built
-    yet. The future of the work started; None when no entity view is registered."""
+    request that reads a view before its first build ends waits for it, within its deadline
+    (``query_residency.note_stored_views``). The future of the work started; None when no entity view is registered."""
     from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
 
     if not _registered_builds(state):
@@ -1299,6 +1480,7 @@ async def refresh(state: Any, names: set[str] | None, *, edges: bool) -> set[str
         raise EntityRefreshFailed(", ".join(unregistered), "its hub view is not registered")
     if not wanted:
         return set()
+    await _build_inputs(state, retry=True)
     store = entity_store(state, "entity refresh")
     newly: set[str] = set()
     for view, mv in wanted:

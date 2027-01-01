@@ -264,6 +264,8 @@
     "textSourceOf": "Names found in scanned text are records of this entity: {{type}}.",
     "textHandling": "How names found in text are handled",
     "goldenKept": "Column {{column}} is empty: the entity no longer has it. It is kept because it is used by {{users}}",
-    "goldenKeptOthers": "objects you cannot see ({{count}})"
+    "goldenKeptOthers": "objects you cannot see ({{count}})",
+    "hubSizeLimitLabel": "Merge size limit",
+    "hubSizeLimitHelp": "Rows that would merge into one record of more rows than this are kept separate and listed on Context Health, where a steward releases them or keeps them apart."
   }
 }

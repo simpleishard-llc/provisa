@@ -266,6 +266,8 @@
     "textSourceOf": "I nomi trovati nel testo analizzato sono record di questa entità: {{type}}.",
     "textHandling": "Come vengono gestiti i nomi trovati nel testo",
     "goldenKept": "La colonna {{column}} è vuota: l'entità non la ha più. Viene mantenuta perché è usata da: {{users}}",
-    "goldenKeptOthers": "oggetti che non puoi vedere ({{count}})"
+    "goldenKeptOthers": "oggetti che non puoi vedere ({{count}})",
+    "hubSizeLimitLabel": "Limite di dimensione dell'unione",
+    "hubSizeLimitHelp": "Le righe che si unirebbero in un record con più righe di questo limite restano separate e sono elencate in Context Health, dove uno steward le rilascia o le tiene separate."
   }
 }

@@ -243,6 +243,49 @@ async def test_a_role_hidden_a_source_column_is_not_granted_the_views(conn):
     assert held["email"][1] == ["steward"]
 
 
+NULL_MASK = {"type": "constant", "value": None}
+
+
+@pytest.mark.parametrize(
+    ("data_type", "mask"),
+    [
+        ("integer", NULL_MASK),
+        ("varchar", NULL_MASK),
+        # A mask that fits the source's text and not the view's number would mask it completely.
+        ("integer", PARTIAL),
+    ],
+)
+async def test_a_role_masked_a_key_as_null_is_not_granted_the_views_key(conn, data_type, mask):
+    """REQ-1922, REQ-742: a NULL mask may be saved on a NOT NULL column, yet a view's primary key
+    copied from a column read as NULL is hidden from that reader, never stored masked as NULL."""
+    of_source = "varchar" if mask is PARTIAL else data_type
+    source = _table(
+        "customers", _column("id", _masked(mask), data_type=of_source), _column("email")
+    )
+    key = _column("id", data_type=data_type, is_primary_key=True)
+    sql = "SELECT id, email FROM sales.customers"
+    await _load(conn, _raw([source], [_view("mail", sql, key, _column("email"))]))
+    held = await _held(conn, "mail")
+    assert held["id"] == ([], ["steward"])
+    assert held["email"] == ([], BOTH)
+
+
+async def test_a_view_key_masked_by_a_value_is_read_through_its_mask(conn):
+    source = _table("customers", _column("id", _masked(PARTIAL)))
+    key = _column("id", is_primary_key=True)
+    await _load(conn, _raw([source], [_view("mail", "SELECT id FROM sales.customers", key)]))
+    assert (await _held(conn, "mail"))["id"][1] == BOTH
+    assert await _reads(conn, "mail", "id", "reader") == "a***"
+
+
+async def test_a_view_column_that_is_no_key_is_masked_as_null(conn):
+    source = _table("customers", _column("id", _masked(NULL_MASK), data_type="integer"))
+    column = _column("id", data_type="integer")
+    await _load(conn, _raw([source], [_view("mail", "SELECT id FROM sales.customers", column)]))
+    assert (await _held(conn, "mail"))["id"][1] == BOTH
+    assert await _reads(conn, "mail", "id", "reader", "integer") is None
+
+
 async def test_a_role_served_nothing_of_a_source_its_domain_gives_it_is_restricted(conn):
     """Its domains reach the table: what keeps it from the column is the column's own readers."""
     source = _table("customers", _column("email", readers=["steward"]))

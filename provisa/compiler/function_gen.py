@@ -11,6 +11,7 @@
 """Generate GraphQL mutation fields for tracked DB functions and webhooks.
 
 Functions produce: `SELECT * FROM schema.func($1, $2)` style calls.
+Stored procedures are called in their source's own form (REQ-205): transpiler/procedure_call.
 Webhooks produce: HTTP POST mutations with inline or table-mapped return types.
 """
 
@@ -38,6 +39,7 @@ from graphql import (
 
 from provisa.compiler.type_map import BigInt, Date, DateTime, JSONScalar
 from provisa.core.models import Function, FunctionArgument, InlineType, Webhook
+from provisa.core.procedure import parameters_of
 
 GraphQLString: GraphQLScalarType = cast(GraphQLScalarType, _GraphQLString)
 GraphQLInt: GraphQLScalarType = cast(GraphQLScalarType, _GraphQLInt)
@@ -167,7 +169,12 @@ def build_function_sql(
 
     Returns (sql, params) tuple.
     Example: SELECT * FROM "public"."process_order"($1, $2)
+
+    A stored procedure is no relation to select from: its call is written in its source's form by
+    transpiler/procedure_call, which the compiler may not import.
     """
+    if parameters_of(func.name, func.binding) is not None:
+        raise ValueError(f"{func.name!r} is a stored procedure: it is called, never selected from")
     call = exp.Anonymous(
         this=exp.to_identifier(func.function_name, quoted=True),
         expressions=[exp.Parameter(this=exp.Literal.number(i + 1)) for i in range(len(arg_values))],

@@ -264,6 +264,8 @@
     "textSourceOf": "In gescanntem Text gefundene Namen sind Datensätze dieser Entität: {{type}}.",
     "textHandling": "Umgang mit im Text gefundenen Namen",
     "goldenKept": "Die Spalte {{column}} ist leer: Die Entität hat sie nicht mehr. Sie bleibt erhalten, weil sie verwendet wird von: {{users}}",
-    "goldenKeptOthers": "Objekte, die Sie nicht sehen können ({{count}})"
+    "goldenKeptOthers": "Objekte, die Sie nicht sehen können ({{count}})",
+    "hubSizeLimitLabel": "Grenze für Zusammenführungen",
+    "hubSizeLimitHelp": "Zeilen, die zu einem Datensatz mit mehr Zeilen als diesen zusammengeführt würden, bleiben getrennt und werden unter Context Health aufgeführt, wo ein Steward sie freigibt oder getrennt hält."
   }
 }

@@ -33,6 +33,7 @@ import functools
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -426,8 +427,11 @@ def create_odata_router(state: Any) -> APIRouter:  # noqa: ANN401 — AppState  
 
     async def _metadata(request: Request) -> Response:
         check_format(request.query_params.get("$format"), "xml", _XML)
-        _, surface = _caller(state, request)
-        return Response(content=metadata_document(entity_sets(surface)), media_type=_XML)
+        role_id, surface = _caller(state, request)
+        # A key is declared non-null, and one the role reads masked may be NULL (REQ-2131).
+        key_of = _addressing(state, role_id)
+        entities = [replace(e, key=key_of(e)) for e in entity_sets(surface)]
+        return Response(content=metadata_document(entities), media_type=_XML)
 
     async def _collection(request: Request, name: str) -> Response:
         options = parse_query_options(request.query_params.multi_items())

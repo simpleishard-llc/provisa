@@ -264,6 +264,8 @@
     "textSourceOf": "在已掃描文字中發現的名稱是此實體的記錄：{{type}}。",
     "textHandling": "文字中發現的名稱如何處理",
     "goldenKept": "欄 {{column}} 為空：實體已不再包含它。保留此欄是因為它被以下物件使用：{{users}}",
-    "goldenKeptOthers": "您無法查看的物件（{{count}}）"
+    "goldenKeptOthers": "您無法查看的物件（{{count}}）",
+    "hubSizeLimitLabel": "合併大小上限",
+    "hubSizeLimitHelp": "如果合併後的一筆記錄行數會超過此值，這些行將保持分開，並列在 Context Health 上，由資料管理員放行或保持分開。"
   }
 }

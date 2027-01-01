@@ -68,7 +68,7 @@ littéraux (`constant`).
 Une arête issue d'un appel de commande est rendue dans l'interface par une ligne violette en
 pointillés.
 
-### Sous la table enregistrée
+### Sous la table enregistrée {: #beneath-the-registered-table }
 
 Un utilisateur disposant de l'enregistrement des sources voit un saut de plus sous chaque colonne source : le champ tel que la source le lit, dans une boîte pour l'endroit où il est lu. La boîte porte le logo et le libellé de type de la source, comme les montre la page Sources, et l'adresse selon le type de source :
 
@@ -85,7 +85,7 @@ Un utilisateur disposant de l'enregistrement des sources voit un saut de plus so
 
 Le champ brut est le chemin de champ de la colonne quand elle en a un, sinon son propre nom. L'arête qui le relie à la colonne enregistrée nomme le renommage : `path`, `alias` ou `naming` (la convention de nommage). La boîte de la table enregistrée indique comment elle est servie : `virtual`, lue à chaque instruction, ou `replica`, avec son TTL et son dernier chargement. Les identifiants, les références de secrets et l'utilisateur, le mot de passe et la query d'une URL ne sont jamais affichés. Un utilisateur sans enregistrement des sources voit le lignage à partir de la table enregistrée.
 
-### Liens
+### Liens {: #links }
 
 Chaque élément s'ouvre là où il est défini, quand les droits de l'utilisateur ouvrent cette page. Un clic sur un champ ouvre sa table, sa vue ou sa source ; un double clic sur une boîte ouvre sa relation ; un clic sur l'arête d'une commande ouvre la commande. Une fonction SQL intégrée n'a ni page ni lien.
 

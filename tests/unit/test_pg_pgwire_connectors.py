@@ -118,6 +118,8 @@ def test_pg_files_and_sharepoint_details_use_their_own_source_ids(monkeypatch):
 
     files_details = PgFilesConnector().details(attaching(_files_source(), "pg_files"))
     assert files_details["local_schema"] == "fdw_pgwire_pg_files"
+    # The file adapter's server refuses pg_relation_size, which ANALYZE asks a foreign server for.
+    assert files_details["never_analyzed"] is True
 
     sp_details = PgSharepointConnector().details(attaching(_sharepoint_source(), "pg_sp_team"))
     assert sp_details["local_schema"] == "fdw_pgwire_pg_sp_team"

@@ -34,7 +34,7 @@ Register the data source once per Spark session. The name you pass to `load` is 
 | `role` | no | A role to act as. Provisa honors it only when the principal holds that role. |
 | `table` | instead of `load`'s path | The table name, for code that calls `load()` with no argument. |
 
-Any other option is refused by name. A misspelt `token` fails the read instead of running it without a credential.
+Any other option is refused. A misspelt `token` fails the read instead of running it without a credential.
 
 ## Columns and types
 

@@ -308,9 +308,10 @@ async def test_a_public_visitor_projects_no_graph(dbs):  # noqa: F811
     import networkx as nx
 
     from provisa.graph_analytics import catalog
+    from tests.unit.gds_graphs import compiled_graph
 
     state = _state(dbs)
-    held = catalog.Projection("g", nx.MultiDiGraph(), {}, {}, {})
+    held = catalog.Projection("g", compiled_graph(nx.MultiDiGraph()), {}, {}, {})
     async with graph_session.session_for(state, _VISITOR, ["analyst"], writes=False):
         with pytest.raises(ApiError) as refused:
             await catalog.add(state, held)

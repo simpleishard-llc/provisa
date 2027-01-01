@@ -264,6 +264,8 @@
     "textSourceOf": "在扫描的文本中发现的名称是此实体的记录：{{type}}。",
     "textHandling": "文本中发现的名称如何处理",
     "goldenKept": "列 {{column}} 为空：实体已不再包含它。保留该列是因为它被以下对象使用：{{users}}",
-    "goldenKeptOthers": "您无法查看的对象（{{count}}）"
+    "goldenKeptOthers": "您无法查看的对象（{{count}}）",
+    "hubSizeLimitLabel": "合并大小上限",
+    "hubSizeLimitHelp": "如果合并后的一条记录行数会超过此值，这些行将保持分开，并列在 Context Health 上，由数据管理员放行或保持分开。"
   }
 }

@@ -27,6 +27,8 @@ import re
 
 import duckdb
 import pytest
+from dataclasses import replace
+
 import sqlglot
 from sqlglot import exp
 
@@ -240,6 +242,35 @@ def test_an_untyped_walk_across_key_types_carries_keys_as_text() -> None:
     assert re.search(r'CAST\(_nxt\."id" AS (?:VARCHAR|TEXT)\) AS cur_id', walk), walk
 
 
+@pytest.fixture
+def registered_keys(monkeypatch) -> None:
+    """The same tables, each with its key registered as its primary key."""
+    label_map = _label_map()
+    label_map.nodes = {
+        name: replace(node, pk_columns=[node.id_column]) for name, node in label_map.nodes.items()
+    }
+    monkeypatch.setitem(globals(), "_label_map", lambda: label_map)
+
+
+@pytest.mark.usefixtures("registered_keys")
+def test_a_bounded_walk_across_key_types_holds_each_key_as_its_own() -> None:
+    # REQ-603: written out hop by hop, each hop the relationship's own join, each relation is of
+    # nodes of one type: no UNION is of two key types and a key is joined as the column it is.
+    tree = sqlglot.parse_one(_postgres(_WALK_TO_COLUMNS), read="postgres")
+    relations = {c.alias: c.this for c in tree.find_all(exp.CTE)}
+    hops = {n: q for n, q in relations.items() if n.startswith("_traverse__t2_")}
+    assert len(hops) == 2, list(relations)
+    for name, query in hops.items():
+        reached = {
+            s.this.sql()
+            for arm in query.find_all(exp.Select)
+            for s in arm.selects
+            if s.alias == "__k0"
+        }
+        assert len(reached) == 1, (name, reached)
+        assert not any("CAST" in key for key in reached), (name, reached)
+
+
 def test_a_walk_over_one_key_type_keeps_its_keys() -> None:
     # The term links alone: one label, one key type, carried as it is.
     walk = _walk(_postgres(_all_hops("RETURN DISTINCT a")), "_traverse_t")
@@ -330,6 +361,14 @@ def test_a_distinct_over_json_alone_compares_jsonb(query: str) -> None:
             # An edge's type beside it is text, compared as it is.
             assert value.table not in ("_all_rels", "n", "_t"), value.sql("postgres")
             assert (value.table, value.name) != ("b", "__node"), value.sql("postgres")
+
+
+@pytest.mark.usefixtures("registered_keys")
+@pytest.mark.parametrize("query", [q for q in DISTINCT_JSON if "[*" in q])
+def test_a_distinct_over_a_walk_written_out_compares_jsonb(query: str) -> None:
+    assert "RECURSIVE" not in _postgres(query)
+    test_a_distinct_over_json_alone_compares_jsonb(query)
+    test_a_distinct_over_json_alone_answers_each_value_once(query, DISTINCT_JSON[query])
 
 
 @pytest.mark.parametrize(("query", "count"), DISTINCT_JSON.items())

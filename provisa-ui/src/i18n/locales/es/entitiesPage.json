@@ -266,6 +266,8 @@
     "textSourceOf": "Los nombres encontrados en el texto analizado son registros de esta entidad: {{type}}.",
     "textHandling": "Cómo se tratan los nombres encontrados en el texto",
     "goldenKept": "La columna {{column}} está vacía: la entidad ya no la tiene. Se conserva porque la usa: {{users}}",
-    "goldenKeptOthers": "objetos que no puede ver ({{count}})"
+    "goldenKeptOthers": "objetos que no puede ver ({{count}})",
+    "hubSizeLimitLabel": "Límite de tamaño de fusión",
+    "hubSizeLimitHelp": "Las filas que se fusionarían en un registro de más filas que este límite se mantienen separadas y se listan en Context Health, donde un steward las libera o las mantiene separadas."
   }
 }

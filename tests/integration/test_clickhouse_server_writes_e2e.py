@@ -54,7 +54,9 @@ def server(monkeypatch, bind_org) -> Iterator[SimpleNamespace]:
     engine = build_engine("clickhouse-server")
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: connection)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: connection)
-    state = SimpleNamespace(view_sql_map={}, active_org_id="clickhouse_server_writes")
+    state = SimpleNamespace(
+        view_sql_map={}, active_org_id="clickhouse_server_writes", source_types={}
+    )
     runtime = EngineRuntime(engine, state)
     state.federation_engine = runtime
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
@@ -159,10 +161,12 @@ GROUNDED = {
 async def test_an_entity_is_built_end_to_end(server):
     """Two refreshes: the hub, its links and the vetoed pair are those of the sources, and the
     second updates the hub's rows and replaces the links."""
+    from dataclasses import replace
+
     from provisa.entities.build import Grounding
     from provisa.entities.model import Entity
     from provisa.entities.plans import EntityPlan, GroundedColumn
-    from provisa.entities.runner import EngineStore, ScanBook, refresh_plan, veto_table
+    from provisa.entities.runner import EngineStore, ScanBook, read_held, refresh_plan, veto_table
     from provisa.entities.served import hub_table, link_table
 
     grounded = []
@@ -231,3 +235,37 @@ async def test_an_entity_is_built_end_to_end(server):
         server.command(
             f"INSERT INTO {stored} (hub_key, retired, excluded) VALUES ('of no identity', 0, 0)"
         )
+
+    # REQ-2375: a hub row past the entity's size limit is held and listed, its rows apart, until a
+    # steward releases it.
+    server.command(f"INSERT INTO \"{SOURCE}\".accounts VALUES (11, 'bob@x.com', 'Bob S')")
+    bob = hub_of["Bob@X.com"]
+    guarded = replace(plan, entity=Entity(name="party", hub_size_limit=2))
+    for released, keys in (((), 3), ((bob,), 1)):
+        await refresh_plan(
+            replace(guarded, released=released),
+            store,
+            book=book,
+            now="2026-12-24 12:00:00",
+            signals=_no_signal,
+            keys=KEYRING,
+        )
+        assert (book.status("party").state, book.status("party").error) == ("built", None)
+        linked = [
+            *rows_of("raw_value, hub_key", link_table("crm")),
+            *rows_of("raw_value, hub_key", link_table("billing")),
+        ]
+        assert len({key for raw, key in linked if raw.lower() == "bob@x.com"}) == keys
+        assert await read_held(store, "party", ["billing", "crm"]) == [
+            {
+                "entity": "party",
+                "hub_key": bob,
+                "size": 3,
+                "size_limit": 2,
+                "domains": [
+                    {"domain_id": "billing", "name": "Bob S"},
+                    {"domain_id": "crm", "name": "Bob Smith"},
+                ],
+                "identifiers": [],
+            }
+        ]

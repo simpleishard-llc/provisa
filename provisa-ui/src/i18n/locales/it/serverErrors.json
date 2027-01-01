@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' è un comando di sistema: la sua definizione non può essere modificata",
       "system_command_not_found": "'{{name}}' non è un comando di sistema",
       "agent_exists": "Un agente, che è anche un comando, si chiama '{{name}}'",
-      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce"
+      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce",
+      "definition_refused": "Impossibile salvare il comando '{{name}}': {{reason}}",
+      "procedure_ambiguous": "Comando '{{name}}': l'origine ha più di una routine denominata '{{function}}'. Indicare i nomi degli argomenti di quella che chiama.",
+      "procedure_not_listed": "Comando '{{name}}': l'origine '{{source}}' non elenca alcuna stored procedure '{{function}}' che un comando possa chiamare."
     },
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",
@@ -270,7 +273,8 @@
       "no_plain_list": "Nessuna operazione della sorgente '{{source_id}}' senza un parametro obbligatorio restituisce le righe di '{{operation}}', quindi la sua tabella resta attiva",
       "plain_list_unregistered": "'{{operation}}' della sorgente '{{source_id}}' restituisce le righe del suo elenco {{lists}}; registrare prima quell'elenco come tabella",
       "table_has_dependents": "La tabella '{{table}}' della funzione '{{name}}' è ancora referenziata da altri oggetti; rimuovere prima quei riferimenti",
-      "statement_failed": "Il comando '{{name}}' è fallito: {{error}}"
+      "statement_failed": "Il comando '{{name}}' è fallito: {{error}}",
+      "procedure_not_committed": "Il comando '{{name}}' non è stato confermato: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspezione non riuscita: {{error}}",
@@ -775,7 +779,8 @@
       "relationship_unread": "Non è stato possibile leggere una relazione, quindi i suoi archi non sono mostrati: {{statement}}: {{reason}}",
       "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato.",
       "nested_too_deep": "La query è annidata troppo in profondità perché questo motore possa pianificarla. Ogni salto di un percorso aggiunge un livello: dai al percorso un limite di salti, o uno più basso.",
-      "too_many_stages": "La query ha più fasi di quante questo motore ne esegua in una query. Ogni salto di un percorso aggiunge fasi: dai al percorso un limite di salti più basso o indica meno tipi di relazione."
+      "too_many_stages": "La query ha più fasi di quante questo motore ne esegua in una query. Ogni salto di un percorso aggiunge fasi: dai al percorso un limite di salti più basso o indica meno tipi di relazione.",
+      "relationship_kept_in_session": "La relazione {{type}} è stata mantenuta solo nella sessione: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Il tuo diritto di approvare relazioni non raggiunge alcun dominio toccato da questa richiesta ({{domains}})",
@@ -1173,7 +1178,10 @@
       "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno.",
       "unknown_text_type": "{{type}} non è un tipo di nome trovato nel testo.",
       "text_type_keyed": "L'entità {{entity}} ha una chiave: solo la sua fonte autorevole vi aggiunge righe.",
-      "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}."
+      "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}.",
+      "bad_hub_size_limit": "Un limite di dimensione dell'unione è un numero intero di almeno 2 righe, non {{limit}}.",
+      "bad_held_decision": "Un'unione trattenuta viene rilasciata o tenuta separata, non {{decision}}.",
+      "held_not_found": "{{entity}} non ha alcuna unione trattenuta {{key}} su cui possiate decidere."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",
@@ -1216,12 +1224,12 @@
     "agents": {
       "database_unavailable": "Il control plane non è raggiungibile",
       "not_found": "Nessun agente di nome {{name}}",
+      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
+      "name_taken": "Non salvato: {{reason}}",
       "invalid": "L'agente non è valido: {{reason}}",
       "unknown_reference": "L'agente nomina un elemento ({{kind}}) che non esiste: {{names}}",
       "change_not_permitted": "Questa operazione modificherebbe l'agente {{name}}: serve {{right}} in {{domains}}",
       "setting_refused": "L'impostazione {{setting}} non è stata salvata: {{reason}}",
-      "no_chat_page": "L'agente {{name}} non ha una pagina di chat",
-      "name_taken": "Non salvato: {{reason}}",
       "no_widget": "La pagina di {{name}} non ha il blocco {{at}}",
       "no_source": "Il blocco {{at}} della pagina di {{name}} non legge righe da una propria fonte",
       "value_refused": "Un valore della pagina è stato rifiutato: {{reason}}",

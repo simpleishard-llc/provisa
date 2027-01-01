@@ -23,7 +23,7 @@ The model is config/provisa-install.yaml as the default demo loads it, every tab
 domains with its columns, arguments and relationships.
 """
 
-# Requirements: REQ-603, REQ-2427
+# Requirements: REQ-355, REQ-603, REQ-1986, REQ-2427
 
 from __future__ import annotations
 
@@ -219,6 +219,105 @@ def test_the_selector_is_told_which_tables_need_an_argument(demo):
     assert "shelter.animal_breeds," in prompt
     assert "pet_store.pets," in prompt
     assert "choose it only when the question states that value" in system
+
+
+def _described(demo: SimpleNamespace, table: str) -> tuple[list[str], set[str]]:
+    """What the SQL writer is told of ``table``, and the names a statement may use of it."""
+    from provisa.api.data.endpoint_dev import _build_schema_block, _collect_nl_user_tables
+
+    every, _, _, _ = _collect_nl_user_tables(demo.ctx, ["*"], None)
+    block, names = _build_schema_block(every, {demo.types[table]}, demo.ctx, _sql_domain, [], None)
+    return block.splitlines(), names[table]
+
+
+def test_the_sql_writer_sees_what_a_table_needs_apart_from_its_columns(demo):
+    lines, names = _described(demo, "assignments_by_breed")
+    assert lines == [
+        "Table shelter.assignments_by_breed",
+        "  Columns: breed_name, employee_id, end_date, id, role, start_date",
+        "  Needs a value: _nf_breed_name (varchar)",
+    ]
+    assert {"breed_name", "_nf_breed_name"} <= names
+
+
+def test_a_value_is_named_plainly_where_sql_binds_the_plain_name(demo):
+    lines, names = _described(demo, "pet_by_id")
+    assert "  Needs a value: petId (integer)" in lines
+    assert "petid" in names
+    assert not any("_nf_" in line for line in lines)
+
+
+def test_a_value_a_table_can_do_without_is_said_to_be_optional(demo):
+    from dataclasses import replace
+
+    table_id = demo.label_map.nodes[demo.types["pet_by_id"]].table_id
+    (fact,) = demo.ctx.parameters[table_id]
+    optional = replace(fact, required_by_source=False, required_by_steward=False)
+    with patch.dict(demo.ctx.parameters, {table_id: (optional,)}):
+        lines, _ = _described(demo, "pet_by_id")
+    assert "  Takes a value: petId (integer)" in lines
+    assert not any("Needs a value" in line for line in lines)
+
+
+def test_a_table_that_needs_nothing_says_nothing_of_it(demo):
+    lines, _ = _described(demo, "assignments")
+    assert not any("a value:" in line for line in lines)
+
+
+def test_a_relationship_that_supplies_a_value_is_no_reason_to_leave_its_table_out(demo):
+    """petById joins each pet of a status to the table that needs its id."""
+    from provisa.nl.prompt import NEEDS_A_VALUE
+
+    joined = demo.ctx.joins[(demo.types["pet_by_status"], "petById")]
+    (fact,) = demo.ctx.parameters[joined.target.table_id]
+    assert fact.required and joined.target_column == fact.column
+    assert "a registered relationship to the table supplies it" in NEEDS_A_VALUE
+
+
+@pytest.mark.parametrize("target", ["graphql", "cypher"])
+def test_each_writer_is_told_when_to_read_a_table_that_needs_a_value(target):
+    from provisa.nl.prompt import NEEDS_A_VALUE, build_prompt
+
+    assert NEEDS_A_VALUE in build_prompt(_QUESTION, target, "type Query { a: Int }")
+
+
+def test_the_sql_writer_is_told_when_to_read_a_table_that_needs_a_value(demo):
+    import asyncio
+
+    from provisa.api.data.endpoint_dev import _run_sql_generation_loop
+    from provisa.nl.prompt import NEEDS_A_VALUE
+
+    told: list[str] = []
+
+    class _Writer:
+        def __init__(self, *_a: Any, **_k: Any) -> None: ...
+
+        async def complete(self, prompt: str, system: str = "", max_tokens: int = 1024) -> str:
+            told.append(system)
+            return "SELECT assignments_by_breed.role FROM shelter.assignments_by_breed"
+
+    async def _runs(_sql: str) -> str | None:
+        return None
+
+    lines, names = _described(demo, "assignments_by_breed")
+    with (
+        patch("provisa.llm.client.ProvisaLLMClient", _Writer),
+        patch("provisa.compiler.pivot.served_columns", return_value={}),
+    ):
+        asyncio.run(
+            _run_sql_generation_loop(
+                "Who looks after the Siamese?",
+                "\n".join(lines),
+                demo.ctx,
+                None,
+                {},
+                [],
+                {"assignments_by_breed": names},
+                check=_runs,
+                scoped=False,
+            )
+        )
+    assert NEEDS_A_VALUE in told[0]
 
 
 #: The GraphQL root that reaches the three tables, and a query rooted there that walks the path.

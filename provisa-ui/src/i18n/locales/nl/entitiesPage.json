@@ -264,6 +264,8 @@
     "textSourceOf": "Namen gevonden in gescande tekst zijn records van deze entiteit: {{type}}.",
     "textHandling": "Hoe namen gevonden in tekst worden behandeld",
     "goldenKept": "Kolom {{column}} is leeg: de entiteit heeft deze niet meer. De kolom blijft behouden omdat deze wordt gebruikt door: {{users}}",
-    "goldenKeptOthers": "objecten die u niet kunt zien ({{count}})"
+    "goldenKeptOthers": "objecten die u niet kunt zien ({{count}})",
+    "hubSizeLimitLabel": "Limiet voor samenvoegen",
+    "hubSizeLimitHelp": "Rijen die zouden samengaan tot één record met meer rijen dan dit blijven gescheiden en staan op Context Health, waar een steward ze vrijgeeft of gescheiden houdt."
   }
 }

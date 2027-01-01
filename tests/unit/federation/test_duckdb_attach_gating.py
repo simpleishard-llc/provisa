@@ -14,8 +14,8 @@ extension its way of reaching needs is staged for the running DuckDB version and
 from the staged extensions' manifest. A source it cannot read in place is a replica wherever
 Provisa lands it; it is unreachable only when no reader in the deployment can read it, and that is
 shown when it is added, naming what is missing. REQ-1998 (Amended 2026-11-06, MOTHERDUCK IS A
-REPLICA WHERE IT CANNOT ATTACH; MOTHERDUCK LANDS THROUGH ITS POSTGRES ENDPOINT): on DuckDB 2.0 a
-MotherDuck source, and a Google Sheets source (gsheets has no 2.0 build), is a replica, landed by
+REPLICA WHERE IT CANNOT ATTACH; MOTHERDUCK LANDS THROUGH ITS POSTGRES ENDPOINT): where its extension
+does not load a MotherDuck source, and a Google Sheets source (gsheets has no 2.0 build), is a replica, landed by
 its per-type reader (MotherDuck's Postgres endpoint, the Sheets API)."""
 
 # Requirements: REQ-1142, REQ-1998
@@ -32,7 +32,7 @@ import pytest
 
 from provisa.federation import duckdb_extensions
 from provisa.federation.duckdb_extensions import (
-    CORE_EXTENSION_WHEELS,
+    CORE_EXTENSIONS,
     EXT_PACKAGE_RELEASE,
     MANIFEST,
     StagedManifestMissing,
@@ -42,9 +42,9 @@ from provisa.federation.duckdb_extensions import (
 from provisa.federation.engine import UnreachableSource, build_engine
 
 #: What the embedded extra stages, by platform (provisa-duckdb-ext's parts, Provisa's patched
-#: postgres_scanner among them, and the core wheels).
+#: postgres_scanner among them).
 _CORE = ("postgres_scanner", "httpfs", "sqlite_scanner", "iceberg", "azure", "delta", "avro")
-_LINUX = (*_CORE, "bigquery", "mongo", "mssql", "snowflake", "crypto")
+_LINUX = (*_CORE, "bigquery", "mssql", "snowflake", "crypto")
 _MACOS = (*_LINUX, "firebird")
 _WINDOWS = (*_CORE, "airport", "mssql", "snowflake", "crypto")
 
@@ -83,7 +83,7 @@ def _source(source_type: str, **fields):
 
 
 def _fake_bundle(tmp_path, names) -> list[Path]:
-    """The wheels the package index serves: a part with ``names``, and the core wheels."""
+    """The wheel the package index serves: a part with ``names`` and every required extension."""
     ver, plat = _version_platform()
     wheels = tmp_path / "wheels"
     wheels.mkdir()
@@ -91,7 +91,7 @@ def _fake_bundle(tmp_path, names) -> list[Path]:
     qf = f"{prefix}/repositories/query_farm"
     part = wheels / "provisa_duckdb_ext-0.3.0.1-py3-none-any.whl"
     with zipfile.ZipFile(part, "w") as wheel:
-        for name in names:
+        for name in (*CORE_EXTENSIONS, *names):
             wheel.writestr(f"{prefix}/{name}.duckdb_extension", "X")
             wheel.writestr(f"{prefix}/{name}.duckdb_extension.info", "I")
         for name in ("crypto", "airport"):
@@ -102,13 +102,7 @@ def _fake_bundle(tmp_path, names) -> list[Path]:
         wheel.writestr(f"{provisa}/postgres_scanner.duckdb_extension", "X")
         wheel.writestr(f"{provisa}/postgres_scanner.duckdb_extension.info", "I")
         wheel.writestr(f"{provisa}/provisa.duckdb_extension.repo.json", "{}")
-    found = [part]
-    for extension, package in CORE_EXTENSION_WHEELS.items():
-        path = wheels / f"{package}-2.0.0-py3-none-any.whl"
-        with zipfile.ZipFile(path, "w") as wheel:
-            wheel.writestr(f"{package}/extensions/{ver}/{extension}.duckdb_extension", "X")
-        found.append(path)
-    return found
+    return [part]
 
 
 def test_staging_writes_the_manifest_of_what_it_staged(tmp_path):
@@ -120,7 +114,7 @@ def test_staging_writes_the_manifest_of_what_it_staged(tmp_path):
         "platform": plat,
         "release": EXT_PACKAGE_RELEASE,
         "extensions": sorted(
-            {*CORE_EXTENSION_WHEELS, "mssql", "mongo", "crypto", "airport", "postgres_scanner"}
+            {*CORE_EXTENSIONS, "mssql", "mongo", "crypto", "airport", "postgres_scanner"}
         ),
     }
 
@@ -151,7 +145,22 @@ def test_a_staged_extension_attaches(tmp_path, monkeypatch):
     engine = build_engine("duckdb")
     assert engine.unreachable_reason("sqlserver") is None
     assert engine.connectors["sqlserver"].reads_in_place
-    assert federate(_source("mongodb"), engine) is Strategy.VIRTUAL
+    assert federate(_source("sqlserver"), engine) is Strategy.VIRTUAL
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_mongodb_lands_on_a_duckdb_with_no_mongo_build(tmp_path, monkeypatch, staged):
+    # mongo has no 2.0.1 build (NO_BUILD_FROM): Provisa's own reader lands a MongoDB source.
+    from provisa.federation.strategy import Strategy, federate
+
+    if staged:
+        _staged(tmp_path, monkeypatch, _LINUX)
+    else:
+        monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
+    engine = build_engine("duckdb")
+    assert engine.unreachable_reason("mongodb") is None
+    assert not engine.connectors["mongodb"].reads_in_place
+    assert federate(_source("mongodb"), engine) is Strategy.MATERIALIZED
 
 
 def test_staged_means_every_way_the_extension_offers(tmp_path, monkeypatch):
@@ -175,7 +184,7 @@ def test_firebird_attaches_where_it_is_staged(tmp_path, monkeypatch):
 def test_an_unstaged_extension_makes_a_landable_source_a_replica(tmp_path, monkeypatch):
     from provisa.federation.strategy import Strategy, federate
 
-    _staged(tmp_path, monkeypatch, _WINDOWS)  # no mongo on Windows
+    _staged(tmp_path, monkeypatch, _WINDOWS)
     engine = build_engine("duckdb")
     assert engine.unreachable_reason("mongodb") is None
     assert not engine.connectors["mongodb"].reads_in_place
@@ -247,14 +256,14 @@ def test_an_unreachable_source_is_shown_when_added_naming_what_is_missing(tmp_pa
     assert "firebird" in shown.message and "my-fdb" in shown.message
     assert engine_unreachable(state, "my-sheet", "google_sheets") is None  # REQ-1998: a replica
     assert engine_unreachable(state, "pg", "postgresql") is None  # staged: attaches
-    assert engine_unreachable(state, "mongo-1", "mongodb") is None  # not staged on Windows ...
+    assert engine_unreachable(state, "mongo-1", "mongodb") is None  # lands ...
 
 
 def test_a_replica_source_is_added(tmp_path, monkeypatch):
     # ... and a source the engine cannot read in place but Provisa lands is added, a replica.
     from provisa.api.admin.schema_common import engine_unreachable
 
-    _staged(tmp_path, monkeypatch, _WINDOWS)  # no mongo on Windows
+    _staged(tmp_path, monkeypatch, _WINDOWS)
     state = types.SimpleNamespace(
         federation_engine=types.SimpleNamespace(engine=build_engine("duckdb"))
     )
@@ -298,42 +307,43 @@ def test_with_no_staged_list_a_sheet_attaches_on_a_duckdb_with_a_gsheets_build(m
 # --- MotherDuck (REQ-1998: a replica where it cannot attach, landed through its Postgres endpoint) ---
 
 
-@pytest.mark.parametrize("staged", [None, _MACOS])
-def test_motherduck_on_duckdb_2_is_a_replica_on_every_tier(tmp_path, monkeypatch, staged):
-    # Landed through MotherDuck's Postgres endpoint (events/motherduck_reader.py).
+@pytest.mark.parametrize("version", ["2.0.0", None])
+def test_motherduck_is_a_replica_where_its_extension_does_not_load(tmp_path, monkeypatch, version):
+    # A DuckDB its extension refuses (2.0.0), or a staged directory without the extension. Landed
+    # through MotherDuck's Postgres endpoint (events/motherduck_reader.py), and nothing is loaded.
     from provisa.federation.connector_duckdb import DuckDBMotherDuckConnector
     from provisa.federation.strategy import Strategy, federate
 
-    if staged is None:
-        monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
+    loaded: list[str] = []
+    monkeypatch.setattr(duckdb_extensions, "load_extension", lambda con, ext: loaded.append(ext))
+    if version is None:
+        _staged(tmp_path, monkeypatch, _MACOS)
     else:
-        _staged(tmp_path, monkeypatch, staged)
+        monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
+        monkeypatch.setattr(duckdb, "__version__", version)
     engine = build_engine("duckdb")
     assert engine.unreachable_reason("motherduck") is None
-    connector = engine.connectors["motherduck"]
+    source = _source("motherduck", password="t", database="db")
+    connector = engine.connector_for_source(source)
     assert not isinstance(connector, DuckDBMotherDuckConnector)
     assert not connector.reads_in_place
-    source = _source("motherduck", password="t", database="db")
     assert federate(source, engine) is Strategy.MATERIALIZED
+    assert loaded == []
 
 
-def test_motherduck_attaches_where_its_extension_loads_on_the_engines_duckdb(monkeypatch):
-    # The DuckDB MotherDuck supports (<= 1.5.6) attaches it in place, as before the pin.
+@pytest.mark.parametrize("staged", [False, True])
+def test_motherduck_attaches_on_the_pinned_duckdb_where_its_extension_loads(
+    tmp_path, monkeypatch, staged
+):
+    # MotherDuck supports 2.0.1 (engine_memory.MOTHERDUCK_LATEST_DUCKDB): read in place again.
     from provisa.federation.connector_duckdb import DuckDBMotherDuckConnector
 
-    monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
-    monkeypatch.setattr(duckdb, "__version__", "1.5.5")
+    if staged:
+        _staged(tmp_path, monkeypatch, _MACOS)
+        ver, plat = _version_platform()
+        (tmp_path / "ext" / ver / plat / "motherduck.duckdb_extension").write_text("X")
+    else:
+        monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
     engine = build_engine("duckdb")
     assert engine.unreachable_reason("motherduck") is None
     assert isinstance(engine.connectors["motherduck"], DuckDBMotherDuckConnector)
-
-
-def test_the_motherduck_extension_is_never_installed_on_duckdb_2(monkeypatch):
-    # A replica: its connector lands it, and no INSTALL motherduck reaches DuckDB.
-    loaded: list[str] = []
-    monkeypatch.setattr(duckdb_extensions, "load_extension", lambda con, ext: loaded.append(ext))
-    monkeypatch.delenv("PROVISA_DUCKDB_EXT_DIR", raising=False)
-    engine = build_engine("duckdb")
-    connector = engine.connector_for_source(_source("motherduck", password="t", database="db"))
-    assert not connector.reads_in_place
-    assert loaded == []

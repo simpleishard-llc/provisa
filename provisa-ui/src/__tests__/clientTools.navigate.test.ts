@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { describe, it, expect, vi } from "vitest";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 
@@ -27,6 +28,8 @@ function ctx(): ClientToolContext {
     presentChoice: vi.fn(),
     runAdminMutation: vi.fn(),
     chooseFile: vi.fn(),
+    refusals: new RefusedChanges(),
+    refusedBefore: String,
     changed: vi.fn(),
   };
 }

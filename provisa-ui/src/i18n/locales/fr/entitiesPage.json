@@ -266,6 +266,8 @@
     "textSourceOf": "Les noms trouvés dans le texte analysé sont des enregistrements de cette entité : {{type}}.",
     "textHandling": "Traitement des noms trouvés dans le texte",
     "goldenKept": "La colonne {{column}} est vide : l'entité ne l'a plus. Elle est conservée car elle est utilisée par : {{users}}",
-    "goldenKeptOthers": "objets que vous ne pouvez pas voir ({{count}})"
+    "goldenKeptOthers": "objets que vous ne pouvez pas voir ({{count}})",
+    "hubSizeLimitLabel": "Taille maximale de fusion",
+    "hubSizeLimitHelp": "Les lignes qui fusionneraient en un enregistrement de plus de lignes que cette limite restent séparées et sont listées dans Context Health, où un intendant les libère ou les garde séparées."
   }
 }

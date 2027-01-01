@@ -18,7 +18,11 @@ one, is read here as the one at its place, ``tupleElement(tuple(*), n)``, in a d
 the table's alias: the listed names first, then the CTE's other columns. So the CTE's columns are
 counted, and a CTE whose columns the statement does not say is refused. A registered table is never
 read so: its place is the model's, not the physical table's, and governance has read it by name
-already (``compiler.rule_column_lists``, a governed relation)."""
+already (``compiler.rule_column_lists``, a governed relation).
+
+ClickHouse also names a column of a join that two of its relations have by its relation too
+(``z.id``), so a derived table or a CTE that gives one gives no ``id``: each such output is given
+the name PostgreSQL gives it (:func:`outputs_named`)."""
 
 # Requirements: REQ-263, REQ-1676
 
@@ -28,9 +32,11 @@ from sqlglot import exp
 
 from provisa.compiler.cte_utils import (
     cte_in_scope,
+    first_select,
     folded_identifier,
     is_a_group,
     names_a_cte_in_scope,
+    relation_name,
     relation_named,
     relations_starred,
 )
@@ -229,4 +235,59 @@ def placed(tree: exp.Expr) -> exp.Expr:  # REQ-913
     # Innermost first: a table hung on another (``a JOIN b AS t(x) ON ..``) moves with it.
     for table, alias, own in reversed(counted):
         table.replace(_placed(table, alias, own))
+    return tree
+
+
+def _qualified(select: exp.Select, item: exp.Expr) -> list[exp.Expr]:
+    """``item`` of ``select`` as the columns it reads of the one relation it names, where the
+    statement says them: a star of it each column; any other item as it is."""
+    if not (isinstance(item, exp.Column) and isinstance(item.this, exp.Star)):
+        return [item]
+    # Of the relations of its own FROM: ClickHouse shows a SELECT one a SEMI or ANTI join joins.
+    source = select.args.get("from_")
+    relations = [part.this for part in (source, *(select.args.get("joins") or [])) if part]
+    named = [r for r in relations if relation_name(r) == folded_identifier(item.args["table"])]
+    names = _names(named[0]) if len(named) == 1 and not any(item.this.args.values()) else None
+    if names is None:
+        return [item]
+    columns: list[exp.Expr] = []
+    for name in names:
+        if not isinstance(name, str):
+            return [item]
+        column = item.copy()
+        column.set("this", exp.to_identifier(name, quoted=True))
+        columns.append(column)
+    return columns
+
+
+def outputs_named(tree: exp.Expr) -> exp.Expr:  # REQ-913
+    """``tree`` with each column of a relation that a derived table or a CTE over a join gives under
+    the column's own name, in place. A name two of its outputs have is left, for nothing can read
+    it; and one an outer join by name merges and the SELECT reads merged, which the output is
+    not."""
+    for derived in tree.find_all(exp.Subquery, exp.CTE):
+        select = first_select(derived.this)
+        if select is None or not select.args.get("joins"):
+            continue
+        merged = {
+            folded_identifier(name)
+            for join in select.args["joins"]
+            if join.side
+            for name in join.args.get("using") or []
+        } & {folded_identifier(c.this) for c in select.find_all(exp.Column) if not c.table}
+        items = [one for item in select.expressions for one in _qualified(select, item)]
+        names = [_output(item) for item in items]
+        select.set(
+            "expressions",
+            [
+                exp.Alias(this=item, alias=item.this.copy())
+                if isinstance(item, exp.Column)
+                and item.table
+                and not isinstance(item.this, exp.Star)
+                and names.count(name) == 1
+                and name not in merged
+                else item
+                for item, name in zip(items, names, strict=True)
+            ],
+        )
     return tree

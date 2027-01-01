@@ -266,6 +266,8 @@
     "textSourceOf": "Os nomes encontrados no texto analisado são registros desta entidade: {{type}}.",
     "textHandling": "Como os nomes encontrados no texto são tratados",
     "goldenKept": "A coluna {{column}} está vazia: a entidade já não a tem. É mantida porque é usada por: {{users}}",
-    "goldenKeptOthers": "objetos que não pode ver ({{count}})"
+    "goldenKeptOthers": "objetos que não pode ver ({{count}})",
+    "hubSizeLimitLabel": "Limite de tamanho da mesclagem",
+    "hubSizeLimitHelp": "As linhas que se mesclariam em um registro com mais linhas do que este limite ficam separadas e são listadas em Context Health, onde um steward as libera ou as mantém separadas."
   }
 }
