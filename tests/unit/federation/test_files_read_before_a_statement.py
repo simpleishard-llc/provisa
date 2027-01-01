@@ -346,11 +346,13 @@ async def test_the_systems_own_reads_are_asked_of_too(source, engine, what, run)
 
 
 @pytest.mark.parametrize(("schema", "kept"), [("drop_drop", False), ("crm_public", True)])
+@pytest.mark.parametrize(("columns", "asks"), [(("int4",), False), (None, True)])
 def test_a_read_sent_to_a_lent_connection_is_kept_only_where_it_reads_no_file(
-    monkeypatch, schema, kept
+    monkeypatch, schema, kept, columns, asks
 ):
     """A kept read on PostgreSQL is sent by the encoder on a connection the engine lent, past the
-    terminals: one that reads files is answered in Python each time (REQ-2404)."""
+    terminals: one that reads files is answered in Python each time (REQ-2404), whether the answer
+    said how its columns are read or the engine is to be asked."""
     from provisa.api import kept_reads
     from provisa.pgwire import _pipeline
     from provisa.transpiler.router import Route
@@ -366,10 +368,10 @@ def test_a_read_sent_to_a_lent_connection_is_kept_only_where_it_reads_no_file(
         physical_tree=_tree(f'SELECT "id" FROM "{schema}"."a" LIMIT 5'),
     )
     if kept:
-        kept_reads.check_route(plan, ("int4",), state)
+        kept_reads.check_route(plan, columns, state, asks=asks)
     else:
         with pytest.raises(kept_reads.Pythons, match="files it reads are asked of"):
-            kept_reads.check_route(plan, ("int4",), state)
+            kept_reads.check_route(plan, columns, state, asks=asks)
 
 
 async def _hot_table(rt: EngineRuntime, schema: str, table: str) -> None:
