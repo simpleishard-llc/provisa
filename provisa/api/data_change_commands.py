@@ -102,6 +102,17 @@ def _signed_in(user_id: str) -> Any:
     return signed_in
 
 
+def _held_claims(acting: tuple[str, ...], signed_in: Any) -> list[str]:
+    """The role claims the call's identity carries: the roles it acts as, and with them every claim
+    of a caller's sign-in, which say what it holds in another environment where roles come from
+    claims (admin/env_rights). A personal access token's are in its ``owner_roles``."""
+    from provisa.auth.held_assignments import token_scopes
+
+    if signed_in is None or token_scopes(signed_in) is not None:
+        return list(acting)
+    return list(dict.fromkeys([*acting, *signed_in.roles]))
+
+
 async def _acts_as_all(state: Any, acting: tuple[str, ...], signed_in: Any, org_id: str) -> bool:
     """Whether a call acting as ``acting`` acts as every role its caller holds (REQ-1528), read
     now in the environment bound for the call. What an HTTP request settled at its sign-in is of
@@ -138,7 +149,7 @@ async def caller_request(state: Any, role: str) -> Any:
         user_id=user_id,
         email=None,
         display_name=None,
-        roles=list(acting),
+        roles=_held_claims(acting, signed_in),
         active_org_id=org_id,
         acting_roles=list(acting),
         raw_claims={} if signed_in is None else dict(signed_in.raw_claims),
