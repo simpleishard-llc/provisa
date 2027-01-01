@@ -470,9 +470,13 @@ export function GrpcPage() {
           handoff && !handoff.command
             ? handoff.method.replace(/^Query/, "").replace(/\(.*$/, "")
             : "";
-        const navM = preferred
-          ? p.methods.find((m) => m.typeName === preferred && m.operation === "query")
-          : null;
+        // A system schema's type keeps its prefix's capitals (QueryON_Terms, whose field is on_terms:
+        // naming.py system_schema_names), which a method named from its field does not say.
+        const queries = preferred ? p.methods.filter((m) => m.operation === "query") : [];
+        const navM =
+          queries.find((m) => m.typeName === preferred) ??
+          queries.find((m) => m.typeName.toLowerCase() === preferred.toLowerCase()) ??
+          null;
         // A command's call is selected once the commands are read (below), not here.
         const initial = handoff?.command
           ? null

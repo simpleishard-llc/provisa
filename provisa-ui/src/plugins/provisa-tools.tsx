@@ -22,7 +22,7 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { parseJSONC, useOperationsEditorState, useVariablesEditorState } from "@graphiql/react";
 import { useCompileQuery } from "../hooks/useAdminQueries";
-import type { CompileResult } from "../api/admin";
+import type { CompileResult, ServedRequests } from "../api/admin";
 import { format as formatSql } from "sql-formatter";
 import type { GraphiQLPlugin } from "@graphiql/react";
 import CodeMirror from "@uiw/react-codemirror";
@@ -40,7 +40,7 @@ import { useMantineColorScheme } from "@mantine/core";
 import { EditorView } from "@codemirror/view";
 import { Tip } from "../components/Tip";
 import { GLYPH } from "../components/relationships/queryGlyphs";
-import { firstPageSaid, servedLink, type ServedRequests } from "../pages/sql/convertLinks";
+import { firstPageSaid, servedLink } from "../pages/sql/convertLinks";
 
 /** REQ-062: each API a query opens on, and its name there. REST is opened in its OpenAPI docs. */
 const SEE_IT_IN = [
