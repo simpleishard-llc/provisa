@@ -98,6 +98,7 @@ export function ImportTab() {
     map: Record<string, string>,
     overrides: Record<string, SourceOverride> = sources,
   ) => {
+    // A file is taken only once a type is chosen, and a chosen type is never cleared.
     if (!file || !flavor) return;
     setBusy("preview");
     setError("");
@@ -208,7 +209,7 @@ export function ImportTab() {
           <Button
             data-changes="true"
             onClick={() => runPreview(domains)}
-            disabled={!file || flavor === null}
+            disabled={!file}
             loading={busy === "preview"}
             aria-label={t("importTab.preview")}
           >

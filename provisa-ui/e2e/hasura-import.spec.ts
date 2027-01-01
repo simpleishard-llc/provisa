@@ -69,7 +69,7 @@ test("import Hasura's sample through the tab, then query it as the sample's user
 
   // The migration type comes first: no file is taken until it is chosen.
   await expect(page.getByRole("button", { name: "Choose file" })).toBeDisabled();
-  await page.getByRole("combobox", { name: "Migration type" }).click();
+  await page.getByRole("textbox", { name: "Migration type" }).click();
   await page.getByRole("option", { name: "Hasura v2" }).click();
   await page.setInputFiles('input[type="file"]', SAMPLE);
   await page.getByRole("button", { name: "Convert and preview" }).click();

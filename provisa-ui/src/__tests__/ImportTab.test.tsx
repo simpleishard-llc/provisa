@@ -99,7 +99,7 @@ function pickFile(name = "metadata.yaml") {
 
 /** Choose what is being migrated from, which the tab asks before the file. */
 async function chooseType(name: string) {
-  fireEvent.click(screen.getByRole("combobox", { name: "Migration type" }));
+  fireEvent.click(screen.getByRole("textbox", { name: "Migration type" }));
   fireEvent.click(await screen.findByRole("option", { name }));
 }
 
@@ -116,7 +116,7 @@ describe("ImportTab", () => {
     render(<ImportTab />);
     const choose = screen.getByRole("button", { name: "Choose file" });
     expect(choose).toBeDisabled();
-    const picker = screen.getByRole("combobox", { name: "Migration type" });
+    const picker = screen.getByRole("textbox", { name: "Migration type" });
     expect(picker).toHaveValue("");
     // The type comes before the file in reading order.
     expect(picker.compareDocumentPosition(choose)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
