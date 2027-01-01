@@ -1542,7 +1542,8 @@ async def _await_source_servers(decision: Any, sources: Any, state: Any) -> None
     first -- which starts a server not yet started -- then the statement waits for any still
     starting, at most ``STATEMENT_START_WAIT_SECONDS`` in all; past that it is refused naming the
     source and that it is starting (503), never handed to the engine naming a relation it could
-    not attach (a binder error), and never left to run out its request."""
+    not attach (a binder error), and never left to run out its request. The files the statement
+    reads are asked for where the engine runs it (``EngineRuntime``)."""
     import asyncio
 
     from provisa.transpiler.router import Route
@@ -2225,7 +2226,7 @@ def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
     if not view_map:
         return
     from provisa.compiler.view_expand import view_of
-    from provisa.compiler.write_admission import target_table, the_write
+    from provisa.compiler.write_admission import ViewTakesNoWrite, target_table, the_write
     from provisa.mv.view_read import view_names
 
     # REQ-039: a write wherever it stands in the statement, a data-modifying CTE included.
@@ -2235,7 +2236,7 @@ def _reject_view_writes(parsed: Any, state: Any, gov: Any) -> None:
     tbl = target_table(write)
     if tbl is not None and view_of(tbl, view_map, view_names(view_map, gov.table_map)) is not None:
         op = type(write).__name__.upper()
-        raise PermissionError(
+        raise ViewTakesNoWrite(
             f"{op} into {tbl.name!r} is not allowed: it is a view/MV-backed relation and is query-only"
             ". A write would fail at the source or be lost on the next materialized-view refresh."
         )
@@ -2792,12 +2793,15 @@ def _sql_pre_key(
     wire_formats: list[int] | None,
 ) -> Any:
     """The pre-key of a SQL request (``request_prekey``), or None for a statement on a session's
-    temporary table."""
+    temporary table, or one with a GRAPH_TABLE (REQ-2515): the tables it reads are not in its text,
+    so whether their window is open (REQ-2066) and which domains it reaches are told as it is
+    governed, each time. Its rows are still answered from the response cache, by its joins."""
     from provisa.compiler import temp_tables
     from provisa.core.request_context import session_vars_for
+    from provisa.gql import pgq
     from provisa.pgwire import request_prekey
 
-    if temp_tables.action_of(sql) is not None:
+    if temp_tables.action_of(sql) is not None or pgq.mentions(sql):
         return None
     view = ModelView(state, role_id, sql)
     _session_vars = session_vars if session_vars is not None else session_vars_for(view.role)
@@ -3354,6 +3358,9 @@ async def _govern_on_view(
     # session's table, at another address, or the same session's after it made one of that name
     # with other columns. A write that leaves the tables' columns as they were keeps the plan.
     _temp_key = temp_tables.plan_key()
+    from provisa.security.selected_domains import wildcard_selection
+
+    _reached = wildcard_selection() if "graph_table" in sql.lower() else None
     _key = [
         *_temp_key,
         # A statement governed as the product's is never the one kept for a role's same words.
@@ -3368,6 +3375,8 @@ async def _govern_on_view(
         *([("provisa.relation_argument", "1")] if relation_argument else []),
         # A request-level as-of decides which bitemporal views keep their reference.
         *([("provisa.as_of", as_of)] if as_of else []),
+        # REQ-2376: the domains a GRAPH_TABLE's node or edge of no label reaches (REQ-2515).
+        *([("provisa.wildcards", ",".join(sorted(_reached)))] if _reached is not None else []),
     ]
     # REQ-2066: a stored view a user's read names, outside its read window -- judged per call on the
     # statement as written: a kept plan outlives the window, and governance expands the view.
@@ -3421,6 +3430,9 @@ async def _govern_on_view(
         (_slot, governed, _shared), _lifted = await _by_statement_shape(
             sql, parsed, view, _key, _governed, shaped=_shaped
         )
+    # REQ-2066: likewise a stored view a GRAPH_TABLE reaches by a label or by none (REQ-2515).
+    if "graphs_written_out" in governed.memo:
+        refuse_named_outside_window(state, governed.memo["graphs_written_out"])
     if not _shared:
         return dataclasses.replace(
             governed, sql=sql, lifted=_lifted, session_vars=session_vars, reading=parsed
@@ -3673,6 +3685,7 @@ async def _govern_anew(
     from provisa.core.json_refusal import JsonColumnDrift
     from provisa.core.pg_error import PostgresError
     from provisa.federation.duckdb_backend import syntax_error
+    from provisa.transpiler.graph_table import GraphTableRefused
 
     # REQ-870: a statement the model holds (a view's definition, a command's own) or the product
     # writes calls what its author may; a command's relation argument is always its caller's.
@@ -3705,9 +3718,9 @@ async def _govern_anew(
         if said is None:
             raise
         raise ValueError(f"SQL parse error: {said}") from PostgresError("42601", said)
-    except (StatementNotServed, WritePartNotCarried):
-        # Nor is a statement that is neither a query nor a data write, or a write holding a part
-        # that is not carried to its source.
+    except (StatementNotServed, WritePartNotCarried, GraphTableRefused):
+        # Nor is a statement that is neither a query nor a data write, a write holding a part
+        # that is not carried to its source, or a GRAPH_TABLE holding a part not served.
         raise
     except JsonColumnDrift:
         # Nor is a metric over a column whose type at its source has changed (REQ-2320).
@@ -3719,6 +3732,31 @@ async def _govern_anew(
     # governs it again (_Governed.front).
     _parsed_input = _front.parsed.copy() if _front.localized else _front.parsed
     _metric_semantic_sql = _front.metric_semantic_sql
+    # REQ-2515: a GRAPH_TABLE is, from here on, the joins it stands for, over the tables and
+    # relationships of this role's graph: every later step reads it as those joins by hand.
+    from provisa.gql import pgq
+
+    _graphs_written_out: str | None = None
+    if pgq.mentions(normalized_sql):  # REQ-913: walk-test, spares the walk
+        from provisa.api.rest.cypher_exec import _build_label_map
+        from provisa.api.rest.cypher_plan import GraphModel
+
+        _model = GraphModel(state, role_id, ctx, view.statement, surface)
+        _graph = _build_label_map(ctx, role_id, state, model=_model)
+        try:
+            # Off the loop (REQ-1882): a pattern's every way is told and lowered here.
+            _written_out = await _off_loop(
+                pgq.rewrite, _parsed_input, _graph, ctx, state.class_tables.values()
+            )
+        except pgq.NotInGraph as refused:
+            # REQ-1386: recorded as the same read by hand is, with the tables the name is of.
+            _of = refused.tables_named(_governance().table_map, state.relationships)
+            await write_denial(sql, role_id, None, None, state, named=_of)
+            raise
+        if _written_out:
+            _graphs_written_out = normalized_sql = _parsed_input.sql(dialect="postgres")
+            if _metric_semantic_sql is not None:
+                _metric_semantic_sql = normalized_sql
     # REQ-1163: a relation's time-travel arguments are lifted off the statement as read (REQ-913),
     # before governance or any view stage reads it; each reference is read at its own time, the
     # rest at the request's.
@@ -4050,6 +4088,8 @@ async def _govern_anew(
         governed_semantic = governed_statement.sql(dialect="postgres")
     if _admitted_write is not None:
         _memo["admitted_write"] = _admitted_write
+    if _graphs_written_out is not None:
+        _memo["graphs_written_out"] = _graphs_written_out  # REQ-2066: judged per call
     _memo["semantic_statement"] = normalized_sql  # REQ-2222: as an EXPLAIN reports it
     governed = _Governed(
         sql=sql,

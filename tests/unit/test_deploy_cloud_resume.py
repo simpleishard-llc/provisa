@@ -936,6 +936,7 @@ def test_a_describe_that_fails_otherwise_ends_the_deploy_by_name(tmp_path):
 # ---- a release resumed at configured ----
 
 _RELEASE_STAND_INS = (
+    "convert_control_db",
     "wait_for_startup",
     "preflight_plugin",
     "push_engine_env",
@@ -948,6 +949,7 @@ _RELEASE_STAND_INS = (
     "verify_engine",
     "verify_org_base",
     "verify_commerce",
+    "release_start_demo_stores",
     "release_reset_demo_tier",
     "verify_sandbox_demos",
     "push_site_env",

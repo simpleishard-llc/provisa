@@ -5997,7 +5997,8 @@ def _keyed_write(
 
     ``brought``: what its RETURNING reads of its FROM or USING (:func:`_returned_beside`), read
     here with the keys. A row of the target several of their rows match is then written, and
-    returned, by one of them, as PostgreSQL writes it."""
+    returned, by one of them, as PostgreSQL writes it; so is an UPDATE's on DuckDB, whatever it
+    returns."""
     from provisa.compiler.write_admission import WriteFormNotSupported
 
     form = "update_from" if isinstance(write, exp.Update) else "delete_using"
@@ -6048,7 +6049,9 @@ def _keyed_write(
         body = body.join(item.copy(), join_type="CROSS")
     if role_where is not None:
         body = body.where(role_where.this.copy())
-    if brought:
+    # DuckDB 2.0.1 updates, counts and returns a row once for each row of a FROM that matches it.
+    many = isinstance(write, exp.Update) and gov_ctx.dialects.get(tid) == "duckdb"
+    if brought or (many and items):
         body = body.distinct(*(k.copy() for k in keys))
     _as_exposed(body, tid, gov_ctx)
     ref = exp.Table(this=exp.to_identifier(name, quoted=True))
@@ -7411,8 +7414,12 @@ def govern(
     from provisa.compiler.sql_rewrite import GOVERNED_STATEMENT
     from provisa.compiler.write_admission import the_write
     from provisa.core.session_terms import expand_list_settings
+    from provisa.transpiler.graph_table import GraphTableRefused
+    from provisa.transpiler.sqlglot_nodes import GraphTable
 
     pivot.refuse_left(tree)  # REQ-2474: rewritten before here, or refused; never dropped
+    if tree.find(GraphTable) is not None:  # REQ-2515: likewise; no engine is sent one
+        raise GraphTableRefused("it is not served in a statement read here")
     flatten_leftmost_join_groups(tree)
     hidden = parenthesised_join_tables(tree, gov_ctx)
     if hidden:

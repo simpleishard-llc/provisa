@@ -3240,6 +3240,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                                     engine_plan.physical_sql,
                                     engine_plan.exec_params,
                                     result_fmt,
+                                    tree=engine_plan.physical_tree,
                                     described_oids=described_oids,
                                     authorization=plan_authorization(engine_plan),
                                 ),
