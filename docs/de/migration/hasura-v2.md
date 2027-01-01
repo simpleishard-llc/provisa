@@ -25,8 +25,8 @@
      -d '{"type":"export_metadata","args":{}}' > metadata.json
    ```
 
-   Sowohl das reine Objekt als auch die Hülle `{resource_version, metadata}` funktionieren. Der
-   Admin-Import (Admin, Hasura-Konfiguration importieren) nimmt diese Form entgegen; der
+   Sowohl das reine Objekt als auch die Hülle `{resource_version, metadata}` funktionieren. Die
+   Migration in der Admin-Oberfläche (Admin → Migrationen) nimmt diese Form entgegen; der
    nachfolgende Kommandozeilen-Konverter liest Verzeichnisse.
 3. Python 3.11+ mit installiertem Paket `provisa`.
 
@@ -83,7 +83,7 @@ Die Konvertierung endet mit einem Bericht in drei Teilen:
 2. **Auf ein besseres Provisa-Feature abgebildet.** Jeder Eintrag nennt, warum das Provisa-Feature die Aufgabe besser erledigt.
 3. **Von Hand nacharbeiten.** Jeder Eintrag nennt, was zu tun ist. Das sind die Warnungen.
 
-Der Kommandozeilen-Konverter gibt den Bericht auf stderr als `Carried as`, `Mapped to` und `Redo by hand` mit jeweils einer Anzahl aus, wenn etwas nachzuarbeiten bleibt. Der Admin-Import liefert die drei Listen mit der Vorschau.
+Der Kommandozeilen-Konverter gibt den Bericht auf stderr als `Carried as`, `Mapped to` und `Redo by hand` mit jeweils einer Anzahl aus, wenn etwas nachzuarbeiten bleibt. Die Migration in der Admin-Oberfläche liefert die drei Listen mit der Vorschau.
 
 ## Feature-Paritätsmatrix {: #feature-parity-matrix }
 

@@ -3383,6 +3383,22 @@ graph_session_statements = Table(
     Index("idx_graph_session_statements_user", "user_id", "id"),
 )
 
+# REQ-2469: STATE, not model -- what an agent's answer had said and read when it paused for a
+# person's browser, as JSON, encrypted at rest as query_audit_log's text is (REQ-689). ``ref``
+# names it to that browser.
+# Read and written only by ``provisa.agents.paused``; never copied to another environment
+# (``env_classes``).
+paused_agent_answers = Table(
+    "paused_agent_answers",
+    metadata,
+    Column("ref", Text, primary_key=True),
+    Column("user_id", Text, nullable=False),
+    Column("role_id", Text, nullable=False),
+    Column("agent_name", Text, nullable=False),
+    Column("rounds", LargeBinary, nullable=False),
+    Column("used_at", DateTime(timezone=True), nullable=False),
+)
+
 # REQ-2448: STATE, not model -- the named graphs each principal projected in its graph session
 # (gds.graph.project), read by whichever worker a call reaches and deleted when the session ends.
 # Read and written only by ``provisa.graph_analytics.catalog``; never copied to another environment

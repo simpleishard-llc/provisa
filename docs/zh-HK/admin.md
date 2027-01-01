@@ -377,7 +377,7 @@ mutation {
 
 ### Hasura／DDN 匯入 {: #hasura-ddn-import }
 
-經管理 UI 或 API 把既有的 Hasura v2 或 Hasura DDN 專案轉換成 Provisa 設定，在你批准之前不會有任何東西落地。
+經管理 UI（管理介面 → 遷移）或 API 把既有的 Hasura v2 或 Hasura DDN 專案轉換成 Provisa 設定，在你批准之前不會有任何東西落地。
 
 ```http
 POST /admin/import/hasura/preview

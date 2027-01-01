@@ -8,7 +8,7 @@
     "namingConventionHelp": "Controlla come viene scritto l'alias nello schema dell'API: Snake e Hasura danno my_table, Apollo dà myTable. «Eredita» usa la convenzione della sorgente. Influisce sui nomi dei campi GraphQL, sulle etichette Cypher e sull'output SDL.",
     "rootFieldSelectByPkLabel": "Campo radice di lettura per chiave",
     "rootFieldSelectAggregateLabel": "Campo radice di aggregazione",
-    "rootFieldHelp": "Il nome esatto del campo radice GraphQL con cui si legge la tabella quando è servita in una convenzione di denominazione Hasura, come l'ha conservato un'importazione Hasura. Lasciare vuoto per usare il nome composto dal campo radice della tabella.",
+    "rootFieldHelp": "Il nome esatto del campo radice GraphQL con cui si legge la tabella quando è servita in una convenzione di denominazione Hasura, come l'ha conservato una migrazione Hasura. Lasciare vuoto per usare il nome composto dal campo radice della tabella.",
     "rootFieldPlaceholder": "Composto dal campo radice della tabella",
     "rootFieldInvalid": "Non è un nome GraphQL: iniziare con una lettera o _, poi usare lettere, cifre o _, e non iniziare con __.",
     "rootFieldSameName": "I campi radice di lettura per chiave e di aggregazione richiedono nomi diversi.",
