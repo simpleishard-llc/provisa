@@ -2436,6 +2436,7 @@ _PRIMED_ARTIFACT = {
     "./.github/actions/zaychik-image": "zaychik-image",
     "./.github/actions/duckdb-ext-wheels": "duckdb-ext-wheels",
     "./.github/actions/maven-jars": "maven-jars",
+    "./.github/actions/rust-toolchain": "rust-toolchain",
 }
 
 
@@ -2896,7 +2897,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 23
+    assert len(level_zero) == 24
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -4520,7 +4521,13 @@ def test_the_nightly_on_main_runs_every_night_on_main_only():
     assert workflow["permissions"] == {"contents": "write", "actions": "write"}
     assert workflow["concurrency"] == {"group": "nightly-main", "cancel-in-progress": False}
     jobs = workflow["jobs"]
-    assert set(jobs) == {"start", "coverage-map-plan", "coverage-map-shard", "coverage-map"}
+    assert set(jobs) == {
+        "start",
+        "coverage-map-plan",
+        "coverage-map-rust-toolchain",
+        "coverage-map-shard",
+        "coverage-map",
+    }
     assert jobs["start"]["if"] == "github.ref == 'refs/heads/main'"
     # The map builds on whatever ref runs it: the night's commit, or a branch dispatched to try it.
     assert all("github.ref" not in str(jobs[name].get("if", "")) for name in set(jobs) - {"start"})
@@ -4550,7 +4557,7 @@ def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shar
     shard = jobs["coverage-map-shard"]
     # The same split as Unit Tests: its shard list, its seconds, its plugin, -n auto as there.
     assert shard["strategy"]["matrix"]["shard"] == unit["shard"]["strategy"]["matrix"]["shard"]
-    assert shard["needs"] == "coverage-map-plan"
+    assert shard["needs"] == ["coverage-map-plan", "coverage-map-rust-toolchain"]
     plan_run = _step_running(jobs["coverage-map-plan"]["steps"], "unit_seconds.sh")["run"]
     assert plan_run == _step_running(unit["plan"]["steps"], "unit_seconds.sh")["run"]
     tests = _step_running(shard["steps"], "pytest")
