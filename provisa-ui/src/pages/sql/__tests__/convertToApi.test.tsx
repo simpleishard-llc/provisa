@@ -34,7 +34,7 @@ const convertSql = vi.mocked(api.convertSql);
 
 const none = { query: null, clause: "ORDER BY id", reason: "gRPC reads rows in no order" };
 const CONVERSION: SqlConversion = {
-  graphql: { query: "{ orders(limit: 5) { id } }", clause: null, reason: null },
+  graphql: { query: "{ orders(limit: 5) { id } }", clause: null, reason: null, missing: [] },
   rest: { query: "GET /data/rest/sales/orders?fields=id&limit=5", clause: null, reason: null },
   jsonapi: {
     query: "/data/jsonapi/sales/orders?fields[orders]=id&page[size]=5",

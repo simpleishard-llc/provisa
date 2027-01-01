@@ -8,6 +8,9 @@
     "firstPage": "此請求讀取前 {{rows}} 行。其餘行請依次存取每個回應中的 links.next。",
     "firstPageOfLimit": "此請求讀取前 {{rows}} 行。其餘行請依次存取每個回應中的 links.next，讀到語句的 LIMIT（{{limit}} 行）為止。",
     "firstGroups": "此請求讀取前 {{rows}} 行。每讀下一頁，將 page[number] 加一。",
-    "firstGroupsOfLimit": "此請求讀取前 {{rows}} 行。每讀下一頁，將 page[number] 加一，讀到語句的 LIMIT（{{limit}} 行）為止。"
+    "firstGroupsOfLimit": "此請求讀取前 {{rows}} 行。每讀下一頁，將 page[number] 加一，讀到語句的 LIMIT（{{limit}} 行）為止。",
+    "createRelationship_one": "建立關係",
+    "createRelationship_other": "建立 {{count}} 個關係",
+    "createStep": "第 {{step}} 個關係，共 {{total}} 個"
   }
 }
