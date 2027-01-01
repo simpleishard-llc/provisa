@@ -300,7 +300,8 @@ def test_a_junctions_join_converts_on_every_surface_and_its_cypher_answers_its_r
     converted = _post(instance, "/data/sql/convert", {"sql": sql})
     assert set(converted) == {"graphql", "rest", "jsonapi", "grpc", "mcp", "cypher", "sparql"}
     for surface, answer in converted.items():
-        assert answer["query"] or (answer["clause"] and answer["reason"]), (surface, answer)
+        # A refusal says why; its clause is null where the whole statement is the reason.
+        assert answer["query"] or answer["reason"], (surface, answer)
     cypher = converted["cypher"]["query"]
     assert cypher is not None, converted["cypher"]
     stated = _values(_post(instance, "/data/sql", {"sql": sql})["data"]["sql"])
