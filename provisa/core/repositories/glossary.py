@@ -88,6 +88,7 @@ from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_par
 from provisa.reference_library.domain_tables import owned_kind
 from provisa.core.schema_org import (
     entities,
+    glossary_term_commands,
     glossary_term_domains,
     glossary_term_edges,
     glossary_term_experts,
@@ -1854,6 +1855,7 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
         await conn.execute_core(select(glossary_term_experts.c.term_id).distinct())
     ).fetchall()
     with_experts = {r.term_id for r in expert_rows}
+    linked = {link.term_id for link in await _command_links(conn)}  # REQ-2178
     # REQ-2145: a tag on a term is a curator's.
     tagged = {
         r.term_id
@@ -1876,6 +1878,7 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
             "deprecation_asserted": bool(r.deprecation_asserted),
             "iri": r.iri,
             "has_expert": r.id in with_experts,
+            "has_command": r.id in linked,
             "tagged": r.id in tagged,
             "ref_count": counts.get(r.id, 0),
             "rooted": counts.get(r.id, 0) > 0 or r.id in classes or r.id in valued,
@@ -2011,6 +2014,7 @@ def _is_curated(graph: _TermGraph, node: dict) -> bool:
     deprecated instead — kept, out of service, and revived by ``_find_or_create_term`` if its
     column comes back. ``retired`` counts too: a curator's withdrawal is itself the work, and so
     does a tag on the term (REQ-2145): sync never re-derives the term's columns away from it.
+    So does a link to a command (REQ-2178), a steward's as an expert is.
     So does an IRI (REQ-2237): a steward aligned the term with an imported concept as the same
     entity, and that alignment is lost with the row.
     """
@@ -2019,6 +2023,7 @@ def _is_curated(graph: _TermGraph, node: dict) -> bool:
         or node["iri"]
         or node["retired"]
         or node["has_expert"]
+        or node["has_command"]
         or node["tagged"]
         or any(node["id"] in (a, b) for a, b, _ in graph.edges)
     )
@@ -2381,6 +2386,8 @@ async def get_term(conn: "Connection", term_id: int) -> dict | None:
         )
     ).fetchall()
     term["command_refs"] = [dict(r._mapping) for r in command_refs]
+    # REQ-2178: the commands that carry the term out, by name.
+    term["commands"] = [r.command_name for r in await _command_links(conn, term_id)]
     # REQ-2141: the tables this term grounds as a class.
     term["table_count"] = (
         await conn.execute_core(
@@ -3727,6 +3734,57 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
         for r in rows
         if r.column_term_id is None or (r.term_id, r.column_term_id) not in parents
     ]
+
+
+async def _command_links(conn: "Connection", term_id: "int | None" = None) -> list[Any]:
+    """The links of terms to the commands that carry them out (REQ-2178), ``(term_id,
+    command_name)`` in name order: ``term_id``'s, or every term's."""
+    links = glossary_term_commands
+    query = select(links.c.term_id, links.c.command_name).order_by(links.c.command_name)
+    if term_id is not None:
+        query = query.where(links.c.term_id == term_id)
+    return list((await conn.execute_core(query)).fetchall())
+
+
+async def link_command(conn: "Connection", term_id: int, command_name: str) -> None:
+    """Link ``term_id`` to a command that carries it out (REQ-2178). A term of any role takes the
+    link, and it grounds nothing: it is no ref. A link already held changes nothing."""
+    if not await term_exists(conn, term_id):
+        raise TermNotFound(f"term {term_id} not found")
+    if command_name in {r.command_name for r in await _command_links(conn, term_id)}:
+        return
+    await conn.execute_core(
+        insert(glossary_term_commands).values(term_id=term_id, command_name=command_name)
+    )
+    await _touch(conn, term_id)
+
+
+async def unlink_command(conn: "Connection", term_id: int, command_name: str) -> bool:
+    """Remove a link of :func:`link_command`. False when the term holds none."""
+    links = glossary_term_commands
+    removed = await conn.execute_core(
+        _delete(links).where((links.c.term_id == term_id) & (links.c.command_name == command_name))
+    )
+    if not removed.rowcount:
+        return False
+    await _touch(conn, term_id)
+    return True
+
+
+async def terms_of_command(conn: "Connection", command_name: str) -> list[dict]:
+    """The terms a command carries out (REQ-2178), by name: each its id, name and domains. A
+    retired term keeps its links as the record of what it was, and is not told of here."""
+    links = glossary_term_commands
+    rows = (
+        await conn.execute_core(
+            select(glossary_terms.c.id, glossary_terms.c.name)
+            .join(links, links.c.term_id == glossary_terms.c.id)
+            .where(links.c.command_name == command_name, glossary_terms.c.retired.is_(False))
+            .order_by(glossary_terms.c.name, glossary_terms.c.id)
+        )
+    ).fetchall()
+    scopes = await term_domains(conn)
+    return [{"id": r.id, "name": r.name, "domains": scopes.get(r.id, set())} for r in rows]
 
 
 async def command_column_terms(conn: "Connection", command_name: str) -> dict[str, dict]:
@@ -5255,6 +5313,7 @@ async def search_terms(
     *,
     limit: int = 25,
     domains: "frozenset[str] | None" = None,
+    commands: "Mapping[str, dict] | None" = None,
 ) -> list[dict]:
     """Term lookup for the MCP surface (REQ-1387): match on name or definition, among the terms
     an agent may see by name (``core.glossary.agent_view``) -- an approved term on a path to data,
@@ -5267,19 +5326,45 @@ async def search_terms(
 
     ``domains`` narrows to the terms the caller's role may reach (REQ-1591), by the same ANY rule
     the admin list uses; ``None`` is an unlimited caller and narrows nothing.
+
+    ``commands`` are the commands the caller may call, by registered name, each as a hit tells of
+    it; a hit's ``commands`` are those its term is linked to (REQ-2178), and a link to any other is
+    not told. An approved term linked to one of them is a hit though it reaches no data, with its
+    own grounding and no path: term discovery answers approved terms whether or not they are
+    grounded (REQ-1387, amended 2026-10-27, TWO KINDS OF SEARCH). ``None``: the caller calls none.
     """
     from provisa.core.glossary import agent_paths
 
     graph = await _load_graph(conn)
     rooted = _rooted(graph)
     view = agent_view(graph.terms.values(), graph.edges, rooted)
-    if not view.named:
+    callable_by_term: dict[int, list[dict]] = {}
+    for link in await _command_links(conn):
+        if commands is not None and link.command_name in commands:
+            callable_by_term.setdefault(link.term_id, []).append(commands[link.command_name])
+    # REQ-2178: the approved terms on no path to data that a command the caller may call carries out.
+    carried_out = {
+        tid
+        for tid in callable_by_term
+        if tid not in view.named and term_status(graph.terms[tid]) == "approved"
+    }
+    scope = await term_domains(conn)
+    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
+    readable = {
+        tid
+        for tid in {*view.named, *carried_out}
+        if readable_term(domains, scope.get(tid, set()))
+        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
+        and not term_excluded_from_ontology(scope.get(tid, set()), technical)
+    }
+    if not readable:
         return []
     pattern = f"%{query.lower()}%"
+    # Only the terms the caller may read are matched, so ``limit`` counts those alone.
     rows = (
         await conn.execute_core(
             select(glossary_terms.c.id)
-            .where(glossary_terms.c.id.in_(sorted(view.named)))
+            .where(glossary_terms.c.id.in_(sorted(readable)))
             .where(
                 glossary_terms.c.name.ilike(pattern) | glossary_terms.c.definition.ilike(pattern)
             )
@@ -5288,8 +5373,6 @@ async def search_terms(
         )
     ).fetchall()
     grounded = term_grounding(graph.terms.values(), graph.edges, rooted)
-    scope = await term_domains(conn)
-    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
     addresses = await _binding_addresses(conn)
 
     def step(tid: int) -> dict:
@@ -5302,20 +5385,12 @@ async def search_terms(
             node["bindings"] = addresses.get(tid, [])
         return node
 
-    # REQ-2385: a link's other end is shown only where the hit itself could be -- a term an agent
-    # may see by name, in the caller's read scope.
-    shown = {
-        tid
-        for tid in view.named
-        if readable_term(domains, scope.get(tid, set()))
-        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
-        and not term_excluded_from_ontology(scope.get(tid, set()), technical)
-    }
+    # REQ-2385: a link's other end is shown only where it is a term an agent may see by name, in
+    # the caller's read scope.
+    shown = readable & set(view.named)
     names = {tid: node["name"] for tid, node in graph.terms.items()}
     out = []
     for r in rows:
-        if r.id not in shown:
-            continue
         term = await get_term(conn, r.id)
         if term is None:
             continue
@@ -5324,8 +5399,9 @@ async def search_terms(
                 "id": r.id,
                 "name": term["name"],
                 "definition": term["definition"],
-                "status": view.named[r.id],
+                "status": "approved" if r.id in carried_out else view.named[r.id],
                 "grounding": grounded[r.id],
+                "commands": callable_by_term.get(r.id, []),  # REQ-2178
                 "refs": term["refs"],
                 "bindings": addresses.get(r.id, []),
                 "experts": term["experts"],

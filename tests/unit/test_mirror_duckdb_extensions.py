@@ -36,16 +36,16 @@ def test_every_community_extension_the_duckdb_engine_loads_is_mirrored():
         if getattr(c, "extension", None) and getattr(c, "install_from_community", False)
     }
     assert listed == sorted(community)
-    assert {"snowflake", "mssql", "bigquery", "mongo", "firebird"} <= set(listed)
+    assert {"snowflake", "mssql", "bigquery", "firebird"} <= set(listed)
 
 
-def test_the_core_extensions_are_not_mirrored():
-    # They come from the third-party wheels (CORE_EXTENSION_WHEELS), by real name and alias alike.
-    from provisa.federation.duckdb_extensions import CORE_EXTENSION_WHEELS
+def test_the_core_extensions_are_mirrored_from_duckdbs_core_repository():
+    from provisa.federation.duckdb_extensions import CORE_EXTENSIONS
 
     sources = _mirror()._sources()
-    for ext in (*CORE_EXTENSION_WHEELS, "postgres", "sqlite"):
-        assert ext not in sources, ext
+    assert {name for name, repo in sources.items() if repo == "core"} == set(CORE_EXTENSIONS)
+    # Provisa's patched build is the only postgres_scanner carried.
+    assert not {"postgres", "postgres_scanner"} & set(sources)
 
 
 def test_crypto_is_mirrored_from_query_farms_repository_and_required():
@@ -60,7 +60,7 @@ def test_crypto_is_mirrored_from_query_farms_repository_and_required():
     )
     assert mirror._sources()["crypto"] == "query_farm"
     assert "crypto" in mirror._REQUIRED
-    assert set(mirror._sources().values()) == {"community", "query_farm"}
+    assert set(mirror._sources().values()) == {"core", "community", "query_farm"}
 
 
 def test_airport_is_mirrored_from_query_farms_repository_and_required():
@@ -98,6 +98,8 @@ def test_the_wheel_fill_order_names_crypto_and_every_mirrored_community_extensio
     # gsheets has no DuckDB 2.0 build (REQ-1998: the engine no longer attaches it, a sheet lands
     # through the Sheets API), and the wheel pins DuckDB 2.0, so there is nothing to mirror.
     assert "gsheets" not in collect.PRIORITY
+    # Nor is there a mongo build for 2.0.1: a MongoDB source lands through Provisa's reader.
+    assert "mongo" not in collect.PRIORITY
 
 
 class _FakeResult:
@@ -172,7 +174,7 @@ class _FakeDuckDB:
             name, repo = re.fullmatch(r"INSTALL (\w+) FROM (\w+)", sql).groups()
             assert self.ext_dir is not None
             plat = self.ext_dir / "v2.0.0" / "windows_amd64"
-            where = plat if repo == "community" else plat / "repositories" / repo
+            where = plat if repo in ("core", "community") else plat / "repositories" / repo
             where.mkdir(parents=True, exist_ok=True)
             (where / f"{name}.duckdb_extension").write_bytes(name.encode())
             (where / f"{name}.duckdb_extension.info").write_bytes(b"INFO")
@@ -197,7 +199,9 @@ def test_what_duckdb_installs_is_never_left_in_the_mirror(tmp_path, monkeypatch)
         return connections[-1]
 
     monkeypatch.setattr(mirror.duckdb, "connect", connect)
-    monkeypatch.setattr(mirror, "_sources", lambda: {"mssql": "community", "crypto": "query_farm"})
+    monkeypatch.setattr(
+        mirror, "_sources", lambda: {"mssql": "community", "crypto": "query_farm", "delta": "core"}
+    )
     monkeypatch.setattr(mirror, "_patched", lambda: _FakePatched())
     # The driver's build and proof are tests/unit/test_duckdb_rust_driver.py's.
     driver = {"name": "provisa_driver", "repo": "provisa", "loaded": True, "required": True}
@@ -216,6 +220,8 @@ def test_what_duckdb_installs_is_never_left_in_the_mirror(tmp_path, monkeypatch)
     files = sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file())
     assert files == [
         "manifest.json",
+        "v2.0.0/windows_amd64/delta.duckdb_extension",
+        "v2.0.0/windows_amd64/delta.duckdb_extension.info",
         "v2.0.0/windows_amd64/mssql.duckdb_extension",
         "v2.0.0/windows_amd64/mssql.duckdb_extension.info",
         "v2.0.0/windows_amd64/repositories/provisa/postgres_scanner.duckdb_extension",
@@ -225,6 +231,9 @@ def test_what_duckdb_installs_is_never_left_in_the_mirror(tmp_path, monkeypatch)
         "v2.0.0/windows_amd64/repositories/query_farm/crypto.duckdb_extension.info",
         "v2.0.0/windows_amd64/repositories/query_farm/query_farm.duckdb_extension.repo.json",
     ]
+    (core,) = [r for r in json.loads((out / "manifest.json").read_text())["extensions"]
+               if r["name"] == "delta"]  # fmt: skip
+    assert core["repo"] == "core" and core["required"]
     # The patched build is the release's, installed from the provisa repository outside the mirror.
     manifest = json.loads((out / "manifest.json").read_text())
     (patched,) = [r for r in manifest["extensions"] if r["name"] == "postgres_scanner"]

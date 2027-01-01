@@ -681,6 +681,12 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     )
     from provisa.core.repositories.key_size import KeyColumnUnsized
     from provisa.core.repositories.relationship import ColumnNotRegistered
+    from provisa.file_source.files_glob import (
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
+    )
 
     async with state.model_db.acquire() as conn:
         held = await registered_identities(conn, config)
@@ -694,13 +700,18 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
     # the default domain, or states no domain mode and places a table outside the one domain of an
     # org with domains off (REQ-1919), or relates a column that is not registered (REQ-2400), or
-    # carries a row rule or write grant the model does not answer (REQ-1676).
+    # carries a row rule or write grant the model does not answer (REQ-1676), or a file pattern
+    # that is no table of its source (REQ-788).
     except (
         PlacedOutsideOneDomain,
         TablesOutsideDefaultDomain,
         ColumnNotRegistered,
         RowRuleRefused,
         MetricNotCompiled,  # REQ-2438
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
     ) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__
