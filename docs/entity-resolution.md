@@ -10,7 +10,7 @@ You make an entity from a glossary term. The [Ontology](ontology.md#entity-setti
 
 Take an entity named `company`, fed by an `accounts` table in the `crm` domain and a `vendors` table in the `erp` domain. The `sales` domain has adopted its golden records.
 
-![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record and the view adopted from it by the same hub_key. An optional canonical MDM crosswalk table, drawn dashed, fills the link tables](images/entity-model.svg)
+![Entity model: the accounts and vendors tables each feed their domain's link table, both link tables join the company hub on hub_key, the values table joins the hub on hub_key, and the link tables join the golden record and the view adopted from it by the same hub_key. A key map joins the two link tables on hub_key and relates the accounts and vendors tables. An optional canonical MDM crosswalk table, drawn dashed, fills the link tables](images/entity-model.svg)
 
 | Table | Name | What it holds |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ Take an entity named `company`, fed by an `accounts` table in the `crm` domain a
 | Hub, one per entity | The entity's name, in the Entities domain | One row and one `hub_key` per real thing |
 | Values table, one per entity | `<entity>__values`, in the Entities domain | The names, identifiers and attribute values kept for each hub row, and the source tables with a row matched to it |
 | Golden record, one per entity | `<entity>__golden`, in the Entities domain | One row per record in service, with its sources and a column for each identifier kind and attribute. It is a view of the hub and the values table and stores nothing |
+| Key map, one per two domains that ground the same entity | `<domain>__<domain>__entity_pairs`, in the first of the two by name | One row per pair of matched source values, with their `hub_key`. The relationships between the two domains' tables go through it. It is a view of the two link tables and stores nothing. Only readers of both link tables can see it |
 | Adopted golden records | The name you give them, in the domain that adopts them | The same rows, stored in a materialized view the domain owns |
 | Canonical MDM crosswalk table, only with an external MDM | Your view or table, in your domain | The MDM's decisions: which source records are the same thing |
 
