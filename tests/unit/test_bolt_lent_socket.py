@@ -41,7 +41,7 @@ from tests.unit.test_bolt_kept_reads import (
     _whole,
 )
 from tests.unit.test_bolt_kept_reads import on as on  # noqa: PLC0414 -- its fixture
-from tests.unit.test_bolt_kept_reads_under_load import _WIDE, _WIDE_SETUP
+from tests.unit.test_bolt_kept_reads_under_load import _WIDE, _WIDE_ROWS, _WIDE_SETUP
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
     _PASSWORD,
@@ -54,7 +54,7 @@ from tests.unit.test_http_graphql_adapter import (
 )
 
 Message = tuple[Any, ...]
-#: Python's alone: a list is no value of a kept read.
+#: Python's the first time each list is asked for.
 _PYTHONS = "MATCH (m:Many) WHERE m.id IN $ids RETURN m.id AS id ORDER BY id"
 
 
@@ -74,14 +74,14 @@ def server(postgres, on) -> Iterator[WorkerBoot]:
         yield boot
 
 
-def _lend(boot: WorkerBoot, lend: bool) -> dict[str, int]:
-    """Have the connections' sockets lent from here on, or not; reads are kept either way. What was
-    counted since the last call."""
+def _lend(boot: WorkerBoot, lend: bool) -> int:
+    """Have the connections' sockets lent from here on, or not; reads are kept either way. How
+    many RUNs were answered on a lent one since the last call."""
     with _connect(boot) as sock:
         body = json.dumps({"rows": False, "keep": True, "lend": lend}).encode()
         answer = _send(sock, "PUT", "/test/bolt", body, {})
     assert answer.status == 200
-    return json.loads(answer.body)
+    return json.loads(answer.body).get("lent", 0)
 
 
 def _framed(version: tuple[int, int], *messages: Message) -> bytes:
@@ -110,8 +110,7 @@ def _both(
 ) -> tuple[Any, int]:
     """What ``ask`` is given on a lent socket, found to be what it is given on one Python reads; and
     the RUNs answered on the lent one. Each on a connection of its own, whose reads are kept."""
-    given = []
-    counts: dict[str, int] = {}
+    given, lent = [], 0
     for lend in (False, True):
         with _SignedIn(boot, name, version) as client:
             _made_kept(boot, client, _MANY)
@@ -120,10 +119,10 @@ def _both(
             _whole(client, _ONE, {"id": 2})  # a socket not lent yet is, or is given back
             _lend(boot, lend)
             given.append(ask(client))
-            counts = _lend(boot, True)
-            assert lend or not counts["lent"]
+            lent = _lend(boot, True)
+            assert lend or not lent
     assert given[1] == given[0]
-    return given[1], counts["lent"]
+    return given[1], lent
 
 
 def _run(key: int) -> Message:
@@ -169,9 +168,12 @@ def test_a_transaction_is_answered_whole(server):
 
 
 def test_a_message_that_is_pythons_goes_to_it_and_the_next_are_answered_here(server):
+    lists = iter(([4, 8], [8, 4]))
+
     def ask(client: Client) -> Any:
-        said = _in_one_write(client, _run(3), _ALL, (msg.RUN, _PYTHONS, {"ids": [4, 8]}, {}), _ALL)
-        said += _in_one_write(client, _run(5), _ALL, (msg.ROUTE, {}, [], {}))
+        new: Message = (msg.RUN, _PYTHONS, {"ids": next(lists)}, {})
+        said = _in_one_write(client, _run(3), _ALL, new, _ALL)
+        said += _in_one_write(client, _run(5), _ALL, (msg.ROUTE, {"address": "h:7687"}, [], {}))
         said += _in_one_write(client, (msg.RUN, "RETURN nothing", {}, {}), (msg.RESET,))
         return said + _in_one_write(client, _run(6), _ALL, (msg.BEGIN, {}), (msg.COMMIT,))
 
@@ -202,7 +204,7 @@ def test_another_signs_in_on_the_same_connection(server):
         _lend(server, True)
         assert client.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
         assert len(client.said(msg.PULL, {"n": 5})) == 6
-        assert _lend(server, True)["lent"] == 1
+        assert _lend(server, True) == 1
         assert client.said(msg.RESET)[-1][1] == msg.SUCCESS
         assert client.said(msg.LOGOFF)[-1][1] == msg.SUCCESS
         who = {"scheme": "basic", "principal": "lent-reader", "credentials": ""}
@@ -223,9 +225,38 @@ def test_the_record_of_a_read_is_the_one_python_writes(server):
             records = Records(server)
             _whole(client, _ONE, {"id": 3})
             recorded += records.take(1)
-            assert _lend(server, True)["lent"] == lend
+            assert _lend(server, True) == lend
     assert recorded[0] == recorded[1]
     assert recorded[1]["user_id"] == "lent-reader"
+
+
+def test_the_span_and_the_metrics_of_a_run_are_pythons(postgres, on):
+    """REQ-1910: where a deployment sends them, the adapter's are written after it."""
+    told = {"OTEL_SDK_DISABLED": "false"}
+    with _serving(postgres, on, f"provisa_bolt_lent_traced_{on}", told=told) as boot:
+        with Client(boot, "analyst", (5, 4)) as client:
+            _made_kept(boot, client, _ONE, id=1)
+            seen = []
+            for lend in (False, True):
+                _lend(boot, lend)
+                _whole(client, _ONE, {"id": 2})
+                _lend(boot, lend)
+                _whole(client, _ONE, {"id": 3})
+                assert _lend(boot, lend) == lend
+                time.sleep(1.5)  # written by the task that tends the adapter
+                with _connect(boot) as sock:
+                    signals = json.loads(_send(sock, "GET", "/test/runs", b"", {}).body)
+                span = signals["spans"][0]
+                assert span.pop("duration_ms") > 0
+                for own in ("ts", "trace_id", "span_id"):
+                    del span[own]
+                seen.append((span, len(signals["spans"]), signals["counted"]))
+    (python, before, counted), (lent, after, counted_then) = seen
+    assert lent == python
+    assert lent["attrs"]["db.row_count"] == 1
+    assert after == before + 2
+    each = (len(counted_then) - len(counted)) // 2
+    assert each and counted_then[-each:] == counted[-each:]
 
 
 def test_a_change_of_the_model_holds_for_the_next_run_of_an_idle_client(server):
@@ -233,7 +264,7 @@ def test_a_change_of_the_model_holds_for_the_next_run_of_an_idle_client(server):
         _made_kept(server, client, _MANY)
         _lend(server, True)
         assert len(_whole(client, _MANY, {})[1]) > 3
-        assert _lend(server, True)["lent"] == 1
+        assert _lend(server, True) == 1
         _set(server, limits__default_row_limit=3)
         try:
             _, records, end = _whole(client, _MANY, {})
@@ -242,7 +273,7 @@ def test_a_change_of_the_model_holds_for_the_next_run_of_an_idle_client(server):
             _made_kept(server, client, _MANY)
             _lend(server, True)
             assert _whole(client, _MANY, {})[1:] == (records, end)
-            assert _lend(server, True)["lent"] == 1
+            assert _lend(server, True) == 1
         finally:
             _set(server, limits__default_row_limit=None)
     assert [n["title"] for n in unpack(end[2:])["notifications"]] == ["statement.rows_cut"]
@@ -257,7 +288,7 @@ def test_the_rest_of_an_answer_is_not_given_once_its_reader_lost_their_access(se
         _lend(server, True)
         assert client.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
         assert len(client.said(msg.PULL, {"n": 5})) == 6
-        assert _lend(server, True)["lent"] == 1
+        assert _lend(server, True) == 1
         _write(server, "DELETE FROM user_role_assignments WHERE user_id = 'lent-leaver'")
         time.sleep(5)
         try:
@@ -269,26 +300,20 @@ def test_the_rest_of_an_answer_is_not_given_once_its_reader_lost_their_access(se
             assert rest[1] == msg.FAILURE, rest
 
 
-def test_an_answer_its_client_does_not_take_ends_at_the_requests_deadline(server):
-    """The thread that writes it waits no longer than a request may take (REQ-1905), and the client
-    is told so after the whole records it was sent."""
+def test_an_answer_too_large_to_hold_is_begun_here_and_goes_on_from_python(server):
+    """Whether one may wait for its client on its connection is Python's to say: it is given the
+    open answer, and the socket is lent again after its last record."""
+
+    def ask(client: Client) -> Any:
+        said = _in_one_write(client, (msg.RUN, _WIDE, {}, {}), (msg.PULL, {"n": 1500}))
+        return said + _in_one_write(client, _ALL, _run(4), _ALL)
+
     with _SignedIn(server, "lent-admin", (5, 4)) as client:
-        _set(server, limits__request_timeout=3)
-        try:
-            _made_kept(server, client, _ONE, id=1)
-            _lend(server, True)
-            client._sock.sendall(_framed((5, 4), (msg.RUN, _WIDE, {}, {}), _ALL))
-            time.sleep(5)
-            assert _answer(client)[-1][1] == msg.SUCCESS
-            *records, end = _answer(client)
-            assert end[1] == msg.FAILURE
-            assert b"TransactionTimedOut" in end
-            keys = [unpack(r[2:])[0] for r in records]
-            assert keys == list(range(1, len(keys) + 1))
-            assert client.said(msg.RESET)[-1][1] == msg.SUCCESS
-            assert len(_whole(client, _ONE, {"id": 4})[1]) == 1
-        finally:
-            _set(server, limits__request_timeout=None)
+        _made_kept(server, client, _WIDE)
+    given, lent = _both(server, "lent-admin", ask)
+    keys = [unpack(r[2:])[0] for part in given[1:3] for r in part[:-1]]
+    assert keys == list(range(1, _WIDE_ROWS + 1))
+    assert lent == 2
 
 
 def test_the_official_driver_reads_on_a_lent_socket(server):
@@ -311,4 +336,4 @@ def test_the_official_driver_reads_on_a_lent_socket(server):
                 assert len(list(tx.run(_ONE, id=13))) == 1
                 tx.rollback()
             assert session.last_bookmarks().raw_values
-    assert _lend(server, True)["lent"] == 8
+    assert _lend(server, True) == 8

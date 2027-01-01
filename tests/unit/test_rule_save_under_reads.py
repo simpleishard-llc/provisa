@@ -65,6 +65,9 @@ class _Adapter:
         taken, self.traces = self.traces, []
         return taken
 
+    def take_runs(self) -> list[tuple[Any, ...]]:
+        return []
+
 
 class _Lines(logging.Handler):
     def __init__(self) -> None:

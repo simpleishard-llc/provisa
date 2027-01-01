@@ -26,7 +26,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from provisa.api import http_graphql
+from provisa.api import http_graphql, otel_setup
 from provisa.bolt import answer, kept, session
 from provisa.core import model_epochs
 from provisa.gql import assembler
@@ -126,9 +126,9 @@ async def _bolt(request: Request) -> JSONResponse:
     _lends[0] = told.get("lend", True)
     serving = http_graphql.serving_now()
     if serving is not None:
-        _counted["lent"] = serving.adapter.lent - _lent_before[0]
-        _counted["kept"] += _counted["lent"]
-        _lent_before[0] += _counted["lent"]
+        if lent := serving.adapter.lent - _lent_before[0]:
+            _lent_before[0] += lent
+            _counted.update(lent=lent, kept=lent)
         # A socket lent before is given back at its next RUN.
         serving.adapter.under(model_epochs.current() if _keeps[0] and _lends[0] else 0)
     counts = dict(_counted)
@@ -173,8 +173,16 @@ async def _where(_request: Request) -> JSONResponse:
     return JSONResponse(at.most_common(6))
 
 
+async def _runs(_request: Request) -> JSONResponse:
+    """The spans of the RUNs, newest first, and what was counted."""
+    assert otel_setup.spans_handed_on()
+    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == "bolt.run"]
+    return JSONResponse({"spans": spans, "counted": kept_reads_main._counted.given})
+
+
 # Beside the routes of the app it adds to: that app answers every path of a test's own.
 kept_reads_main._OWN.routes.append(Route("/test/bolt", _bolt, methods=["PUT"]))
 kept_reads_main._OWN.routes.append(Route("/test/index", _index_unbuilt, methods=["PUT"]))
 kept_reads_main._OWN.routes.append(Route("/test/where", _where))
+kept_reads_main._OWN.routes.append(Route("/test/runs", _runs))
 app = kept_reads_main.app

@@ -252,7 +252,7 @@ fn a_transactions_answer_is_known_by_its_number_and_ends_without_a_bookmark() {
     let session = Session { talk: talk.clone(), cut: true, ..Session::with(request) };
     let back = session.serve(&server, &[pull(4), pull(3)].concat());
     assert_eq!((&back.talk, &back.unread), (&talk, &pull(3)));
-    let last = summary_of(&[ENDED, LAST, TYPE, b"\x8Dnotifications", &[0x91, 0x01]], 0);
+    let last = summary_of(&[ENDED, LAST, TYPE, b"\x8Dnotifications\x91\x01"], 0);
     assert_eq!(told(&back, &mut client, server), [b"1;2;", &last[..]].concat());
 }
 
@@ -280,7 +280,7 @@ fn a_discarded_answer_is_recorded_with_what_was_given() {
     let (request, _heard) = source([Next::Last(vec![1, 2])]);
     let (mut client, server) = ends();
     let one = framed(b"\xB1\x3F\xA1\x81n\x01");
-    let sent = [&one[..], &framed(b"\xB1\x2F\xA1\x81n\xFF")].concat();
+    let sent = [&one[..], &framed(b"\xB1\x2F\xA1\x81n\xFF"), &framed(b"\xB0\x02")].concat();
     let back = Session::with(request.again()).serve(&server, &sent);
     assert!(back.open.is_none());
     assert_eq!(request.records(), [("whole", 200, Some(1))]);

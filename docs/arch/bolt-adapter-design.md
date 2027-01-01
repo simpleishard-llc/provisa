@@ -256,11 +256,32 @@ The 1,000,000 nodes were new, so both times include giving each its number in th
 
 ## 9. The full form: Rust reads the socket
 
-This is job 8, a firm step (maintainer, 2026-12-29: "Make it firm"). It comes after the small form and does not wait for what job 7 finds.
+This is job 8 (maintainer, 2026-12-29: "Make it firm"). Built on PostgreSQL, source and engine `[code]`: `rust/ops/http_graphql/src/lent.rs`, `BoltSession.lend`.
 
-A connection does not have to change owner for good. Between two messages Python can lend a plain-TCP socket to Rust, with the grant. Rust reads messages, answers `BEGIN`, a kept RUN, PULL, DISCARD and `COMMIT`, and returns with the first message that is not its own. It checks the same stamps before each. TLS and WebSocket connections keep calling the core from Python, unless their TLS ends in Rust as well.
+A connection does not change owner for good. Between two messages its thread lends the plain-TCP socket to the adapter and waits without the GIL. The adapter reads messages and answers these:
 
-The core call, the results, the encoder and the kept reads are the small form's, unchanged. New are a reader of messages, the state of a transaction held in a form both sides use, and the stamps readable from Rust.
+- `BEGIN`, `COMMIT`, `ROLLBACK`, `RESET` and `TELEMETRY`, with no result open;
+- a RUN that has a kept read, with no other result open;
+- the PULLs of that RUN's result, and a DISCARD of all that is left of it.
+
+Any other message goes back to Python as the client sent it, with where the session stands: whether a transaction is open, its database, the next result's number, the open result. Python answers that one message and lends the socket again.
+
+**What is looked at again.** A socket is lent under four things, and each RUN and PULL is answered only while all four are as they were:
+
+- the number of the model the session's databases were resolved under (`model_epochs`);
+- the access stamps, read from the same watch as `Standing.holds`, no more than five seconds old;
+- the earliest end among the credential, the grants and the reach lists;
+- for a session an outside directory answers for, how long its last answer holds.
+
+Rust decides nothing when one differs. It gives the message back, and Python's own checks say what follows. A session whose environment row is read for each statement is not lent.
+
+**A RUN that was asked and not answered** goes back with the reason or the failure, and Python does not ask the core again. An answer that carries warnings, or may have to wait for its client on its connection, goes back before the client is told of it.
+
+**The deadline.** A RUN's time starts when its message is read. A write to a client that takes nothing waits no longer than that time, and the client is then told of it after the last whole record. A stopping server ends the statements of lent connections with the others.
+
+**What is written** is the same: the audit record, the bytes metered, and for a sampled request its span and metrics, which the adapter's tending task writes.
+
+A connection with TLS, one over WebSocket, and one whose messages are logged at DEBUG keep calling the core from Python.
 
 ## 10. The four questions
 
@@ -284,7 +305,7 @@ Each job lands by itself on main.
 | 5 | **Keeping and serving**, on PostgreSQL, source and engine. Built `[code]`: `provisa/bolt/kept.py`, `rust/ops/http_graphql/src/bolt.rs`. The plan half of `keep_answered`, `Stage::Bolt`, the grants, the short RUN, PULL and DISCARD, unknown numbers handed back. Each read sent by both paths and compared, with a restricted role and one with masks | 3, 4 | 1 job, the largest |
 | 6 | **DuckDB**, for Bolt: `Statements` over the exported functions, with the gate. `kept-reads-on-duckdb` then takes the other fronts to it | 5 | 1 job |
 | 7 | **Measure and prove.** The table of section 1 on the build, signed in, on both engines. Bolt conformance, access withdrawn on an open connection under load, the deadline, a connection closed with rows left | 6 | 1 job |
-| 8 | **Rust reads the socket** (section 9). Held to the target of section 1: a repeated one-row lookup by key, signed in, under 1 ms and no slower than over pgwire, both measured side by side on one machine | 7 | 1 to 2 jobs |
+| 8 | **Rust reads the socket** (section 9). Built on PostgreSQL `[code]`. Held to the target of section 1: a repeated one-row lookup by key, signed in, under 1 ms and no slower than over pgwire, both measured side by side on one machine | 7 | 1 to 2 jobs |
 
 Jobs 1 and 4 are built, and job 2 needs nothing from it: job 1 owns the encoder crates, job 2 `core/source.rs` and `kept_reads.py`. A whole number past 64 bits is refused by the encoder until `bolt-large-int-pack` settles its answer. `cypher-bolt-streams` follows job 5, since both edit `session.py`.
 
