@@ -405,10 +405,11 @@ class TestPgwireDatabaseNamesTheOrg:
         with pytest.raises(OrgResolutionError, match="scoped to org 'acme'"):
             await _resolve_and_build_org(_State(), _identity(), None, "beta")
 
-    async def test_single_tenant_ignores_the_database_name(self):
+    async def test_single_tenant_takes_no_org_from_the_hostname_or_the_database_name(self):
+        """What database names it admits is tests/unit/pgwire/test_database_name.py's."""
         from provisa.pgwire.server import _resolve_and_build_org
 
-        assert await _resolve_and_build_org(_SingleTenantState(), _person(), "x", "y") == (
+        assert await _resolve_and_build_org(_SingleTenantState(), _person(), "x", "postgres") == (
             "root",
             "prod",
         )

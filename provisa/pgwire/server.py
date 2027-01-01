@@ -398,6 +398,33 @@ def startup_redirect_settings(params: dict) -> dict[str, bool | str | None]:
     return settings
 
 
+class UnknownDatabase(Exception):
+    """The connection names a database this deployment does not serve, in PostgreSQL's words."""
+
+    sqlstate = "3D000"  # invalid_catalog_name
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f'database "{name}" does not exist')
+
+
+#: The database every PostgreSQL server has, which a client connects to when it knows no other.
+_POSTGRES_DATABASE = "postgres"
+
+
+def admit_database(state_, params: dict) -> None:  # REQ-1235
+    """Refuse a startup packet naming a database a single-tenant deployment does not serve: it
+    serves the one it is configured with and ``postgres``. A packet that names none names no other.
+
+    Under multitenancy the name is an org's, which ``_resolve_and_build_org`` admits or refuses."""
+    if getattr(state_, "multitenancy", False):
+        return
+    from provisa.pgwire.catalog_data import served_database_name
+
+    name = params.get("database")
+    if name and name not in (served_database_name(state_), _POSTGRES_DATABASE):
+        raise UnknownDatabase(name)
+
+
 async def _run_with_org(session: "ProvisaSession", coro):  # REQ-1266, REQ-1503
     """Await ``coro`` with the org and environment ``session`` is served by bound.
 
@@ -442,7 +469,7 @@ async def _resolve_and_build_org(
 
     if not getattr(state_, "multitenancy", False):
         # A single-tenant deployment has one org, and nothing names it: neither the hostname nor
-        # the database name is read (REQ-1235).
+        # the database name, which admit_database has checked (REQ-1235).
         return await _serve_env(state_, state_.org_id, identity, standing)
     # REQ-1235: the database name (psql -d acme, a BI tool's database field) names the org too.
     requested_org = org_named_by_host_or_database(requested_org, database)
@@ -4112,6 +4139,11 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         except PermissionError as exc:
             self._send_pg_error("FATAL", "28000", str(exc))
             return False
+        try:
+            admit_database(_state, ctx.params)
+        except UnknownDatabase as exc:
+            self._send_pg_error("FATAL", exc.sqlstate, str(exc))
+            return False
         ctx.session.act_as(acting, roles, qualifiers)  # type: ignore[attr-defined]
         ctx.session.user_id = username  # type: ignore[attr-defined]
         # REQ-1266: an unsecured deployment serves its own org, as the unsecured HTTP path does.
@@ -4461,6 +4493,11 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
         from provisa.core.connection_loop import run_on_connection_loop
 
+        try:
+            admit_database(_state, ctx.params)
+        except UnknownDatabase as exc:
+            self._send_pg_error("FATAL", exc.sqlstate, str(exc))
+            return
         # REQ-1503, REQ-1596: the environment too, by the rule HTTP serves a request naming none.
         # A single-tenant deployment reads no org request: nothing names its one org (REQ-1235).
         multitenant = getattr(_state, "multitenancy", False)

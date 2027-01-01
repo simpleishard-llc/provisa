@@ -277,8 +277,8 @@ class _Wire:
         (length,) = struct.unpack("!i", self._read(4))
         return kind, self._read(length - 4)
 
-    def start(self, user: str) -> tuple[bytes, bytes]:
-        body = b"user\0" + user.encode() + b"\0\0"
+    def start(self, user: str, database: str = "provisa") -> tuple[bytes, bytes]:
+        body = b"user\0" + user.encode() + b"\0database\0" + database.encode() + b"\0\0"
         self.sock.sendall(struct.pack("!ii", 8 + len(body), 196608) + body)
         return self.message()
 
@@ -364,6 +364,17 @@ def test_the_listener_refuses_an_expired_token(listener):
     wire.start("call-1")
     kind, payload = wire.password(token)
     assert kind == b"E" and _code_of(payload) == "28P01"
+    wire.close()
+
+
+def test_the_listener_refuses_a_database_it_does_not_serve(listener):
+    """REQ-1235: this listener is the same deployment's, and answers as the main one does."""
+    port, store = listener
+    token = _run(store.mint(_call()))
+    wire = _Wire(port)
+    wire.start("call-1", database="nosuchdb")
+    kind, payload = wire.password(token)
+    assert kind == b"E" and _code_of(payload) == "3D000"
     wire.close()
 
 

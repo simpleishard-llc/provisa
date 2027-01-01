@@ -15,7 +15,7 @@ of Provisa is reachable from a sandbox. So it accepts a minted token and nothing
 no personal access token, and no trust mode, under which the main listener admits whoever the
 startup packet names. The token, not the connection, says who the session is."""
 
-# Requirements: REQ-2226
+# Requirements: REQ-1235, REQ-2226
 from __future__ import annotations
 
 import ssl
@@ -26,7 +26,14 @@ from provisa.auth.standing import EnvironmentEnded, Standing
 from provisa.core.environments import PROD
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.minted import CallScope, CallTokenRefused, MintedTokenStore, hash_token
-from provisa.pgwire.server import ProvisaConnection, ProvisaHandler, ProvisaServer, log
+from provisa.pgwire.server import (
+    ProvisaConnection,
+    ProvisaHandler,
+    ProvisaServer,
+    UnknownDatabase,
+    admit_database,
+    log,
+)
 
 
 class MintedTokenHandler(ProvisaHandler):
@@ -49,6 +56,11 @@ class MintedTokenHandler(ProvisaHandler):
         if call is None:
             # One answer for a wrong, an expired and another call's token.
             self._send_pg_error("FATAL", "28P01", f'minted token refused for user "{call_id}"')
+            return
+        try:
+            admit_database(state, ctx.params)
+        except UnknownDatabase as unknown:
+            self._send_pg_error("FATAL", unknown.sqlstate, str(unknown))
             return
         if call.org_id is not None:
             # REQ-1523: only while its caller's environment still serves -- not deleted, not
