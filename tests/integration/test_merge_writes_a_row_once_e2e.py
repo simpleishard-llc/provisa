@@ -31,7 +31,12 @@ from tests.helpers import config_write_grants
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
 
 _ROLE = "org_admin"
-_SECOND_TIME = "MERGE command cannot affect row a second time"
+#: What a client is told of SQLSTATE 21000: Provisa's own sentence of a DuckDB source, and of a
+#: PostgreSQL one, whose words of a row are not repeated, the name of the condition.
+_SAID = {
+    "duck": "MERGE command cannot affect row a second time",
+    "pg": "cardinality violation",
+}
 _SEED = [(1, "one"), (2, "two"), (3, "three")]
 #: Two rows of ``ref`` 1, and one that matches no row.
 _STAGED = [(10, 1, "a"), (11, 1, "b"), (12, 2, "c"), (13, 9, "d")]
@@ -182,7 +187,7 @@ def _merge(target: str, source: str, matched: str = "WHEN MATCHED") -> str:
 
 @pytest.mark.parametrize("source", ["duck", "pg"])
 def test_a_second_source_row_for_one_row_is_refused_over_pgwire(server, target, source):
-    with pytest.raises(psycopg.errors.CardinalityViolation, match=_SECOND_TIME):
+    with pytest.raises(psycopg.errors.CardinalityViolation, match=_SAID[target]):
         _sent(server, _merge(target, source))
     assert _rows(server, target) == _SEED
 
@@ -195,7 +200,7 @@ def test_a_second_source_row_for_one_row_is_refused_over_http(server, target, so
         timeout=server.request_timeout + 10,
     )
     assert answer.status_code >= 400
-    assert _SECOND_TIME in answer.text
+    assert _SAID[target] in answer.text
     assert _rows(server, target) == _SEED
 
 
