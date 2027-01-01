@@ -56,6 +56,7 @@ vi.mock("../../../api/glossary", async (importOriginal) => ({
   }),
 }));
 
+import { ModalLayout } from "../../modal/ModalLayout";
 import { GraphLegend, GraphStage, type StageState } from "../GraphStage";
 import { laneDiagram } from "../laneDiagram";
 import { laneGraph } from "../laneGraph";
@@ -86,17 +87,18 @@ const state: StageState = {
   sources: null,
 };
 const toggle = { value: false, onChange: vi.fn() };
+const stage = (
+  <GraphStage
+    s={state}
+    command={null}
+    exportName="g"
+    testId="stage"
+    controls={{ testId: "c", onReset: vi.fn(), rotate: toggle }}
+  />
+);
 const draw = async () => {
   scene.hover = null;
-  render(
-    <GraphStage
-      s={state}
-      command={null}
-      exportName="g"
-      testId="stage"
-      controls={{ testId: "c", onReset: vi.fn(), rotate: toggle }}
-    />,
-  );
+  render(stage);
   await waitFor(() => expect(scene.hover).not.toBeNull());
 };
 const hover: Hover = (h, x, y) => act(() => (scene.hover as Hover)(h, x, y));
@@ -181,5 +183,27 @@ describe("a Class's card in the 3D graph", () => {
     fireEvent.keyDown(tip() as HTMLElement, { key: "Escape" });
     expect(tip()).toBeNull();
     expect(canvas).toHaveFocus();
+  });
+
+  it("takes Escape before the dialog the graph is expanded in", async () => {
+    const close = vi.fn();
+    scene.hover = null;
+    render(
+      <ModalLayout opened onClose={close} title="Graph">
+        {stage}
+      </ModalLayout>,
+    );
+    await waitFor(() => expect(scene.hover).not.toBeNull());
+    const canvas = screen.getByRole("application", { hidden: true });
+    fireEvent.keyDown(canvas, { key: "ArrowRight" });
+    const link = await within(tip() as HTMLElement).findByText("owner", { selector: "a" });
+    fireEvent.keyDown(link, { key: "Escape" });
+    expect(tip()).toBeNull();
+    fireEvent.keyDown(canvas, { key: "ArrowRight" });
+    fireEvent.keyDown(canvas, { key: "Escape" });
+    expect(tip()).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.keyDown(canvas, { key: "Escape" });
+    expect(close).toHaveBeenCalled();
   });
 });

@@ -455,15 +455,25 @@ describe("what each lane node says (EVERY LANE NODE INFORMS AND LINKS)", () => {
     fireEvent.keyDown(canvas, { key: "ArrowRight" });
     const card = await screen.findByTestId("graph3d-lanes-tip");
     expect(card).toHaveTextContent("property");
-    expect(await within(card).findByRole("link", { name: "Order" })).toHaveAttribute(
+    expect((await within(card).findByText("Order")).closest("a")).toHaveAttribute(
       "href",
       "/context/ontology?term=9",
     );
     fireEvent.keyDown(canvas, { key: "Enter" });
     expect(card).toHaveFocus();
-    fireEvent.keyDown(card, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByTestId("graph3d-lanes-tip")).toBeNull());
+    const tip = () => screen.queryByTestId("graph3d-lanes-tip");
+    // Escape is the card's first, from a link in it and from the canvas; then the dialog's.
+    fireEvent.keyDown(within(card).getByText("Order"), { key: "Escape" });
+    await waitFor(() => expect(tip()).toBeNull());
     expect(canvas).toHaveFocus();
+    fireEvent.keyDown(canvas, { key: "ArrowRight" });
+    expect(tip()).not.toBeNull();
+    fireEvent.keyDown(canvas, { key: "Escape" });
+    await waitFor(() => expect(tip()).toBeNull());
+    await act(() => new Promise<void>((r) => setTimeout(r, 400)));
+    expect(canvas).toBeInTheDocument();
+    fireEvent.keyDown(canvas, { key: "Escape" });
+    await waitFor(() => expect(canvas).not.toBeInTheDocument());
   });
 
   it("gives a column's card its type, its mask and a link to its table", async () => {

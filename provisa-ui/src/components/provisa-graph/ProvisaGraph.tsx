@@ -1062,6 +1062,8 @@ function GraphCanvas({
                 role: "application",
                 tabIndex: 0,
                 "aria-description": t("provisaGraph.keys"),
+                // Escape closes the card, and not the dialog the graph is in.
+                "data-mantine-stop-propagation": tip ? true : undefined,
                 onKeyDown: onCanvasKey,
                 onBlur: (e: FocusEvent<HTMLDivElement>) => {
                   if (!tipEl?.contains(e.relatedTarget)) dropTip();
@@ -1138,7 +1140,9 @@ function GraphCanvas({
                   // Read from the keyboard, it stays until the focus leaves it.
                   if (!e.currentTarget.contains(document.activeElement)) dropTip();
                 }}
-                {...(keyed ? { tabIndex: -1, onKeyDown: onTipKey } : {})}
+                {...(keyed
+                  ? { tabIndex: -1, onKeyDown: onTipKey, "data-mantine-stop-propagation": true }
+                  : {})}
                 data-testid={`${testId}-tip`}
               >
                 {body}

@@ -24,6 +24,12 @@ vi.mock("../../graph3d/OntologyGraph", () => ({
 vi.mock("../GlossaryGroundedTables", () => ({ GlossaryGroundedTables: () => null }));
 vi.mock("../GlossaryRelationships", () => ({ GlossaryRelationships: () => null }));
 vi.mock("../../TagControl", () => ({ TagControl: () => null }));
+// REQ-2141: the Class's own lists, as the term page reads them.
+const lists = vi.hoisted(() => ({ refers_to: [] as { term_id: number; name: string }[] }));
+vi.mock("../../../api/glossary", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/glossary")>()),
+  fetchClassProperties: async () => ({ classes: [], properties: [], referred_to_by: [], ...lists }),
+}));
 // REQ-2384: the grounded lists' links are drawn for the viewer's rights.
 const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
 vi.mock("../../../context/AuthContext", async (importOriginal) => ({
@@ -370,20 +376,9 @@ describe("a term's Measured by", () => {
 describe("the section a role card's +N more leads to", () => {
   const classes = Array.from({ length: 15 }, (_, i) => ({ term_id: 100 + i, name: `c${i}` }));
   const asClass = { ...term, table_count: 1 };
-  const answered = () =>
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string) =>
-        Response.json(
-          url.includes("/class-properties")
-            ? { classes: [], properties: [], refers_to: classes, referred_to_by: [] }
-            : [],
-        ),
-      ),
-    );
 
   it("lists them all, opened and scrolled to by the link though it was left closed", async () => {
-    answered();
+    lists.refers_to = classes;
     writeCollapsibleState("glossary-term.class-properties", { "class-properties": false });
     const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
     render(view(asClass), {
@@ -393,7 +388,6 @@ describe("the section a role card's +N more leads to", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(15);
     expect(screen.queryByTestId("glossary-term-classes-refers-to-more")).toBeNull();
     expect(scrolled.mock.contexts).toContain(screen.getByTestId("glossary-term-class-section"));
-    vi.unstubAllGlobals();
   });
 
   it("is not on a Concept's page", () => {

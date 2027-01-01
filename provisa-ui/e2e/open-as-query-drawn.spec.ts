@@ -257,7 +257,9 @@ async function drawnNodes(page: Page, asked: Asked[], set: Settings): Promise<st
           const type = [...el.classList]
             .map((c) => /^g3d-label-(term|table|column|product|domain)$/.exec(c)?.[1])
             .find((c) => c !== undefined);
-          return `${type} ${el.textContent}`;
+          // Its name, without the marker of a term's role before it (REQ-2141).
+          const mark = el.querySelector(".g3d-role-mark")?.textContent ?? "";
+          return `${type} ${el.textContent?.slice(mark.length)}`;
         }),
       );
   // Drawn from the read of the graph as it is now set: Open as query is offered once that read is

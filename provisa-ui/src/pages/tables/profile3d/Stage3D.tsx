@@ -137,6 +137,8 @@ export function Stage3D({
               role: "application",
               tabIndex: 0,
               "aria-description": t("provisaGraph.keys"),
+              // Escape closes the card, and not the dialog the graph is in.
+              "data-mantine-stop-propagation": tip ? true : undefined,
               ...keys,
             }
           : {})}
@@ -160,6 +162,7 @@ export function Stage3D({
           {...(tip.stays
             ? {
                 ref: tip.stays.ref,
+                "data-mantine-stop-propagation": true,
                 tabIndex: -1,
                 onMouseEnter: tip.stays.onMouseEnter,
                 onMouseLeave: tip.stays.onMouseLeave,
