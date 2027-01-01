@@ -1357,7 +1357,8 @@ def build_mcp_server(state: Any):
     @_tool
     async def entity_references(entity: str, hub_key: str, role: str | None = None) -> dict:
         """A hub key's references and text mentions by domain, table and column; unreadable
-        domains counted. rows says why each source row belongs: rule, evidence, score."""
+        domains counted. rows says why each source row belongs: rule, score, evidence (places in
+        spellings, where one equals number is one value)."""
         resolved = _role(role)
         return await entity_tools.entity_references(
             state, resolved, _capability_request(resolved), entity, hub_key

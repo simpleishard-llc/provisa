@@ -133,6 +133,11 @@ const BOB: EntityRecord = {
     request_domains: [],
     domains: [],
   },
+  spellings: [
+    { ...USER_NAME, value: "Bob Martinez", rows: 1, equals: 0 },
+    { ...CONTACT_NAME, value: "Bobby", rows: 1, equals: 0 },
+    { ...USER_ID, value: "7", rows: 1, equals: 1 },
+  ],
   sources: [
     {
       ...CONTACT_NAME,
@@ -142,13 +147,7 @@ const BOB: EntityRecord = {
       values: [{ ...CONTACT_NAME, value: "Bobby", role: "name", key_space: null }],
       evidence: {
         rule: "alias",
-        values: [
-          {
-            ...CONTACT_NAME,
-            value: "Bobby",
-            also: [{ ...USER_NAME, value: "Bob Martinez" }],
-          },
-        ],
+        values: [1],
         key_space: null,
         score: 0.9,
         alias: { alias: "Bobby", canonical: "bob martinez", stewards: true, sources: [] },
@@ -166,7 +165,7 @@ const BOB: EntityRecord = {
       ],
       evidence: {
         rule: "key",
-        values: [{ ...USER_ID, value: "7", also: [] }],
+        values: [2],
         key_space: "users",
         score: 1,
         alias: null,
@@ -510,16 +509,43 @@ describe("the source records", () => {
 
   it("tells a value's equals in 5 places and counts the rest", async () => {
     const [contact] = BOB.sources;
-    const also = Array.from({ length: 12 }, (_, i) => ({ ...USER_NAME, value: `Bob ${i}` }));
-    const values = [{ ...CONTACT_NAME, value: "Bobby", also }];
+    const held = Array.from({ length: 12 }, (_, i) => ({ ...USER_NAME, value: `Bob ${i}` }));
+    const spellings = [{ ...CONTACT_NAME, value: "Bobby" }, ...held].map((s) => ({
+      ...s,
+      rows: 1,
+      equals: 0,
+    }));
     await opened({
       ...BOB,
-      sources: [{ ...contact, evidence: { ...contact.evidence, values } }],
+      spellings,
+      sources: [{ ...contact, evidence: { ...contact.evidence, values: [0] } }],
     });
     const told = screen.getByTestId("entity-record-evidence");
     expect(told).toHaveTextContent("matches “Bob 4” in sales.users.name");
     expect(told).not.toHaveTextContent("Bob 5");
     expect(told).toHaveTextContent("and 7 more");
+  });
+
+  it.each([
+    [
+      "the row's own spelling, held by another row too",
+      2,
+      0,
+      "“Bobby” in crm.contacts.cnamematches",
+    ],
+    ["nothing for a spelling the row alone holds", 1, 0, null],
+    ["nothing for a value read masked", 2, null, null],
+  ] as const)("tells as a value's equals %s", async (_what, rows, equals, said) => {
+    const [contact] = BOB.sources;
+    await opened({
+      ...BOB,
+      spellings: [{ ...CONTACT_NAME, value: "Bobby", rows, equals }],
+      sources: [{ ...contact, evidence: { ...contact.evidence, values: [0] } }],
+    });
+    const told = screen.getByTestId("entity-record-evidence");
+    expect(told).toHaveTextContent("“Bobby” in crm.contacts.cname");
+    if (said === null) expect(told).not.toHaveTextContent("matches");
+    else expect(told).toHaveTextContent(said);
   });
 
   it("draws 50 of 1,000", async () => {

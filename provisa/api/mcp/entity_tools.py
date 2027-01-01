@@ -26,6 +26,8 @@ column visibility of those tables apply as to any query of the role's.
   domain, table and column; those in domains the caller cannot read are a count, unless the
   entity's disclosure hides it. Beside them, each source row of the hub key with why it belongs
   (REQ-2375): the rule, the score and the values it was matched by, as the record view tells it.
+  Where the caller's role is refused a read of that, or a source does not answer, the rest is
+  answered and the reasons are said to be unread.
 * :func:`entity_neighbors` -- a walk of the entity graph from a hub key. A path's confidence is
   the product of the edge scores along it; an edge in a domain the caller cannot read stops the
   walk there and is counted, never named, unless the entity's disclosure hides the count.
@@ -41,6 +43,7 @@ column visibility of those tables apply as to any query of the role's.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -54,6 +57,8 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
     from provisa.entities.graph import EdgeType
     from provisa.entities.references import Link
+
+logger = logging.getLogger(__name__)
 
 #: The request type an entity exclusion is asked for with (``request_queue.DECIDING_RIGHT``).
 EXCLUSION_REQUEST = "entity_exclusion"
@@ -512,12 +517,40 @@ def _grouped(found: "dict[str, dict[str, dict[str, list]]]", row) -> dict:
     }
 
 
+#: REQ-2375: what a caller is told where its role's read of why the rows belong failed. It names
+#: nothing: a refusal's own words name the column that is hidden, a source's the table.
+ROWS_UNREAD = "Why the source rows belong could not be read."
+
+
+def _spelling(held: dict) -> dict:
+    """A spelling of a record's values as the tool tells it."""
+    told = ("domain_id", "table_name", "column_name", "value", "rows", "equals")
+    return {k: held[k] for k in told}
+
+
+async def _why(request: Any, role: str, entity: str, hub_key: str) -> dict:
+    """Why each source row of ``hub_key`` that ``role`` may read belongs (REQ-2375): ``rows``, and
+    the ``spellings`` their ``evidence`` names by place; ``rows_unread`` says they are not told."""
+    from provisa.api.admin import entity_record_router
+
+    try:
+        rows, spelled = await entity_record_router.why_rows(request, role, entity, hub_key)
+    except Exception:
+        # REQ-2375: the reasons are read of the values and source tables, which the references are
+        # not. A mask, a hidden column or a source that does not answer costs the reasons, said to
+        # be unread, and never the references the role may read.
+        logger.exception("why the rows of a %s record belong could not be read as %s", entity, role)
+        return {"rows": None, "spellings": None, "rows_unread": ROWS_UNREAD}
+    return {
+        "rows": [_why_row(r) for r in rows],
+        "spellings": [_spelling(s) for s in spelled],
+        "rows_unread": None,
+    }
+
+
 def _why_row(row: dict) -> dict:
     """A source row of a record as the tool tells it: where it is, its key, and why it belongs."""
-
-    def told(held: dict) -> dict:
-        place = {k: held[k] for k in ("domain_id", "table_name", "column_name")}
-        return {**place, "value": held["value"]}
+    from provisa.api.admin import entity_record_router
 
     why = row["evidence"]
     alias, reference = why["alias"], why["reference"]
@@ -526,9 +559,12 @@ def _why_row(row: dict) -> dict:
         "table_name": row["table_name"],
         "key": None if row["key"] is None else {k["column_name"]: k["value"] for k in row["key"]},
         "rule": why["rule"],
-        "key_space": why["key_space"],
+        # The record view tells a crosswalk beside the match; here its space says it.
+        "key_space": why["key_space"]
+        if reference is None
+        else entity_record_router.crosswalk_space(reference),
         "score": why["score"],
-        "evidence": [{**told(v), "also": [told(a) for a in v["also"]]} for v in why["values"]],
+        "evidence": why["values"],
         "alias_of": None if alias is None else alias["canonical"],
         "master_id": None if reference is None else reference["master_id"],
     }
@@ -540,13 +576,13 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
     its text, the words that matched and its score. Those in domains it cannot read are a count
     (``hidden_count``), None when the entity's disclosure hides even that. ``rows``: each source
     row of the hub key the caller may read, with the rule, evidence and score it belongs by
-    (REQ-2375)."""
+    (REQ-2375, :func:`_why`)."""
     require_role(role, state)
     from provisa.api.admin import entity_record_router
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.admin.entities_router import _input_judge, _require_reader
     from provisa.api.errors import ApiError
-    from provisa.entities import store
+    from provisa.entities import groundings, store
     from provisa.entities.references import link_of, references
     from provisa.entities.served import LINKS
 
@@ -554,8 +590,10 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
     allowed = allowed_domains_request(request)
     async with state.model_db.acquire() as conn:
         found = await store.get_entity(cast("Connection", conn), entity)
-    if found is None:
-        raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
+        if found is None:
+            raise ApiError(404, "entity.not_found", f"No entity {entity!r}", name=entity)
+        sources = await groundings.entity_sources(cast("Connection", conn), entity)
+    space_told = entity_record_router.spaces_told(request, role, sources)
     # Every built link table: a value link stands in a grounding's domain, a mention in the domain
     # of the text it was found in.
     domains = sorted(await _built(state, LINKS))
@@ -590,14 +628,11 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
                 "raw_value": lk.raw_value,
                 "score": lk.score,
                 "rung": lk.rung,
-                # Another rung's space names a table or a column the caller may not be served; the
-                # row's own ``key_space`` in ``rows`` tells it where they are (REQ-2375).
-                "rung_key_space": lk.rung_key_space if lk.rung == "identifier" else None,
+                # A space may name a table or a column: told to a caller served it.
+                "rung_key_space": space_told(lk.rung, lk.rung_key_space),
             },
         ),
-        "rows": [
-            _why_row(r) for r in await entity_record_router.why_rows(request, role, entity, hub_key)
-        ],
+        **await _why(request, role, entity, hub_key),
         "mentions": mentions,
         "hidden_count": hidden,
     }

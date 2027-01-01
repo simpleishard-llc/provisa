@@ -25,9 +25,9 @@ import type {
   ColumnPlace,
   EntityRecord,
   GoldenValue,
-  MatchedValue,
   MatchEvidence,
   SourceRow,
+  Spelling,
 } from "../../api/entityRecord";
 import { EntityLink } from "../../components/EntityLink";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
@@ -219,17 +219,23 @@ function matchText(t: TFunction, { rule, key_space, score }: MatchEvidence): str
 /** The most places a matched value's equals are told in; the rest are counted. */
 const EQUALS_SHOWN = 5;
 
+/** The spellings of `held`'s equals that a row other than the one belonging by `own` holds. */
+function equalsOf(spellings: Spelling[], own: number[], held: Spelling): Spelling[] {
+  if (held.equals === null) return [];
+  return spellings.filter((s, i) => s.equals === held.equals && s.rows > (own.includes(i) ? 1 : 0));
+}
+
 /** REQ-2375: a value a source row was matched by, and the other columns holding its equal. */
-function Matched({ matched }: { matched: MatchedValue }) {
+function Matched({ matched, also }: { matched: Spelling; also: Spelling[] }) {
   const { t } = useTranslation();
-  const more = matched.also.length - EQUALS_SHOWN;
+  const more = also.length - EQUALS_SHOWN;
   return (
     <Text fz="xs" c="dimmed" component="div" data-testid="entity-record-evidence">
       <span style={{ overflowWrap: "anywhere" }}>
         {t("entityRecord.heldIn", { value: matched.value })}
       </span>{" "}
       <Places places={[matched]} />
-      {matched.also.slice(0, EQUALS_SHOWN).map((a) => (
+      {also.slice(0, EQUALS_SHOWN).map((a) => (
         <div key={`${a.table_id}.${a.column_name}.${a.value}`}>
           <span style={{ overflowWrap: "anywhere" }}>
             {t("entityRecord.equalTo", { value: a.value })}
@@ -242,14 +248,18 @@ function Matched({ matched }: { matched: MatchedValue }) {
   );
 }
 
-function Evidence({ evidence }: { evidence: MatchEvidence }) {
+function Evidence({ evidence, spellings }: { evidence: MatchEvidence; spellings: Spelling[] }) {
   const { t } = useTranslation();
   const { alias, reference } = evidence;
   return (
     <>
       {matchText(t, evidence)}
-      {evidence.values.map((v) => (
-        <Matched key={`${v.table_id}.${v.column_name}.${v.value}`} matched={v} />
+      {evidence.values.map((i) => (
+        <Matched
+          key={i}
+          matched={spellings[i]}
+          also={equalsOf(spellings, evidence.values, spellings[i])}
+        />
       ))}
       {alias !== null && (
         <Text fz="xs" c="dimmed" data-testid="entity-record-alias">
@@ -276,7 +286,15 @@ function Evidence({ evidence }: { evidence: MatchEvidence }) {
 }
 
 /** One source record's line, and under it, once opened, the record's own values. */
-function SourceRecord({ row, only }: { row: SourceRow; only: boolean }) {
+function SourceRecord({
+  row,
+  spellings,
+  only,
+}: {
+  row: SourceRow;
+  spellings: Spelling[];
+  only: boolean;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(only);
   const key =
@@ -317,7 +335,7 @@ function SourceRecord({ row, only }: { row: SourceRow; only: boolean }) {
         </Table.Td>
         <Table.Td data-testid="entity-record-source-match">
           <Lines>
-            <Evidence evidence={row.evidence} />
+            <Evidence evidence={row.evidence} spellings={spellings} />
           </Lines>
         </Table.Td>
       </ListRow>
@@ -336,7 +354,7 @@ function SourceRecord({ row, only }: { row: SourceRow; only: boolean }) {
 
 function SourceRecords({ record }: { record: EntityRecord }) {
   const { t } = useTranslation();
-  const { sources } = record;
+  const { sources, spellings } = record;
   // REQ-2367: a record matched from many source records draws one page of them.
   const page = useListPage(sources, "entity-record-sources", {
     of: `${record.entity}.${record.hub_key}`,
@@ -361,7 +379,12 @@ function SourceRecords({ record }: { record: EntityRecord }) {
               />
               <Table.Tbody>
                 {page.rows.map((r) => (
-                  <SourceRecord key={r.row} row={r} only={sources.length === 1} />
+                  <SourceRecord
+                    key={r.row}
+                    row={r}
+                    spellings={spellings}
+                    only={sources.length === 1}
+                  />
                 ))}
               </Table.Tbody>
             </ListTable>

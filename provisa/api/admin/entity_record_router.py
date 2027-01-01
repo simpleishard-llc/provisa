@@ -180,14 +180,27 @@ class _Reader:
                 found[(at["table_id"], at["column_name"])] = None
         return [self.place(t, c) for t, c in found if self.serves(t, c)]
 
-    def space(self, link: RowLink) -> str | None:
-        """The space a row was matched in, where it names nothing the role is not served: an
-        identifier's kind; an identity relationship's column or an authoritative key's table, by
-        every table it may be. An MDM crosswalk table is told by :func:`_reference`."""
-        space = link.rung_key_space
-        if space is None or link.rung == "identifier":
+    def crosswalk(self, table_id: int) -> tuple[str, dict[str, str]] | None:
+        """MDM crosswalk table ``table_id`` as :meth:`published` tells it, where the role is served
+        every canonical column of it."""
+        published = self.published(table_id)
+        if published is None or not set(COLUMNS) <= set(published[1].values()):
+            return None
+        return published
+
+    def told_crosswalk(self, space: str) -> str | None:
+        """The space of an MDM crosswalk table's master ids, which names the table, where the role
+        is served every table it may be."""
+        named = [t for t, row in self.rows.items() if crosswalk_space(row) == space]
+        return space if named and all(self.crosswalk(t) is not None for t in named) else None
+
+    def space(self, rung: str, space: str | None) -> str | None:
+        """The space a row was matched in by ``rung``, where it names nothing the role is not
+        served: an identifier's kind; an identity relationship's column or an authoritative key's
+        table, by every table it may be. An MDM crosswalk table is told by :func:`_reference`."""
+        if space is None or rung == "identifier":
             return space
-        if link.rung == KEY_ROLE:
+        if rung == KEY_ROLE:
             named = [
                 (s["table_id"], s["column_name"])
                 for s in self.sources
@@ -201,6 +214,28 @@ class _Reader:
                 if f"{s['table_name']}.{column}" == space
             ]
         return space if named and all(self.serves(t, c) for t, c in named) else None
+
+
+def crosswalk_space(row: Mapping[str, Any]) -> str:
+    """The key space of the master ids of the MDM crosswalk table ``row`` places."""
+    return f"{SPACE_PREFIX}{row['domain_id']}.{row['table_name']}"
+
+
+def spaces_told(
+    request: Request, role: str, sources: list[dict]
+) -> Callable[[str, str | None], str | None]:
+    """The space a link was matched in (its rung and key space), as ``role`` may be told it, an MDM
+    crosswalk table's included; None where it names a table or a column the role is not served.
+    Read of the role's schema alone: no source is asked."""
+    reader = _Reader(role, sources, allowed_domains_request(request))
+
+    @functools.cache
+    def told(rung: str, space: str | None) -> str | None:
+        if space is not None and rung == "locator" and space.startswith(SPACE_PREFIX):
+            return reader.told_crosswalk(space)
+        return reader.space(rung, space)
+
+    return told
 
 
 def _golden(
@@ -329,9 +364,9 @@ async def _named_by(
     registered = {served: column for column, served in published[1].items()}
     out: list[_Named] = []
     for marked, row in sorted(reader.rows.items()):
-        space = f"{SPACE_PREFIX}{row['domain_id']}.{row['table_name']}"
-        crosswalk = reader.published(marked) if space in spaces else None
-        if crosswalk is None or not set(COLUMNS) <= set(crosswalk[1].values()):
+        space = crosswalk_space(row)
+        crosswalk = reader.crosswalk(marked) if space in spaces else None
+        if crosswalk is None:
             continue
         sql = record_view.crosswalk_columns_sql(
             SourceTable(*crosswalk, frozenset()).ref(), entity, *_source_name(reader, table_id)
@@ -529,7 +564,7 @@ async def _source_rows(
                 "evidence": {
                     "rung": best.rung,
                     "rule": record_view.rule_of(best.rung, aliased=alias is not None),
-                    "key_space": reader.space(best),
+                    "key_space": reader.space(best.rung, best.rung_key_space),
                     "score": float(best.score),
                     "alias": alias,
                     "reference": await _reference(
@@ -591,9 +626,11 @@ async def _mentions(request: Request, reader: _Reader, name: str, key: str) -> l
 
 async def _explained_rows(
     request: Request, reader: _Reader, entity: dict, key: str, types: Types, values: list[dict]
-) -> list[dict]:
+) -> tuple[list[dict], list[dict]]:
     """The source rows of record ``key`` that the caller may read, each with why it belongs to the
-    record (REQ-2375). ``values``: the caller's read of the record's rows of the values table."""
+    record (REQ-2375), and the spellings of the values they belong by: each once, a row's evidence
+    naming its own by their places in the list (``record_view.spellings``). ``values``: the
+    caller's read of the record's rows of the values table."""
     from provisa.api._entity_admission import kept_reads
     from provisa.api.mcp.entity_tools import _domain_table
     from provisa.entities.served import link_table
@@ -620,18 +657,19 @@ async def _explained_rows(
             if sees(domain_id, link.source_table, link.source_column)
         ]
         listed += await _source_rows(reader, entity, domain_id, links, types, alias_of, unmasked)
-    also = record_view.also_held([e for _row, evidence in listed for e in evidence])
-    for row, evidence in listed:
-        row["evidence"]["values"] = [
-            {
-                **reader.place(e.table_id, e.column),
-                "value": e.value,
-                "also": [{**reader.place(t, c), "value": v} for t, c, v in also[e]],
-            }
-            for e in evidence
-            if e.decides
-        ]
-    return [row for row, _held in listed]
+    spelled, by_row = record_view.spellings([e for _row, held in listed for e in held])
+    for row, _held in listed:
+        # A row no compared value matched belongs by none.
+        row["evidence"]["values"] = by_row[row["row"]] if row["row"] in by_row else []
+    return [row for row, _held in listed], [
+        {
+            **reader.place(s.table_id, s.column),
+            "value": s.value,
+            "rows": s.rows,
+            "equals": s.equals,
+        }
+        for s in spelled
+    ]
 
 
 async def _inputs(name: str) -> tuple[dict, list[dict], Types]:
@@ -654,16 +692,19 @@ async def _kept_values(name: str, key: str, role: str) -> list[dict]:
     ]
 
 
-async def why_rows(request: Request, role: str, name: str, key: str) -> list[dict]:
+async def why_rows(
+    request: Request, role: str, name: str, key: str
+) -> tuple[list[dict], list[dict]]:
     """REQ-2375: each source row of record ``key`` of entity ``name`` that ``role`` may read, with
-    the rule, the score and the evidence it belongs by; none before the entity's first build."""
+    the rule, the score and the evidence it belongs by, and the spellings that evidence names
+    (:func:`_explained_rows`); none before the entity's first build."""
     from provisa.api.app import state
     from provisa.api.mcp.entity_tools import hub_built
 
     _require_reader(request)
     entity, sources, types = await _inputs(name)
     if not await hub_built(state, name):
-        return []
+        return [], []
     reader = _Reader(role, sources, allowed_domains_request(request))
     values = await _kept_values(name, key, role)
     return await _explained_rows(request, reader, entity, key, types, values)
@@ -678,7 +719,7 @@ async def record(request: Request, name: str, key: str) -> dict:
     hub = await _hub_row(name, key, role)
     values = await _kept_values(name, key, role)
     reader = _Reader(role, sources, allowed_domains_request(request))
-    listed = await _explained_rows(request, reader, entity, key, types, values)
+    listed, spelled = await _explained_rows(request, reader, entity, key, types, values)
     return {
         "entity": name,
         "hub_key": key,
@@ -689,6 +730,7 @@ async def record(request: Request, name: str, key: str) -> dict:
         },
         "golden": _golden(reader, hub, values, await adopted(request, name)),
         "sources": listed,
+        "spellings": spelled,
         "mentions": await _mentions(request, reader, name, key),
         # REQ-2282: the type of name found in text whose names are records of the entity.
         "text_type": entity["text_type"],

@@ -153,6 +153,11 @@ const RECORD = {
     domains: ["finance"],
     request_domains: [],
   },
+  spellings: [
+    { ...place("crm", 1, "accounts", "id"), value: "1007", rows: 1, equals: 0 },
+    { ...ACCOUNT_NAME, value: "Acme Manufacturing Holdings", rows: 1, equals: 1 },
+    { ...VENDOR_NAME, value: "Acme Mfg", rows: 1, equals: 1 },
+  ],
   sources: [
     {
       ...ACCOUNT_NAME,
@@ -169,7 +174,7 @@ const RECORD = {
       ],
       evidence: {
         rule: "key",
-        values: [{ ...place("crm", 1, "accounts", "id"), value: "1007", also: [] }],
+        values: [0],
         key_space: "accounts",
         score: 1,
         alias: null,
@@ -192,13 +197,7 @@ const RECORD = {
       ],
       evidence: {
         rule: "alias",
-        values: [
-          {
-            ...VENDOR_NAME,
-            value: "Acme Mfg",
-            also: [{ ...ACCOUNT_NAME, value: "Acme Manufacturing Holdings" }],
-          },
-        ],
+        values: [2],
         key_space: null,
         score: 0.9,
         alias: {

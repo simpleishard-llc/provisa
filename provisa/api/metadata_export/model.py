@@ -681,12 +681,14 @@ class RecordRules:  # REQ-2375
     """Why the source rows of the records an adopted view holds belong to them, as the role a
     catalog is published as reads it. It holds no row's value, key or name: a catalog is sent
     facts of a model (REQ-1385), and the rows themselves are for the record view. ``unreadable``
-    says why that role was refused the read (REQ-392), with no rule told."""
+    says why that role was refused the read (REQ-392), with no rule told. ``failure``: what the
+    read failed with, for the entry's own publish to report; the catalog is not sent it."""
 
     view: AssetRef
     entity: str
     rules: tuple[MatchRule, ...] = ()
     unreadable: str | None = None
+    failure: str | None = None
 
     def as_document(self) -> dict[str, Any]:
         """The one wire shape every carrier of a Provisa-authored document sends."""

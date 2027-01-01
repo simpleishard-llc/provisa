@@ -129,12 +129,12 @@ def test_entity_references_names_values_to_a_domain_reader_and_counts_them_other
     told = [
         (r["table_name"], r["rule"], r["key_space"], e["column_name"], e["value"])
         for r in seen["rows"]
-        for e in r["evidence"]
+        for e in (seen["spellings"][i] for i in r["evidence"])
     ]
     assert ("level1", "identifier", "lei", "lei", "A1") in told, seen["rows"]
     assert all(0 < r["score"] <= 1 for r in seen["rows"])
     counted = _ok(graph, "entity_references", {**args, "role": "hub_reader"})
-    assert counted["rows"] == []
+    assert counted["rows"] == counted["spellings"] == []
     assert counted["references"] == {} and counted["mentions"] == {}
     assert counted["hidden_count"] == len(places)
     assert "level1" not in json.dumps(counted)

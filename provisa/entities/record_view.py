@@ -187,9 +187,15 @@ def source_rows_sql(
     values of one of ``rows``. None: the reader is served no linked column, so no row can be
     asked for."""
     asked: dict[str, exp.Expr] = {}
+    # Rows linked by one column are asked for as one list of its values: a record of many spellings
+    # is read by one test, not by one for each.
+    alone: dict[str, set[str]] = {}
     for links in rows:
         held = {k.source_column: k.raw_value for k in links if k.source_column in table.exposed}
-        if held:
+        if len(held) == 1:
+            [(column, value)] = held.items()
+            alone.setdefault(column, set()).add(value)
+        elif held:
             test = exp.and_(
                 *(
                     exp.EQ(this=_as_text(table, c), expression=_text(v))
@@ -197,14 +203,18 @@ def source_rows_sql(
                 )
             )
             asked[test.sql(dialect="postgres")] = test
-    if not asked or not columns:
+    tests = [
+        exp.In(this=_as_text(table, c), expressions=[_text(v) for v in sorted(values)])
+        for c, values in sorted(alone.items())
+    ] + list(asked.values())
+    if not tests or not columns:
         return None
     return (
         exp.select(
             *(exp.alias_(_as_text(table, c), f"c{i}") for i, c in enumerate(columns)),
         )
         .from_(table.ref())
-        .where(exp.or_(*asked.values()))
+        .where(exp.or_(*tests))
         .sql(dialect="postgres")
     )
 
@@ -347,22 +357,40 @@ class Evidence:
     decides: bool
 
 
-def also_held(held: Sequence[Evidence]) -> dict[Evidence, list[tuple[int, str, str]]]:
-    """For each value of ``held``, a record's, that its row belongs by, where another row holds its
-    equal: the column (by table id and name) and the value there, each once however many rows
-    hold it."""
-    places: dict[tuple, dict[tuple[int, str, str], set[str]]] = {}
+@dataclass(frozen=True)
+class Spelling:
+    """REQ-2375: a value as one column (by table id and name) of a record's rows spells it, how many
+    of the rows spell it so, and the number its equals share (None: the reader reads it masked, so
+    it is said to equal nothing)."""
+
+    table_id: int
+    column: str
+    value: str
+    rows: int
+    equals: int | None
+
+
+def spellings(held: Sequence[Evidence]) -> tuple[list[Spelling], dict[str, list[int]]]:
+    """Each spelling of the values of ``held``, a record's, that a row belongs by or that equal one,
+    once however many rows hold it; and by row, the places in that list of those it belongs by.
+    So what is told grows with the rows: a row's equals are the spellings of its value's number
+    that a row other than it holds."""
+    decided = {e.compared_as for e in held if e.decides}
+    found: dict[tuple | None, dict[tuple[int, str, str], set[str]]] = {}
     for e in held:
-        if e.compared_as is not None:
-            at = places.setdefault(e.compared_as, {})
+        if e.decides or (e.compared_as is not None and e.compared_as in decided):
+            at = found.setdefault(e.compared_as, {})
             at.setdefault((e.table_id, e.column, e.value), set()).add(e.row)
-    return {
-        e: sorted(at for at, rows in places.get(e.compared_as, {}).items() if rows - {e.row})
-        if e.compared_as is not None
-        else []
-        for e in held
-        if e.decides
-    }
+    listed: list[Spelling] = []
+    by_row: dict[str, list[int]] = {}
+    decides_by = {(e.row, e.compared_as, e.table_id, e.column, e.value) for e in held if e.decides}
+    for number, (compared_as, places) in enumerate(found.items()):
+        for place, rows in sorted(places.items()):
+            for row in rows:
+                if (row, compared_as, *place) in decides_by:
+                    by_row.setdefault(row, []).append(len(listed))
+            listed.append(Spelling(*place, len(rows), None if compared_as is None else number))
+    return listed, by_row
 
 
 def golden_values(hub: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -> list[dict]:

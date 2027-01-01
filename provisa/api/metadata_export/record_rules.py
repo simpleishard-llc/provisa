@@ -20,6 +20,8 @@ not sent is not named: the rule is told without its place."""
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, cast
 
 from provisa.api.metadata_export.model import MatchRule, MetadataSnapshot, RecordRules
@@ -27,6 +29,12 @@ from provisa.api.metadata_export.model import MatchRule, MetadataSnapshot, Recor
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import TableAsset
     from provisa.core.database import Connection
+
+logger = logging.getLogger(__name__)
+
+#: What a catalog is told of a view whose rules could not be read: the failure's own words, which
+#: may name a table it is not sent, are the publish's to report.
+UNREAD = "the rules could not be read"
 
 
 async def _registered(
@@ -54,10 +62,12 @@ async def _registered(
 
 
 async def entry_record_rules(
-    state: Any, snapshot: MetadataSnapshot, role: str
+    state: Any, snapshot: MetadataSnapshot, role: str, domains: Collection[str]
 ) -> list[RecordRules]:
     """The rules of each published view holding an entity's golden records, as ``role`` reads
-    them; none for an entity whose link tables that role is served none of."""
+    them, over the rows of ``domains``, those the catalog serves: each fact goes to a catalog only
+    with what it is about (REQ-2122). None for an entity with no link table in them that the role
+    is served."""
     from provisa.api.engine_error_names import client_text
     from provisa.api.flight.catalog import role_visibility
     from provisa.entities import groundings
@@ -83,11 +93,26 @@ async def entry_record_rules(
     out = []
     for view, entity in views:
         try:
-            rules = await _entity_rules(state, role, entity, sources[entity], served, sent)
+            rules = await _entity_rules(
+                state,
+                role,
+                entity,
+                [s for s in sources[entity] if s["domain_id"] in domains],
+                served,
+                sent,
+            )
         except PermissionError as exc:
             # REQ-392: a read the catalog's role is refused is this view's outcome, as a checker's
             # results table's is (dq_outcomes), not the publish's.
             out.append(RecordRules(view.ref, entity, unreadable=client_text(str(exc))))
+            continue
+        except Exception as exc:
+            # REQ-2375: a source that does not answer costs the catalog this view's rules, never
+            # the rest of its publish, which reports the failure (``publishing._publish_targets``).
+            logger.exception("the record rules of %s could not be read as %s", entity, role)
+            out.append(
+                RecordRules(view.ref, entity, unreadable=UNREAD, failure=client_text(str(exc)))
+            )
             continue
         if rules is not None:
             out.append(RecordRules(view.ref, entity, rules))
