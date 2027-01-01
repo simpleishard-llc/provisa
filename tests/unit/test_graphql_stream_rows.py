@@ -18,7 +18,9 @@ bounded in rows: it is kept as parts (``cache.parts``)."""
 
 from __future__ import annotations
 
+import asyncio
 import threading
+import time
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -201,6 +203,23 @@ async def _reads_to_its_failure(plan: P._Plan, stream: _SlowStream) -> None:
         pass
 
 
+@pytest.fixture
+def passing():
+    """A deadline bound to the request whose scope no thread is in, so that nothing but the read
+    under test ends it."""
+    deadline = request_deadline.Deadline(0.01)
+    request_deadline.bind(deadline)
+
+    def passes() -> request_deadline.Deadline:
+        while not deadline.fired:
+            time.sleep(0.005)
+        return deadline
+
+    yield passes
+    request_deadline.unbind()
+    deadline.stop()
+
+
 _AT = pytest.mark.parametrize("at", ["open", "batch"])
 
 
@@ -214,13 +233,56 @@ async def test_an_engine_read_its_driver_ends_at_the_deadline_is_the_requests_to
     assert audits == []
 
 
-@_AT
-async def test_a_started_engine_read_the_deadline_ends_has_its_outcome(audits, at):
-    """REQ-2410: the log holds its start."""
-    plan = _plan(Route.ENGINE, audit=SimpleNamespace(start=SimpleNamespace(commit=lambda: None)))
+async def test_an_engine_read_the_deadline_raises_into_is_the_requests_to_record(
+    audits, monkeypatch
+):
+    """REQ-1905: the watchdog raises in the request's thread until its scope has ended. Here it does
+    as the read, its wait cancelled, gives back what it held."""
+    from provisa.federation import live_concurrency
+
+    def raised_into() -> None:
+        raise request_deadline.DeadlinePassed
+
+    def cancelled() -> None:
+        while not request_deadline.current().fired:
+            time.sleep(0.005)
+        raise asyncio.CancelledError
+
+    permits = SimpleNamespace(release=raised_into)
+    monkeypatch.setattr(live_concurrency, "acquire_plan_permits", lambda _state, _plan: permits)
     with pytest.raises(TimeoutError):
         with request_deadline.within(0.05):
-            await _reads_to_its_failure(plan, _SlowStream(at, _runs_until_cancelled))
+            await _reads_to_its_failure(_plan(Route.ENGINE), _SlowStream("open", cancelled))
+    assert audits == []
+
+
+async def test_a_replica_still_building_at_the_deadline_is_recorded(audits, monkeypatch, passing):
+    """What the read failed with says more than that the time passed."""
+    from provisa.federation import query_residency
+
+    class Building(TimeoutError):
+        """As ``replica_state.ReplicaBuilding``."""
+
+    async def waits(*_: Any) -> None:
+        passing()
+        raise Building("orders is still being built")
+
+    monkeypatch.setattr(query_residency, "prepare_engine_residency", waits)
+    with pytest.raises(Building):
+        await _reads_to_its_failure(_plan(Route.ENGINE), _SlowStream("open", lambda: None))
+    assert audits == [500]
+
+
+@_AT
+async def test_a_started_engine_read_the_deadline_ends_has_its_outcome(audits, passing, at):
+    """REQ-2410: the log holds its start."""
+
+    def ends() -> None:
+        raise passing().expired_error()
+
+    plan = _plan(Route.ENGINE, audit=SimpleNamespace(start=SimpleNamespace(commit=lambda: None)))
+    with pytest.raises(TimeoutError):
+        await _reads_to_its_failure(plan, _SlowStream(at, ends))
     assert audits == [500]
 
 
