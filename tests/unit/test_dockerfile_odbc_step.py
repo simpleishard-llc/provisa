@@ -125,7 +125,9 @@ def test_a_download_refused_once_with_429_is_asked_for_again(tmp_path, microsoft
 
 @pytest.mark.parametrize("key", KEYS)
 def test_a_key_that_never_arrives_fails_the_build(tmp_path, microsoft, key):
-    """The keyring holds both keys or the image is not built."""
+    """The keyring holds both keys or the image is not built. Everything else is answered at once,
+    so the one missing key is all that can fail the step."""
+    microsoft.asked.update((*KEYS, LIST))
     ran = _run(tmp_path, microsoft, refused=key)
     assert ran.code != 0, ran.output
 
