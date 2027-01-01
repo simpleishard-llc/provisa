@@ -19,8 +19,9 @@ written by hand: what all of a product's contracts share (owner, description, fr
 is entered once on the product and joined in when a contract is exported.
 
 VERSIONS. A contract's version changes when its terms do. A change that removes or masks a column
-is a breaking one, as is any change :mod:`provisa.core.contract_versions` reads as breaking, and
-it takes the next major version; any other change takes the next minor one.
+is a breaking one, as is any change :mod:`provisa.core.contract_versions` reads as breaking and any
+change of the offer's stated limitations, and it takes the next major version; any other change
+takes the next minor one.
 """
 
 # Requirements: REQ-2180
@@ -127,7 +128,7 @@ def differences(before: OfferTerms, after: OfferTerms) -> list[ContractChange]:
     and checks' differences as :func:`contract_versions.differences` reads them; a column masked
     (breaking) or unmasked; a row rule added (breaking: fewer rows) or removed; and the data
     level, data quality results, profiles and duration, each breaking when it gives less; and each
-    term of use changed, never breaking."""
+    term of use changed, breaking for the limitations alone."""
     changes = contract_versions.differences(
         _columns(before), _columns(after), before.checks, after.checks
     )
@@ -198,14 +199,15 @@ def differences(before: OfferTerms, after: OfferTerms) -> list[ContractChange]:
                 and (before.duration_days is None or after.duration_days < before.duration_days),
             )
         )
-    # The terms of use are prose: a change is recorded, and read by a person, not judged here.
+    # The terms of use are prose, so what a change of them means is not judged here. Any change of
+    # the limitations is breaking (REQ-2180, amended 2026-11-14): bidders agreed to the old text.
     changes += [
         _changed(
             "terms_of_use_changed",
             term,
             getattr(before, term) or None,
             getattr(after, term) or None,
-            breaking=False,
+            breaking=term == "limitations",
         )
         for term in TERMS_OF_USE
         if getattr(before, term) != getattr(after, term)

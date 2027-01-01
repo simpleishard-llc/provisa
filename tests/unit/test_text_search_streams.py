@@ -150,6 +150,7 @@ def _target(table_id: int, name: str, source: str) -> SimpleNamespace:
 def databases(monkeypatch) -> Databases:
     from provisa.api import catalog_commands
     from provisa.api.mcp import column_state, tools
+    from provisa.compiler.stage2 import GovernanceContext
     from provisa.entities.text import scope
     from provisa.pgwire import _pipeline
 
@@ -175,7 +176,9 @@ def databases(monkeypatch) -> Databases:
     monkeypatch.setattr(text_runtime, "library_tables", no_library)
     monkeypatch.setattr(text_runtime, "companion_store", lambda state: None)
     monkeypatch.setattr(column_state, "column_state", lambda gov, tid, col: "plain")
-    monkeypatch.setattr(catalog_commands, "_role_governance", lambda state, role: None)
+    monkeypatch.setattr(
+        catalog_commands, "_role_governance", lambda state, role: GovernanceContext(role_id=role)
+    )
     monkeypatch.setattr(tools, "enabled_embedding_model", no_model)
     dbs.pipeline = _pipeline.execute_sql_batch
     monkeypatch.setattr(_pipeline, "execute_sql_batch", dbs.execute_sql_batch)

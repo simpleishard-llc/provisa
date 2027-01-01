@@ -125,12 +125,24 @@ def test_an_r2_prefix_that_is_not_a_directory_is_refused(monkeypatch):
 
 
 class _Fabric:
-    """A workspace holding a lakehouse, a connection and shortcuts; DELETE removes them."""
+    """A workspace holding a lakehouse, a connection and shortcuts; DELETE removes them. A deleted
+    shortcut still answers ``lingers`` reads, with ``lingering_status`` (run 53162717145: a 200)."""
 
-    def __init__(self, *, lakehouse=True, connection=True, shortcuts=(), delete_status=200):
+    def __init__(
+        self,
+        *,
+        lakehouse=True,
+        connection=True,
+        shortcuts=(),
+        delete_status=200,
+        lingers=0,
+        lingering_status=HTTPStatus.OK,
+    ):
         self.lakehouse, self.connection = lakehouse, connection
         self.shortcuts = set(shortcuts)
         self.delete_status = delete_status
+        self.lingers, self.lingering_status = lingers, lingering_status
+        self.deleted: set[str] = set()
         self.calls = []
 
     def _listed(self, path):
@@ -145,11 +157,15 @@ class _Fabric:
         self.calls.append((method, path))
         if method == "GET":
             name = path.rsplit("/", 1)[-1]
+            if name in self.deleted and self.lingers > 0:
+                self.lingers -= 1
+                return self.lingering_status, {"name": name}
             return (HTTPStatus.OK, {}) if name in self.shortcuts else (HTTPStatus.NOT_FOUND, {})
         if self.delete_status != 200:
             return self.delete_status, {"error": "refused"}
         if "/shortcuts/" in path:
             self.shortcuts.discard(path.rsplit("/", 1)[-1])
+            self.deleted.add(path.rsplit("/", 1)[-1])
         elif path.startswith("/connections/"):
             self.connection = False
         else:
@@ -158,7 +174,12 @@ class _Fabric:
 
 
 def _fabric(monkeypatch, fab):
+    """Returns the waits the helper made; its clock moves only by them."""
+    slept: list[float] = []
+    own = SimpleNamespace(sleep=slept.append, monotonic=lambda: sum(slept))
     monkeypatch.setattr(fabric_external_link, "_Fabric", lambda: fab)
+    monkeypatch.setattr(fabric_external_link, "time", own, raising=False)
+    return slept
 
 
 def test_the_runs_shortcut_is_deleted_and_read_back(monkeypatch):
@@ -166,6 +187,29 @@ def test_the_runs_shortcut_is_deleted_and_read_back(monkeypatch):
     _fabric(monkeypatch, fab)
     fabric_external_link.remove_shortcut("ws", "fab_r2_1_orders")
     assert fab.shortcuts == {"fab_r2_2_orders"}
+
+
+def test_a_deleted_shortcut_that_still_answers_is_waited_for(monkeypatch):
+    fab = _Fabric(shortcuts={"s"}, lingers=2)
+    slept = _fabric(monkeypatch, fab)
+    fabric_external_link.remove_shortcut("ws", "s")
+    assert [m for m, _ in fab.calls] == ["GET", "DELETE", "GET", "GET", "GET"]
+    assert len(slept) == 2
+
+
+def test_a_deleted_shortcut_that_never_goes_fails_by_name_at_the_limit(monkeypatch):
+    slept = _fabric(monkeypatch, _Fabric(shortcuts={"s"}, lingers=10_000))
+    with pytest.raises(RuntimeError, match=r"Files/s still answers \(200\) 120s after its delete"):
+        fabric_external_link.remove_shortcut("ws", "s")
+    assert sum(slept) == 120
+
+
+def test_a_read_back_refused_after_the_delete_is_not_waited_for(monkeypatch):
+    fab = _Fabric(shortcuts={"s"}, lingers=1, lingering_status=HTTPStatus.FORBIDDEN)
+    slept = _fabric(monkeypatch, fab)
+    with pytest.raises(RuntimeError, match=r"Files/s .*403"):
+        fabric_external_link.remove_shortcut("ws", "s")
+    assert slept == []
 
 
 def test_a_shortcut_the_attach_never_made_needs_no_delete(monkeypatch):

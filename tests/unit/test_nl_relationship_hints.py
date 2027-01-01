@@ -97,8 +97,7 @@ def test_a_pair_named_the_other_way_round_is_given_the_path_reversed():
 
 def test_a_pair_no_relationship_relates_is_said_to_have_none():
     assert relationship_hints(_LM, [_v002(1, 4)], _sql) == [
-        "No registered relationship relates sales.orders and sales.notes: they cannot be "
-        "joined, and the question needs another way to combine them or one of them alone"
+        "No registered relationship relates sales.orders and sales.notes: they cannot be joined"
     ]
 
 

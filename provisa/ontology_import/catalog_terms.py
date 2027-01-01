@@ -20,8 +20,9 @@ in one of two ways, the steward's choice:
 * ``merge``: the catalog term is recorded on a chosen existing term as its provenance, and its
   definition fills the term's only when the term has none, as an ontology import's SAME_AS does.
 
-Before either, ``matches`` proposes the existing terms the catalog term may duplicate, by the
+Before either, ``candidates`` proposes the existing terms each catalog term may duplicate, by the
 ontology import's alignment (``align.propose``), so the steward can merge instead of duplicating.
+The Syncing review lists them and applies the choice (``provisa.api.admin.syncing_review``).
 """
 
 # Requirements: REQ-2247, REQ-2144
@@ -29,14 +30,12 @@ ontology import's alignment (``align.propose``), so the steward can merge instea
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from provisa.api.catalog_import.reader import CatalogTerm
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.schema_org import glossary_terms
 from provisa.ontology_import import align
 from provisa.ontology_import.parse import CLASS, CONCEPT, PROPERTY, Item
 
@@ -50,57 +49,99 @@ def _role(term: dict) -> str:
     return PROPERTY if term["ref_count"] else CONCEPT
 
 
-async def terms_in_service(conn: Connection, *, domains: frozenset[str] | None) -> list[align.Term]:
-    """The terms a catalog term is compared with: those readable in ``domains`` (None: every
-    term) that are neither deprecated nor retired."""
+def _in_service(rows: Sequence[dict]) -> list[align.Term]:
     return [
         align.Term(t["id"], t["name"], _role(t), t["iri"])
-        for t in await glossary_repo.list_terms(conn, domains=domains)
+        for t in rows
         if t["status"] not in ("deprecated", "retired")
     ]
 
 
-def matches(term: CatalogTerm, terms: Sequence[align.Term]) -> list[align.Proposal]:
-    """The existing terms ``term`` may duplicate, strongest first: the ontology import's
-    alignments of one concept with the glossary's terms in service."""
-    item = Item(name=term.name, kind=CONCEPT, keys=[], definition=term.definition)
-    return align.propose([item], [], terms)
+async def terms_in_service(conn: Connection, *, domains: frozenset[str] | None) -> list[align.Term]:
+    """The terms a catalog term is compared with: those readable in ``domains`` (None: every
+    term) that are neither deprecated nor retired."""
+    return _in_service(await glossary_repo.list_terms(conn, domains=domains))
 
 
-async def _term_id(conn: Connection, name: str) -> int | None:
-    row = (
-        await conn.execute_core(
-            select(glossary_terms.c.id).where(glossary_terms.c.name == name.strip().lower())
+def matches(
+    catalog_terms: Sequence[CatalogTerm], terms: Sequence[align.Term]
+) -> list[align.Proposal]:
+    """The existing terms each catalog term may duplicate, strongest first: the ontology import's
+    alignments of a concept with the glossary's terms in service. A proposal's ``item`` is the
+    catalog term's place in ``catalog_terms``."""
+    items = [
+        Item(name=t.name, kind=CONCEPT, keys=[], definition=t.definition) for t in catalog_terms
+    ]
+    return align.propose(items, [], terms)
+
+
+@dataclass(frozen=True)
+class Match:
+    """An existing term proposed for a catalog term, and how the two are aligned."""
+
+    term_id: int
+    name: str
+    rel_type: str
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """A catalog term with the existing terms it may duplicate, strongest first, and whether a
+    term of the domains it would join already holds its name, so it cannot be a draft of its own."""
+
+    term: CatalogTerm
+    matches: tuple[Match, ...]
+    name_taken: bool
+
+    @property
+    def duplicates(self) -> str | None:
+        """The existing term it is likely the same as: the one aligned as the same term or a
+        synonym, else the holder of its name; None when it is likely a term Provisa lacks."""
+        for match in self.matches:
+            if match.rel_type in (align.SAME_AS, "SYNONYM_OF"):
+                return match.name
+        return term_name(self.term) if self.name_taken else None
+
+
+def term_name(term: CatalogTerm) -> str:
+    """The name ``term`` has as a Provisa term, which is lowercase (REQ-1844)."""
+    return term.name.strip().lower()
+
+
+async def candidates(
+    conn: Connection, terms: Sequence[CatalogTerm], *, domains: Collection[str]
+) -> list[Candidate]:
+    """``terms`` each with its proposed matches among the terms readable in ``domains``."""
+    if not terms:
+        return []
+    scope = frozenset(domains)
+    rows = await glossary_repo.list_terms(conn, domains=scope)
+    names = {t["id"]: t["name"] for t in rows}
+    # The rule of glossary.name_taken, read once for the whole list: a name is held in a shared
+    # domain, or by a term of no domain, which reaches every one.
+    taken = {t["name"] for t in rows if not t["domains"] or scope.intersection(t["domains"])}
+    found: list[list[Match]] = [[] for _ in terms]
+    for proposal in matches(terms, _in_service(rows)):
+        assert proposal.term_id is not None, "only an ontology's own edges relate two items"
+        found[proposal.item].append(
+            Match(proposal.term_id, names[proposal.term_id], proposal.rel_type)
         )
-    ).fetchone()
-    return None if row is None else row.id
+    return [
+        Candidate(term, tuple(aligned), term_name(term) in taken)
+        for term, aligned in zip(terms, found, strict=True)
+    ]
 
 
-def _broader_first(terms: Sequence[CatalogTerm]) -> list[CatalogTerm]:
-    """``terms`` ordered so each comes after the broader terms of the same call it names."""
-    by_name = {t.name.strip().lower(): t for t in terms}
-    ordered: list[CatalogTerm] = []
-    placed: set[str] = set()
-    visiting: set[str] = set()
-
-    def place(term: CatalogTerm) -> None:
-        key = term.name.strip().lower()
-        if key in placed:
-            return
-        if key in visiting:
-            raise ValueError(f"catalog term {term.name!r} is broader than itself")
-        visiting.add(key)
-        for name in term.broader:
-            parent = by_name.get(name.strip().lower())
-            if parent is not None:
-                place(parent)
-        visiting.discard(key)
-        placed.add(key)
-        ordered.append(term)
-
-    for term in terms:
-        place(term)
-    return ordered
+async def _named_in(conn: Connection, name: str, domains: Collection[str]) -> list[int]:
+    """Every term ``name`` names for a term of ``domains``: a name is unique only within a domain
+    (REQ-1591), so those of the domains, else those of no domain. With no domains, every one."""
+    found = await glossary_repo.terms_named(conn, name.strip().lower())
+    if not domains:
+        return sorted(found)
+    return sorted(
+        [t for t, held in found.items() if held.intersection(domains)]
+        or [t for t, held in found.items() if not held]
+    )
 
 
 async def create_drafts(
@@ -118,7 +159,7 @@ async def create_drafts(
     instead. A broader term in neither place is left unlinked; it is a term of its own to accept.
     """
     created: dict[str, int] = {}
-    for term in _broader_first(terms):
+    for term in terms:
         term_id = await glossary_repo.create_abstract_term(
             conn, term.name, definition=term.definition, domains=set(domains)
         )
@@ -126,10 +167,13 @@ async def create_drafts(
         await glossary_repo.add_term_source(
             conn, term_id, catalog=catalog, catalog_ref=term.ref, at=at
         )
+    # Linked once all exist, so a term may be listed before its broader one.
+    for term in terms:
         for name in term.broader:
-            broader_id = await _term_id(conn, name)
-            if broader_id is not None:
-                await glossary_repo.add_edge(conn, term_id, broader_id, "KIND_OF")
+            for broader_id in await _named_in(conn, name, domains):
+                # Two glossaries of a catalog may use one name; a term is never its own broader one.
+                if broader_id != created[term.name]:
+                    await glossary_repo.add_edge(conn, created[term.name], broader_id, "KIND_OF")
     return created
 
 

@@ -41,7 +41,7 @@ from fastapi.responses import Response
 from provisa.api.json_response import AppJSONResponse as JSONResponse
 from provisa.api.json_response import dumps, loads
 from provisa.core.settings_catalog_responses import exact_decimals
-from pydantic import BaseModel
+from pydantic import BaseModel, BeforeValidator, model_validator
 import sqlglot.expressions as exp
 
 if TYPE_CHECKING:
@@ -83,6 +83,7 @@ from provisa.api.rest.cypher_exec import (
 )
 from provisa.api.rest.cypher_plan import CypherTranslation, record_unserved_hop
 from provisa.compiler.complexity import ComplexityLimitExceeded
+from provisa.compiler.params import GUARD_OPTED_OUT
 from provisa.gql.mistakes import UnservedHopRefused
 from provisa.graph_analytics import node_numbers
 
@@ -181,11 +182,25 @@ def _exec_error(status: int, exc: Exception, sql: str | None) -> JSONResponse:
 
 class CypherRequest(BaseModel):  # REQ-345
     query: str
-    params: dict[str, Any] = {}
+    # REQ-352: the values of the query's parameters, by name without the ``$``: what every client
+    # sends a query's values in, whatever its language or transport. None sent is none given.
+    variables: Annotated[
+        dict[str, Any], BeforeValidator(lambda sent: {} if sent is None else sent)
+    ] = {}
     # "last" (the default): the query is one statement, as Neo4j takes it. "each": the query holds
     # statements separated by ";" (as Neo4j Browser's editor holds them), each run on its own in
     # order and answered by its own result or error; the parameters are shared.
     results: Literal["last", "each"] = "last"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _params_refused(cls, sent: Any) -> Any:
+        """REQ-352: a request that sends its values as ``params`` is refused by name, never run
+        without them."""
+        if isinstance(sent, dict) and "params" in sent:
+            said = "A Cypher query's parameters are sent as 'variables', not as 'params'."
+            raise ApiError(400, "cypher.refused", said, reason=said)
+        return sent
 
 
 async def _call_block(
@@ -301,7 +316,7 @@ async def _execute_multi_call(
     node_id_columns: frozenset[str] = frozenset()  # REQ-394
     for call_sq in non_corr_calls:
         block = await _call_block(
-            call_sq.body, label_map, body.params, state, role_id, surface, view
+            call_sq.body, label_map, body.variables, state, role_id, surface, view
         )
         if isinstance(block, Response):
             return block
@@ -366,7 +381,7 @@ def _build_sql_from_ast(
     """Stages 1-2: translate Cypher AST → SQL AST with graph rewrites. Returns (sql_tree, ordered_params, graph_vars) or error Response.
     ``expand`` puts the graph session's relations in place (REQ-2176, ``ephemeral.seam.expand``)."""
     try:
-        sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, body.params)
+        sql_ast, ordered_params, graph_vars = cypher_to_sql(ast, label_map, body.variables)
     except Exception as exc:
         from provisa.gql.translator_types import CypherMistake
         from provisa.gql.translator_types import CypherCrossSourceError, CypherTranslateError
@@ -543,7 +558,7 @@ def access_violations(semantic: exp.Expr, surface: Any, view: ModelView) -> Resp
         # (provisa.pgwire._pipeline._govern_compiled), by the one bypass rule; here it is
         # decided by that same rule, never switched off for the surface.
         bypass_relationship_guard=relationship_guard_bypassed(
-            role, state, statement_opts_out=False
+            role, state, statement_opts_out=GUARD_OPTED_OUT in semantic.meta
         ),
         bypass_uncovered_relationships=True,
     )
@@ -696,7 +711,7 @@ async def _each_statement(
 
     results: list[dict[str, Any]] = []
     for statement in split_cypher_statements(body.query):
-        one = CypherRequest(query=statement, params=body.params)
+        one = CypherRequest(query=statement, variables=body.variables)
         graph_session.begin()
         try:
             with counting_apart():
@@ -813,7 +828,7 @@ async def _session_write(
 
     async def run(statement: str, values: dict) -> dict:
         answer = await _answer(
-            CypherRequest(query=statement, params=values),
+            CypherRequest(query=statement, variables=values),
             request,
             x_provisa_stats,
             internal=True,
@@ -849,7 +864,7 @@ async def _session_write(
         with counting() as counted:
             made = await graph_session.write(
                 body.query,
-                body.params,
+                body.variables,
                 model_map,
                 temp,
                 state,
@@ -968,7 +983,7 @@ async def _answer(
                 _build_label_map(_ctx, _role_id, state, sent),
                 _role_id,
                 state,
-                body.params,
+                body.variables,
                 _reads,
             )
         except Exception as exc:  # allow-ble: request boundary — a refusal, or a source or driver error of any type, is this write's outcome, answered by write_refusal
@@ -1120,7 +1135,7 @@ async def planned_read(  # REQ-345, REQ-2222
         surface="http-landed" if landed else "http",
         domain_access=view.role.get("domain_access"),
         cypher=body.query,
-        params=body.params,
+        params=body.variables,
         sent=sent,
     )
 
@@ -1169,7 +1184,7 @@ async def planned_read(  # REQ-345, REQ-2222
             _sql_result = _build_sql_from_ast(
                 ast,
                 label_map,
-                body.model_copy(update={"params": params}),
+                body.model_copy(update={"variables": params}),
                 translating,
                 apply_graph_rewrites,
                 role_id,
@@ -1225,7 +1240,9 @@ async def planned_read(  # REQ-345, REQ-2222
         return made, shared
 
     translation = (
-        (await translate(body.query, body.params))[0] if involved else await kept.planned(translate)
+        (await translate(body.query, body.variables))[0]
+        if involved
+        else await kept.planned(translate)
     )
     if isinstance(translation, Response):
         return translation
@@ -1250,7 +1267,7 @@ async def planned_read(  # REQ-345, REQ-2222
     # to a file -- the redirect threshold is a rule for rows. The row limits apply as to any read.
     drawn = graph_columns(graph_vars)
     try:
-        resolved_params = translation.bind(body.params)
+        resolved_params = translation.bind(body.variables)
     except CypherParamError as exc:
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
 
@@ -1347,7 +1364,7 @@ async def _answered_read(
     answered = None
     if entry is not None and not for_write:
         encoded_field = encoded.shape_field(
-            "cypher_http", body.query, sorted(body.params.items()), internal, drawn, exact
+            "cypher_http", body.query, sorted(body.variables.items()), internal, drawn, exact
         )
         kept = await encoded.served(state, entry, encoded_field)
     observed = http_cypher.observed_request()  # REQ-2404
@@ -1780,7 +1797,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
         """``{"count": n}``, or ``{"count": None, "error": why}`` when the statement could not be
         built or run: an uncounted label is said with its reason, never counted as 0 rows."""
         ast = parse_cypher(cypher)
-        body = CypherRequest(query=cypher, params={})
+        body = CypherRequest(query=cypher)
         result = _build_sql_from_ast(
             ast, label_map, body, cypher_to_sql, apply_graph_rewrites, role_id, state
         )

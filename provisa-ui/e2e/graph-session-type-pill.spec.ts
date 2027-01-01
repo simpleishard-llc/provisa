@@ -51,7 +51,7 @@ test("a session type's pill draws its relationship between its two nodes", async
   try {
     const made = await send(page, "POST", "/data/cypher", {
       query: "CREATE (:Person {name: 'Ann'})-[:KNOWS]->(:Person {name: 'Bo'})",
-      params: {},
+      variables: {},
     });
     expect(made.status, made.text.slice(0, 400)).toBe(200);
     await page.reload();

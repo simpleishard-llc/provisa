@@ -29,15 +29,14 @@ def _literal_value(node):
     import sqlglot.expressions as exp
 
     from provisa.api.data.argument_literals import UnknownLiteral
+    from provisa.executor.command_localize import written_number
 
     if isinstance(node, exp.Literal):
         if node.is_string:
             return UnknownLiteral(node.this)
-        text = node.this
-        try:
-            return int(text)
-        except ValueError:
-            return float(text)
+        return written_number(node)
+    if isinstance(node, exp.Neg) and isinstance(node.this, exp.Literal) and node.this.is_number:
+        return -written_number(node.this)
     if isinstance(node, exp.Boolean):
         return bool(node.this)
     if isinstance(node, exp.Null):
@@ -190,17 +189,20 @@ def _shaped_by_its_statement(tree, node, called: str, command: dict, state) -> b
 def _argument(node, params: list | None):
     """A call's argument as a value: a ``$N`` parameter is the value bound to it, read as its
     literal would be (REQ-913: bound on the tree, never substituted into the text)."""
-    import sqlglot.expressions as exp
+    from provisa.executor.command_localize import bound_argument
 
-    if isinstance(node, exp.Parameter):
-        from provisa.compiler.params import ParametersDoNotFit
-        from provisa.compiler.sql_literals import literal_expr
+    return _literal_value(bound_argument(node, params))
 
-        number = int(node.name)
-        if params is None or not 1 <= number <= len(params):
-            raise ParametersDoNotFit(f"placeholder ${number} has no value")
-        return _literal_value(literal_expr(params[number - 1]))
-    return _literal_value(node)
+
+def typed_arguments(name: str, values: list, state, role_id: str) -> dict:
+    """A SQL call's argument ``values`` as the executor takes them: the command admitted, their
+    count checked against its signature and each read as its declared type, then passed on by
+    position (a0, a1 …), the form the executor reads a SQL call's arguments in
+    (function_dispatch), each argument left out taking its default there (REQ-2168)."""
+    from provisa.api.data.action_exec import bind_command_args
+
+    bound = list(bind_command_args(name, values, state, role_id).values())
+    return {f"a{i}": bound[i] for i in range(len(values))}
 
 
 def rows_to_query_result(
@@ -249,15 +251,10 @@ async def maybe_invoke_registered_function(
     hit = detect_sql_function_call(statement, state, role_id, params)
     if hit is None:
         return None
-    from provisa.api.data.action_exec import bind_command_args, invoke_command
+    from provisa.api.data.action_exec import invoke_command
 
     name, values = hit
-    # Admitted, its count checked against the signature and each argument read as its declared
-    # type here; passed on by position (a0, a1 …), the form the executor reads a SQL call's
-    # literal arguments in (function_dispatch), each argument left out taking its default there
-    # (REQ-2168).
-    bound = list(bind_command_args(name, values, state, role_id).values())
-    args = {f"a{i}": bound[i] for i in range(len(values))}
+    args = typed_arguments(name, values, state, role_id)
     rows, enforcement = await invoke_command(name, args, state, role_id)
     if enforcement is None:
         return rows_to_query_result(rows)  # no column contract: the rows are all there is to read

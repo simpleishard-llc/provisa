@@ -172,7 +172,7 @@ def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool
 
 
 def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, export: Any) -> bool:
-    """Whether ``export``'s row -- the sidecar's catalog of the table, named in sql form
+    """Whether ``export``'s row -- the sidecar's catalog of the table, compared by its sql form
     (``codesource.names.name_tables``) -- holds every value column the model registers for the
     tables reading it. A built-in's code is written from its endpoint's schema alone, so a
     column the model registers read through a ``gql_selection`` of its own
@@ -181,14 +181,11 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
     read through its endpoint path, which selects every registered column as registered
     (``graphql_remote.executor.with_registered_columns``). A parameter column is an input of the
     call, never a field of the row (REQ-1986)."""
-    from provisa.codesource.manifest import Named
     from provisa.codesource.table import reads_table
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.parameters import is_parameter
 
-    row = export.returns
-    fields = manifest.types[row.name].fields if isinstance(row, Named) else row.fields
-    held = {apply_sql_name(f.name) for f in fields}
+    held = {apply_sql_name(f.name) for f in _row_fields(manifest, export)}
     return all(
         apply_sql_name(c["column_name"]) in held
         for t in state.tables
@@ -196,6 +193,32 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
         for c in t["columns"]
         if not is_parameter(c)
     )
+
+
+def _row_fields(manifest: Any, export: Any) -> Any:
+    """The fields of ``export``'s row type."""
+    from provisa.codesource.manifest import Named
+
+    row = export.returns
+    return manifest.types[row.name].fields if isinstance(row, Named) else row.fields
+
+
+def builtin_served_names(state: Any, table: dict) -> dict[str, str]:  # REQ-301, REQ-2267
+    """The name an attached built-in source's sidecar serves each column of ``table`` under -- as
+    its code declares it (``photoUrls``, provisa/codehost/pgcatalog.py) -- by its SQL name
+    (``photo_urls``); a parameter's column among them."""
+    from provisa.codesource.table import table_export
+    from provisa.codesource.manifest import STREAM, TABLE
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.parameters import NF_PREFIX
+
+    connector = _connector(state, state.source_types[table["source_id"]])
+    manifest = connector.dev_source(table["source_id"]).prepared.manifest
+    export = table_export(manifest, table, (TABLE, STREAM))
+    assert export is not None  # an attached table is one its code serves (attached)
+    declared = [f.name for f in _row_fields(manifest, export)]
+    declared += [f"{NF_PREFIX}{p.name}" for p in export.parameters]
+    return {apply_sql_name(name): name for name in declared}
 
 
 def answered_live(state: Any, table: dict) -> bool:

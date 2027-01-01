@@ -25,6 +25,7 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 vi.mock("@graphiql/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@graphiql/react")>()),
   useOperationsEditorState: vi.fn(() => ["{ orders(limit: 25) { id } }", vi.fn()]),
+  useVariablesEditorState: vi.fn(() => ["", vi.fn()]),
 }));
 
 const GOVERNED =
@@ -48,6 +49,11 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
           column_aliases: [],
           compiled_cypher: null,
           cypher_error: null,
+          apis: {
+            grpc: { query: null, clause: null, reason: "not under test" },
+            jsonapi: { query: null, clause: null, reason: "not under test", first_page: null },
+            rest: { query: null, clause: null, reason: "not under test" },
+          },
         },
       ],
     }),

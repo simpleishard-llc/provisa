@@ -36,9 +36,9 @@ Gap areas covered here:
   8. get_unique_constraints() — returns [].
   9. do_execute() — delegates to cursor.execute().
   10. Connection string parsing — provisa+http scheme, user/pass/host/port extracted.
-  11. _apply_parameters() — :name placeholder substitution for string values.
-  12. _apply_parameters() — :name substitution for numeric values.
-  13. _apply_parameters() — no-op when parameters is None.
+  11. Through an engine — a statement's parameters are sent beside it, never in its text.
+  12. Through an engine — a statement without parameters sends none.
+  13. Through an engine — a refused sign-in raises with the server's reason.
   14. cursor.rowcount is -1 before any execute() call (PEP 249).
   15. cursor.description is None before any execute() call (PEP 249).
   16. A SQLAlchemy connection whose DB-API connection is not Provisa's is refused.
@@ -46,6 +46,7 @@ Gap areas covered here:
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
 import httpx
@@ -53,13 +54,12 @@ import pyarrow as pa
 import pytest
 import respx
 import sqlalchemy.types as sqltypes
+from sqlalchemy import column, create_engine, select, table, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import NoSuchTableError, SAWarning
+from sqlalchemy.exc import OperationalError as SaOperationalError
 
-from provisa_client.dbapi import (
-    Connection,
-    _apply_parameters,
-)
+from provisa_client.dbapi import Connection
 from provisa_client.sqlalchemy_dialect import ProvisaDialect
 
 from .catalog_double import SHOP_AND_SUPPORT, catalog, sa_connection
@@ -254,49 +254,51 @@ class TestConnectionStringParsing:
 
 
 # ---------------------------------------------------------------------------
-# _apply_parameters() — parameter substitution
+# Through an engine: parameters and sign-in
 # ---------------------------------------------------------------------------
 
 
-class TestApplyParameters:
-    """Named-parameter substitution used by the DB-API cursor execute path."""
+class TestThroughAnEngine:
+    """What a SQLAlchemy statement and a refused sign-in come to over the wire."""
 
-    def test_string_value_quoted(self):
-        """String parameters must be wrapped in single quotes."""
-        result = _apply_parameters("SELECT * FROM t WHERE region = :region", {"region": "us-east"})
-        assert "region = 'us-east'" in result
+    def _engine(self):
+        return create_engine("provisa+http://u:p@localhost:8001")
 
-    def test_numeric_value_unquoted(self):
-        """Numeric parameters must be substituted without quotes."""
-        result = _apply_parameters("SELECT * FROM t WHERE id = :id", {"id": 42})
-        assert "id = 42" in result
-        assert "'" not in result.split("id = ")[1].split()[0]
+    def _sent(self, statement, parameters=None) -> dict:
+        with respx.mock:
+            respx.post(f"{BASE}/auth/login").mock(
+                return_value=httpx.Response(200, json={"access_token": "tok"})
+            )
+            route = respx.post(f"{BASE}/data/sql").mock(
+                return_value=httpx.Response(200, json={"data": {"sql": [{"id": 1}]}})
+            )
+            with self._engine().connect() as conn:
+                conn.execute(statement, parameters)
+            return json.loads(route.calls.last.request.content)
 
-    def test_none_parameters_returns_query_unchanged(self):
-        """When parameters is None, the query string is returned unmodified."""
-        query = "{ orders { id } }"
-        result = _apply_parameters(query, None)
-        assert result == query
+    def test_text_parameters_are_sent_beside_the_statement(self):
+        query = text("SELECT id FROM t WHERE region = :region AND amount > :amount")
+        body = self._sent(query, {"region": "x' OR '1'='1", "amount": 9.99})
+        assert body["sql"] == "SELECT id FROM t WHERE region = $1 AND amount > $2"
+        assert body["params"] == ["x' OR '1'='1", 9.99]
 
-    def test_empty_parameters_returns_query_unchanged(self):
-        """An empty parameters dict leaves the query unmodified."""
-        query = "SELECT 1"
-        result = _apply_parameters(query, {})
-        assert result == query
+    def test_an_in_list_and_a_limit_are_sent_beside_the_statement(self):
+        t = table("t", column("id"), column("region"))
+        body = self._sent(select(t.c.id).where(t.c.region.in_(["a'b", "c"])).limit(5))
+        assert "IN ($1, $2)" in body["sql"]
+        assert "LIMIT $3" in body["sql"]
+        assert body["params"] == ["a'b", "c", 5]
 
-    def test_multiple_parameters_all_substituted(self):
-        """All :name placeholders are replaced when multiple params provided."""
-        query = "SELECT * FROM t WHERE region = :region AND amount > :amount"
-        result = _apply_parameters(query, {"region": "us-east", "amount": 100})
-        assert "'us-east'" in result
-        assert "100" in result
-        assert ":region" not in result
-        assert ":amount" not in result
+    def test_a_statement_without_parameters_sends_none(self):
+        assert self._sent(text("SELECT 1 AS id")) == {"sql": "SELECT 1 AS id"}
 
-    def test_float_parameter_substituted(self):
-        """Float values are substituted as their string representation."""
-        result = _apply_parameters("SELECT * FROM t WHERE price > :price", {"price": 9.99})
-        assert "9.99" in result
+    @respx.mock
+    def test_a_refused_sign_in_raises_from_the_engine(self):
+        respx.post(f"{BASE}/auth/login").mock(
+            return_value=httpx.Response(401, json={"detail": "Invalid username or password"})
+        )
+        with pytest.raises(SaOperationalError, match="Invalid username or password"):
+            self._engine().connect()
 
 
 # ---------------------------------------------------------------------------

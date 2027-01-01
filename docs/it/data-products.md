@@ -32,7 +32,7 @@ I dataset di un prodotto sono le sue tabelle e viste membro. Una tabella di veri
 
 ### Offerte di accesso (bid) {: #bids }
 
-Un richiedente autenticato fa un bid per un'offerta e indica un motivo. Provisa non decide il bid: il bid fa scattare l'hook di richiesta in uscita, e chiunque lo riceva decide. Se l'offerta cambia dopo il bid, l'accettazione viene rifiutata e il richiedente fa di nuovo il bid. Rifiutare indica un motivo. Un richiedente può ritirare un bid in sospeso o annullarne uno accettato; entrambi sono un annullamento, inviato attraverso lo stesso hook.
+Un richiedente autenticato fa un bid per un'offerta e indica uno scopo. Provisa non decide il bid: il bid fa scattare l'hook di richiesta in uscita, e chiunque lo riceva decide. Se l'offerta cambia dopo il bid, l'accettazione viene rifiutata e il richiedente fa di nuovo il bid. Rifiutare indica un motivo. Un richiedente può ritirare un bid in sospeso o annullarne uno accettato; entrambi sono un annullamento, inviato attraverso lo stesso hook.
 
 ### Hook di richiesta {: #request-hooks }
 
@@ -42,10 +42,10 @@ L'hook di richiesta dell'organizzazione è un URL e un segreto, impostati con `P
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-Un annullamento porta i termini del bid, `"kind": "cancel"` e l'id della richiesta che annulla in `cancels`.
+Un annullamento porta i termini e il `purpose` del bid, `"kind": "cancel"`, un proprio `reason` e l'id della richiesta che annulla in `cancels`.
 
 Senza un hook configurato e senza un identity provider che detenga l'accesso, una richiesta finisce nella coda propria del prodotto: il ruolo proprietario la accetta o la rifiuta lì, e un annullamento viene applicato subito. Dove l'identity provider detiene l'accesso (`auth.assignments_source: claims`), una richiesta senza un hook configurato viene rifiutata.
 
@@ -83,7 +83,7 @@ I contratti derivano dalle offerte. Per ogni offerta, ogni dataset ha un contrat
 
 Ciò che tutti i contratti di un prodotto condividono è scritto una volta sul prodotto: il suo proprietario, la descrizione (`purpose`, `usage`, `limitations`), `freshness` (i secondi di cui una lettura può restare indietro rispetto alla sua sorgente; senza di essa vale la freschezza della cache di ciascun dataset) e il supporto.
 
-I contratti di un'offerta vengono derivati di nuovo ogni volta che l'offerta viene salvata. Un contratto i cui termini sono cambiati prende la versione successiva: una modifica incompatibile (una colonna rimossa o mascherata, una regola di riga aggiunta, meno dati, risultati della qualità dei dati o profili ritirati, una durata più breve) prende la versione major successiva, e qualsiasi altra modifica la minor successiva. Ogni versione viene conservata con le sue differenze rispetto alla precedente.
+I contratti di un'offerta vengono derivati di nuovo ogni volta che l'offerta viene salvata. Un contratto i cui termini sono cambiati prende la versione successiva: una modifica incompatibile (una colonna rimossa o mascherata, una regola di riga aggiunta, meno dati, risultati della qualità dei dati o profili ritirati, una durata più breve, una limitazione modificata) prende la versione major successiva, e qualsiasi altra modifica la minor successiva. Ogni versione viene conservata con le sue differenze rispetto alla precedente.
 
 I contratti delle offerte sostituiscono i contratti per tabella scritti a mano.
 
@@ -96,7 +96,7 @@ L'export ODPS scrive un output port per offerta e dataset, versionato dal contra
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Le offerte, ciascuna con i suoi contratti e il riepilogo di estensione del chiamante |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` nel dominio | I ruoli che il chiamante può mettere in un'offerta |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` nel dominio, e le regole di riga del prodotto | Aggiungere, cambiare o rimuovere un'offerta. Rimuoverne una rifiuta i suoi bid in sospeso |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un richiedente autenticato | Fare un bid, indicando `reason`; fa scattare l'hook di richiesta. Rifiutato per un'offerta aperta (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un richiedente autenticato | Fare un bid, indicando `purpose`; fa scattare l'hook di richiesta. Rifiutato per un'offerta aperta (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | il ruolo proprietario vede ogni bid, chiunque altro i propri | I bid, dal più recente |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (con `reason`) | `data_product_read` e il ruolo proprietario del prodotto | Decidere un bid nella coda locale, attraverso l'hook di decisione |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (con `reason`) | `data_product_read`, come richiedente | Annullare un bid in sospeso o accettato |

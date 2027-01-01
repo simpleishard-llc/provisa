@@ -1187,6 +1187,7 @@ mutation CompileQuery($input: CompileQueryInput!) {
     cypherError
     compiledSparql
     sparqlError
+    apis
     optimizations
     warnings
     columnAliases {

@@ -50,7 +50,7 @@ async function fetchNeighbourRows(
   const res = await fetch("/data/cypher", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, params: {} }),
+    body: JSON.stringify({ query, variables: {} }),
   });
   if (!res.ok) {
     const text = await res.text().catch(() => "");

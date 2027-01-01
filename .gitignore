@@ -68,6 +68,8 @@ demo/raise_emails.csv
 # Data files
 *.duckdb
 *.duckdb.wal
+# DuckDB's spill directory
+.tmp/
 
 # Screenshots
 Screenshot*

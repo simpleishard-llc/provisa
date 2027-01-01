@@ -2436,6 +2436,7 @@ _PRIMED_ARTIFACT = {
     "./.github/actions/zaychik-image": "zaychik-image",
     "./.github/actions/duckdb-ext-wheels": "duckdb-ext-wheels",
     "./.github/actions/maven-jars": "maven-jars",
+    "./.github/actions/rust-toolchain": "rust-toolchain",
 }
 
 
@@ -2599,6 +2600,31 @@ def test_the_lane_starts_the_samples_uploader_from_an_action_before_the_lane_run
     assert "exportVariable" not in keep["with"]["script"]
     # The uploader it runs is the one the job's own upload steps bring to the runner.
     assert "actions/upload-artifact@v4" in {s.get("uses") for s in job["steps"]}
+
+
+def test_the_leaf_check_reads_the_samples_where_the_lane_s_artifact_holds_them():
+    """upload-artifact roots an artifact at the closest directory above all its paths, so a second
+    path beside the samples' directory moves them one level down (runs 53125569416, 53143587417)."""
+    (lane,) = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())["jobs"].values()
+    steps = {s.get("name"): s for s in lane["steps"]}
+    written = re.search(r'sampler\.sh "\$RUNNER_TEMP/(\S+)"', steps["Sample the runner"]["run"])
+    assert written
+    uploaded = steps["Upload the runner's samples"]["with"]["path"].split("\n")
+    paths = [p.replace("${{ runner.temp }}", "/temp") for p in uploaded if p]
+    # What the action searches: a directory named whole, or the directory a pattern or file is in.
+    roots = [p.rstrip("/") if p.endswith("/") else os.path.dirname(p) for p in paths]
+    held = os.path.relpath(f"/temp/{written[1]}", os.path.commonpath(roots))
+
+    check = yaml.safe_load((REPO / ".github/workflows" / _LEAF_CHECK).read_text())["jobs"]
+    results = check["lane-results"]["steps"]
+    (into,) = [
+        s["with"]["path"]
+        for s in results
+        if s.get("with", {}).get("name") == "sampler-leaf-sampler-1of2"
+    ]
+    (script,) = [s["run"] for s in results if s.get("name") == "Each lane left what it should"]
+    read = re.findall(rf"{re.escape(into)}/\S+", script)
+    assert len(read) == 4 and set(read) == {f"{into}/{held}"}
 
 
 def test_a_sample_names_the_containers_the_swap_and_the_free_disk():
@@ -2896,7 +2922,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 23
+    assert len(level_zero) == 24
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -4520,7 +4546,13 @@ def test_the_nightly_on_main_runs_every_night_on_main_only():
     assert workflow["permissions"] == {"contents": "write", "actions": "write"}
     assert workflow["concurrency"] == {"group": "nightly-main", "cancel-in-progress": False}
     jobs = workflow["jobs"]
-    assert set(jobs) == {"start", "coverage-map-plan", "coverage-map-shard", "coverage-map"}
+    assert set(jobs) == {
+        "start",
+        "coverage-map-plan",
+        "coverage-map-rust-toolchain",
+        "coverage-map-shard",
+        "coverage-map",
+    }
     assert jobs["start"]["if"] == "github.ref == 'refs/heads/main'"
     # The map builds on whatever ref runs it: the night's commit, or a branch dispatched to try it.
     assert all("github.ref" not in str(jobs[name].get("if", "")) for name in set(jobs) - {"start"})
@@ -4550,7 +4582,7 @@ def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shar
     shard = jobs["coverage-map-shard"]
     # The same split as Unit Tests: its shard list, its seconds, its plugin, -n auto as there.
     assert shard["strategy"]["matrix"]["shard"] == unit["shard"]["strategy"]["matrix"]["shard"]
-    assert shard["needs"] == "coverage-map-plan"
+    assert shard["needs"] == ["coverage-map-plan", "coverage-map-rust-toolchain"]
     plan_run = _step_running(jobs["coverage-map-plan"]["steps"], "unit_seconds.sh")["run"]
     assert plan_run == _step_running(unit["plan"]["steps"], "unit_seconds.sh")["run"]
     tests = _step_running(shard["steps"], "pytest")
@@ -5221,8 +5253,22 @@ def _prune_script(job: str) -> str:
     return "\n".join(s["run"] for s in doc["jobs"][job]["steps"] if "run" in s)
 
 
-def _cache(id_: int, ref: str, key: str, size: int = 1, used: str = "2026-12-25T00:00:00Z"):
-    return {"id": id_, "ref": ref, "key": key, "size_in_bytes": size, "last_accessed_at": used}
+def _cache(
+    id_: int,
+    ref: str,
+    key: str,
+    size: int = 1,
+    used: str = "2026-12-25T00:00:00Z",
+    created: str = "2026-12-20T00:00:00Z",
+):
+    return {
+        "id": id_,
+        "ref": ref,
+        "key": key,
+        "size_in_bytes": size,
+        "last_accessed_at": used,
+        "created_at": created,
+    }
 
 
 _SMALL_STORE = [
@@ -5394,6 +5440,32 @@ def test_a_pull_requests_entry_stays_while_any_pull_request_run_is_active(
     runs = (_ci_run("fix/from-a-fork", status, "pull_request"),)
     deleted, _ = _run_prune(tmp_path, "sweep", store, runs=runs)
     assert deleted == expected
+
+
+def test_the_sweep_keeps_only_the_newest_of_mains_rust_builds(tmp_path):
+    """rust-build-cache.yml writes one of about 230 MB most nights. The newest is the one saved last,
+    not the one read last: a branch behind main still reads an older one. A store under the limit
+    loses the older ones too, whatever toolchain they name, and no other entry."""
+    main, old, new = (
+        "refs/heads/main",
+        "rust-build-Linux-a-rustc1.94.0-",
+        "rust-build-Linux-a-rustc1.95.0-",
+    )
+    store = [
+        _cache(
+            1, main, f"{old}t1", 230_000_000, "2027-01-04T09:00:00.5Z", "2027-01-01T05:04:00.1Z"
+        ),
+        _cache(
+            2, main, f"{new}t3", 230_000_000, "2027-01-03T05:04:00.3Z", "2027-01-03T05:04:00.3Z"
+        ),
+        _cache(
+            3, main, f"{new}t2", 230_000_000, "2027-01-04T08:00:00.2Z", "2027-01-02T05:04:00.2Z"
+        ),
+        _cache(4, main, "trino-plugins-abc", created="2026-12-01T00:00:00Z"),
+        _cache(5, "refs/heads/feat/live", f"{new}t4", created="2027-01-04T05:04:00.4Z"),
+    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", store)
+    assert sorted(deleted) == [1, 3]
 
 
 # REQ-1989 (CI caches): no test image floats. A floating CosmosDB emulator tag broke release 512's
@@ -6553,3 +6625,14 @@ def test_no_workflow_or_action_keeps_image_layers_in_the_actions_cache():
         for line in _gha_layer_caches(path.read_text())
     ]
     assert found == []
+
+
+def test_the_type_check_states_its_heap():
+    """Lint run 52962630879 (main, c3ac19bf87) ended in exit 250: Node's default heap on the runner
+    is 4 GB and pyright ran out of it, with no type error. The step names a larger limit."""
+    steps = [step for _, step in _steps() if (step.get("run") or "").strip() == "uv run pyright"]
+    assert len(steps) == 1
+    options = (steps[0].get("env") or {}).get("NODE_OPTIONS", "")
+    limit = re.search(r"--max-old-space-size=(\d+)", options)
+    assert limit is not None, f"NODE_OPTIONS of the pyright step: {options!r}"
+    assert int(limit[1]) >= 6144

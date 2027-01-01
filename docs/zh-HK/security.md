@@ -86,7 +86,7 @@ SQL 中的連接必須沿着已註冊並已批准的關係進行，其他任何�
 第二種需要兩個條件同時成立：
 
 1. **角色旗標**：角色定義中的 `relationship_guard: false`（預設是 `true`）。
-2. **按查詢退出**：SQL 中的註解 `--relationship-guard=false`。
+2. **按查詢退出**：SQL 中的註解 `--relationship-guard=false`，或 Cypher 中的註解 `// relationship-guard=false`。
 
 只有其中一個時甚麼也不會發生。
 
