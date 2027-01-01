@@ -77,6 +77,7 @@ from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver state
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE, marked_state
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
+from provisa.transpiler.object_lists import resolve_object_lists
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler import sqlite_direct
 from provisa.transpiler.nested_reads import (
@@ -87,6 +88,7 @@ from provisa.transpiler.nested_reads import (
     per_parent_row,
 )
 from provisa.transpiler.duckdb_json_once import json_written_once
+from provisa.transpiler.duckdb_merge import once_per_row
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
@@ -2963,6 +2965,8 @@ def _lowered(
     said, before = _said_now(tree, said, before)
     if generated:
         tree = each_step_read_once(said, tree, target_dialect)
+    tree = resolve_object_lists(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     # REQ-2320: an operation of a natively array column, as any other array's from here.
     tree = resolve_native_arrays(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
@@ -2975,9 +2979,10 @@ def _lowered(
         _groups_unparenthesised(tree)
         # REQ-263: a CTE read through a column alias list, which ClickHouse ignores on a name,
         # read by place before any step reads its columns by name.
-        from provisa.transpiler.clickhouse_column_lists import placed
+        # REQ-039: and a column a derived table gives of a join, by the name PostgreSQL gives it.
+        from provisa.transpiler.clickhouse_column_lists import outputs_named, placed
 
-        tree = placed(tree)
+        tree = outputs_named(placed(tree))
         said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
@@ -3175,6 +3180,9 @@ def _lowered(
     tree = digests.lower(said, tree, target_dialect, engine_kind)
     # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
     tree = null_order.plain_keys(tree, target_dialect)
+    if target_dialect == "duckdb":
+        # REQ-066: after every step that writes an expression of the MERGE, which it copies.
+        tree = once_per_row(tree)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")

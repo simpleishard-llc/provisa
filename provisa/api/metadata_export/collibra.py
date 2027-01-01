@@ -166,6 +166,8 @@ STEWARD_ATTRIBUTE = "Provisa Steward"
 # Provisa mentions its own assets. So the checks ride a Provisa-authored attribute instead, the
 # same choice governance and lineage make above, and the target maps them onto its rulebook.
 DATA_QUALITY_ATTRIBUTE = "Provisa Data Quality"
+# REQ-2375: the rules the source rows of an entity's records belong by, on the view holding them.
+RECORD_RULES_ATTRIBUTE = "Provisa Record Rules"
 # REQ-2261: the environment a table was published from and the stage it declares, so a catalog
 # can tell production assets from others. Custom attribute types like ``Provisa URI``; written
 # only when the snapshot names an environment.
@@ -323,6 +325,9 @@ def to_rows(snapshot: MetadataSnapshot, community: str, domain: str) -> list[dic
         data_quality = _data_quality_value(snapshot, table.ref.fqn())  # REQ-1443
         if data_quality is not None:
             attributes[DATA_QUALITY_ATTRIBUTE] = [{"value": data_quality}]
+        rules = snapshot.rules_of(table)  # REQ-2375
+        if rules is not None:
+            attributes[RECORD_RULES_ATTRIBUTE] = [{"value": json.dumps(rules.as_document())}]
         if snapshot.environment is not None:  # REQ-2261
             attributes[ENVIRONMENT_ATTRIBUTE] = [{"value": snapshot.environment.name}]
             attributes[STAGE_ATTRIBUTE] = [{"value": snapshot.environment.stage}]

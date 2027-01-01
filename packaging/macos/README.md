@@ -1,12 +1,27 @@
 # Provisa macOS DMG — Phase AF2a
 
-macOS installer with two tiers and no VM:
+`Provisa.dmg` is the one macOS installer. It has two tiers and no VM:
 
-- **Native tier (default, `Provisa.dmg`):** a python-build-standalone interpreter with
-  provisa already installed. First launch copies it to `~/.provisa/venv`. No Docker needed.
-- **Docker tier (`Provisa-Container.dmg`, `PROVISA_EDITION=container`):** runs
-  `docker compose` on the user's own Docker (Docker Desktop or colima). Images are
-  `docker load`-ed from the core image assets and resolved through `docker-compose.airgap.yml`.
+- **Native tier (default):** a python-build-standalone interpreter with provisa already
+  installed. First launch copies it to `~/.provisa/venv`. No Docker needed.
+- **Docker tier (the Trino engine, or observability or the demo on Docker):** runs
+  `docker compose` on the user's own Docker (Docker Desktop or colima). The DMG doesn't carry
+  its files. First launch takes them from beside the installer, or downloads them from the
+  release.
+
+## Files the Docker tier needs
+
+Each is an asset of the same release. First launch looks beside `Provisa.app`, in
+`~/Downloads` and on mounted volumes, and downloads what it doesn't find.
+
+| Asset | Needed for |
+|---|---|
+| `provisa-compose-<version>.tar.gz` | any Docker deployment: compose files and their config (`build-compose-asset.sh`) |
+| `provisa-trino-plugins-<version>.tar.gz` | any Docker deployment: the Trino connectors the stack mounts |
+| `provisa-trino-image-<version>.tar.gz` | any Docker deployment: the Trino engine image |
+| `provisa-core-images-arm64-<version>.sha256` and each asset it lists | any Docker deployment: the app and service images |
+| `provisa-obs-images-<version>.tar.gz` | observability on Docker |
+| `provisa-demo-images-<version>.tar.gz` | the demo on Docker |
 
 ## What's inside the DMG
 
@@ -20,17 +35,15 @@ Provisa.app/
     Resources/
       provisa-cli                The provisa start/stop/status/... CLI
       VERSION                    Release version stamped into the installed tier
-      docker-compose.*.yml       Container edition only: core, app, airgap, trino TLS
-      config/ db/ trino/         Container edition only
-      observability/             Container edition only
-runtime/                         Hidden DMG content: prebuilt interpreter (core edition)
+runtime/                         Hidden DMG content: prebuilt interpreter
 ```
 
 ## Building
 
 ### Prerequisites (build host only)
 
-- macOS with Docker (or Colima/OrbStack)
+- macOS on Apple Silicon
+- `uv`, Node.js and the Rust toolchain
 - `hdiutil` (built into macOS)
 - `codesign` + `xcrun` (Xcode Command Line Tools)
 - `curl`, `tar`
@@ -55,9 +68,12 @@ Set these env vars before running `build-dmg.sh`:
 | `APPLE_NOTARYTOOL_PASSWORD` | App-specific password for the Apple ID |
 | `APPLE_NOTARYTOOL_TEAM_ID` | 10-character Apple Team ID |
 
-### Pinning image digests (recommended for airgap production builds)
+### The compose asset
 
-Edit `build-dmg.sh` `IMAGES` array to use `image@sha256:...` instead of tags for reproducible, tamper-proof bundles.
+```bash
+packaging/macos/build-compose-asset.sh <version> <out-dir>
+# Output: <out-dir>/provisa-compose-<version>.tar.gz, from the files of HEAD
+```
 
 ## First-launch flow
 
@@ -65,9 +81,11 @@ Edit `build-dmg.sh` `IMAGES` array to use `image@sha256:...` instead of tags for
 2. `provisa-launcher` detects `~/.provisa/.first-launch-complete` is absent.
 3. `first-launch.sh` runs:
    - Native tier: copies the bundled runtime to `~/.provisa/venv`
-   - Docker tier: checks Docker is running, stages compose files to `~/.provisa/compose/`,
-     acquires the core image assets (listed in `provisa-core-images-arm64-<version>.sha256`)
-     and loads them with `docker load`
+   - Docker tier: checks Docker is running, stages the compose files to
+     `~/.provisa/compose/` and the Trino plugins to `~/.provisa/compose/trino/plugins/`,
+     acquires the Trino image and the core image assets (listed in `provisa-core-images-arm64-<version>.sha256`)
+     and loads them with `docker load`. Observability and the demo on Docker each add
+     `~/.provisa/extensions/<name>/docker-compose.<name>.yml`, which the CLI adds to the stack
    - Writes `~/.provisa/config.yaml` (`runtime: native` or `runtime: docker`)
    - Installs `/usr/local/bin/provisa` CLI (prompts for password via osascript if needed)
    - Writes sentinel file `~/.provisa/.first-launch-complete`

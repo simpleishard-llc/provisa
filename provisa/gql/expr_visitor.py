@@ -33,10 +33,12 @@ from typing import Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.object_columns import ServedObject
 from provisa.compiler.params import IMPLIED_VALUE
+from provisa.compiler.sql_nodes import json_key
 from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.gql.mistakes import invalid_regex, kind_of_type, regex_problem, type_mismatch
-from provisa.gql import virtual
+from provisa.gql import object_reads, virtual
 from provisa.gql.expr_ast import (
     Binary,
     Case,
@@ -77,6 +79,7 @@ from provisa.gql.translator_types import (
     WRITTEN,
     CypherTranslateError,
 )
+from provisa.transpiler.object_lists import object_or_items
 from provisa.transpiler.quantified_lists import uncast
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
@@ -287,6 +290,14 @@ class ExprContext(Protocol):
     def resolve_graph_element(self, name: str) -> exp.Expression | None:
         """A bound node or relationship variable as its JSON object (what RETURN n or RETURN r
         answers), None for any other name."""
+        ...
+
+    def reads_object_column(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a node's declared object column or a key inside one."""
+        ...
+
+    def served_object(self, var: str, prop: str) -> ServedObject | None:
+        """What the role is served of a node's declared object column, None for another property."""
         ...
 
     def is_json_property(self, expr: CypherExpr) -> bool:
@@ -1074,6 +1085,12 @@ class ExprLowering:
             return spatial.point_property(spatial.of_json(self.lower(node.obj)), node.name)
         if not isinstance(node.obj, (MapLiteral, Variable)):
             held = self.lower(node.obj)
+            if self._ctx.reads_object_column(node.obj):
+                # n.contact.phone: a key of a map property (REQ-1991), read as the GraphQL
+                # compiler reads it and held as json: PostgreSQL's json functions take no jsonb,
+                # which the column may be.
+                key = json_key(held, node.name, scalar=False)
+                return exp.Paren(this=exp.Cast(this=key, to=exp.DataType.build("json")))
             if isinstance(node.obj, Parameter) and self._given_type(node.obj) is dict:
                 return self._ctx.resolve_property(held, node.name)
             if _json_valued(held) == "value" or self._ctx.is_json_value(node.obj):
@@ -2193,7 +2210,17 @@ class ExprLowering:
         untyped null cannot tell the type of."""
         if isinstance(value, Literal) and value.kind == "null":
             return exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON"))
-        return _anon("to_json", self.lower(value))
+        read = object_reads.selected_fields(value, self._ctx.served_object)
+        return _anon("to_json", self.lower(value if read is None else read))
+
+    def _lower_SelectedFields(self, node: object_reads.SelectedFields) -> exp.Expression:
+        """An object column's selected fields, of each item where it holds a list (REQ-1929): json
+        on every engine, as a key of the column is."""
+        column = self.lower(node.column)
+        value = object_or_items(
+            node.column.name, column, node.fields, column.copy() if node.whole else None
+        )
+        return exp.Cast(this=value, to=exp.DataType.build("json"))
 
     def _lower_MapLiteral(self, node: MapLiteral) -> exp.Expression:
         deep = _deep_written(node, self.lower)

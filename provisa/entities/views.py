@@ -1307,6 +1307,12 @@ async def first_builds(state: Any) -> list[str]:
         mine.set_result(None)
 
 
+def first_builds_running(state: Any) -> bool:
+    """Whether a run of :func:`first_builds` is under way in this process for ``state``'s org."""
+    with _FIRST_BUILDS_LOCK:
+        return id(state.mv_registry) in _FIRST_BUILDS
+
+
 async def _first_builds(state: Any) -> list[str]:
     from provisa.federation.query_residency import builds_completed
     from provisa.mv.models import MVStatus
@@ -1388,8 +1394,8 @@ def start_first_builds(state: Any) -> concurrent.futures.Future[None] | None:
     """REQ-2281 (amended 2026-12-01): :func:`first_builds` on a background worker, detached from
     the build's after-answer pass that calls it, as ``mv.view_rebuild.rebuild_redefined`` starts
     its rebuilds: the pass, and a boot's answer to ``/health``, never wait on an entity build. A
-    read of a view before its first build ends answers as a read of any stored view not built
-    yet. The future of the work started; None when no entity view is registered."""
+    request that reads a view before its first build ends waits for it, within its deadline
+    (``query_residency.note_stored_views``). The future of the work started; None when no entity view is registered."""
     from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
 
     if not _registered_builds(state):

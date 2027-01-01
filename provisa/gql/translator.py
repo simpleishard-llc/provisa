@@ -1302,6 +1302,78 @@ def _held_whole(expr: Any, var: str) -> bool:
     return False
 
 
+def resolve_node_type(
+    labels: list[str], lm: CypherLabelMap
+) -> tuple[CypherLabelMap, str | None, str | None]:
+    """Return (label map, type_name_key, domain_label). Raises on ambiguity. The map is ``lm``,
+    or ``lm`` with the ad-hoc domain a label of several tables stands for.
+
+    Handles all label combinations regardless of order:
+      (n:SalesAnalytics:Orders)  — domain + table
+      (n:Orders:SalesAnalytics)  — reversed (AND'd, same result)
+      (n:Orders)                 — table only (unique or union)
+      (n:SalesAnalytics)         — domain only (union over all tables in domain)
+      (n:SalesAnalytics_Orders)  — a full type_name: what the system's own lowerings name
+                                   (SPARQL's, a bound end's); a statement's own is refused
+                                   at parse (mistakes.type_name_label)
+    """
+    # Normalize labels to canonical case before lookup
+    labels = [lm.canonical_label(label) for label in labels]
+    # Classify each label
+    full_type: list[str] = [label for label in labels if label in lm.nodes]
+    domain_hits: list[str] = [label for label in labels if label in lm.domains]
+    table_hits: list[str] = [label for label in labels if label in lm.nodes_by_table]
+    known = set(full_type) | set(domain_hits) | set(table_hits)
+    unknown = [label for label in labels if label not in known]
+    if unknown:
+        # REQ-778: a label no table has is the user's mistake -- even beside one that is
+        # known, which would otherwise widen the read to the whole domain.
+        raise unknown_label(unknown[0], lm)
+
+    # A domain names its own table: a full type name of another domain's table is no match
+    # for Domain:Table (REQ-2163: Ontology:Person is the Class, Person the model table).
+    if full_type and domain_hits and full_type[0] not in lm.domains[domain_hits[0]]:
+        full_type = []
+        table_hits = table_hits or [label for label in labels if label not in lm.domains]
+    # A full type_name (e.g. SalesAnalytics_Orders), as a lowering names it
+    if full_type:
+        if len(full_type) > 1 and all(is_session_node(lm.nodes[t]) for t in full_type):
+            # A graph session's node of several labels: those of its labels' nodes having
+            # them all (REQ-2176).
+            return lm, lm.node_of_all(full_type), None
+        if len(full_type) > 1:
+            raise CypherTranslateError(f"Ambiguous labels — multiple full type labels: {full_type}")
+        return lm, full_type[0], domain_hits[0] if domain_hits else None
+
+    # Domain + table (any order): intersect to get unique type_name
+    if domain_hits and table_hits:
+        candidates = lm.domain_table_types(domain_hits[0], table_hits[0])
+        if len(candidates) == 1:
+            return lm, candidates.pop(), domain_hits[0]
+        if len(candidates) > 1:
+            raise CypherTranslateError(
+                f"Ambiguous: labels {labels} match multiple types: {sorted(candidates)}"
+            )
+        raise CypherTranslateError(f"No node type found for labels {labels}")
+
+    # Table only: resolve if unambiguous, otherwise build domain-style union
+    if table_hits and not domain_hits:
+        candidates = lm.nodes_by_table[table_hits[0]]
+        if len(candidates) == 1:
+            return lm, candidates[0], None
+        # Ambiguous table label across domains — treat as ad-hoc domain union
+        ad_hoc = f"__tbl_{table_hits[0]}__"
+        if ad_hoc not in lm.domains:
+            lm = lm.with_domain(ad_hoc, candidates)
+        return lm, None, ad_hoc
+
+    # Domain only
+    if domain_hits:
+        return lm, None, domain_hits[0]
+
+    raise unknown_label(labels[0], lm)
+
+
 class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-352, REQ-353, REQ-394, REQ-409
     PathExprMixin,
     TermsMixin,
@@ -3966,74 +4038,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return None
 
     def _resolve_node_type(self, labels: list[str]) -> tuple[str | None, str | None]:
-        """Return (type_name_key, domain_label). Raises on ambiguity.
-
-        Handles all label combinations regardless of order:
-          (n:SalesAnalytics:Orders)  — domain + table
-          (n:Orders:SalesAnalytics)  — reversed (AND'd, same result)
-          (n:Orders)                 — table only (unique or union)
-          (n:SalesAnalytics)         — domain only (union over all tables in domain)
-          (n:SalesAnalytics_Orders)  — a full type_name: what the system's own lowerings name
-                                       (SPARQL's, a bound end's); a statement's own is refused
-                                       at parse (mistakes.type_name_label)
-        """
-        # Normalize labels to canonical case before lookup
-        labels = [self._lm.canonical_label(label) for label in labels]
-        # Classify each label
-        full_type: list[str] = [label for label in labels if label in self._lm.nodes]
-        domain_hits: list[str] = [label for label in labels if label in self._lm.domains]
-        table_hits: list[str] = [label for label in labels if label in self._lm.nodes_by_table]
-        known = set(full_type) | set(domain_hits) | set(table_hits)
-        unknown = [label for label in labels if label not in known]
-        if unknown:
-            # REQ-778: a label no table has is the user's mistake -- even beside one that is
-            # known, which would otherwise widen the read to the whole domain.
-            raise unknown_label(unknown[0], self._lm)
-
-        # A domain names its own table: a full type name of another domain's table is no match
-        # for Domain:Table (REQ-2163: Ontology:Person is the Class, Person the model table).
-        if full_type and domain_hits and full_type[0] not in self._lm.domains[domain_hits[0]]:
-            full_type = []
-            table_hits = table_hits or [label for label in labels if label not in self._lm.domains]
-        # A full type_name (e.g. SalesAnalytics_Orders), as a lowering names it
-        if full_type:
-            if len(full_type) > 1 and all(is_session_node(self._lm.nodes[t]) for t in full_type):
-                # A graph session's node of several labels: those of its labels' nodes having
-                # them all (REQ-2176).
-                return self._lm.node_of_all(full_type), None
-            if len(full_type) > 1:
-                raise CypherTranslateError(
-                    f"Ambiguous labels — multiple full type labels: {full_type}"
-                )
-            return full_type[0], domain_hits[0] if domain_hits else None
-
-        # Domain + table (any order): intersect to get unique type_name
-        if domain_hits and table_hits:
-            candidates = self._lm.domain_table_types(domain_hits[0], table_hits[0])
-            if len(candidates) == 1:
-                return candidates.pop(), domain_hits[0]
-            if len(candidates) > 1:
-                raise CypherTranslateError(
-                    f"Ambiguous: labels {labels} match multiple types: {sorted(candidates)}"
-                )
-            raise CypherTranslateError(f"No node type found for labels {labels}")
-
-        # Table only: resolve if unambiguous, otherwise build domain-style union
-        if table_hits and not domain_hits:
-            candidates = self._lm.nodes_by_table[table_hits[0]]
-            if len(candidates) == 1:
-                return candidates[0], None
-            # Ambiguous table label across domains — treat as ad-hoc domain union
-            ad_hoc = f"__tbl_{table_hits[0]}__"
-            if ad_hoc not in self._lm.domains:
-                self._lm = self._lm.with_domain(ad_hoc, candidates)
-            return None, ad_hoc
-
-        # Domain only
-        if domain_hits:
-            return None, domain_hits[0]
-
-        raise unknown_label(labels[0], self._lm)
+        """:func:`resolve_node_type` on this statement's label map: (type_name_key, domain_label)."""
+        self._lm, type_label, domain_label = resolve_node_type(labels, self._lm)
+        return type_label, domain_label
 
     def _referenced_var_props(self, var: str) -> list[str]:
         """The property names referenced as ``var.prop`` in the statement, in order: in a

@@ -77,7 +77,9 @@ def definition_kind(tree: Any) -> str | None:
         # A definition the parser has no node for (``ALTER SEQUENCE q RESTART``) is kept as a
         # raw command: its verb and the word after it still say what it is.
         words = str(tree.expression or "").split()
-        return f"{str(tree.this).upper()} {words[0].upper()}" if words else str(tree.this).upper()
+        # REQ-2515: a property graph's kind is two words, and no other kind opens with the first.
+        said = words[: 2 if words and words[0].upper() == "PROPERTY" else 1]
+        return " ".join([str(tree.this), *said]).upper()
     else:
         return None
     return f"{verb} {str(tree.args['kind']).upper()}"
@@ -101,7 +103,7 @@ _OPENS_AS_DEFINITION_RE = re.compile(
     r"TEXT|POINT|LOOKUP|FULLTEXT|VECTOR|BTREE|COMPOSITE)\s+)*"
     # ... but not a word that is being assigned to: Cypher's ``CREATE p = (a)-[:R]->(b)`` names a
     # path variable and writes rows.
-    r"(?P<object>[A-Za-z_]+)\b(?!\s*=)",
+    r"(?P<object>PROPERTY\s+GRAPH|[A-Za-z_]+)\b(?!\s*=)",
     re.IGNORECASE,
 )
 
@@ -123,7 +125,8 @@ def refuse_definition_text(text: str) -> None:
         return
     m = _OPENS_AS_DEFINITION_RE.match(opening)
     if m:
-        raise DefinitionNotAvailable(f"{m.group('verb').upper()} {m.group('object').upper()}")
+        words = [m.group("verb"), *m.group("object").split()]
+        raise DefinitionNotAvailable(" ".join(words).upper())
 
 
 def definition_refusal(exc: BaseException | None) -> NotAvailableHere | None:
