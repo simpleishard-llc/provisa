@@ -17,6 +17,7 @@ The paths expected are counted from the rows' own edges, with no part of the com
 import json
 from collections import Counter
 from dataclasses import replace
+from itertools import permutations
 
 import pytest
 import sqlglot
@@ -55,7 +56,12 @@ _IDS = {table: i for i, (table, _, _) in enumerate(_GRAPH.values(), 1)}
 
 def _model() -> CypherLabelMap:
     nodes = {
-        label: replace(_node(label, table), pk_columns=["id"], table_id=_IDS[table])
+        label: replace(
+            _node(label, table),
+            pk_columns=["id"],
+            table_id=_IDS[table],
+            physical_properties={"name": "name"},
+        )
         for label, (table, _, _) in _GRAPH.items()
     }
     rels = {
@@ -239,21 +245,21 @@ def test_the_guard_refuses_a_walk_over_a_link_not_registered():
     assert _refused("MATCH p = (o:Orders)-[*..3]-(e:Employees) RETURN p", "MADE_BY")
 
 
-def test_a_shortest_path_between_two_types_follows_the_shortest_route():
+def test_a_shortest_path_between_two_types_is_the_shortest_of_each_pair():
+    """Searched for in the data (REQ-348): one path a pair of ends, as short as any it has, though
+    that is by the model's longer route, or by no route of the model at all."""
+    shortest: dict[tuple, int] = {}
+    for nodes in _trails(1, 5, set(_LINKS)):
+        ends = nodes[0], nodes[-1]
+        shortest[ends] = min(len(nodes), shortest.get(ends, len(nodes)))
+    assert set(shortest.values()) == {3, 4, 5}
     rows = _run("MATCH p = shortestPath((o:Orders)-[*..5]-(e:Employees)) RETURN p")
-    assert {len(nodes) for nodes in _paths(rows)} == {3}
+    found = _paths(rows)
+    assert found <= _trails(1, 5, set(_LINKS))
+    assert sorted(((n[0], n[-1]), len(n)) for n in found.elements()) == sorted(shortest.items())
 
 
-@pytest.mark.parametrize(
-    "pattern",
-    [
-        "(o:Orders)-[:OF_MAKER|LED_BY*..2]-(e:Employees)",
-        "(e:Employees)-[:OF_MAKER|LED_BY*..2]-(o:Orders)",
-    ],
-)
-def test_a_link_from_a_constant_is_walked_from_either_end(pattern):
-    """A link whose source side is a constant (HAS_TABLE's) joins every row of its source to the
-    one row the constant names: each order to maker 1, whom employee 2 leads."""
+def _with_constant_link() -> CypherLabelMap:
     lm = _model()
     lm.relationships["OF_MAKER"] = RelationshipMapping(
         rel_type="OF_MAKER",
@@ -264,9 +270,35 @@ def test_a_link_from_a_constant_is_walked_from_either_end(pattern):
         field_name="of_maker",
         source_constant="1",
     )
+    return lm
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(o:Orders)-[:OF_MAKER|LED_BY*..2]-(e:Employees)",
+        "(e:Employees)-[:OF_MAKER|LED_BY*..2]-(o:Orders)",
+        "(e:Employees)<-[:OF_MAKER|LED_BY*..2]-(o:Orders)",
+    ],
+)
+def test_a_link_from_a_constant_is_walked_from_either_end(pattern):
+    """A link whose source side is a constant (HAS_TABLE's) joins every row of its source to the
+    one row the constant names: each order to maker 1, whom employee 2 leads."""
+    lm = _with_constant_link()
     rows = _run(f"MATCH {pattern} RETURN o.name AS o, e.name AS e", lm)
     assert sorted((r["o"], r["e"]) for r in rows) == [
         ("orders1", "employees2"),
         ("orders2", "employees2"),
         ("orders3", "employees2"),
     ]
+
+
+def test_a_link_from_a_constant_is_taken_back_to_every_row_it_joins():
+    """From an order to the maker all are joined to, and back to each of the others."""
+    lm = _with_constant_link()
+    orders = [f"orders{row[0]}" for row in _GRAPH["Orders"][2]]
+    rows = _run("MATCH (a:Orders)-[:OF_MAKER*2]-(b:Orders) RETURN a.name AS a, b.name AS b", lm)
+    assert sorted((r["a"], r["b"]) for r in rows) == list(permutations(orders, 2))
+    for arrow in ("-", "<-"):
+        rows = _run(f"MATCH (m:Makers){arrow}[:OF_MAKER*1..1]-(o) RETURN o.name AS o", lm)
+        assert sorted(r["o"] for r in rows) == orders
