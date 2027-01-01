@@ -86,7 +86,7 @@ Es gibt zwei Wege an V002 vorbei. Der erste ist eine Fähigkeit: Eine Rolle mit 
 Der zweite braucht zwei Dinge gleichzeitig:
 
 1. **Rollen-Flag**: `relationship_guard: false` in der Rollendefinition (Standard ist `true`).
-2. **Opt-out pro Abfrage**: der Kommentar `--relationship-guard=false` im SQL.
+2. **Opt-out pro Abfrage**: der Kommentar `--relationship-guard=false` im SQL oder `// relationship-guard=false` im Cypher.
 
 Jedes für sich bewirkt nichts.
 

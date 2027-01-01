@@ -306,5 +306,5 @@ def test_a_junctions_join_converts_on_every_surface_and_its_cypher_answers_its_r
     assert cypher is not None, converted["cypher"]
     stated = _values(_post(instance, "/data/sql", {"sql": sql})["data"]["sql"])
     assert stated
-    answered = _values(_post(instance, "/data/cypher", {"query": cypher, "params": {}})["rows"])
+    answered = _values(_post(instance, "/data/cypher", {"query": cypher, "variables": {}})["rows"])
     assert sorted(answered) == sorted(stated), cypher

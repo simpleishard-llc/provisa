@@ -690,6 +690,8 @@ async def _sync(conn: "Connection") -> bool:
     changed."""
     from provisa.core.repositories import table as table_repo
 
+    from provisa.entities.adopted import follow
+
     wanted = {d.view.table_name: d for d in await declared(conn)}
     held = await registered(conn)
     role_ids = await _role_ids(conn)
@@ -735,6 +737,8 @@ async def _sync(conn: "Connection") -> bool:
     for name in sorted(set(held) - set(wanted), key=_order, reverse=True):
         await table_repo.discard(conn, held[name]["id"])
         changed = True
+    golden = {d.view.key: d for d in wanted.values() if d.view.kind == GOLDEN}
+    changed = await follow(conn, golden) or changed
     # REQ-2281 (amended 2026-12-14): the columns each reads values from, recorded with its views: a
     # schema build reads them with the registrations, and no build of a view then moves the model.
     from provisa.entities.store import record_value_sources

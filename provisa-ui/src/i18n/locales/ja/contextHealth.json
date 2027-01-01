@@ -116,6 +116,7 @@
       "unknown_key": "このキーを持つ行がありません (マスター ID {{master}})",
       "several_rows": "このキーを持つ行が複数あります (マスター ID {{master}})",
       "mdms_disagree": "このレコードについて MDM が一致しません (マスター ID {{master}})"
-    }
+    },
+    "relationshipsCheck_one_side_repeats": "リレーションシップの「一」側で重複している値: {{count}}"
   }
 }

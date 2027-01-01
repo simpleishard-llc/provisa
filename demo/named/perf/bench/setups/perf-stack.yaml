@@ -102,7 +102,10 @@ sources:
         base_column: order_id
         columns:
           - {name: order_id, domain: {kind: int_range, min: 1, max: 20000000}}
-          - {name: customer_id, domain: {kind: int_range, min: 1, max: 2500000}}
+          # No domain, so never filtered: the table is row_materialize on MongoDB, which neither
+          # DuckDB 2.0.1 nor PostgreSQL attaches, and MongoDB has no direct driver to apply a
+          # non-key filter, so only its key binds one (REQ-1915).
+          - {name: customer_id}
           - {name: status}
           - {name: shipping_carrier}
     joins: []

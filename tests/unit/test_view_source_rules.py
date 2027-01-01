@@ -113,7 +113,7 @@ async def _held(conn, view: str) -> dict[str, tuple[list[dict], list[str]]]:
     rows = await conn.execute_core(
         select(table_columns.c.column_name, table_columns.c.masks, table_columns.c.visible_to)
         .join(registered_tables, registered_tables.c.id == table_columns.c.table_id)
-        .where(_named(view))
+        .where(_named(view), table_columns.c.retired.is_(False))
     )
     return {r.column_name: (r.masks, r.visible_to) for r in rows.fetchall()}
 
@@ -542,7 +542,7 @@ async def golden_animal(control_plane):
             await store.create_entity(conn, animal, by="s")
             await views.sync(conn)
 
-        async def adopt(sql: str | None = None) -> None:
+        async def adopt(sql: str | None = None, *, left_out: tuple[str, ...] = ()) -> None:
             columns = golden.record_columns(
                 "animal", await groundings.entity_sources(conn, "animal")
             )
@@ -557,10 +557,14 @@ async def golden_animal(control_plane):
                         table_name="golden_animal",
                         view_sql=sql or golden.record_sql("animal", columns),
                         materialize=True,
-                        golden_record=GoldenRecord(entity="animal"),
+                        golden_record=GoldenRecord(
+                            entity="animal",
+                            columns=golden.column_names(columns) if left_out else None,
+                        ),
                         columns=[
                             Column(name=n, data_type="varchar", visible_to=BOTH)
                             for n in golden.column_names(columns)
+                            if n not in left_out
                         ],
                     ),
                 )
@@ -978,12 +982,13 @@ async def _party_in_service(org, raw: dict[str, Any], in_service: bool) -> None:
 
 
 def _party_read_as(*columns: str) -> dict:
-    """The golden record as its owner has edited it: ``columns`` read of what it folds."""
+    """A view its author writes over what the golden record reads: ``columns`` of what that folds.
+    It adopts nothing, so its SQL is its author's (REQ-2281: an adopted one follows its entity)."""
     from provisa.entities import golden
 
     sql = f"SELECT {', '.join(columns)} FROM ({golden.record_sql('party', [])}) AS g"
     names = [c.rsplit(" AS ", 1)[-1].removeprefix("g.") for c in columns]
-    return _over_party("golden_party", sql, *names, golden_record={"entity": "party"})
+    return _over_party("golden_party", sql, *names)
 
 
 async def _owner_opens_in(org, raw: dict[str, Any]) -> None:
@@ -1189,7 +1194,8 @@ async def test_an_attribute_added_while_its_entity_is_out_leaves_the_others_rule
         sql, names = golden.record_sql("party", more), golden.column_names(more)
         if within:
             sql = f"SELECT {', '.join(f'g.{n}' for n in names)} FROM ({sql}) AS g"
-        return _over_party("golden_party", sql, *names, golden_record={"entity": "party"})
+        adopted = {} if within else {"golden_record": {"entity": "party"}}
+        return _over_party("golden_party", sql, *names, **adopted)
 
     raw = _with_party(record())
     await org.load(raw)
@@ -1527,3 +1533,212 @@ async def test_the_times_of_a_views_versions_wait_with_the_time_they_are_read_fr
     await _load(conn, _raw([source], [view]))
     masked = {name for name, (masks, _readers) in (await _held(conn, "kept")).items() if masks}
     assert masked == {"placed", "source_from", "source_to"}
+
+
+# --- an adopted view that follows its entity (REQ-2281) ---
+
+
+async def _synced(conn) -> bool:
+    from provisa.core import model_change
+    from provisa.entities.views import sync
+
+    async with model_change.scope("test"):
+        return await sync(conn)
+
+
+async def test_a_source_the_entity_gains_gives_its_rules_once(golden_animal):
+    """The view's SQL is as it was: the column had a value from another source already."""
+    conn, adopt = golden_animal
+    await adopt()
+    await _synced(conn)
+    await _owner_opens(conn, "golden_animal")
+    await _ground_chip_two(conn)
+    assert await _synced(conn)
+    held = await _held(conn, "golden_animal")
+    narrowed = {c for c, (_masks, readers) in held.items() if readers == ["steward"]}
+    assert narrowed == {"email_address", "sources"}
+    # The owner's edit stays, whatever is synced after it.
+    await _owner_opens(conn, "golden_animal")
+    assert not await _synced(conn)
+    assert set(map(str, (await _held(conn, "golden_animal")).values())) == {str(([], BOTH))}
+
+
+async def _breed(conn, *, of_animal: bool) -> None:
+    """A table of animals whose tag number reader reads masked, or the same one no more of them."""
+    from provisa.core.schema_org import glossary_terms
+    from tests.unit.test_entity_attributes_from_term import _table as _source
+
+    named = registered_tables.c.table_name == "herds"
+    animal = (
+        await conn.execute_core(
+            select(glossary_terms.c.id).where(glossary_terms.c.name == "animal")
+        )
+    ).scalar_one()
+    if (await conn.execute_core(select(registered_tables.c.id).where(named))).first() is None:
+        columns = ([("id", "integer"), ("tag_number", "varchar")], [])
+        await _source(conn, "herds", columns, cls=animal)
+        await _source_rules(conn, "herds", {"tag_number": _masked(PARTIAL)})
+    await conn.execute_core(
+        update(registered_tables).where(named).values(class_term_id=animal if of_animal else None)
+    )
+
+
+async def test_a_column_the_entity_gains_starts_with_its_sources_mask(golden_animal):
+    from provisa.mv.source_rules import _bare, judged_by_their_own
+
+    conn, adopt = golden_animal
+    await adopt()
+    await _synced(conn)
+    alone = await judged_by_their_own(conn)
+    assert alone
+    await _breed(conn, of_animal=True)
+    assert await _synced(conn)
+    assert await _reads(conn, "golden_animal", "tag_number", "reader") == "a***"
+    assert await _reads(conn, "golden_animal", "tag_number", "steward") == "abc"
+    assert await judged_by_their_own(conn) == alone
+    started, _readers = (await _held(conn, "golden_animal"))["tag_number"]
+    assert not await _synced(conn)
+    # Lost with its source, and found again: the same column, with the rules it was given.
+    await _breed(conn, of_animal=False)
+    assert await _synced(conn)
+    assert "tag_number" not in await _held(conn, "golden_animal")
+    await _breed(conn, of_animal=True)
+    assert await _synced(conn)
+    masks, _readers = (await _held(conn, "golden_animal"))["tag_number"]
+    assert _bare(masks) == _bare(started)
+
+
+async def test_a_column_that_returns_keeps_what_its_owner_made_of_its_rules(golden_animal):
+    """It is not new: its source's mask, which its owner took off, is not given it again."""
+    conn, adopt = golden_animal
+    await adopt()
+    await _synced(conn)
+    await _breed(conn, of_animal=True)
+    await _synced(conn)
+    await _owner_opens(conn, "golden_animal")
+    await _breed(conn, of_animal=False)
+    await _synced(conn)
+    assert "tag_number" not in await _held(conn, "golden_animal")
+    await _breed(conn, of_animal=True)
+    assert await _synced(conn)
+    assert (await _held(conn, "golden_animal"))["tag_number"] == ([], BOTH)
+    assert await _reads(conn, "golden_animal", "tag_number", "reader") == "abc"
+    assert not await _synced(conn)
+
+
+# --- one a configuration declares ---
+
+
+def _file(*more: str) -> dict:
+    golden_party = _golden_party()
+    golden_party["columns"] += [
+        _column(name, _masked({"type": "constant", "value": "x"}, "steward")) for name in more
+    ]
+    return _with_party(golden_party)
+
+
+async def test_a_file_loaded_again_leaves_a_followed_view_as_it_is(conn):
+    async def as_stored() -> tuple:
+        row = (
+            await conn.execute_core(select(registered_tables).where(_named("golden_party")))
+        ).one()
+        return row.view_sql, row.golden_record, await _held(conn, "golden_party")
+
+    await _load(conn, _file())
+    await _synced(conn)
+    first = await as_stored()
+    assert first[1]["columns"] == ["hub_key", "display_name", "aliases", "sources"]
+    await _load(conn, _file())
+    assert not await _synced(conn)
+    assert await as_stored() == first
+
+
+async def test_a_column_a_file_states_before_its_source_is_registered_stays(conn, caplog):
+    """What feeds it may come later in the first load of an org: its mask is not dropped."""
+    import logging
+
+    raw = _file("fax")
+    raw["tables"][-1]["golden_record"]["columns"] = ["hub_key", "display_name", "fax"]
+    with caplog.at_level(logging.INFO, logger="provisa.entities.adopted"):
+        await _load(conn, raw)
+        await _synced(conn)
+    held = await _held(conn, "golden_party")
+    assert [m["mask"]["type"] for m in held["fax"][0] if m["mask"]] == ["constant"]
+    assert any("fax" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_view_that_left_a_column_out_is_given_a_gained_sources_rules(golden_animal):
+    """Its SQL gives the whole record, so what feeds each column it has is still told apart."""
+    conn, adopt = golden_animal
+    await adopt(left_out=("color",))
+    await _synced(conn)
+    assert "color" not in await _held(conn, "golden_animal")
+    await _owner_opens(conn, "golden_animal")
+    await _ground_chip_two(conn)
+    assert await _synced(conn)
+    held = await _held(conn, "golden_animal")
+    narrowed = {c for c, (_masks, readers) in held.items() if readers == ["steward"]}
+    assert narrowed == {"email_address", "sources"}
+    assert "color" not in held
+
+
+async def test_a_column_gained_in_the_load_that_first_gives_a_view_its_rules_has_them(
+    golden_animal,
+):
+    """A view made before a view had rules of its own is given them when its file is loaded; what
+    its entity gains in that load is given them with the rest, and leaves none waiting."""
+    from provisa.core import model_change
+    from provisa.core.models import Column, GoldenRecord, Table
+    from provisa.core.repositories import table as table_repo
+    from provisa.entities.adopted import with_own_record
+    from provisa.mv.source_rules import copy_source_rules, judged_by_their_own, stored_rules
+
+    conn, adopt = golden_animal
+    await adopt()
+    await _synced(conn)
+    row = (await conn.execute_core(select(registered_tables).where(_named("golden_animal")))).one()
+    await conn.execute_core(
+        update(table_columns)
+        .where(table_columns.c.table_id == row.id)
+        .values(rules_from=None, masks=[])
+    )
+    await _breed(conn, of_animal=True)
+    stated = Table(
+        source_id=DERIVED_SOURCE_ID,
+        domain_id="crm",
+        schema_name="views",
+        table_name="golden_animal",
+        view_sql=row.view_sql,
+        materialize=True,
+        golden_record=GoldenRecord(entity="animal"),
+        columns=[
+            Column(name=n, data_type="varchar", visible_to=BOTH)
+            for n in await _held(conn, "golden_animal")
+        ],
+    )
+    async with model_change.scope("test"):
+        before = await stored_rules(conn)
+        await table_repo.upsert(conn, await with_own_record(conn, stated))
+        await copy_source_rules(conn, before, declared=[stated])
+    assert await _reads(conn, "golden_animal", "tag_number", "reader") == "a***"
+    assert await _reads(conn, "golden_animal", "display_name", "reader") != "abc"
+    assert row.id in await judged_by_their_own(conn)
+
+
+@pytest.mark.parametrize("in_service", [True, False])
+async def test_an_adopted_views_sql_a_file_edits_is_its_entitys_again(org, in_service):
+    """REQ-2281: a generated view's SQL is not edited. Its columns keep their rules throughout."""
+    from provisa.entities import golden
+
+    raw = _with_party(_golden_party())
+    await org.load(raw)
+    if not in_service:
+        await _party_in_service(org, raw, False)
+    out = _with_party(_golden_party(EDITED), declared=in_service)
+    await org.load(out)
+    await _masked_for_reader_alone()
+    await _party_in_service(org, out, True)
+    async with org.state.model_db.acquire() as held:
+        sql = select(registered_tables.c.view_sql).where(_named("golden_party"))
+        assert (await held.execute_core(sql)).scalar_one() == golden.record_sql("party", [])
+    await _masked_for_reader_alone()

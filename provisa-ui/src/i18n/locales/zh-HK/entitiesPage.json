@@ -46,8 +46,6 @@
     "blockingKeysDefault": "語音鍵和第一個詞",
     "blockSizeLimitLabel": "分塊大小上限",
     "blockSizeLimitHelp": "行數超過此值的分塊永遠不會被比較；它會列在 Context Health 上，以便收窄其鍵。",
-    "hubSizeLimitLabel": "合併大小上限",
-    "hubSizeLimitHelp": "如果合併後的一筆記錄行數會超過此值，這些行將保持分開，並列在 Context Health 上，由資料管理員放行或保持分開。",
     "blockingKey": {
       "phonetic": "語音鍵",
       "first_token": "第一個詞",
@@ -193,7 +191,6 @@
       "accepted": "已新增別名：{{count}}。",
       "declined": "已拒絕別名：{{count}}。",
       "empty": "沒有別名建議。",
-      "hidden": "對您的角色隱藏：{{count}}",
       "signal": {
         "match": "配對分數",
         "similarity": "名稱相似度",
@@ -204,7 +201,8 @@
         "fuzzy": "{{column}}（近似配對）",
         "column": "{{column}}（兩個名稱的別名）",
         "mention": "掃描的文字"
-      }
+      },
+      "hidden": "對您的角色隱藏：{{count}}"
     },
     "foundNames": {
       "title": "文字中發現的名稱",
@@ -264,6 +262,10 @@
     "definitionGenerated": "自動產生",
     "textSource": "文字中發現的名稱",
     "textSourceOf": "在已掃描文字中發現的名稱是此實體的記錄：{{type}}。",
-    "textHandling": "文字中發現的名稱如何處理"
+    "textHandling": "文字中發現的名稱如何處理",
+    "goldenKept": "欄 {{column}} 為空：實體已不再包含它。保留此欄是因為它被以下物件使用：{{users}}",
+    "goldenKeptOthers": "您無法查看的物件（{{count}}）",
+    "hubSizeLimitLabel": "合併大小上限",
+    "hubSizeLimitHelp": "如果合併後的一筆記錄行數會超過此值，這些行將保持分開，並列在 Context Health 上，由資料管理員放行或保持分開。"
   }
 }

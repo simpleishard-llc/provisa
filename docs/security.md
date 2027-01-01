@@ -86,7 +86,7 @@ There are two ways past V002. The first is a capability: a role holding `ignore_
 The second needs two things at once:
 
 1. **Role flag**: `relationship_guard: false` on the role definition (the default is `true`).
-2. **Per-query opt-out**: the comment `--relationship-guard=false` in the SQL.
+2. **Per-query opt-out**: the comment `--relationship-guard=false` in the SQL, or `// relationship-guard=false` in the Cypher.
 
 Either one on its own does nothing.
 

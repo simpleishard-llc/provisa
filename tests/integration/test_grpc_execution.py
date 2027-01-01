@@ -77,6 +77,7 @@ syntax = "proto3";
 package provisa.v1;
 
 import "google/protobuf/field_mask.proto";
+import "google/protobuf/struct.proto";
 
 message Order {
   int32 id = 1;
@@ -96,6 +97,14 @@ message OrderRequest {
   int32 offset = 3;
   google.protobuf.FieldMask read_mask = 4;
   int32 batch_rows = 5;
+  google.protobuf.Struct where = 7;
+  repeated OrderRequestOrder order_by = 8;
+  google.protobuf.Struct field_args = 9;
+}
+
+message OrderRequestOrder {
+  string field = 1;
+  string direction = 2;
 }
 
 message MutationResponse {

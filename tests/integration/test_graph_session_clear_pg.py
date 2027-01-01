@@ -94,7 +94,7 @@ async def _call(server, method: str, path: str, body: dict | None = None) -> dic
 
 
 async def _cypher(server, statement: str) -> dict:
-    return await _call(server, "POST", "/data/cypher", {"query": statement, "params": {}})
+    return await _call(server, "POST", "/data/cypher", {"query": statement, "variables": {}})
 
 
 async def _idle_in_transaction_on_the_session() -> list[tuple]:

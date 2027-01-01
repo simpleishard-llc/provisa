@@ -24,8 +24,8 @@ them, each where proposals of its kind are already reviewed:
   is registered on its source (Register Table); accepting one that is not yet is refused by name.
 
 A proposal that is unresolved (provisa/discovery/bi_model.py) is kept with its reason and cannot be
-accepted. Reading the source again updates its suggested proposals; a decided one keeps its
-decision.
+accepted. Reading the source again updates its suggested proposals; a decided ``bi_proposals`` row
+keeps its decision, and a rejected relationship stays rejected until Clear Rejections.
 """
 
 # Requirements: REQ-2495, REQ-2451, REQ-2452
@@ -226,6 +226,7 @@ async def keep(conn: Connection, model: BIModel, found: Proposals, by: str | Non
             for r in found.relationships
         ],
         f"{SCOPE_PREFIX}{source_id}",
+        keep_rejected=True,
     )
     ids: list[int] = []
     for t in found.tables:

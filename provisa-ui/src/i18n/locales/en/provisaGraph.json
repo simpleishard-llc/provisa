@@ -4,6 +4,7 @@
     "expandBox": "Expand {{name}} to its tables",
     "collapseBox": "Collapse {{name}}",
     "hint": "Drag to pan · scroll to move · Ctrl/⌘-scroll to zoom",
+    "keys": "Arrow keys step through the terms; Enter goes into a term's card, Escape closes it.",
     "layingOut": "Laying out…",
     "type": {
       "product": "Data product",

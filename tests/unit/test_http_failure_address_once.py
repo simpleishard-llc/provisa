@@ -183,7 +183,7 @@ def test_runtime_download_names_the_address_once(monkeypatch):
     from provisa.runtime_deps import code_runtimes
 
     url = "https://dl.example.com/runtime.tar.gz"
-    monkeypatch.setattr(httpx, "get", _timed_out_get)
+    monkeypatch.setattr(httpx, "stream", lambda _method, url, **_kw: _timed_out_get(url))
     with pytest.raises(code_runtimes.RuntimeUnavailable) as failed:
         code_runtimes.fetch_https(url)
     assert str(failed.value) == (

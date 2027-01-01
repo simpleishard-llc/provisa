@@ -229,6 +229,29 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
+              {v.kept.map((k) => (
+                <Text
+                  key={k.column}
+                  fz="xs"
+                  c="orange"
+                  data-testid={`entity-golden-kept-${v.table_id}-${k.column}`}
+                >
+                  {t("entitiesPage.goldenKept", {
+                    column: k.column,
+                    users: [
+                      ...k.used_by,
+                      ...(k.others > 0
+                        ? [t("entitiesPage.goldenKeptOthers", { count: k.others })]
+                        : []),
+                    ].join(", "),
+                  })}
+                </Text>
+              ))}
+              {v.kept_hidden > 0 && (
+                <Text fz="xs" c="dimmed" data-testid={`entity-golden-kept-hidden-${v.table_id}`}>
+                  {t("entitiesPage.aliasReview.hidden", { count: v.kept_hidden })}
+                </Text>
+              )}
               {v.relationships.length > 0 && (
                 <Text fz="xs" component="div" data-testid={`entity-golden-related-${v.table_id}`}>
                   {t("entitiesPage.goldenRelationships")}

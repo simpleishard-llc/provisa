@@ -42,7 +42,7 @@
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 ביטול נושא את תנאי ה-bid, `"kind": "cancel"` ואת מזהה הבקשה שהוא מבטל ב-`cancels`.
@@ -96,7 +96,7 @@
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | ההצעות, כל אחת עם החוזים שלה וסיכום ההארכה של הקורא |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` בתחום | התפקידים שהקורא רשאי לשים בהצעה |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` בתחום, וכללי השורות של המוצר | הוספה, שינוי או הסרה של הצעה. הסרת הצעה דוחה את ה-bids הממתינים שלה |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | מבקש מחובר | bid, תוך ציון `reason`; מפעיל את hook הבקשה. נדחה להצעה פתוחה (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | מבקש מחובר | bid, תוך ציון `purpose`; מפעיל את hook הבקשה. נדחה להצעה פתוחה (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | תפקיד הבעלים רואה כל bid, כל אחד אחר את שלו | ה-bids, החדש ביותר ראשון |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (עם `reason`) | `data_product_read` ותפקיד הבעלים של המוצר | החלטה על bid בתור המקומי, דרך hook ההחלטה |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (עם `reason`) | `data_product_read`, כמבקש | ביטול bid ממתין או שהתקבל |
