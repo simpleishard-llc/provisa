@@ -471,7 +471,7 @@ export function GrpcPage() {
             ? handoff.method.replace(/^Query/, "").replace(/\(.*$/, "")
             : "";
         // A system schema's type keeps its prefix's capitals (QueryON_Terms, whose field is on_terms:
-        // naming.py system_schema_names), which a method named from its field does not say.
+        // naming.py system_schema_names, REQ-2163), which a method named from its field does not say.
         const queries = preferred ? p.methods.filter((m) => m.operation === "query") : [];
         const navM =
           queries.find((m) => m.typeName === preferred) ??

@@ -26,7 +26,7 @@ from graphql import parse
 
 from provisa.api.odata.model import Property
 from provisa.api.odata.edm import edm_type
-from provisa.api.odata.request import _literal, odata_writer
+from provisa.api.odata.request import _comparison, _literal, odata_writer
 from provisa.api.odata.router import create_odata_router
 from provisa.api.role_surface import RoleSurface
 from provisa.compiler.graphql_to_api import api_requests
@@ -120,6 +120,10 @@ _REFUSED: dict[str, tuple[str, str | None]] = {
         "name: {ilike: 'é%'}",
     ),
     "regular_expression": ('{ pets(where: {name: {regex: "R"}}) { id } }', "name: {regex: ...}"),
+    "null_condition": ("{ pets(where: {breed_name: null}) { id } }", "breed_name: null"),
+    "null_negated": ("{ pets(where: {_not: null}) { id } }", "_not: null"),
+    "null_combined": ("{ pets(where: {_and: null}) { id } }", "_and: null"),
+    "null_compared": ("{ pets(where: {breed_name: {eq: null}}) { id } }", "breed_name: {eq: null}"),
     "aggregate": ("{ pets_aggregate { aggregate { count } } }", None),
     "group_by": ("{ pets_group_by(by: [breed_name]) { groupKey } }", None),
     "no_rows": ("{ pets(limit: 0) { id } }", "limit: 0"),
@@ -249,3 +253,15 @@ def test_a_value_is_written_by_its_propertys_type(data_type, value, literal):
 def test_a_value_its_property_cannot_hold_is_refused(data_type, value):
     with pytest.raises(NoEquivalent):
         _literal(_property(data_type), value)
+
+
+@pytest.mark.parametrize("data_type", ["jsonb", "interval", "inet", "int4range"])
+def test_a_column_odata_holds_only_as_text_is_tested_for_null_alone(data_type):
+    assert _comparison(_property(data_type), "is_null", True, False) == "c eq null"
+    with pytest.raises(NoEquivalent):
+        _comparison(_property(data_type), "eq", "1", False)
+
+
+@pytest.mark.parametrize("data_type", ["text", "varchar(20)", "character varying", "char(3)"])
+def test_a_text_column_is_compared(data_type):
+    assert _comparison(_property(data_type), "eq", "a", False) == "c eq 'a'"

@@ -82,6 +82,7 @@ async function wholeView(page: Page) {
   await expect(page.locator('[data-testid="ontology-stage"][data-ready]')).toBeVisible({
     timeout: 60_000,
   });
+  await includeEveryTable(page);
   return viewed;
 }
 
@@ -400,10 +401,10 @@ test.describe("Open as query", () => {
   // REQ-2136 (amended 2026-11-28): wherever it opens as GraphQL it opens on each API, run at once,
   // or says which part of the query that API has no request for.
   for (const [api, route, served] of [
-    ["rest", "/openapi", "/data/rest/"],
-    ["jsonapi", "/jsonapi", "/data/jsonapi/"],
-    ["grpc", "/grpc", "/data/grpc/"],
-    ["odata", "/odata", "/data/odata/"],
+    ["rest", "/openapi", "/data/rest/ontology/_terms"],
+    ["jsonapi", "/jsonapi", "/data/jsonapi/ontology/_terms"],
+    ["grpc", "/grpc", "/data/grpc/ON_Terms"],
+    ["odata", "/odata", "/data/odata/on_terms"],
   ] as const)
     test(`the whole view opens as its ${api} request, answered at once with its terms`, async ({
       page,
@@ -416,10 +417,9 @@ test.describe("Open as query", () => {
       await expect(item, `${api} has a request for the view's query`).toBeEnabled({
         timeout: 60_000,
       });
-      const asked = page.waitForRequest(
-        (r: Request) => new URL(r.url()).pathname.startsWith(served),
-        { timeout: 60_000 },
-      );
+      const asked = page.waitForRequest((r: Request) => new URL(r.url()).pathname === served, {
+        timeout: 60_000,
+      });
       await item.click();
       await page.waitForURL(`**${route}*`, { timeout: 60_000 });
       const response = await (await asked).response();
@@ -439,7 +439,7 @@ test.describe("Open as query", () => {
     await expect(odata).toBeDisabled();
     // A disabled entry takes no pointer: its reason is on what holds it.
     await odata.locator("..").hover();
-    await expect(page.getByRole("tooltip")).toContainText("edgesOut");
+    await expect(page.getByRole("tooltip").filter({ hasText: "edgesOut" })).toBeVisible();
   });
 
   test("its SQL opens formatted in a fresh SQL Explorer tab and runs at once", async ({ page }) => {

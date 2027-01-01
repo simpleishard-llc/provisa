@@ -44,6 +44,7 @@ from provisa.compiler.graphql_to_api import Read, Rows, Writer, flat_order
 from provisa.compiler.naming import compiled_logical, compiled_operator
 from provisa.compiler.sql_to_api import Equivalent, NoEquivalent
 from provisa.compiler.sql_where import text_cast
+from provisa.core.ir_types import subtype_named, to_ir
 
 #: The comparisons, each with the one that holds where it does not and neither side is null.
 _COMPARISONS = {
@@ -56,6 +57,9 @@ _COMPARISONS = {
 }
 #: Each operator that is another's negation.
 _NEGATED = {"nin": "in", "nlike": "like", "nilike": "ilike"}
+#: The types whose values OData holds as strings and GraphQL compares by their own rules, with every
+#: subtype (ir_types.SUBTYPES).
+_NOT_TEXT = frozenset({"json", "interval"})
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 _OWN_COLUMNS = "OData filters and sorts rows by their own columns only"
 
@@ -175,10 +179,14 @@ class _Writer:
         ``_not`` keeps, which are those it is false of and not those it is neither of."""
         parts = []
         for key, value in where.items():
+            if value is None:
+                raise NoEquivalent(f"{key}: null", "a null is no condition")
             if entity.table_id in self.ctx.postgraphile_tables:
                 key = compiled_logical(key)
             if key in ("_and", "_or"):
                 each = value if isinstance(value, list) else [value]
+                if None in each:
+                    raise NoEquivalent(f"{key}: [null]", "a null is no condition")
                 said = [self._condition(entity, one, negated=negated) for one in each]
                 parts.append(_joined(said, every=(key == "_and") != negated))
             elif key == "_not":
@@ -223,6 +231,9 @@ def _comparison(found: Property, given: str, value: Any, negated: bool) -> str:
         raise NoEquivalent(f"{name}: {{{given}: null}}", "a comparison with null keeps no row")
     if op == "is_null":
         return f"{name} {'eq' if value != negated else 'ne'} null"
+    if to_ir(found.data_type) in _NOT_TEXT or subtype_named(found.data_type) is not None:
+        # A string to OData only for want of a type of its own (edm.edm_type).
+        raise NoEquivalent(name, f"OData compares a {found.data_type} as text")
     if op in _COMPARISONS:
         said = _COMPARISONS[op][negated]
         compared = f"{name} {said} {_literal(found, value)}"
