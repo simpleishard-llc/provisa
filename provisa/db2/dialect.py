@@ -318,6 +318,11 @@ def _check(node: exp.Expr) -> None:
         return
     if isinstance(node, _EXACT):
         return
+    # Imported on first use, as the rest of the transpiler is here.
+    from provisa.transpiler.sqlglot_nodes import ProcedureInvocation
+
+    if isinstance(node, ProcedureInvocation):  # REQ-205: CALL, Db2's own form
+        return
     raise refused(_name_of(node))
 
 

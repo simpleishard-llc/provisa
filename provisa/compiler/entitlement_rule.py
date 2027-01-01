@@ -143,6 +143,18 @@ def _join_violations(
     return out
 
 
+def _class_read(table: exp.Table) -> exp.Table | None:  # REQ-2515
+    """The ontology Class a GRAPH_TABLE reads ``table``'s rows as, as a statement names it; None
+    where it is read as no Class."""
+    from provisa.compiler.ontology_classes import IN_CLASS
+
+    of_class = table.meta.get(IN_CLASS)
+    if of_class is None:
+        return None
+    schema, _, name = of_class.rpartition(".")
+    return exp.table_(name, db=schema, quoted=True)
+
+
 def entitlement_violations(
     written: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     expanded: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
@@ -159,9 +171,9 @@ def entitlement_violations(
     out: list[ValidationViolation] = []
     named: set[tuple[str, str]] = set()
     for tree in (written, expanded):
-        for node in tree.find_all(exp.Table):
-            tid = _table_id_for_node(node, gov)
-            if tid is None or not mask.knows_table(tid) or mask.has_table(tid):
+        for node in [n for t in tree.find_all(exp.Table) for n in (t, _class_read(t))]:
+            tid = None if node is None else _table_id_for_node(node, gov)
+            if node is None or tid is None or not mask.knows_table(tid) or mask.has_table(tid):
                 continue
             if (node.db, node.name) not in named:
                 named.add((node.db, node.name))
