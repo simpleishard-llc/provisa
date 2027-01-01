@@ -114,10 +114,9 @@ def _client(monkeypatch, item_pk: list[str], masks: dict | None = None) -> httpx
 
     def encode(batches, columns, *args, **kwargs):
         rows = _orders()
-        if masks:  # the engine answers the masked statement: order_id reads as its mask
-            [(rule, _type)] = [m["order_id"] for m in masks.values()]
+        if masks:  # the engine answers the masked statement: every order_id reads as NULL
             for row in (*rows, *(i for order in rows for i in order["orderItems"])):
-                row["orderId"] = rule.value
+                row["orderId"] = None
         return real(_batches(columns, rows), columns, *args, **kwargs)
 
     monkeypatch.setattr(json_encoders, "jsonapi", encode)
