@@ -10,7 +10,8 @@
 
 // REQ-2377: the SQL explorer's Convert to API answer: the editor's statement on each other API,
 // a tab per surface. A surface with an equivalent shows it and a link that opens it in that
-// surface's explorer; one with none says which part of the statement has none and why.
+// surface's explorer; one with none says why, and which part of the statement has none when a
+// part is to blame. A JSON:API request that is only the first page says how to read the rest.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,7 +23,12 @@ import { FormFooter } from "../../components/form/FormLayout";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { GLYPH } from "../../components/relationships/queryGlyphs";
 import { useCapability } from "../../hooks/useCapability";
-import { convertedLinks, type Converted, type ConvertSurface } from "./convertLinks";
+import {
+  convertedLinks,
+  type Converted,
+  type ConvertSurface,
+  type FirstPage,
+} from "./convertLinks";
 
 const CODE_STYLE = { whiteSpace: "pre-wrap", wordBreak: "break-word" } as const;
 
@@ -44,7 +50,7 @@ export function ConvertToApiModal({
   sql: string;
   role: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const chats = useCapability("chat");
   const [answer, setAnswer] = useState<Answer>({ kind: "loading" });
@@ -72,6 +78,15 @@ export function ConvertToApiModal({
   }, [sql, role, t, chats]);
 
   const surfaceName = (s: ConvertSurface) => t(`relationshipRow.queryLinks.surfaces.${s}`);
+  const firstPage = ({ rows, limit, linked }: FirstPage) => {
+    const n = (count: number) => count.toLocaleString(i18n.language);
+    if (limit === null) {
+      const said = linked ? "sqlConvert.firstPage" : "sqlConvert.firstGroups";
+      return t(said, { rows: n(rows) });
+    }
+    const said = linked ? "sqlConvert.firstPageOfLimit" : "sqlConvert.firstGroupsOfLimit";
+    return t(said, { rows: n(rows), limit: n(limit) });
+  };
   const inView =
     answer.kind === "done" ? answer.converted.find((c) => c.surface === tab) : undefined;
   const shown = inView !== undefined && "text" in inView ? inView : undefined;
@@ -117,17 +132,28 @@ export function ConvertToApiModal({
           {answer.converted.map((c) => (
             <Tabs.Panel key={c.surface} value={c.surface} pt="sm">
               {"text" in c ? (
-                <Code block style={CODE_STYLE} data-testid={`sql-convert-query-${c.surface}`}>
-                  {c.text}
-                </Code>
+                <>
+                  <Code block style={CODE_STYLE} data-testid={`sql-convert-query-${c.surface}`}>
+                    {c.text}
+                  </Code>
+                  {c.firstPage && (
+                    <Text size="sm" mt="xs" data-testid={`sql-convert-first-page-${c.surface}`}>
+                      {firstPage(c.firstPage)}
+                    </Text>
+                  )}
+                </>
               ) : (
                 <Alert color="gray" data-testid={`sql-convert-none-${c.surface}`}>
                   <Text size="sm">
-                    {t("sqlConvert.noEquivalent", { surface: surfaceName(c.surface) })}
+                    {t(c.clause === null ? "sqlConvert.none" : "sqlConvert.noEquivalent", {
+                      surface: surfaceName(c.surface),
+                    })}
                   </Text>
-                  <Code block style={CODE_STYLE} mt="xs">
-                    {c.clause}
-                  </Code>
+                  {c.clause !== null && (
+                    <Code block style={CODE_STYLE} mt="xs">
+                      {c.clause}
+                    </Code>
+                  )}
                   <Text size="sm" mt="xs">
                     {c.reason}
                   </Text>

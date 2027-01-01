@@ -3,6 +3,11 @@
     "title": "API に変換",
     "converting": "ステートメントを変換しています…",
     "open": "{{surface}} で開く",
-    "noEquivalent": "{{surface}} に相当するものはありません。ステートメントのこの部分には相当するものがありません:"
+    "noEquivalent": "{{surface}} に相当するものはありません。ステートメントのこの部分には相当するものがありません:",
+    "none": "{{surface}} に相当するものはありません。",
+    "firstPage": "このリクエストは最初の {{rows}} 行を読み取ります。残りは各応答の links.next をたどって読み取ってください。",
+    "firstPageOfLimit": "このリクエストは最初の {{rows}} 行を読み取ります。残りは各応答の links.next をたどり、ステートメントの LIMIT である {{limit}} 行で止めてください。",
+    "firstGroups": "このリクエストは最初の {{rows}} 行を読み取ります。次のページごとに page[number] を 1 ずつ増やしてください。",
+    "firstGroupsOfLimit": "このリクエストは最初の {{rows}} 行を読み取ります。次のページごとに page[number] を 1 ずつ増やし、ステートメントの LIMIT である {{limit}} 行で止めてください。"
   }
 }
