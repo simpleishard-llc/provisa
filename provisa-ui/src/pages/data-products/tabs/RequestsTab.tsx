@@ -159,7 +159,7 @@ export function RequestsTab({
                 <Table.Tr>
                   <Table.Th>{t("dataProductOffers.requester")}</Table.Th>
                   <Table.Th>{t("dataProductOffers.role")}</Table.Th>
-                  <Table.Th>{t("dataProductOffers.reason")}</Table.Th>
+                  <Table.Th>{t("dataProductOffers.bidPurpose")}</Table.Th>
                   <Table.Th>{t("dataProductOffers.status")}</Table.Th>
                   <Table.Th>{t("dataProductOffers.requestedAt")}</Table.Th>
                   <Table.Th />
@@ -182,7 +182,9 @@ export function RequestsTab({
                       )}
                     </Table.Td>
                     <Table.Td>
-                      {bid.reason}
+                      {bid.kind === "bid"
+                        ? bid.purpose
+                        : `${t("dataProductOffers.reason")}: ${bid.reason}`}
                       {bid.decline_reason && (
                         <Text size="xs" c="dimmed">
                           {t("dataProductOffers.declinedBecause", {
