@@ -43,13 +43,14 @@ export function FreshnessContractFields({
   return (
     <>
       <FormChecks>
-        <Checkbox
-          label={t("freshnessCommand.declares")}
-          description={t("freshnessCommand.declaresHelp")}
-          checked={contract !== null}
-          onChange={(e) => onChange(e.currentTarget.checked ? NEW_CONTRACT : null)}
-          data-testid="freshness-contract-declares"
-        />
+        <FormField size="long" help={t("freshnessCommand.declaresHelp")}>
+          <Checkbox
+            label={t("freshnessCommand.declares")}
+            checked={contract !== null}
+            onChange={(e) => onChange(e.currentTarget.checked ? NEW_CONTRACT : null)}
+            data-testid="freshness-contract-declares"
+          />
+        </FormField>
       </FormChecks>
       {contract && (
         <>
