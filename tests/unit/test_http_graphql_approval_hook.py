@@ -296,23 +296,51 @@ def test_a_read_the_hook_covers_is_asked_for_on_every_request(server, policy, re
     assert _denied(_ask(server, query))
 
 
+def _moves(boot: Any) -> list[tuple[float, str]]:
+    """When each of the latest ends of the kept reads was, and what ended them, oldest first."""
+    with _connect(boot) as sock:
+        return json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
+
+
 def _last_move(boot: Any) -> str:
     """What last ended the kept reads, and how long ago."""
-    with _connect(boot) as sock:
-        moves = json.loads(_send(sock, "GET", "/test/moves", b"", {}).body)
-    at, by = moves[-1]
+    at, by = _moves(boot)[-1]
     return f"{time.time() - at:.2f} s ago:\n{by}"
+
+
+def _passes_end(boot: Any) -> None:
+    """Wait until the work a build leaves to run after its answer has run."""
+    deadline = time.monotonic() + 300
+    while (now := _state(boot))["passes"]:
+        assert time.monotonic() < deadline, now
+        time.sleep(0.05)
 
 
 def test_what_a_save_leaves_to_run_after_its_answer_ends_no_kept_read(server, policy):
     """REQ-2404: a save ends the kept reads while it builds the model, and
     not once more when the work left after its answer runs, however late that is."""
     _save_a_change(server)
-    deadline = time.monotonic() + 300
-    while (now := _state(server))["passes"]:
-        assert time.monotonic() < deadline, now
-        time.sleep(0.05)
+    _passes_end(server)
     assert "_rebuild_schemas" in _last_move(server)
+
+
+def test_a_reload_that_finds_a_saves_model_built_ends_no_kept_read(postgres):  # noqa: F811
+    """REQ-1574, REQ-1914, REQ-2404: the watcher looks while a save's model is being built, and its
+    reload runs once it is. It builds nothing and reads the org's redaction rules again, which asks
+    for the org's encryption: resolved at the start, it is no change and ends nothing. A server of
+    its own, as the first reload alone resolved it; every end since its start is looked at, as that
+    reload may have been its start's."""
+    with _launched(postgres, "provisa_reload_after_save") as boot:
+        _admin(
+            boot,
+            "updateSourceLoadProtection",
+            f'sourceId: "{_FARES}", loadProtected: false, offPeakTz: "Etc/UTC"',
+        )
+        with _connect(boot) as sock:
+            assert _send(sock, "PUT", "/test/reload", b"", {}).status == 200
+        _passes_end(boot)
+        assert [by for _, by in _moves(boot) if "refresh_org" in by] == []
+        assert "_rebuild_schemas" in _last_move(boot)
 
 
 def test_the_deployment_orgs_encryption_is_resolved_before_the_model_is_ever_reloaded(server):

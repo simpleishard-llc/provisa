@@ -119,6 +119,29 @@ Enterprise sources rarely support real time. Data arrives by batch load or night
 
 A probe that has nothing to compare (no watermark, sentinel or probe query) degrades to the TTL.
 
+### A freshness command
+
+A registered [command](commands.md) can answer for a table when some other system knows its data changed, such as a dbt run, a file manifest or a stored procedure. Provisa calls the command with the table's name, `source_id.schema.table`, and keeps the one value it returns beside the table's copy. That value is a version: a timestamp, a run id or a hash will do. When a later call returns a different one, the copy is stale.
+
+The command must be read-only, take one text argument and return one row of one value. On its form, tick **Answers whether a table is fresh** and fill in the three settings. In a configuration file they are the command's `freshness_contract`:
+
+```yaml
+    freshness_contract:
+      min_interval: 60      # seconds between two calls about one table
+      time_limit: 5         # seconds one call may take
+      role: data_steward    # the role it is called as, whoever's query needs the answer
+```
+
+Then choose the command on the table, with a change signal of `probe` or `ttl_probe`:
+
+```yaml
+    change_signal: probe
+    probe_type: command
+    freshness_command: orders_version
+```
+
+Until `min_interval` has passed, the last answer stands. A call that fails, or runs past `time_limit`, leaves the table's freshness unknown. The table's page then shows the error, and a query that waits on the table's freshness is refused with it. Views follow their inputs and cannot name a freshness command.
+
 ### Near real time from a change feed
 
 Where a source cannot take live query load but already publishes its changes, a change feed gives near-real-time data without touching the source at query time. Queries read the local replica, which is fast and puts no load on the source, while the event loop applies changes as they arrive. The data lags only by the feed, typically seconds.

@@ -528,7 +528,7 @@ async def test_a_request_of_several_statements_keeps_those_not_refused(dbs, monk
             cypher_router.CypherRequest(
                 query="CREATE (:Note {t: $t}); CREATE (:A)-[:R]->(:B); MATCH (a:A) DELETE a; "
                 "MATCH (n:Note) SET n.seen = true",
-                params={"t": "x"},
+                variables={"t": "x"},
                 results="each",
             ),
             _request(),

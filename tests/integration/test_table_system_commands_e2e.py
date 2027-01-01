@@ -153,7 +153,7 @@ def _sql(boot, sql: str, role: str = _ADMIN) -> httpx.Response:
 def _cypher(boot, query: str, role: str) -> httpx.Response:
     return httpx.post(
         _url(boot, "/data/cypher"),
-        json={"query": query, "params": {}},
+        json={"query": query, "variables": {}},
         headers={"X-Provisa-Role": role},
         timeout=_TIMEOUT,
     )

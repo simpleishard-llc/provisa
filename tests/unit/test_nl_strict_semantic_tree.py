@@ -20,6 +20,7 @@ import sqlglot
 from graphql import build_schema
 
 from provisa.nl import runner
+from provisa.nl.declined import CannotAnswer
 from provisa.nl.loop import CompileResult, check_sql_tree
 
 _SDL = "type Query { persons: [Person] }\ntype Person { id: ID! }"
@@ -42,7 +43,9 @@ async def _strict(monkeypatch, semantic_tree) -> tuple:
             }
         ]
 
-    async def _loop(nl_query, target, schema_sdl, compiler, llm, relevant_entities="", paths=""):
+    async def _loop(
+        nl_query, target, schema_sdl, compiler, llm, relevant_entities="", paths="", **_k
+    ):
         result = await compiler(_QUERY)
         return (_QUERY, None) if result.valid else (None, result.error)
 
@@ -69,10 +72,10 @@ async def test_strict_loop_checks_the_semantic_tree_not_its_text(monkeypatch):
 @pytest.mark.asyncio
 async def test_strict_loop_refuses_a_group_by_error_in_the_tree(monkeypatch):
     tree = _tree("SELECT region, status, COUNT(*) AS n FROM orders GROUP BY region")
-    _graphql, _sql, _cypher, error = await _strict(monkeypatch, tree)
-    assert error is not None
-    assert "GROUP BY error" in error
-    assert "status" in error
+    with pytest.raises(CannotAnswer) as said:  # no GraphQL that compiles: not expressed by it
+        await _strict(monkeypatch, tree)
+    assert said.value.obstacle == "LANGUAGE"
+    assert "GROUP BY error" in said.value.reason and "status" in said.value.reason
 
 
 def test_check_sql_tree_reads_a_tree():

@@ -255,7 +255,7 @@ def _flight_sql(boot, role: str, sql: str) -> tuple[bool, str]:
 
 
 def _cypher_http(boot, role: str, query: str, params: dict | None = None) -> tuple[bool, str]:
-    status, body = _http(boot, role, "/data/cypher", {"query": query, "params": params or {}})
+    status, body = _http(boot, role, "/data/cypher", {"query": query, "variables": params or {}})
     return status == 200, body
 
 

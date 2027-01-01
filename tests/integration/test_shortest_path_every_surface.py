@@ -337,7 +337,7 @@ def _term(term: dict) -> str | int:
 
 
 def _cypher_http(boot, role: str, query: str, params: dict) -> tuple[int, str]:
-    return _http(boot, role, "POST", "/data/cypher", {"query": query, "params": params})
+    return _http(boot, role, "POST", "/data/cypher", {"query": query, "variables": params})
 
 
 def _bolt(boot, role: str, query: str, params: dict) -> list[dict]:
