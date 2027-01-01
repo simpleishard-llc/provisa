@@ -14,7 +14,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { Table } from "@mantine/core";
+import { MantineProvider, Table } from "@mantine/core";
 import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import type { ClassProperties, ListedGlossaryTerm } from "../../../api/glossary";
 
@@ -75,18 +75,21 @@ const NONE: ClassProperties = { classes: [], properties: [], refers_to: [], refe
 const opened = vi.fn();
 const draw = (t: ListedGlossaryTerm = TERM) =>
   render(
-    <Table>
-      <Table.Tbody>
-        <TermRow
-          term={t}
-          label={t.name}
-          namesOnly
-          selected={false}
-          onClick={opened}
-          onClickCapture={() => undefined}
-        />
-      </Table.Tbody>
-    </Table>,
+    // jsdom lays nothing out, so Mantine would hide the card as if its icon were scrolled away.
+    <MantineProvider env="test">
+      <Table>
+        <Table.Tbody>
+          <TermRow
+            term={t}
+            label={t.name}
+            namesOnly
+            selected={false}
+            onClick={opened}
+            onClickCapture={() => undefined}
+          />
+        </Table.Tbody>
+      </Table>
+    </MantineProvider>,
   );
 const icon = () => screen.getByTestId("glossary-role-7");
 const card = () => screen.findByTestId("glossary-role-7-card");

@@ -373,8 +373,12 @@ describe("the section a role card's +N more leads to", () => {
   const answered = () =>
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        Response.json({ classes: [], properties: [], refers_to: classes, referred_to_by: [] }),
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.includes("/class-properties")
+            ? { classes: [], properties: [], refers_to: classes, referred_to_by: [] }
+            : [],
+        ),
       ),
     );
 

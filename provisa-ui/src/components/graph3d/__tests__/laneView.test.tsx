@@ -450,8 +450,7 @@ describe("what each lane node says (EVERY LANE NODE INFORMS AND LINKS)", () => {
   });
 
   it("gives a Property's card its Classes, reached by keyboard and left by Escape", async () => {
-    await explorer();
-    const canvas = screen.getAllByRole("application").at(-1) as HTMLElement;
+    const canvas = within(await explorer()).getByRole("application");
     act(() => canvas.focus());
     fireEvent.keyDown(canvas, { key: "ArrowRight" });
     const card = await screen.findByTestId("graph3d-lanes-tip");
