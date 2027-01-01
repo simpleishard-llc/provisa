@@ -4258,8 +4258,8 @@ CREATE TABLE IF NOT EXISTS channel_posts (
 -- shown as unavailable. A favorite grants nothing; it is read, renamed and removed only by its own
 -- user_id. Kind and target are checked by repositories/favorite.py, not here: the kinds grow with
 -- REQ-2425's later pieces, and a table created before them keeps its constraints. copied_from is
--- the id a browser kept the favorite under before the server did; unique per person, it copies one
--- once however many tabs send it (nulls do not collide). Mirrors schema_org.favorites.
+-- the id a browser kept the favorite under before the server did, or a name made of the item kept;
+-- unique per person, it keeps one once however many tabs send it at once. Mirrors schema_org.favorites.
 CREATE TABLE IF NOT EXISTS favorites (
     id          BIGSERIAL PRIMARY KEY,
     user_id     TEXT NOT NULL,
@@ -4269,7 +4269,7 @@ CREATE TABLE IF NOT EXISTS favorites (
     text        TEXT,                   -- a query's
     object_id   TEXT,                   -- a view's, metric's or report's; a diagram's page
     state       JSONB,                  -- a diagram's
-    copied_from TEXT,                   -- a browser's id for it
+    copied_from TEXT,                   -- a browser's id for it, or the name of the item kept
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (user_id, copied_from)
 );
