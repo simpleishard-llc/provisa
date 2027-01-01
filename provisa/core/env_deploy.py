@@ -1253,7 +1253,14 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                     "one, in the environment it runs in"
                 )
             elif table == "property_graphs":  # REQ-2515
+                from provisa.gql.pgq.declaring import declaration_problem
+
                 named(path, "domain", entry.get("domain_id"), known_domains)
+                why = declaration_problem(
+                    entry["name"], str(entry.get("domain_id")), str(entry.get("definition"))
+                )
+                if why is not None:
+                    problems.append(f"{path!r} holds no property graph: {why}")
             rows[table].append(entry)
 
     # REQ-1363: the domain files state a tree. A parent that is no domain of this tree, or a

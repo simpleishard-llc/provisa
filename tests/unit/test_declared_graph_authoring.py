@@ -26,6 +26,10 @@ import provisa.api.app as app_mod
 from provisa.api import property_graphs
 from provisa.api.errors import ApiError
 from provisa.compiler.definitions import NotAvailableHere
+from provisa.core import env_merge
+from provisa.core.env_deploy import DeployError, deploy_tree
+from provisa.core.env_project import project
+from provisa.core.environments import org_schema
 from provisa.core.repositories import integrity
 from provisa.core.repositories import property_graph as graph_repo
 from provisa.core.schema_org import (
@@ -42,6 +46,11 @@ from provisa.pgwire.function_call import maybe_invoke_registered_function
 from tests.unit import graph_table_model as model
 from tests.unit.graph_table_model import CUSTOMERS, PEOPLE, ROLE
 from tests.unit.test_graph_table_rows import _answer, engine  # noqa: F401 -- a fixture
+from tests.unit.test_library_tags_stay_with_their_environment import (  # noqa: F401 -- a fixture
+    DEV,
+    ORG,
+    envs,
+)
 
 AUTHOR = ("create_view", "create_relationship", "full_results")
 GRAPH = (
@@ -375,3 +384,75 @@ async def test_no_table_takes_the_model_graphs_name():
     for name, alias in (("provisa_graph", None), ("Provisa_Graph", None), ("t", "provisa_graph")):
         with pytest.raises(domain_policy.ReservedGraphName):
             domain_policy.require_table_name(name, alias)
+
+
+# ---- carried between environments ---------------------------------------------------------------------
+
+
+async def _graphs(db) -> dict[str, str]:
+    async with db.acquire() as conn:
+        return {g["name"]: g["definition"] for g in await graph_repo.list_all(conn)}
+
+
+@pytest.fixture
+async def graph_in_prod(envs):  # noqa: F811
+    """Two environments, prod holding the model and :data:`GRAPH` as it is kept."""
+    prod, dev = envs
+    st = model.state(graphs=(GRAPH,))
+    (graph,) = st.property_graphs.graphs
+    async with prod.acquire() as conn:
+        await _fill(conn)
+        assert await graph_repo.insert(conn, "sales.g", "sales", graph.tree.sql("postgres"))
+    return prod, dev
+
+
+async def _tree(prod) -> dict:
+    async with prod.acquire() as conn:
+        return await project(conn, org_schema(ORG))
+
+
+async def test_a_graph_is_carried_by_a_deploy_a_merge_and_their_removals(graph_in_prod):
+    prod, dev = graph_in_prod
+    held = await _graphs(prod)
+    await deploy_tree(prod, ORG, DEV, await _tree(prod), ref="test")
+    assert await _graphs(dev) == held
+    async with dev.acquire() as conn:
+        assert await graph_repo.delete(conn, "sales.g")
+    await env_merge.merge_model(prod, ORG, None, DEV, removals=True)
+    assert await _graphs(dev) == held
+    async with prod.acquire() as conn:
+        assert await graph_repo.delete(conn, "sales.g")
+    await env_merge.merge_model(prod, ORG, None, DEV, removals=True)
+    assert await _graphs(dev) == {}
+
+
+@pytest.mark.parametrize(
+    ("said", "why"),
+    [
+        ("SELECT 1", "no CREATE PROPERTY GRAPH"),
+        ("CREATE PROPERTY GRAPH sales.g VERTEX", "holds no property graph"),
+        ("DROP PROPERTY GRAPH sales.g", "no CREATE PROPERTY GRAPH"),
+        ("CREATE PROPERTY GRAPH hr.g VERTEX TABLES (hr.people)", "of the graph hr.g"),
+        ("CREATE PROPERTY GRAPH g VERTEX TABLES (hr.people)", "of the graph g"),
+        (GRAPH, "written in part"),
+        (
+            "CREATE PROPERTY GRAPH sales.g VERTEX TABLES (sales.orders AS o KEY (id) LABEL o "
+            "PROPERTIES (pg_read_file('x') AS x))",
+            "none of SQL's own",
+        ),
+        (
+            "CREATE PROPERTY GRAPH sales.g VERTEX TABLES (sales.orders AS o KEY (id) LABEL o NO "
+            "PROPERTIES) EDGE TABLES (sales.orders AS e KEY (id) SOURCE KEY (id) REFERENCES o (id) "
+            "DESTINATION KEY (id) REFERENCES x (id) LABEL e NO PROPERTIES)",
+            "none of its vertex tables",
+        ),
+    ],
+)
+async def test_a_tree_brings_no_definition_a_model_is_not_built_from(graph_in_prod, said, why):
+    prod, dev = graph_in_prod
+    tree = await _tree(prod)
+    (path,) = [p for p in tree if p.startswith("property-graphs/")]
+    tree[path] = {**tree[path], "definition": said}
+    with pytest.raises(DeployError, match=why):
+        await deploy_tree(prod, ORG, DEV, tree, ref="test")
+    assert await _graphs(dev) == {}

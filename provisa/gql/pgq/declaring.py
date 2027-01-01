@@ -28,12 +28,15 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import sqlglot
 import sqlglot.expressions as exp
+from sqlglot.errors import SqlglotError
 
 from provisa.compiler.cte_utils import folded_identifier
+from provisa.compiler.naming import domain_to_sql_name
 from provisa.compiler.sql_types import key_list
 from provisa.gql.label_map import NodeMapping
-from provisa.gql.pgq.declared import element_name, own_end
+from provisa.gql.pgq.declared import Declared, element_name, own_end
 from provisa.gql.pgq.names import MODEL_GRAPH, is_reserved, written
 from provisa.gql.pgq.tables import ModelTables, column_of, stored, type_of
 from provisa.gql.translator_union import _one_type  # pyright: ignore[reportPrivateUsage]
@@ -50,6 +53,68 @@ from provisa.transpiler.sqlglot_nodes import (
 #: A join, whichever end it is read from: each pair of columns it holds equal, a column as its table's
 #: id and the name it is stored under.
 Pairs = frozenset[frozenset[tuple[int, str]]]
+
+
+def _refuse_value(said: exp.Expr, name: str) -> None:
+    """Refuse the property ``said`` of the table ``name`` where it is more than an expression of one
+    row."""
+    for part, why in (
+        (exp.Query, "a subquery"),
+        (exp.Window, "a window function"),
+        (exp.AggFunc, "an aggregate"),
+        (exp.Star, "*"),
+        (exp.Placeholder, "a parameter"),
+        (exp.Parameter, "a parameter"),
+        (exp.Anonymous, "a call of a function that is none of SQL's own"),
+    ):
+        if said.find(part) is not None:
+            raise PropertyGraphRefused(f"{why} in a property of {name} is not served")
+
+
+def declaration_problem(name: str, domain_id: str, definition: str) -> str | None:
+    """Why ``definition`` is not what the graph ``name`` of a domain is kept as, None where it is: a declaration
+    :func:`whole` made, which a model is built from as it stands. One a tree brings may be anything."""
+    try:
+        # REQ-913: admin-rule -- a declaration a tree brings is the model's, read before it is kept.
+        tree = sqlglot.parse_one(definition, read="postgres")
+    except (SqlglotError, PropertyGraphRefused) as unread:
+        return str(unread)
+    if not isinstance(tree, CreatePropertyGraph):
+        return "its definition is no CREATE PROPERTY GRAPH"
+    said = [part for part in (tree.this.args.get("db"), tree.this.this) if part is not None]
+    declared = Declared(domain_id, domain_to_sql_name(domain_id), tree.this.name, tree)
+    if declared.called != name or [p.name for p in said] != [declared.schema, declared.name]:
+        return f"its definition is of the graph {written(said)}"
+    vertices = {element_name(v) for v in tree.args["vertices"]}
+    edges = tree.args.get("edges") or []
+    elements = [*tree.args["vertices"], *edges]
+    if len({element_name(e) for e in elements}) != len(elements):
+        return "two of its tables have one name"
+    for element in elements:
+        called = element_name(element)
+        labels = element.args.get("labels") or []
+        held = [clause.args.get("properties") for clause in labels]
+        if not element.args.get("key") or not labels or None in held:
+            return f"its table {called} is written in part: its key, labels and properties are kept"
+        if any(clause.this is None for clause in labels) or any(
+            p.args.get("columns") for p in held
+        ):
+            return f"a label of its table {called} is written in part"
+        for prop in (value for properties in held for value in properties.expressions):
+            if not isinstance(prop, exp.Alias):
+                return f"a property of its table {called} is given no name"
+            try:
+                _refuse_value(prop.this, called)
+            except PropertyGraphRefused as refused:
+                return str(refused)
+    for edge in edges:
+        for side in ("source", "destination"):
+            end = edge.args[side]
+            if not end.args.get("key") or not end.args.get("references"):
+                return f"the {side} of its table {element_name(edge)} is written in part"
+            if folded_identifier(end.this) not in vertices:
+                return f"the {side} of its table {element_name(edge)} is none of its vertex tables"
+    return None
 
 
 @dataclass(frozen=True)
@@ -279,17 +344,7 @@ class _Whole:
 
     def _value(self, said: exp.Expr, name: str, nm: NodeMapping) -> exp.Expr:
         """A property's expression: of one row of its table, by its own columns alone."""
-        for part, why in (
-            (exp.Query, "a subquery"),
-            (exp.Window, "a window function"),
-            (exp.AggFunc, "an aggregate"),
-            (exp.Star, "*"),
-            (exp.Placeholder, "a parameter"),
-            (exp.Parameter, "a parameter"),
-            (exp.Anonymous, "a call of a function that is none of SQL's own"),
-        ):
-            if said.find(part) is not None:
-                raise PropertyGraphRefused(f"{why} in a property of {name} is not served")
+        _refuse_value(said, name)
 
         def read(node: exp.Expr) -> exp.Expr:
             if not isinstance(node, exp.Column):
