@@ -122,6 +122,10 @@ class RendersTrees:
 
         return written(tree, self.dialect)
 
+    def reads_files(self, _tree, _authorization) -> bool:
+        """``EngineRuntime.reads_files``: the stand-in's tables are of no files source."""
+        return False
+
     def authored(self, sql: str):
         """``EngineRuntime.authored``: the system author's statement in the engine's own SQL,
         read once as its tree."""

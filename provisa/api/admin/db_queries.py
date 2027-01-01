@@ -128,7 +128,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         f"{WITHDRAWN_SOURCE} AS source_withdrawn, "  # REQ-1921: its source's alone
         "off_peak_window, off_peak_tz, "  # REQ-1141: when a load-protected table is refreshed
         "file_glob, source_file_column, delta, table_format, "  # REQ-788/874/1981
-        "change_signal, watermark_column, probe_type, "  # REQ-929/924/982: the table's own
+        "change_signal, watermark_column, probe_type, freshness_command, "  # REQ-929/924/982: the table's own
         "pagination, "  # REQ-318
         "arguments, "  # REQ-2061: the arguments the table fixes
         "landing_filter, "  # REQ-2062: what of the table its replica holds

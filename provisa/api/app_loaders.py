@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from provisa.api.app import AppState
     from provisa.api.org_runtime import OrgRuntime
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
     from provisa.mv.models import MVDefinition, TableIdentity
 
 from provisa.transpiler.metadata_views import CATALOG_VIEW_NAMES, NEUTRAL_VIEW_NAMES
@@ -649,7 +650,7 @@ def _publish_source_enums(rt: OrgRuntime) -> None:
 
 
 async def apply_configuration(
-    config: ProvisaConfig, *, applied_by: str
+    config: ProvisaConfig, *, applied_by: str, contract_right: ContractRight | None = None
 ) -> None:  # REQ-1919, REQ-164
     """An admin's explicit apply of a configuration to the acting org, as a one-time seed: add
     and update everything it declares through the model store, remove nothing, then issue the
@@ -659,7 +660,8 @@ async def apply_configuration(
     own engine catalogs (REQ-1266), then the apply, the catalogs, source pools/enums, PK
     resolution and the schema rebuild. The naming keys it declares become the org's own
     settings, set by ``applied_by``; the org keeps its value of every other, its domain mode
-    among them, and the configuration is registered under it."""
+    among them, and the configuration is registered under it. ``contract_right`` is theirs, asked
+    for each freshness contract the org's store did not hold (REQ-858)."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.api.org_runtime import count_source_moves, saved_to_its_end
@@ -682,7 +684,13 @@ async def apply_configuration(
         """Store it, and have this worker and its engine follow it."""
         async with model_db.acquire() as conn:
             with domain_policy.trial():
-                await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
+                await apply_config(
+                    config,
+                    conn,
+                    state.federation_engine,
+                    naming_by=applied_by,
+                    contract_right=contract_right,
+                )
             made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
         # REQ-1914: the changed sources are refused before the catalogs and pools below follow them.
         await count_source_moves(state, model_db)
@@ -2011,6 +2019,10 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "visible_to": _json_list(r["visible_to"]),
             "language_bindings": _json_dict(r["language_bindings"]),  # REQ-2168
             "hints": _json_dict(r["hints"]),  # REQ-2478
+            # REQ-858: None for a command that declares no freshness contract.
+            "freshness_contract": (
+                None if r["freshness_contract"] is None else _json_dict(r["freshness_contract"])
+            ),
         }
         for r in fn_rows
     ]
@@ -2071,6 +2083,10 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "inline_return_type": _json_list(r["inline_return_type"]),
             "visible_to": _json_list(r["visible_to"]),
             "hints": _json_dict(r["hints"]),  # REQ-2478
+            # REQ-858: None for a command that declares no freshness contract.
+            "freshness_contract": (
+                None if r["freshness_contract"] is None else _json_dict(r["freshness_contract"])
+            ),
         }
         for r in wh_rows
     ]
@@ -2277,6 +2293,13 @@ def register_role_surface(state: Any, role: dict, rls: Any) -> None:
         return LazySurface(role["id"], parts.surface, parts.reading, unbuilt)
 
     install_surface(runtime, role["id"], unbuilt())
+
+
+def reading_parts(state: Any, role: dict, rls: Any) -> Any:
+    """``role``'s context and row filters from the build inputs of the model this work reads,
+    registered nowhere: what a set of roles resolved aside (meta_role.set_aside) is read by."""
+    runtime = state._active_runtime()
+    return _RoleParts(state, runtime, state.role_build_inputs, role, rls).reading()
 
 
 class _RoleParts:

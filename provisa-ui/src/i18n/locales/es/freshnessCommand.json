@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "Responde si una tabla está actualizada",
+    "declaresHelp": "Solo lee, toma el nombre de la tabla como único argumento de texto y devuelve un valor: una versión que cambia cuando cambia la tabla.",
+    "minInterval": "Tiempo mínimo entre llamadas (segundos)",
+    "minIntervalHelp": "No se llama con más frecuencia que esta para una misma tabla. Hasta entonces vale su última respuesta.",
+    "timeLimit": "Duración máxima de una llamada (segundos)",
+    "timeLimitHelp": "Una respuesta posterior no cuenta, y la actualidad de la tabla queda desconocida.",
+    "role": "Se llama con el rol",
+    "roleHelp": "El rol con el que se llama, sea de quien sea la consulta que necesita la respuesta.",
+    "probeTypeOption": "comando → reemplazar",
+    "command": "Comando de actualidad",
+    "commandHelp": "Se le pide la versión actual de la tabla, que se compara con aquella a partir de la cual se creó su copia. Solo se muestran los comandos que responden si una tabla está actualizada.",
+    "commandPlaceholder": "Elija un comando",
+    "freshness": "Actualidad",
+    "unknown": "Actualidad desconocida",
+    "roleNeeded": "Elija el rol con el que se llama al comando cuando responde si una tabla está actualizada."
+  }
+}

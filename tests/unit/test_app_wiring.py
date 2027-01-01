@@ -173,6 +173,7 @@ def _state(*, ready=True):
             "live": None,
             "watermark_column": None,
             "probe_type": None,
+            "freshness_command": None,
         }
     ]
     registry = SimpleNamespace(get_enabled=lambda: [])
@@ -352,7 +353,7 @@ async def test_mv_columns_introspected_and_node_registered(monkeypatch):
         _Sched(), state=_state_with_mv(column_types=["date", "bigint"], probed=probed), log=_LOG
     )
     assert n == 1  # the one MV node
-    assert "SELECT * FROM (SELECT d, n FROM governed) AS _mv_probe LIMIT 0" in probed
+    assert "SELECT * FROM (SELECT d, n FROM governed) AS _mv_probe WHERE FALSE LIMIT 0" in probed
 
 
 @pytest.mark.asyncio
@@ -405,6 +406,7 @@ async def test_registered_checker_table_carries_its_contract_to_the_loop(monkeyp
                 "live": None,
                 "watermark_column": None,
                 "probe_type": None,
+                "freshness_command": None,
             }
         ]
     )
@@ -504,10 +506,17 @@ async def test_a_sources_own_probe_runs_with_its_orgs_vault_bound(monkeypatch):
     source_probe = app_wiring.make_source_probe(
         SimpleNamespace(), {"google_workspace": loader}, [source]
     )
-    probe = source_probe(source, SimpleNamespace(schema_name="mail", table_name="messages"))
+    probe = source_probe(
+        source, SimpleNamespace(schema_name="mail", table_name="messages", probe_type=None)
+    )
     assert await probe() == "t"
     assert order == ["bound:1", "asked", "released"]
-    assert source_probe(source, SimpleNamespace(schema_name="mail", table_name="events")) is None
+    assert (
+        source_probe(
+            source, SimpleNamespace(schema_name="mail", table_name="events", probe_type=None)
+        )
+        is None
+    )
 
 
 def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
