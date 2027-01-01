@@ -70,6 +70,7 @@ from provisa.gql.expr_ast import (
     walk,
 )
 from provisa.gql import spatial, temporal, vectors
+from provisa.gql.select_builder import NODE_KEY_PROPERTY
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
 from provisa.gql.translator_types import (
@@ -180,6 +181,10 @@ class ExprContext(Protocol):
         """Whether ``obj.name`` is a registered table's own (typed) column, as opposed to a value
         the translator builds itself — the VARCHAR identity of a node drawn from several tables,
         or a scalar extracted from an assembled row."""
+        ...
+
+    def key_is_text(self, obj: exp.Expression) -> bool:
+        """Whether the ``_id`` of ``obj``, a node drawn from several tables, is read as text."""
         ...
 
     def over_items(self, var: str, written: CypherExpr) -> AbstractContextManager[None]:
@@ -324,6 +329,11 @@ class ExprContext(Protocol):
     ) -> exp.Expression:
         """``node`` over ``source``, a list of graph elements, read one row per item in order:
         a comprehension whose body reads a subquery, which no lambda holds."""
+        ...
+
+    def walk_hops(self, name: str) -> exp.Expression | None:
+        """How many relationships the walk that gives ``name`` its relationships took, as the walk
+        counts them; None for any other variable."""
         ...
 
     def is_bound(self, name: str) -> bool:
@@ -769,8 +779,9 @@ def _json_string(value: exp.Expression) -> exp.Expression:
 
 
 def _pattern_variables(body: Any) -> list[str]:
-    """The node and relationship variables a pattern predicate's statement names, in order."""
-    from provisa.gql.ir import MatchStep, PathPattern
+    """The node and relationship variables a pattern predicate's statement names, in order: not
+    the name an anonymous pattern was given for its inline property map or its labels."""
+    from provisa.gql.ir import INLINE_PREFIX, LABELS_PREFIX, MatchStep, PathPattern
 
     found: list[str] = []
     for step in getattr(body, "pipeline", []):
@@ -781,8 +792,13 @@ def _pattern_variables(body: Any) -> list[str]:
             if not isinstance(pattern, PathPattern):
                 continue
             for item in [*pattern.nodes, *pattern.rels]:
-                if item.variable and item.variable not in found:
-                    found.append(item.variable)
+                name = item.variable
+                if (
+                    name
+                    and name not in found
+                    and not name.startswith((INLINE_PREFIX, LABELS_PREFIX))
+                ):
+                    found.append(name)
     return found
 
 
@@ -1132,10 +1148,20 @@ class ExprLowering:
             return computed
         return exp.Neg(this=operand)
 
+    def _is_text_key(self, node: CypherExpr) -> bool:
+        """``x._id`` where the nodes ``x`` is drawn from have no one type of key."""
+        return (
+            isinstance(node, Property)
+            and node.name == NODE_KEY_PROPERTY
+            and self._ctx.key_is_text(self.lower(node.obj))
+        )
+
     def _is_text_identity(self, node: CypherExpr) -> bool:
         """``x.id`` where ``x`` is not bound to one registered table and is read as text — see
         ``_lower_Binary``. A node drawn from several tables whose ``id`` is one number in each
-        reads it as that number."""
+        reads it as that number. ``x._id`` too, where it is read as text."""
+        if self._is_text_key(node):
+            return True
         if not (isinstance(node, Property) and node.name == "id"):
             return False
         if self._ctx.reads_map(node):
@@ -1538,6 +1564,12 @@ class ExprLowering:
                 left = exp.Cast(this=left, to=exp.DataType.build("text"))
             return _BINARY_CMP[op](this=left, expression=right)
         if op in _BINARY_CMP:
+            # A key read as text beside a number has the order of the number it writes; one that
+            # writes none (the handle of a node a session made) has no order with it, null.
+            if self._is_text_key(node.left) and self._value_kind(node.right) == "number":
+                left = self.lower(FunctionCall("toInteger", [node.left]))
+            elif self._is_text_key(node.right) and self._value_kind(node.left) == "number":
+                right = self.lower(FunctionCall("toInteger", [node.right]))
             return _BINARY_CMP[op](this=left, expression=right)
         if op == "^":
             computed = self._json_arithmetic(node)
@@ -1566,6 +1598,14 @@ class ExprLowering:
             return _anon(
                 "any_match", right, _lam("_in", exp.EQ(this=exp.column("_in"), expression=left))
             )
+        if op == "IN" and self._is_text_key(node.left):
+            # As ``=`` below: each value beside a key read as text is compared as text.
+            text = exp.DataType.build("text")
+            if isinstance(node.right, ListLiteral):
+                items = [exp.Cast(this=self.lower(i), to=text.copy()) for i in node.right.items]
+                return exp.In(this=left, expressions=items)
+            if isinstance(right, exp.Parameter):
+                right = exp.Cast(this=right, to=exp.DataType.build("text[]", "postgres"))
         if op == "IN":
             read_as = (
                 temporal.SQL_TYPES[left_kind]
@@ -1994,6 +2034,10 @@ class ExprLowering:
                 return exp.Literal.number(len(given.items))
             if isinstance(given, Literal) and given.kind == "null":
                 return exp.Null()
+            if isinstance(given, Variable):
+                hops = self._ctx.walk_hops(given.name)
+                if hops is not None:
+                    return hops
             if (
                 isinstance(given, Variable) and given.name in self._json_vars
             ) or self._ctx.is_json_value(given):

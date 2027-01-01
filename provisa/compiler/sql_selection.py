@@ -676,6 +676,57 @@ EMPTY_JSON_LIST = "CAST('[]' AS JSON)"
 #: (_key0, _key1, ...), and the field's JSON value.
 READ_KEY = "_key"
 READ_VALUE = "_value"
+#: The columns a Cypher walk's relations hold JSON objects in (gql.written_walk): the node a walk
+#: stands at, the one its last hop left, and that hop's relationship's properties. A JSON object
+#: that has one as a member holds it as the JSON it is.
+NODE_VALUE = "__node"
+NODE_VALUE_FROM = "__node_from"
+EDGE_PROPERTIES = "__rel_properties"
+JSON_VALUES = frozenset({NODE_VALUE, NODE_VALUE_FROM, EDGE_PROPERTIES})
+#: The columns of a walk's rows that hold the keys of its last relationship's two nodes, as text.
+EDGE_ENDS = frozenset({"__rel_start", "__rel_end"})
+#: What the name of a walk's relation starts with, and the most ways through the model a walk over
+#: nodes of several types is written out for (gql.written_walk): past it, it is one recursion. Hops
+#: are shared by the ways over them, so cost follows MOST_TAKEN: the demo's walk of 525 ways over
+#: 103 relationships took 22 s in CI, and its walk of 3,056 over 161 took 35 s.
+WALK = "_traverse_"
+MOST_WAYS = 3000
+#: The most ways a walk joined flat is looked for over (gql.written_walk.ways_between): each is
+#: written there as joins of its own.
+MOST_JOINED = 500
+#: The most relationships such a walk is written out over, each counted at every hop that may take
+#: it. What a walk costs to check and plan follows them, not its ways: one of 64 is an eighth of
+#: the request timeout (limits.request_timeout), and one of 200 under half of it.
+MOST_TAKEN = 200
+#: The rows a walk's relation is written from, by the name it reads them under.
+WALKED_ROWS = "_at"
+
+
+def recursing_walk(tree: exp.Expr) -> bool:
+    """Whether ``tree`` holds a Cypher walk over several tables that is one recursion."""
+    for cte in tree.find_all(exp.CTE):
+        if cte.alias.startswith(WALK):
+            read = list(cte.find_all(exp.Table))
+            tables = {(t.catalog, t.db, t.name) for t in read if t.db}
+            if len(tables) > 1 and any(t.name == cte.alias and not t.db for t in read):
+                return True
+    return False
+
+
+def is_walk_json(node: exp.Expr) -> bool:
+    """Whether ``node`` is a column of a walk's rows that holds a JSON object (JSON_VALUES), or a
+    choice between two of them: an end of a relationship its hop may take either way."""
+    if isinstance(node, exp.Case):
+        chosen = [i.args["true"] for i in node.args["ifs"]]
+        return all(is_walk_json(v) for v in (*chosen, node.args.get("default")) if v is not None)
+    return isinstance(node, exp.Column) and node.name in JSON_VALUES and node.table == WALKED_ROWS
+
+
+def is_walk_key(node: exp.Expr) -> bool:
+    """Whether ``node`` is a column of a walk's rows that holds a node's key as text (EDGE_ENDS)."""
+    return isinstance(node, exp.Column) and node.name in EDGE_ENDS and node.table == WALKED_ROWS
+
+
 #: A row's place among its key's rows, in a read that keeps the head of each key's rows, and the
 #: derived table of those numbered rows.
 READ_ROW = "_row"

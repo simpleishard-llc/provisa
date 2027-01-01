@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """REQ-294, REQ-1142, REQ-2014: postgres_scanner is the extension Provisa builds itself, from
-duckdb-postgres at the commit DuckDB 2.0.0 pins with Provisa's patch (two scans of one attached
+duckdb-postgres at the commit DuckDB 2.0.1 pins with Provisa's patch (two scans of one attached
 catalog in a statement never use the transaction's connection at once), and loads from its own
 ``provisa`` repository, the signature checked against the key in that repository's trust anchor."""
 
@@ -25,6 +25,7 @@ import sys
 import tarfile
 from pathlib import Path
 
+import duckdb
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -42,13 +43,13 @@ def _patched():
     return module
 
 
-def test_postgres_scanner_is_pinned_to_the_commit_duckdb_2_0_0_builds_with_its_patch():
+def test_postgres_scanner_is_pinned_to_the_commit_duckdb_2_0_1_builds_with_its_patch():
     pin = _patched().load_pin("postgres_scanner")
-    # DuckDB v2.0.0's .github/config/extensions/postgres_scanner.cmake GIT_TAG, and the v2.0.0 tag.
-    assert pin.commit == "c0f5a3c0c4b68b02afbf669d36d7f0e503985c88"
+    # DuckDB v2.0.1's .github/config/extensions/postgres_scanner.cmake GIT_TAG, and the v2.0.1 tag.
+    assert pin.commit == "8b9d0bbe8de4c57fb90d9e2530f9ce39f8c4baf3"
     assert (pin.duckdb_version, pin.duckdb_commit) == (
-        "v2.0.0",
-        "d54cbbe3df17e8e5ce68312f483b4155836112aa",
+        "v2.0.1",
+        "8d78114e90a53823803660bf821f6073ac87da8c",
     )
     [patch] = pin.patches
     text = patch.read_text()
@@ -72,7 +73,7 @@ def test_a_changed_patch_names_a_new_release(tmp_path):
     changed.write_bytes(pin.patches[0].read_bytes() + b"\n")
     other = patched.Pin(**{**pin.__dict__, "patches": (changed,)})
     assert other.release_tag() != pin.release_tag()
-    assert pin.release_tag().startswith("duckdb-ext-postgres_scanner-v2.0.0-c0f5a3c0c4-")
+    assert pin.release_tag().startswith("duckdb-ext-postgres_scanner-v2.0.1-8b9d0bbe8d-")
     assert pin.asset_url("osx_arm64") == (
         "https://github.com/simpleishard-llc/provisa/releases/download/"
         f"{pin.release_tag()}/postgres_scanner-osx_arm64.tar.gz"
@@ -81,7 +82,7 @@ def test_a_changed_patch_names_a_new_release(tmp_path):
 
 def test_the_repository_is_the_one_the_runtime_loads_from():
     from provisa.federation.duckdb_extensions import (
-        CORE_EXTENSION_WHEELS,
+        CORE_EXTENSIONS,
         PATCHED_EXTENSIONS,
         PROVISA_REPOSITORY,
         load_statement,
@@ -93,8 +94,8 @@ def test_the_repository_is_the_one_the_runtime_loads_from():
     assert set(PATCHED_EXTENSIONS.values()) == set(patched.patched_names())
     assert load_statement("postgres") == "LOAD postgres FROM provisa"
     assert load_statement("postgres_scanner") == "LOAD postgres_scanner FROM provisa"
-    # Never the third-party wheel's unpatched build as well.
-    assert "postgres_scanner" not in CORE_EXTENSION_WHEELS
+    # Never DuckDB's unpatched build as well.
+    assert "postgres_scanner" not in CORE_EXTENSIONS
     assert "postgres_scanner" in required_extensions()
 
 
@@ -177,10 +178,10 @@ def test_the_release_tag_is_the_same_for_lf_and_crlf_checkouts(tmp_path):
 
 
 def test_the_published_postgres_scanner_release_tag_is_unchanged():
-    # The tag of the pin with upstream's PR 676 backported (0001-upstream-pr-676-copy-locking.patch);
+    # The tag of the pin with upstream's PR 676 applied (0001-upstream-pr-676-copy-locking.patch);
     # build-duckdb-extensions.yml publishes it, and the digest must keep naming it.
     assert _patched().load_pin("postgres_scanner").release_tag() == (
-        "duckdb-ext-postgres_scanner-v2.0.0-c0f5a3c0c4-584487e248fd"
+        "duckdb-ext-postgres_scanner-v2.0.1-8b9d0bbe8d-65c40e4ab798"
     )
 
 
@@ -269,6 +270,60 @@ def test_a_moved_release_or_a_missing_anchor_stages_the_patched_extension_again(
     assert patched.is_installed(*installed)
     (repositories / patched.ANCHOR).unlink()
     assert not patched.is_installed(*installed)
+
+
+def test_an_anchor_keeps_the_key_of_the_build_staged_for_another_duckdb(tmp_path):
+    # Every DuckDB on a machine reads anchors from one directory (~/.duckdb/extension_repositories),
+    # and each release is signed with its own key: staging the next one keeps the last one's.
+    patched = _patched()
+    repositories = tmp_path / "repositories"
+
+    def release(key: str) -> Path:
+        anchor = tmp_path / key / patched.ANCHOR
+        anchor.parent.mkdir()
+        anchor.write_text(json.dumps({"name": "provisa", "url": "u", "public_keys": [key]}))
+        return anchor
+
+    extension = tmp_path / "postgres_scanner.duckdb_extension"
+    extension.write_bytes(b"EXT")
+    for key in ("first", "second"):
+        anchor = release(key)
+        patched.stage_repository(extension, anchor, "v2.0.1", "osx_arm64", repositories)
+        patched.restore_anchor(anchor, repositories)
+    held = json.loads((repositories / patched.ANCHOR).read_text())
+    assert held == {"name": "provisa", "url": "u", "public_keys": ["second", "first"]}
+
+
+def test_an_extension_duckdb_knows_under_the_same_name_is_seen_to_load(tmp_path):
+    """DuckDB 2.0.1 lists its own build of a name beside the ``provisa`` one, not installed and
+    first: the build that LOAD loaded is the one asked about."""
+    from provisa.federation import duckdb_extensions
+
+    patched = _patched()
+    raw_version, platform = duckdb_extensions.running_version_platform()
+    named = duckdb_extensions.extension_directory()
+    root = Path(named) if named else Path.home() / ".duckdb" / "extensions"
+    con = duckdb.connect()
+    listed = {
+        name for (name,) in con.execute("SELECT extension_name FROM duckdb_extensions()").fetchall()
+    }
+    con.close()
+    staged = [
+        p
+        for p in (root / raw_version / platform).glob("*.duckdb_extension")
+        if p.name.removesuffix(".duckdb_extension") in listed
+    ]
+    assert staged, f"no extension of DuckDB's own is staged in {root / raw_version / platform}"
+    own = min(staged, key=lambda p: p.stat().st_size)
+    build = tmp_path / own.name
+    build.write_bytes(own.read_bytes())
+    anchor = tmp_path / patched.ANCHOR
+    anchor.write_text(json.dumps(patched.sign_builds([build], "https://example.test")))
+    name = own.name.removesuffix(".duckdb_extension")
+    installed, info = patched.install(
+        name, build, anchor, tmp_path / "extensions", tmp_path / "repositories"
+    )
+    assert installed.is_file() and info.is_file()
 
 
 def _stager():

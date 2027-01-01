@@ -367,6 +367,12 @@ async def native_schemas(  # REQ-012, REQ-250, REQ-252
 
         return await _cosmos.schemas(_state, source_id)
 
+    if t == "mongodb":  # REQ-1730: the source's database; a collection is the table
+        from provisa.api.app import state as _state
+        from provisa.mongodb import introspect as _mongo
+
+        return await _mongo.schemas(_state, source_id)
+
     if t == "qdrant":  # REQ-1983: one schema; a collection is the table
         from provisa.api.app import state as _state
         from provisa.qdrant import introspect as _qdrant
@@ -2468,6 +2474,13 @@ async def native_tables(  # REQ-012, REQ-250, REQ-252, REQ-295, REQ-307, REQ-314
         from provisa.cosmosdb import introspect as _cosmos
 
         names = await _cosmos.containers(state, source_id)
+        return None if names is None else [AvailableTableType(name=n, comment=None) for n in names]
+
+    if t == "mongodb":  # REQ-1730
+        from provisa.api.admin.types import AvailableTableType
+        from provisa.mongodb import introspect as _mongo
+
+        names = await _mongo.collections(state, source_id, schema_name)
         return None if names is None else [AvailableTableType(name=n, comment=None) for n in names]
 
     if t == "qdrant":  # REQ-1983
