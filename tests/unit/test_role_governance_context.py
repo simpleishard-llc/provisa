@@ -29,6 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.api.admin import db_queries
 from provisa.api.admin.db_queries import fetch_tables
@@ -350,7 +351,10 @@ def test_the_graph_surfaces_check_and_the_pipeline_read_one_context(builds, monk
     surface = state.surfaces["analyst"]
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", lambda *a, **k: [])
     for _ in range(3):
-        assert access_violations("SELECT 1", surface, ModelView(state, "analyst")) is None
+        assert (
+            access_violations(sqlglot.parse_one("SELECT 1"), surface, ModelView(state, "analyst"))
+            is None
+        )
     _governance(state)
     assert builds.count == 1
 
@@ -365,8 +369,11 @@ def test_a_refusal_is_still_reached_with_the_kept_context(monkeypatch):
         return [SimpleNamespace(code="V", message="no")] if len(seen) > 1 else []
 
     monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", validate)
-    assert access_violations("SELECT 1", surface, ModelView(state, "analyst")) is None
-    refused = access_violations("SELECT 1", surface, ModelView(state, "analyst"))
+    assert (
+        access_violations(sqlglot.parse_one("SELECT 1"), surface, ModelView(state, "analyst"))
+        is None
+    )
+    refused = access_violations(sqlglot.parse_one("SELECT 1"), surface, ModelView(state, "analyst"))
     assert refused is not None and refused.status_code == 403
     assert seen == [None, None]
 

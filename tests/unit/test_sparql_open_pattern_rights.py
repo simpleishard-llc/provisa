@@ -329,7 +329,7 @@ def test_a_repeated_refusal_is_said_once_and_its_detail_kept(monkeypatch):
     )
     surface = SimpleNamespace(rls=None, context=None)
     view = SimpleNamespace(role_id="analyst", role=ROLE, state=SimpleNamespace(), statement="")
-    refusal = access_violations("SELECT 1", surface, view)
+    refusal = access_violations(sqlglot.parse_one("SELECT 1"), surface, view)
     assert refusal is not None
     body = json.loads(bytes(refusal.body))
     # The message, each once...

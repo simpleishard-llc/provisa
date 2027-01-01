@@ -960,7 +960,7 @@ async def test_generate_explore_queries_returns_per_target_queries_and_errors(st
         app_state,
         job_store,
         llm,
-        strict=False,
+        choice=None,
         *,
         deliver,
         scope,
