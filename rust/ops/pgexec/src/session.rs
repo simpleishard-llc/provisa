@@ -99,11 +99,16 @@ pub struct Session {
     key: OnceLock<Option<Arc<CancelKey>>>,
     discard: AtomicBool,
     busy: AtomicBool,
+    /// What undoes all a statement may leave on the connection, for one lent to one reader after
+    /// another. None: it is lent as it was left.
+    wipe: Option<CString>,
+    /// The wipe was sent and its results are still to be taken, before anything else is sent.
+    wiping: AtomicBool,
 }
 
 impl Session {
     /// `conn` was made by `pq` and is open; it is closed only after this session's last exchange.
-    pub fn new(pq: &'static Libpq, conn: Conn, facts: Arc<Facts>, max: usize) -> Self {
+    pub fn new(pq: &'static Libpq, conn: Conn, facts: Arc<Facts>, max: usize, wipe: Option<CString>) -> Self {
         Self {
             pq,
             conn,
@@ -112,6 +117,8 @@ impl Session {
             key: OnceLock::new(),
             discard: AtomicBool::new(false),
             busy: AtomicBool::new(false),
+            wipe,
+            wiping: AtomicBool::new(false),
         }
     }
 
@@ -132,6 +139,31 @@ impl Session {
 
     pub(crate) fn end(&self) {
         self.busy.store(false, Ordering::Release);
+    }
+
+    /// The connection's borrower is done with it, and has begun no run it has not ended: the wipe is
+    /// sent, and nothing waits for it. The next run takes its results first (`Run::advance`), so
+    /// what the borrower left ends at once, and no reader is sent a round trip for it.
+    pub fn wipe(&self) {
+        let Some(wipe) = &self.wipe else { return };
+        if self.discarded() || self.wiping.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let conn = self.conn.0.as_ptr();
+        // SAFETY: the session's connection, which its borrower alone uses; the text is
+        // NUL-terminated. What `flush` leaves unsent the next run sends.
+        if unsafe { (self.pq.send_query)(conn, wipe.as_ptr()) == 0 || (self.pq.flush)(conn) < 0 } {
+            self.discard();
+        }
+    }
+
+    pub(crate) fn wiping(&self) -> bool {
+        self.wiping.load(Ordering::Acquire)
+    }
+
+    /// Whether a wipe's results are still to be taken; the caller takes them.
+    pub(crate) fn take_wiping(&self) -> bool {
+        self.wiping.swap(false, Ordering::AcqRel)
     }
 
     /// Whether the connection must be closed rather than lent again.

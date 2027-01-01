@@ -109,6 +109,15 @@ function answered(url: string, init: RequestInit | undefined): Response | Promis
           404,
         );
   if (url.endsWith("/sales_desk/page")) return json(page);
+  if (url.endsWith("/sales_desk/widgets/1/rows"))
+    return json({
+      columns: ["region", "amount"],
+      rows: [{ region: "east", amount: 7 }],
+      total_rows: 1,
+      truncated: false,
+      at: "2026-12-25T09:00:00Z",
+      statement: null,
+    });
   if (url.endsWith("/sales_desk/contract"))
     return json({
       ask: [
@@ -195,11 +204,16 @@ function open() {
   );
 }
 
+/** The one place to type: the question box, and the conversation's own once there is one. */
+const prompt = () =>
+  screen.queryByTestId("agent-question") ??
+  within(screen.getByTestId("agent-conversation")).getByRole("textbox");
+
 async function ask(question: string): Promise<Turn> {
   const before = turns.length;
-  const box = await screen.findByTestId("agent-question");
-  fireEvent.change(box, { target: { value: question } });
-  fireEvent.click(screen.getByTestId("agent-ask"));
+  await screen.findByTestId("agent-results");
+  fireEvent.change(prompt(), { target: { value: question } });
+  fireEvent.keyDown(prompt(), { key: "Enter" });
   await waitFor(() => expect(turns).toHaveLength(before + 1));
   return turns[before];
 }
@@ -301,7 +315,7 @@ describe("an agent's page", () => {
     const next = await ask("Only the east");
     expect(next.body.showing).toEqual({ amount: 30 });
     next.answer(text("As shown."), DONE);
-    await waitFor(() => expect(screen.getByTestId("agent-ask")).toBeInTheDocument());
+    await screen.findByText("As shown.");
     fireEvent.click(screen.getByTestId("agent-show-latest"));
     expect(result("sales")).toHaveTextContent("12");
   });
@@ -342,17 +356,53 @@ describe("an agent's page", () => {
     seen("Chat");
     const updates = await screen.findAllByTestId("agent-update");
     fireEvent.click(within(updates[0]).getByTestId("agent-open-results"));
-    fireEvent.change(screen.getByTestId("agent-question"), { target: { value: "Only the" } });
+    fireEvent.change(prompt(), { target: { value: "Only the" } });
     fireEvent.change(screen.getByTestId("agent-value-region"), { target: { value: "east" } });
     first.unmount();
     open();
-    expect(await screen.findByTestId("agent-question")).toHaveValue("Only the");
+    await screen.findByTestId("agent-results");
+    expect(prompt()).toHaveValue("Only the");
     expect(screen.getByTestId("agent-value-region")).toHaveValue("east");
     expect(result("sales")).toHaveTextContent("30");
     expect(screen.getByTestId("agent-showing")).toHaveTextContent("Earlier results");
     // What it says it shows is what the next message starts from.
     const next = await ask("Only the east");
     expect(next.body.showing).toEqual({ amount: 30 });
+  });
+
+  it("has one place to type once a conversation has started, and keeps the values asked with it", async () => {
+    open();
+    expect(await screen.findByTestId("agent-question")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-conversation")).toBeNull();
+    fireEvent.change(screen.getByTestId("agent-value-region"), { target: { value: "east" } });
+    (await ask("May")).answer(version(30, "New"), DONE);
+    await waitFor(() => expect(result("sales")).toHaveTextContent("30"));
+    expect(screen.queryByTestId("agent-question")).toBeNull();
+    expect(screen.queryByTestId("agent-ask")).toBeNull();
+    // The values still go with what is typed under the conversation.
+    fireEvent.change(screen.getByTestId("agent-value-region"), { target: { value: "west" } });
+    const next = await ask("June");
+    expect(next.body.messages.at(-1)!.content).toBe("June\nregion: west");
+  });
+
+  it("draws a result that opens on a query, and the result once a message gives it", async () => {
+    const opening = { kind: "query", name: "", sql: "SELECT 1", values: [], by: [] };
+    page = {
+      ...page,
+      layout: [
+        block("question_box", { placeholder: "" }),
+        block("table", { result: "sales", source: opening, filters: {} }),
+      ],
+    };
+    open();
+    const opened = await screen.findByTestId("agent-widget-1");
+    await waitFor(() => expect(opened).toHaveTextContent("7"));
+    expect(within(opened).getByRole("heading")).toHaveTextContent("Sales");
+    (await ask("May")).answer(version(30, "New"), DONE);
+    await waitFor(() => expect(result("sales")).toHaveTextContent("30"));
+    expect(screen.queryByTestId("agent-widget-1")).toBeNull();
+    fireEvent.click(screen.getByTestId("agent-reset"));
+    await waitFor(() => expect(screen.getByTestId("agent-widget-1")).toHaveTextContent("7"));
   });
 
   it("opens in the view last used", async () => {

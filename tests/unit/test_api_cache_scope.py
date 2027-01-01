@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""An API cache table belongs to one org, one environment and one model (REQ-318, REQ-595, REQ-1914).
+"""An API cache table belongs to one org, one environment and one build of the model (REQ-318,
+REQ-595, REQ-1914).
 
 The rows an API source returned are kept in a cache table named from the call: source id,
 operation and arguments. Source ids are an org's own, and a branch may bind the same source id to
@@ -16,8 +17,10 @@ another host, so that name alone let one org or environment read rows fetched fo
 it did not change when the endpoint's definition did (its path, response root, columns), so the
 old definition's rows were served until they expired.
 
-The name now also depends on the acting org and environment and on the model the runtime loaded.
-An endpoint's definition is part of the model, so changing it changes the stamp and the name.
+The name now also depends on the acting org and environment and on the ``build`` stamp the model
+in force was read at. An endpoint's definition is part of what a build reads, so changing it
+changes that stamp and the name. A change no build reads (the type a source first gives a column)
+moves the ``model`` stamp alone: the call is what it was, and its answer is served for its TTL.
 """
 
 # Requirements: REQ-318, REQ-595, REQ-1914, REQ-1529
@@ -34,20 +37,20 @@ CALL = ("crm", "listCustomers", {"page": 1})
 
 @pytest.fixture
 def scope(monkeypatch):
-    acting = {"scope": "acme:m7"}
+    acting = {"scope": "acme:b7"}
     monkeypatch.setattr(engine_cache, "_scope", lambda: acting["scope"])
     return acting
 
 
-def test_the_same_call_in_the_same_org_environment_and_model_is_the_same_table(scope):
+def test_the_same_call_in_the_same_org_environment_and_build_is_the_same_table(scope):
     assert cache_table_name(*CALL) == cache_table_name(*CALL)
     assert cache_table_name(*CALL).startswith("r_")
 
 
 @pytest.mark.parametrize(
     "other",
-    ["globex:m7", "acme_env_staging:m7", "acme:m8"],
-    ids=["another-org", "a-branch", "a-changed-model"],
+    ["globex:b7", "acme_env_staging:b7", "acme:b8"],
+    ids=["another-org", "a-branch", "another-build"],
 )
 def test_the_same_call_elsewhere_is_another_table(scope, other):
     here = cache_table_name(*CALL)
@@ -68,16 +71,45 @@ def test_the_call_still_decides_the_table(scope):
     )
 
 
-def test_the_scope_is_the_one_every_cache_uses():
+@pytest.fixture
+def runtime():
+    """The deployment's own org's runtime, bound (REQ-1266), its stamps put back after."""
     import provisa.api.app as appmod
-    from provisa.cache.tenancy import cache_tenant
     from provisa.core.request_context import current_org
 
-    token = current_org.set(appmod.state.org_id)  # the deployment's own org, bound (REQ-1266)
+    token = current_org.set(appmod.state.org_id)
+    bound = appmod.state._active_runtime()
+    held = bound.model_stamp, bound.read_at
     try:
-        assert engine_cache._scope() == cache_tenant(appmod.state)
+        yield bound
     finally:
+        bound.model_stamp, bound.read_at = held
         current_org.reset(token)
+
+
+def test_a_change_no_build_reads_keeps_the_table(runtime):
+    """The worker takes the new ``model`` stamp and builds nothing (``app._built_current``): a
+    repeat of the call within its TTL is answered from the table it has (REQ-318)."""
+    runtime.model_stamp, runtime.read_at = 7, 5
+    here = cache_table_name(*CALL)
+    runtime.model_stamp = 8
+    assert cache_table_name(*CALL) == here
+
+
+def test_a_model_built_again_has_a_table_of_its_own(runtime):
+    runtime.model_stamp, runtime.read_at = 7, 5
+    here = cache_table_name(*CALL)
+    runtime.model_stamp, runtime.read_at = 8, 6
+    assert cache_table_name(*CALL) != here
+
+
+def test_a_model_copied_from_another_environment_is_scoped_as_every_cache_is(runtime):
+    """It was read at no ``build`` stamp of its own environment."""
+    import provisa.api.app as appmod
+    from provisa.cache.tenancy import cache_tenant
+
+    runtime.model_stamp, runtime.read_at = 7, None
+    assert engine_cache._scope() == cache_tenant(appmod.state)
 
 
 # --- the schema the tables are written to --------------------------------------------------------

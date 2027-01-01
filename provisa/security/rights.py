@@ -16,7 +16,7 @@ Each capability gates a specific operation. Missing capability → rejection.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, cast
@@ -573,6 +573,7 @@ def reaches_command_domain(domain_access: Iterable[str] | None, domain_id: str) 
 # --- which columns a role is served (REQ-039, REQ-1133, REQ-1959) --------------------------------
 
 from provisa.core.column_scope import SCOPE_LISTED, SCOPE_PUBLIC  # noqa: E402
+from provisa.core.derived_tags import KEY_MAP_KIND  # noqa: E402
 
 # A column's ``scope`` (core/column_scope.py): ``domain`` and ``listed`` are served within the
 # domains a role reaches, ``public`` also outside them. ``listed`` adds only names in the catalog.
@@ -1098,7 +1099,9 @@ def compute_meta_row_scope(
     ``relationships`` registry holds only user relationships; auto-derived FK/catalog edges are
     never stored there, so they are excluded by construction). Discovery is bidirectional, EXCEPT a
     relationship flagged ``hide_target_meta`` suppresses the TARGET from discovery via that edge
-    (the source stays discoverable from the target side). Computed (function-target) relationships
+    (the source stays discoverable from the target side), and one flagged ``hide_ends_meta`` (an
+    entity's, generated between two domains: REQ-2281, amended 2026-12-20) discovers neither end.
+    Computed (function-target) relationships
     have no concrete target table and contribute no neighbour.
     """
     accessible = cast("list[str]", role["domain_access"])
@@ -1130,11 +1133,47 @@ def compute_meta_row_scope(
         tid = rel.get("target_table_id")
         if sid is None or tid is None or tid == "":
             continue  # computed/function relationship: no concrete target table
+        if rel.get("hide_ends_meta"):
+            continue
         if sid in directly and not rel.get("hide_target_meta"):
             visible.add(tid)
         if tid in directly:
             visible.add(sid)
     return (visible - system) | {t["id"] for t in tables if lists_table(t)}
+
+
+def served_table_ids(role: dict, tables: Iterable[dict]) -> set[int]:
+    """The ids of the ``tables`` ``role`` is served (:func:`serves_table`)."""
+    return {t["id"] for t in tables if serves_table(role, t)}
+
+
+def unstated_relationships(
+    served: Collection[int], relationships: Iterable[dict] | None
+) -> set[tuple[int, str]]:
+    """The (source table id, GraphQL field) of each relationship that does not exist for a role
+    served the tables ``served``: one hiding its ends (``hide_ends_meta``: an entity's, generated
+    between two domains, REQ-2281) of which the role is not served both."""
+    return {
+        (rel["source_table_id"], rel["graphql_field"])
+        for rel in relationships or []
+        if rel.get("hide_ends_meta")
+        and not (rel["source_table_id"] in served and rel["target_table_id"] in served)
+    }
+
+
+def unserved_key_map_objects(served: Collection[int], tables: Iterable[dict]) -> list[str]:
+    """The object key (``tag_assignments.object_key``) of each key map of two domains
+    (``entities.served.pair_table``, REQ-2281) not among the tables ``served``, and of each of its
+    columns."""
+    return [
+        key
+        for t in tables
+        if t.get("generated_kind") == KEY_MAP_KIND and t["id"] not in served
+        for key in (
+            f"table:{t['id']}",
+            *(f"column:{t['id']}:{c['column_name']}" for c in t["columns"]),
+        )
+    ]
 
 
 def unlisted_columns(role: dict, tables: list[dict]) -> set[tuple[int, str]]:

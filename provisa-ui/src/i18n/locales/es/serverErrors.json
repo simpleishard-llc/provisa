@@ -1173,7 +1173,10 @@
       "mdm_mapping_withdrawn": "{{table}} está marcada como asignación de MDM y está retirada. Restáurela o quite la marca.",
       "unknown_text_type": "{{type}} no es un tipo de nombre encontrado en el texto.",
       "text_type_keyed": "La entidad {{entity}} tiene clave: solo su fuente autorizada le añade filas.",
-      "text_type_taken": "Los nombres de tipo {{type}} encontrados en el texto ya son registros de la entidad {{entity}}."
+      "text_type_taken": "Los nombres de tipo {{type}} encontrados en el texto ya son registros de la entidad {{entity}}.",
+      "bad_hub_size_limit": "Un límite de tamaño de fusión es un número entero de al menos 2 filas, no {{limit}}.",
+      "bad_held_decision": "Una fusión retenida se libera o se mantiene separada, no {{decision}}.",
+      "held_not_found": "{{entity}} no tiene ninguna fusión retenida {{key}} sobre la que usted pueda decidir."
     },
     "channel": {
       "already_invited": "{{invitee}} ya tiene una invitación a #{{channel}}",
@@ -1216,12 +1219,12 @@
     "agents": {
       "database_unavailable": "No se puede acceder al plano de control",
       "not_found": "No hay ningún agente llamado {{name}}",
+      "no_chat_page": "El agente {{name}} no tiene página de chat",
+      "name_taken": "No se guardó: {{reason}}",
       "invalid": "El agente no es válido: {{reason}}",
       "unknown_reference": "El agente nombra un elemento ({{kind}}) que no existe: {{names}}",
       "change_not_permitted": "Esto cambiaría el agente {{name}}: se necesita {{right}} en {{domains}}",
       "setting_refused": "El ajuste {{setting}} no se guardó: {{reason}}",
-      "no_chat_page": "El agente {{name}} no tiene página de chat",
-      "name_taken": "No se guardó: {{reason}}",
       "no_widget": "La página de {{name}} no tiene el bloque {{at}}",
       "no_source": "El bloque {{at}} de la página de {{name}} no lee filas de una fuente propia",
       "value_refused": "Se rechazó un valor de la página: {{reason}}",

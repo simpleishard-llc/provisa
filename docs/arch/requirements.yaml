@@ -5578,7 +5578,10 @@
     group. (Amended 2026-11-16, AN ENDPOINT READ WITHOUT ITS REQUIRED PARAMETER IS REFUSED, NEVER SKIPPED
     OR DROPPED:) Lead 2026-11-16, following REQ-1986''s parameter binding and the requirements audit of
     this day: an endpoint whose required path parameter is not given is refused with the catalogued binding
-    refusal; it is never skipped on a miss nor dropped as unmaterializable.'
+    refusal; it is never skipped on a miss nor dropped as unmaterializable. (Amended 2027-01-01, WHAT RENAMES
+    A KEPT ANSWER: recommended option, applied 2027-01-01.) A kept answer outlives a change of the model
+    that no build reads: its copy is named by the build stamp, not the model stamp. A change to an endpoint
+    or a connection still starts a new copy.'
   use_case: '[SUPERSEDED by REQ-845, 2026-10-03 -- the API cache is held in the engine''s own store on
     every engine, not in S3/Iceberg read through Trino. Kept here for history; do not implement against
     it.] S3/Iceberg materialization of GET operation results prevents repeated upstream REST calls and
@@ -22362,13 +22365,13 @@
     status: neutral
     rationale: ''
 - id: REQ-742
-  status: in-progress
+  status: complete
   group: 1. Access Governance & Security
   category: Security
   feature: row-security-and-masking-masking
   priority: MUST
   type: behavioral
-  description: Masking respects column type constraints. NULL masks are allowed only on nullable columns;
+  description: Masking respects column type constraints. A NULL mask is allowed on any column;
     regex and truncate masks validated for applicable types (regex on text, truncate on temporal). Validation
     enforced at config load time. (Amended 2026-11-20 by the maintainer. A NULL constant mask is allowed on a NOT NULL column, since a masked column is reported nullable to the readers it masks (REQ-2131).)
   use_case: Type-aware masking validation at config time prevents runtime errors and ensures masks produce
@@ -22376,6 +22379,7 @@
   code:
   - provisa/security/masking.py
   tests:
+  - tests/integration/test_null_mask_on_key_every_surface_e2e.py
   - tests/unit/test_masking_edge_cases.py
   - tests/unit/test_masking_pipeline.py
   since: 2026-06
@@ -22383,7 +22387,7 @@
 
     When config is loaded
 
-    Then validation rejects the rule (e.g., regex on integer, truncate on varchar, NULL on NOT NULL)
+    Then validation rejects the rule (e.g., regex on integer, truncate on varchar)
 
     '
   integration_test: not_required
@@ -50462,7 +50466,7 @@
   - REQ-1306
   - REQ-1477
 - id: REQ-1483
-  status: in-progress
+  status: complete
   since: 2026-08
   group: 12. Migration & Compatibility (Hasura)
   category: Hasura Migration
@@ -50471,7 +50475,7 @@
   type: behavioral
   description: 'The Hasura v2 and DDN converters (REQ-417, REQ-183) exist only as CLIs that read a project
     DIRECTORY and write a config file someone then loads, which puts a migration behind shell access to
-    the deployment. Admin -> Import Hasura Config runs the SAME parsers and mappers over an upload, gated
+    the deployment. Admin -> Migrations runs the SAME parsers and mappers over an upload, gated
     on org_settings because an org owns its own semantic layer. One staging module turns the single artifact
     an administrator actually has -- a zip of the project directory, the consolidated document export_metadata
     returns (bare or in its {resource_version, metadata} envelope), or a lone .hml -- into the directory-or-document
@@ -99678,12 +99682,19 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: glossary-tags-ontology-entity-resolution-quality
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-12-01. Merges are guarded against over-merging and every hub row explains itself. Exact
-    merges chain (A with B and B with C joins A with C), so a hub row that would grow past the entity''s size limit,
-    or would gather two values of one identifier kind from one domain, is held for a steward instead of merged and
-    listed on the Context Health page. Every hub row explains why each row belongs to it, naming the rule (identifier,
-    name, identity relationship, alias, surrogate), the evidence (the values and their sources) and the score, in
-    the UI, through the MCP entity tools and in the metadata exports.'
+  description: 'Maintainer 2026-12-01. Merges are guarded against over-merging and every hub row explains
+    itself. Exact merges chain (A with B and B with C joins A with C), so a hub row that would grow past
+    the entity''s size limit, or would gather two values of one identifier kind from one domain, is held
+    for a steward instead of merged and listed on the Context Health page. Every hub row explains why each
+    row belongs to it, naming the rule (identifier, name, identity relationship, alias, surrogate), the
+    evidence (the values and their sources) and the score, in the UI, through the MCP entity tools and in
+    the metadata exports. (Amended 2026-12-31, THE MERGE GUARDS AS BUILT: recommended options, applied 2026-12-31.)
+    An identifier merge is held when the group has more distinct values of a kind from one domain than any
+    single row there holds: one record''s own two emails do not count. A release never overrides the veto
+    of REQ-2373. The size limit is a setting of its own, "Merge size limit", 1000 by default and 2 at least,
+    not the block size limit. Held means none of the group merges. A decision takes effect at the next refresh.
+    A held merge is shown only to a steward who reaches every domain it gathers from and reads every value
+    of the entity unmasked; others see a count.'
   scenario: 'Given rows that chain through shared names into a hub row past the entity''s size limit
 
     When the entity is refreshed

@@ -3856,6 +3856,12 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
     _rt.sources_at = _stamps[_config_stamp.MODEL]
 
+    # REQ-2100, REQ-2267: what a schema build tells the engine's connectors of the env's code
+    # sources is the env's own (REQ-1529), and PROD's build told them PROD's alone.
+    from provisa.codesource.attach import prepare as _prepare_code_hosts
+
+    await _prepare_code_hosts(state)
+
     # --- Schema versioning ---
     next_schema_version()
 
@@ -4583,6 +4589,10 @@ async def _rebuild_schemas_impl(
             rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
         )
         state.masking_rules = held_masks
+        # REQ-2281 (amended 2026-12-20): no key map of two domains by values its reader is masked.
+        from provisa.entities.governance import without_masked_pairs
+
+        without_masked_pairs(tables, state.masking_rules, {})
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids

@@ -169,7 +169,7 @@ def generate_jsonapi_openapi_spec(
         to_physical, physical_to_gql = scalar_name_maps(
             surface.context, table_id, attribute_fields(schema, surface.context, field_name)
         )
-        id_columns = resource_id_columns(surface.context, table_id, physical_to_gql)
+        id_columns = resource_id_columns(surface.context, table_id, physical_to_gql, state, role_id)
         columns: list[tuple[str, dict[str, Any], str]] = [
             (
                 physical,

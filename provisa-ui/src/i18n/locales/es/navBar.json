@@ -48,10 +48,11 @@
     "itemAuthentication": "Autenticación",
     "itemAiModels": "Modelos de IA",
     "itemPackageRegistries": "Registros de paquetes",
-    "itemImport": "Importar",
+    "itemMigrations": "Migraciones",
     "itemTags": "Etiquetas",
     "itemClassificationKinds": "Clasificación",
     "itemDataProducts": "Productos",
+    "itemAgents": "Agentes",
     "itemReports": "Informes",
     "itemGlossary": "Glosario",
     "itemObservability": "Observabilidad",
@@ -85,8 +86,8 @@
     "itemContextHealth": "Estado del contexto",
     "itemDocuments": "Documentos",
     "itemContextSync": "Sincronización del contexto",
-    "itemEntities": "Entidades",
     "itemSearch": "Búsqueda",
+    "itemEntities": "Entidades",
     "listNarrow": "Estrechar la lista",
     "listWiden": "Ensanchar la lista",
     "clusterLanguages": "Lenguajes de consulta",
@@ -109,7 +110,6 @@
     "shortContainerRegistries": "Contenedor",
     "shortObservability": "Telemetría",
     "shortPlatformObservability": "Telemetría plataf.",
-    "shortRequests": "Solicitudes",
-    "itemAgents": "Agentes"
+    "shortRequests": "Solicitudes"
   }
 }

@@ -258,6 +258,7 @@ async def _kept(
     from provisa.pgwire._pipeline import recorded_as_cut
     from provisa.pgwire.served_plan import tables_read
     from provisa.transpiler.router import Route
+    from provisa.transpiler.transpile import Lowered
 
     plan, rows, translation = read.plan, read.rows, read.translation
     _check_plan(plan, rows, translation, state)
@@ -274,7 +275,10 @@ async def _kept(
         given,
         names,
         secured=caller.secured,
-        engine=state.federation_engine if plan.route == Route.ENGINE else None,
+        # REQ-2404: an engine's as its read pool runs it (PgFederationRuntime.lent_read).
+        lowered=Lowered(plan.physical_tree, state.federation_engine.dialect)
+        if plan.route == Route.ENGINE
+        else None,
     )
     limit = None
     if plan.row_limit is not None:

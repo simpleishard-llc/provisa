@@ -378,7 +378,7 @@ Once registered, tables appear in the GraphQL schema and are queryable like any 
 
 ### Hasura / DDN Import
 
-Convert an existing Hasura v2 or Hasura DDN project into Provisa config through the admin UI or API, without anything landing until you approve it.
+Convert an existing Hasura v2 or Hasura DDN project into Provisa config through the admin UI (Admin → Migrations) or API, without anything landing until you approve it.
 
 ```http
 POST /admin/import/hasura/preview
