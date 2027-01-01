@@ -1479,12 +1479,15 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         ensure_endpoint_for_discovery(source)
 
     def introspect_tables(self, source: Any, schema_name: str) -> list[str]:
-        """The tables of one schema of the source's remote database (see introspect_schemas)."""
+        """The tables of one schema of the source's remote database (see introspect_schemas), those
+        a statement may read."""
+        from provisa.federation.pgwire_replica import tables_inside
+
         self._require_discovery_ready(source)
         alias = self._attached_alias(source)
         if alias is None:
             return []
-        return self._listing(lambda: self._tables_of(alias, schema_name))
+        return tables_inside(source, self._listing(lambda: self._tables_of(alias, schema_name)))
 
     def _tables_of(self, alias: str, schema_name: str) -> list[str]:
         cur = open_cursor(self._con)
@@ -2168,6 +2171,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         the engine's metadata view (attach the source, DESCRIBE the physical relation).
         Returns {column_name: duckdb_type_name}. This is the DuckDB implementation of
         the engine-introspection seam (REQ-825/840); callers reach it via EngineRuntime."""
+        from provisa.federation.pgwire_replica import asked_read_of
+
         self.attach_source(source)
         # REQ-899: a ClickHouse table has no view at its physical name — DESCRIBE its HTTP read.
         read = exp.select(exp.Star()).from_(self._phys_table(source))
@@ -2182,23 +2187,24 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         with self._catalog_gate.read():
             cur = self._open_cursor(live_http=live_http)
             try:
-                res = cur.execute(_duck_sql(exp.Describe(this=target)))
-                # DESCRIBE rows: (column_name, column_type, null, key, default, extra)
-                return columns_from_describe(res.fetchall())
+                with asked_read_of(source):  # REQ-788: a file's columns are what it names
+                    res = cur.execute(_duck_sql(exp.Describe(this=target)))
+                    # DESCRIBE rows: (column_name, column_type, null, key, default, extra)
+                    described = res.fetchall()
+                return columns_from_describe(described)
             finally:
                 self._close_cursor(cur)
 
     def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
         """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
-        from provisa.federation.pgwire_replica import refuse_read_of
+        from provisa.federation.pgwire_replica import asked_read_of
 
         self.attach_source(source)
         with self._catalog_gate.read():
             cur = self._open_cursor(live_http=False)
             try:
-                refuse_read_of(source)  # REQ-788: this read passes no terminal, which would ask
-                rows = cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
-                refuse_read_of(source)
+                with asked_read_of(source):  # REQ-788: no terminal asks for this read
+                    rows = cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
                 return rows
             finally:
                 self._close_cursor(cur)

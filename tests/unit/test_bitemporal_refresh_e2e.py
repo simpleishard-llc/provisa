@@ -17,13 +17,14 @@ import duckdb
 from types import SimpleNamespace
 
 import pytest
+from sqlglot import exp
 
 from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 
 from provisa.executor.result import QueryResult
 from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of
 from provisa.mv.models import MVDefinition
-from provisa.mv.refresh import _target_ref, refresh_mv
+from provisa.mv.refresh import _target_ref, apply_bitemporal_append, refresh_mv
 from provisa.mv.registry import MVRegistry
 
 
@@ -130,3 +131,99 @@ async def test_refresh_mv_bitemporal_delta_handles_deletion_as_tombstone():
     target = _target_ref(mv)
     ops = con.execute(f'SELECT DISTINCT "sys_op" FROM {target}').fetchall()
     assert ("delete",) in ops
+
+
+class _ReadsFiles(DuckEngine):
+    """Reads ``base`` from files: once ``moved``, the terminal refuses a statement that has read it,
+    as it asks of the files again after the statement has run (REQ-788)."""
+
+    moved = False
+    #: Run once, as the next statement that reads ``base`` has.
+    beside = None
+
+    def reads_files(self, tree, _authorization) -> bool:
+        return any(table.name == "base" for table in tree.find_all(exp.Table))
+
+    async def execute_engine(self, statement, *a, **k) -> QueryResult:
+        answered = await super().execute_engine(statement, *a, **k)
+        wrote = isinstance(statement.lowered, exp.Insert | exp.Create)
+        if self.moved and wrote and self.reads_files(statement.lowered, None):
+            raise RuntimeError("a file was replaced as it was read")
+        if self.beside is not None and wrote and self.reads_files(statement.lowered, None):
+            run, self.beside = self.beside, None
+            await run()
+        return answered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "append"),
+    [
+        ("snapshot", "refresh"),
+        ("delta", "refresh"),
+        ("snapshot", "event loop"),
+        ("delta", "event loop"),
+        (None, "refresh"),  # the event loop appends to a history alone
+    ],
+)
+async def test_rows_refused_once_read_reach_no_view(mode, append):
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE base (id INTEGER, region VARCHAR, amount INTEGER)")
+    engine, registry = _ReadsFiles(con), MVRegistry()
+    mv = _mv(mode or "snapshot")
+    if mode is None:
+        mv.bitemporal = None
+    registry.register(mv)
+
+    async def _build() -> None:
+        if append == "refresh":
+            await _refresh(engine, mv, registry)
+        else:
+            await apply_bitemporal_append(engine, mv, registry)
+
+    def _held() -> list[tuple]:
+        return con.execute(f"SELECT id, amount FROM {_target_ref(mv)} ORDER BY ALL").fetchall()
+
+    con.execute("INSERT INTO base VALUES (1,'west',10)")
+    await _build()
+    assert _held() == [(1, 10)]
+
+    built = (mv.built, mv.settled, mv.recorded)
+    con.execute("UPDATE base SET amount = 777")
+    engine.moved = True
+    if append == "refresh":
+        await _build()
+        assert mv.last_error == "a file was replaced as it was read"
+    else:
+        with pytest.raises(RuntimeError, match="replaced as it was read"):
+            await _build()
+    assert _held() == [(1, 10)]
+    assert (mv.built, mv.settled, mv.recorded) == built  # the rows stored are still the view's
+    stored = con.execute("SELECT count(*) FROM duckdb_tables() WHERE schema_name = 'mvs'")
+    assert stored.fetchone() == (1,)  # nothing is left beside the view's table
+
+    con.execute("UPDATE base SET amount = 20")
+    engine.moved = False
+    await _build()
+    assert (1, 777) not in _held() and (1, 20) in _held()
+
+
+@pytest.mark.asyncio
+async def test_a_build_takes_no_row_of_another_that_runs_beside_it():
+    con = duckdb.connect(":memory:")
+    con.execute("CREATE TABLE base (id INTEGER, region VARCHAR, amount INTEGER)")
+    con.execute("INSERT INTO base VALUES (1,'west',10)")
+    engine, registry, mv = _ReadsFiles(con), MVRegistry(), _mv("snapshot")
+    registry.register(mv)
+
+    async def _another() -> None:
+        con.execute("UPDATE base SET amount = 777")
+        engine.moved = True
+        with pytest.raises(RuntimeError, match="replaced as it was read"):
+            await apply_bitemporal_append(engine, mv, registry)
+        engine.moved = False
+
+    engine.beside = _another
+    await apply_bitemporal_append(engine, mv, registry)
+    held = con.execute(f"SELECT id, amount FROM {_target_ref(mv)}").fetchall()
+    assert held == [(1, 10)]

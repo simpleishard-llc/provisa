@@ -802,6 +802,9 @@ async def test_the_adapter_is_asked_for_a_schemas_columns_in_one_statement(monke
         pr, "listening_endpoint", lambda source: pr.PortPair(5440, "127.0.0.1", 5540)
     )
     monkeypatch.setattr(pr, "_pg_connect", _connect)
+    # What the source's running server says of its tables: none is reached through a link out.
+    running = SimpleNamespace(tables_inside=lambda names: names)
+    monkeypatch.setattr(pr, "_served_by", lambda _source_id: running)
     columns = await pr.schema_columns(SimpleNamespace(id="test", type="files"), "sec")
 
     assert columns == {"filings": ["cik", "form"], "financial_facts": ["cik"]}
