@@ -6553,3 +6553,14 @@ def test_no_workflow_or_action_keeps_image_layers_in_the_actions_cache():
         for line in _gha_layer_caches(path.read_text())
     ]
     assert found == []
+
+
+def test_the_type_check_states_its_heap():
+    """Lint run 52962630879 (main, c3ac19bf87) ended in exit 250: Node's default heap on the runner
+    is 4 GB and pyright ran out of it, with no type error. The step names a larger limit."""
+    steps = [step for _, step in _steps() if (step.get("run") or "").strip() == "uv run pyright"]
+    assert len(steps) == 1
+    options = (steps[0].get("env") or {}).get("NODE_OPTIONS", "")
+    limit = re.search(r"--max-old-space-size=(\d+)", options)
+    assert limit is not None, f"NODE_OPTIONS of the pyright step: {options!r}"
+    assert int(limit[1]) >= 6144
