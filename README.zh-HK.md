@@ -212,9 +212,9 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 
 ### 關係治理 {: #relationship-governance }
 
-在 SQL 中，JOIN 條件必須與資料表之間已註冊並獲批准的關係相符，未獲批准的聯結會被拒絕。每個關係都帶有易讀的原因及描述，向人及自主代理說明這條路徑為何存在。這是治理政策，不是硬性的安全邊界。無論聯結是甚麼形狀，第 2 至第 5 層都照樣生效，所以刻意繞行亦不會暴露角色用兩個獨立查詢拿不到的任何東西，而且每次嘗試都會記入日誌以供稽核。
+在 SQL 中，JOIN 條件必須與資料表之間已註冊並獲批准的關係相符，未獲批准的聯結會被拒絕。每個關係都帶有易讀的原因及描述，向人及 AI 說明這條路徑為何存在。這是治理政策，不是硬性的安全邊界。無論聯結是甚麼形狀，第 2 至第 5 層都照樣生效，所以刻意繞行亦不會暴露角色用兩個獨立查詢拿不到的任何東西，而且每次嘗試都會記入日誌以供稽核。
 
-無效的聯結永遠不會在您的數據上執行。角色預設受治理，要退出，就要有意把 `ignore_relationships` 權限授予您信任的角色。代理的 OAuth 權杖對應到一個角色，所以代理得到的層與人相同。帶情境層的數據目錄告訴代理它應該做甚麼；Provisa 強制規定它能做甚麼。
+無效的聯結永遠不會在您的數據上執行。角色預設受治理，要退出，就要有意把 `ignore_relationships` 權限授予您信任的角色。AI 用戶端的 OAuth 權杖對應到一個角色，所以它得到的層與人相同。帶情境層的數據目錄告訴 AI 它應該做甚麼；Provisa 強制規定它能做甚麼。
 
 ---
 
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-額外套件會加入功能：`provisa[vector]` 加入本機嵌入模型所依賴的程式庫（目錄搜尋、參考資料庫），`provisa[demo]` 加入示範的資料品質掃描所執行的檢查器。在 Linux 上，請在含有 `vector` 的安裝中加入 `--extra-index-url https://download.pytorch.org/whl/cpu`，以取得純 CPU 版的 torch。`provisa run --demo` 在連接埠 8000 啟動 API，在連接埠 3000 啟動 UI，部署隨附的寵物店示範並開啟你的瀏覽器。對它執行第一個查詢：
+Provisa 在 Python 3.12 上執行。額外套件會加入功能：`provisa[vector]` 加入本機嵌入模型所依賴的程式庫（目錄搜尋、參考資料庫），`provisa[demo]` 加入示範的資料品質掃描所執行的檢查器。在 Linux 上，請在含有 `vector` 的安裝中加入 `--extra-index-url https://download.pytorch.org/whl/cpu`，以取得純 CPU 版的 torch。`provisa run --demo` 在連接埠 8000 啟動 API，在連接埠 3000 啟動 UI，部署隨附的寵物店示範並開啟你的瀏覽器。對它執行第一個查詢：
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \
@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 下載 [provisa-jdbc.jar](https://provisa.dev/dl/jdbc)（一律為最新版本），並把它加入你的 BI 工具驅動程式路徑。
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+URL 中寫的是 API 的連接埠，驅動程式在該連接埠登入。`flight_port` 是 Arrow Flight 連接埠，結果從該連接埠串流傳回。使用 https 位址時，兩個連線都使用 TLS。
 
 使用您的 Provisa 使用者名稱及密碼進行認證，伺服器會為您指派角色。
 

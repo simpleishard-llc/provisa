@@ -45,6 +45,7 @@ SUBMODULES = (
     "mysqlexec",
     "sqliteexec",
     "freshness",
+    "graph",
     "runtime",
     "trace",
 )

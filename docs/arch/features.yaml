@@ -89,8 +89,10 @@
   - id: semantic-model-tables-and-columns
     text: Registered tables and views are queryable under the user's own rights, with no separate governance
       mode. You pick which columns to publish, mark primary keys, including composite ones, and declare
-      unique constraints. Columns can pull values out of JSON with a path, and nested fields can be promoted
-      to real columns. Path columns are computed and read-only.
+      unique constraints. Columns can pull values out of JSON with a path, and nested fields can be
+      promoted to real columns. Path columns are computed and read-only. A computed column is an
+      expression over the other columns of its row, written once on the table and read by name in SQL.
+      It follows the masks of the columns it uses.
   - id: semantic-model-relationships
     text: Relationships describe how tables join, and they turn into nested fields in GraphQL and joins
       elsewhere. Provisa proposes candidates from foreign keys and ranks them by how much evidence backs
@@ -294,8 +296,9 @@
   - id: commands-and-functions-sql-commands
     text: A command can also be implemented by a Provisa SQL statement with typed arguments, including
       MongoDB aggregation pipelines. Commands can be called inline within a larger SQL statement, take
-      bind parameters and column references as arguments, and appear in every protocol that lists registered
-      commands.
+      bind parameters and column references as arguments, and appear in every protocol that lists
+      registered commands. An agent is a command as well, so SQL, Cypher, GraphQL, REST and MCP can put
+      a question to it and read one of its results as rows.
   - id: commands-and-functions-command-admin
     text: The Commands page lists everything registered, grouped by type, with a form to add one and a
       Test button that runs it with sample arguments and shows the result with the governance applied.
@@ -573,21 +576,24 @@
   - id: cypher-and-graph-analytics-translation
     text: A large part of Cypher is supported, including optional matches, subqueries, comprehensions,
       map projections, CASE, UNWIND and label alternation. Each construct is translated into semantic
-      SQL, so the same governance applies as for SQL. Relationships exist as joins between tables, which
-      means they carry no stored properties.
+      SQL, so the same governance applies as for SQL. A relationship is a join between tables. One that
+      passes through a junction table has that table's other columns as its properties.
   - id: cypher-and-graph-analytics-paths
     text: Path queries cover shortest paths and variable-length patterns, which compile to recursive queries
-      with a maximum number of hops. When several schema paths are equally short, all of them come back.
+      with a maximum number of hops. A shortest path is the shortest the data holds for each pair of ends.
       A path variable returns its nodes and edges, and length(p) gives the hop count.
   - id: cypher-and-graph-analytics-graph-results
     text: Returning a node, a relationship or a path produces a graph object with stable ids and properties,
       so a graph tool can draw it directly. Returning a whole domain gives every node it holds. Scalar
       columns stay plain values.
   - id: cypher-and-graph-analytics-writes
-    text: CREATE, SET and DELETE write to tables through the same write pipeline as SQL, so access rules,
-      row filters and write permissions all apply. A label must already exist in the model, and only sources
-      that accept writes can be written to. Relationships cannot be written, and DETACH DELETE is refused.
-      The result reports the rows affected.
+    text: CREATE, SET, MERGE and DELETE on rows of the model write to the source through the same write
+      pipeline as SQL, so access rules, row filters and write permissions all apply. A relationship
+      stored in a junction table can be created, changed and deleted too. Anything the model does not
+      have, such as a new label, an extra property or a relationship of your own, is kept in your graph
+      session. Only you see it there, beside the model's data in the same query, and you can save the
+      session as a Cypher script and run it again later. The result reports what was created, set and
+      deleted.
   - id: cypher-and-graph-analytics-analytics
     text: Centrality and community algorithms, PageRank, betweenness, Louvain and Leiden among them, are
       called from Cypher under their Neo4j Graph Data Science names, over a named graph projected from
@@ -697,9 +703,10 @@
   audience: consumer
   paragraphs:
   - id: arrow-flight-server
-    text: Provisa runs an Arrow Flight server for high-throughput consumers. Results stream batch by batch,
-      so the full result never sits in memory, and every governance rule applies. Engines that cannot
-      produce Arrow natively are adapted by a generic row-to-Arrow converter.
+    text: Provisa runs an Arrow Flight server for high-throughput consumers. Every governance rule applies.
+      Most results stream batch by batch, so a large one does not have to fit in the server's memory.
+      A few, such as a GraphQL query answered straight from one source, are read whole first. Engines
+      that cannot produce Arrow natively are adapted by a generic row-to-Arrow converter.
   - id: arrow-flight-sql
     text: The same server speaks Arrow Flight SQL, so a standard Flight SQL client such as the ADBC Flight
       SQL driver connects without a Provisa-specific client. It serves statements, prepared statements
@@ -709,8 +716,9 @@
       same governed SQL pipeline as every other transport, and the catalog lists what pgwire lists to that
       role. Results against the ADBC driver validation suite are on the Arrow Flight SQL conformance page.
   - id: arrow-flight-trino-route
-    text: When Trino is the engine, the Flight route goes through a Flight SQL proxy. If the proxy is
-      unavailable the request fails, and Provisa does not quietly fall back to another route.
+    text: When Trino is the engine, its query results reach Provisa through a Flight SQL proxy. If the
+      proxy can't be reached, Provisa retries for a limited time and then the request fails. It does
+      not fall back to another route.
   - id: arrow-flight-adbc
     text: ADBC clients connect to the Flight server, on a default port that can be changed. This gives
       Python and other ADBC users columnar results without converting from rows.
@@ -744,9 +752,11 @@
       to approve, but never creates one itself. An optional tool exposes an external decision-evaluation
       service when its key is configured, and AI clients can run Cypher under the caller's role.
   - id: mcp-server-connect
-    text: The desktop build turns on a local MCP server, bound to loopback. The Explore page gives a copy-ready
-      Claude Desktop configuration with a connect URL that is aware of proxies, and the bundled bridge
-      needs no Node install. The local connector speaks plain HTTP, with optional TLS for public deployments.
+    text: The desktop build turns on a local MCP server, bound to loopback. The Explore page gives a
+      copy-ready Claude Desktop configuration with a connect URL that is aware of proxies, and the
+      bundled bridge needs no Node install. The local connector speaks plain HTTP, with optional TLS for
+      public deployments. Each agent you define has its own address on the same server, which gives a
+      client that agent's instructions, skills and domains.
   - id: mcp-server-identity
     text: Remote bearer tokens map to Provisa roles. Every tool call is scoped to the capabilities of the
       identity behind it, so an AI client can never do more than that person could. A remote client names only
@@ -867,10 +877,7 @@
       refresh of any one view is coordinated so two instances do not rebuild it at once.'
   - id: replicas-and-freshness-moving-data
     text: Some sources, such as files, SharePoint and Splunk, are reached through a bundled connector
-      that Provisa fetches on demand and runs for you, then replicates into the engine's store. You can
-      also copy or move a registered table to another source with an ordinary CREATE TABLE AS statement.
-      The copy reads through the governed pipeline as the organization's administrator, so row rules and
-      masks apply as they would to any read.
+      that Provisa fetches on demand and runs for you, then replicates into the engine's store.
 - id: response-caching
   name: Response caching
   section: Run it fast and fresh
@@ -1049,9 +1056,11 @@
       security, review creation requests and read reports. What a person sees depends on the roles they
       hold. Destructive actions ask for confirmation and say what will happen, and the test tools show
       the effect of row filters, hidden columns and schema scope as the role would see them. When the
-      deployment stops answering, the whole application says so in one place, and a query waiting for
-      a stopped engine to start tells you that. A user without the right to create something can file
-      a request that an administrator approves or rejects with a reason.'
+      deployment stops answering, the whole application says so in one place, and a query waiting for a
+      stopped engine to start tells you that. A user without the right to create something can file a
+      request that an administrator approves or rejects with a reason. The Admin Dashboard opens with
+      what needs fixing, then shows whether each component is up, how large the model is, and how
+      queries, cache hits and response times compare with the period before.'
   - id: admin-console-settings
     text: Platform settings are edited in the console and persisted to the control plane. You can download
       and upload the configuration, or turn on live export that shows exactly what has changed since startup.
@@ -1090,7 +1099,9 @@
     text: Each way to query Provisa has a page in the browser. The gRPC explorer runs calls against the
       per-role service, the JSON:API explorer composes requests, and the OpenAPI page serves Swagger UI
       against a spec generated for your role. GraphiQL includes a view of the compiled, governed SQL.
-      The explorers sit outside the form and detail-panel conventions of the rest of the console.
+      The explorers sit outside the form and detail-panel conventions of the rest of the console. On the
+      SQL page, a Canvas shows the statement as tables and joins. Select two or more tables and ask how
+      they connect, and it lists the routes between them in plain words for you to preview and add.
   - id: explorers-results-grid
     text: Results from the SQL explorer, reports, and table or view previews share one grid. It sorts,
       filters per column, and groups by several levels. Previews are paged on the server, so the governed
@@ -1116,11 +1127,13 @@
   audience: consumer
   paragraphs:
   - id: chat-assistant-panel
-    text: Polly, the chat assistant, lives in a panel docked beside whatever page you are on, and she
-      knows which page that is without being told. The panel suggests questions when it opens empty, accepts
+    text: Polly, the chat assistant, lives in a panel docked beside whatever page you are on, and she knows
+      which page that is without being told. The panel suggests questions when it opens empty, accepts
       voice input through the browser, and checks that a model is configured before it opens. Messages
       can be copied, the conversation can be cleared, and while she works the panel shows each tool call
-      as a badge with a spinner.
+      as a badge with a spinner. You can also ask her from where you are working. Select SQL in the
+      editor and she answers in a box beneath it, and she changes your text only when you choose to
+      replace or insert. A question can be retried, or edited and sent again.
   - id: chat-assistant-choices
     text: 'When Polly needs a decision from you, she shows a choice widget in the panel: yes or no, one
       of several, or several of many, with a free-text option for anything else. Questions and answers
@@ -1135,10 +1148,12 @@
       or table, create data products, metrics and glossary terms, and build a query and open it in the
       right explorer with the query filled in. Everything she does runs with the signed-in person's own
       roles and capabilities, so she can never do more than you could. Admin pages refresh on their own
-      after she changes something. A row rule or a mask applies to every read she makes after it changes.
-      Rows she already showed you earlier in a conversation, while you were allowed to read them, stay in
-      that conversation, and a later turn can quote them or act on them. To apply a tightened rule to
-      everything, start a new conversation.
+      after she changes something. A row rule or a mask applies to every read she makes after it
+      changes. Rows she already showed you earlier in a conversation, while you were allowed to read
+      them, stay in that conversation, and a later turn can quote them or act on them. To apply a
+      tightened rule to everything, start a new conversation. A query in one of her answers opens in its
+      own editor, or goes in at the cursor of the editor you have open. Under an answer she offers next
+      steps, such as charting the rows or saving the query as a view.
 - id: product-tour-and-demos
   name: Product tour and named demos
   section: Workspace

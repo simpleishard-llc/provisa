@@ -15,9 +15,10 @@ org schema dropped, temp config removed) so the shared PG is left exactly as fou
 
 from __future__ import annotations
 
+import json
 import os
-import socket
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -429,6 +430,43 @@ class IsolatedServer:
                 time.sleep(1)
         self.stop_process()
         raise RuntimeError(f"isolated server {label} port never bound")
+
+    def await_first_builds(self, *, role: str = "org_admin", timeout: float = 600.0) -> None:
+        """Build every enabled materialized view never built, as a demo's setup refreshes one: it
+        is read from its stored rows alone, so until then a read of it is refused (REQ-1922). One
+        that fails is asked for again, as a view over another not built yet needs; one never built
+        by the deadline raises, with what it last failed on."""
+        deadline = time.monotonic() + timeout
+
+        def ask(query: str, **variables: str) -> dict:
+            request = urllib.request.Request(
+                f"{self.base_url}/admin/graphql",
+                data=json.dumps({"query": query, "variables": variables}).encode(),
+                headers={"Content-Type": "application/json", "X-Provisa-Role": role},
+            )
+            left = max(1.0, deadline - time.monotonic())
+            with urllib.request.urlopen(request, timeout=left) as resp:
+                body = json.loads(resp.read())
+            assert not body.get("errors"), body
+            return body["data"]
+
+        while True:
+            views = ask("{ mvList { id enabled lastRefreshAt lastError } }")["mvList"]
+            waiting = [v for v in views if v["enabled"] and v["lastRefreshAt"] is None]
+            if not waiting:
+                return
+            if time.monotonic() >= deadline:
+                failed = {v["id"]: v["lastError"] for v in waiting if v["lastError"]}
+                raise RuntimeError(
+                    f"no first build of {[v['id'] for v in waiting]}: {failed or 'timed out'}\n"
+                    f"{self.dump_stderr_debug()[-20000:]}"
+                )
+            for view in waiting:
+                ask(
+                    "mutation ($id: String!) { refreshMv(mvId: $id) { success message } }",
+                    id=view["id"],
+                )
+            time.sleep(1)
 
     def dump_stderr_debug(self) -> str:
         if self._stderr_file is None:

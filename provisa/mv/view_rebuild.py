@@ -20,15 +20,19 @@ build of the definition of now has finished, and that build starts at once
 What stored rows are of is known from the build that ended in this process, else from the region's
 record (``mv_build_state``), which another worker, or this one before it restarted, wrote
 (:func:`settle`). Rows nothing says the definition of -- a table left by a deleted view of the same
-name -- are nobody's, and the read is refused."""
+name -- are nobody's, and the read is refused.
 
-# Requirements: REQ-2131, REQ-2249, REQ-1162, REQ-1922
+A view that is only out of date is answered from the rows it holds, and that read starts its rebuild
+in the background (:func:`rebuild_stale`): a read of a materialized view never reads its inputs."""
+
+# Requirements: REQ-2131, REQ-2249, REQ-1162, REQ-1922, REQ-860, REQ-2224
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
 import threading
+import time
 from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -52,6 +56,19 @@ class ViewBeingRebuilt(ReadRefused):
         super().__init__(
             f"the view {view!r} is being rebuilt: it, or a view it reads, was defined otherwise "
             "since its rows were built; it can be read once that rebuild has finished"
+        )
+        self.params = {"view": view}
+
+
+class ViewNotBuilt(ReadRefused):
+    """A view read from its stored rows alone that has never been built (REQ-1922)."""
+
+    code = "data.view_not_built"
+
+    def __init__(self, view: str) -> None:
+        super().__init__(
+            f"the view {view!r} has not been built yet; it can be read once its first build has "
+            "finished"
         )
         self.params = {"view": view}
 
@@ -215,8 +232,66 @@ async def refuse_redefined(
         return
     left = await settle(state, [by_view[view] for view in sorted(read)])
     if left and building is None:
+        # REQ-2224: one never built whose own setting is to answer no rows is read as empty.
+        empty = await _answers_no_rows(state, left)
+        left = [mv for mv in left if mv.id not in empty]
+    if left and building is None:
+        await build_first(state, left)
         assert left[0].view is not None
-        raise ViewBeingRebuilt(view_table(left[0].view))
+        named = view_table(left[0].view)
+        raise ViewNotBuilt(named) if _never_built(left[0]) else ViewBeingRebuilt(named)
+
+
+def _never_built(mv: "MVDefinition") -> bool:
+    """Whether neither this process nor the region's record knows a build of ``mv``, once settled."""
+    return mv.built is None and mv.recorded is None
+
+
+async def built_here_never(state: Any, mv_id: str) -> bool:
+    """Whether ``mv_id`` is a registered view this region builds that no build of it has finished,
+    by this process or the region's record."""
+    from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+
+    mv = state.mv_registry.get(mv_id)
+    if mv is None or not builds_here(mv.region):
+        return False
+    return bool(await settle(state, [mv])) and _never_built(mv)
+
+
+async def _answers_no_rows(state: Any, mvs: Collection["MVDefinition"]) -> dict[str, Any]:
+    """Those of ``mvs`` built here, never built, whose table says a read then answers no rows
+    (``Table.read_wait``, REQ-2224): each one's registered table, by the view's build id."""
+    from provisa.core.models import READ_WAIT_NO_ROWS  # noqa: PLC0415
+    from provisa.federation.registry_view import registered_tables  # noqa: PLC0415
+    from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+
+    unbuilt = {
+        (mv.view_schema, mv.view_table): mv.id
+        for mv in mvs
+        if _never_built(mv) and mv.view is not None and builds_here(mv.region)
+    }
+    if not unbuilt:
+        return {}
+    return {
+        unbuilt[(t.schema_name, t.table_name)]: t
+        for t in await registered_tables(state)
+        if (t.schema_name, t.table_name) in unbuilt and t.read_wait == READ_WAIT_NO_ROWS
+    }
+
+
+async def no_rows_yet(state: Any, mvs: Collection["MVDefinition"]) -> dict[str, Any]:
+    """REQ-2224: the columns (name, type) of each of ``mvs`` a read answers as empty, by the name
+    of its stored table (``query_residency.NoRows``)."""
+    from provisa.federation.residency import declared_columns  # noqa: PLC0415
+
+    by_id = {mv.id: mv for mv in mvs}
+    out: dict[str, Any] = {}
+    for mv_id, table in (await _answers_no_rows(state, mvs)).items():
+        columns = declared_columns(table, state.federation_engine.dialect)
+        if columns is None:
+            raise ViewNotBuilt(table.table_name)  # its columns are not known before its build
+        out[by_id[mv_id].stored_table().name] = columns
+    return out
 
 
 # --- the rebuild ----------------------------------------------------------------------------------
@@ -329,6 +404,139 @@ async def _take_recorded(state: Any, mv: "MVDefinition") -> bool:
         return False  # defined otherwise, or built again, since
     state.mv_registry.restore(mv.id, build)
     return True
+
+
+# --- a view that is out of date -------------------------------------------------------------------
+
+#: The rebuilds reads asked for that have not ended, by registry and view.
+_ASKED: set[tuple[int, str]] = set()
+#: The failures in a row of the rebuilds reads asked for, and when the last was, the same way: one
+#: is asked for again after its retry wait (REQ-1915), never by every read meanwhile.
+_FAILED: dict[tuple[int, str], tuple[int, float]] = {}
+
+
+def _out_of_date(mv: "MVDefinition", now: float) -> bool:
+    """Whether a read of ``mv``'s stored rows asks for its rebuild: they are past the view's TTL,
+    marked stale by a change of an input, or not there yet. Not one switched off, nor one whose
+    builds are versions on a schedule of their own (a calendar's windows, a bitemporal log): a read
+    adds none."""
+    from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+    from provisa.mv.models import MVStatus  # noqa: PLC0415
+
+    return (
+        mv.enabled
+        and mv.status in (MVStatus.FRESH, MVStatus.STALE)
+        and mv.calendar is None
+        and mv.bitemporal is None
+        and not mv.is_fresh_at(now)
+        and builds_here(mv.region)
+    )
+
+
+def rebuild_stale(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
+    """REQ-860: start the rebuild of each of ``mvs``, the views a statement reads the stored rows
+    of, that is out of date, on a background worker. The read does not wait for it. The ids of
+    those started: one under way is not started again, and one that failed waits its retry wait."""
+    from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
+
+    asked = _asked_now(state, mvs)
+    for key in asked:
+        spawn_background(_rebuild_asked(state, key), name=f"stale: build of {key[1]}")
+    return [mv_id for _, mv_id in asked]
+
+
+async def build_first(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
+    """Start the first build of each of ``mvs`` never built, which a read was refused or answered
+    empty for, and before it those of the views it reads that were never built either: one worker
+    builds them in turn. The ids of those started, as :func:`rebuild_stale` starts them."""
+    from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
+    from provisa.mv.view_read import views_below  # noqa: PLC0415
+
+    first = {mv.id: mv for mv in mvs if _never_built(mv)}
+    if not first:
+        return []
+    below = set().union(*views_below(list(first.values()), state).values())
+    unsettled = [mv for mv in _awaiting(state) if mv.view in below and mv.id not in first]
+    first |= {mv.id: mv for mv in await settle(state, unsettled) if _never_built(mv)}
+    asked = _asked_now(state, _inputs_first(list(first.values()), state))
+    if not asked:
+        return []
+    started = [mv_id for _, mv_id in asked]
+
+    async def in_turn() -> None:
+        try:
+            for key in asked:
+                await _rebuild_asked(state, key)
+        finally:
+            with _RUNNING_LOCK:
+                _ASKED.difference_update(asked)
+
+    spawn_background(in_turn(), name=f"first: build of {', '.join(started)}")
+    return started
+
+
+def _asked_now(state: Any, mvs: Iterable["MVDefinition"]) -> list[tuple[int, str]]:
+    """Those of ``mvs`` whose rebuild is this read's to start, noted as asked for (``_ASKED``)."""
+    from provisa.federation.replica_state import retry_policy  # noqa: PLC0415
+
+    now = time.time()
+    asked: list[tuple[int, str]] = []
+    for mv in mvs:
+        if not _out_of_date(mv, now):
+            continue
+        key = (id(state.mv_registry), mv.id)
+        with _RUNNING_LOCK:
+            if key in _ASKED or key in _RUNNING:
+                continue
+            failed = _FAILED.get(key)
+            if failed is not None and now < failed[1] + retry_policy().wait(failed[0]):
+                continue
+            _ASKED.add(key)
+        asked.append(key)
+    return asked
+
+
+async def _rebuild_asked(state: Any, key: tuple[int, str]) -> None:
+    """The rebuild a read asked for (:func:`rebuild_stale`). Rows another worker of the region has
+    built since are taken in its place, and its build under way is waited for."""
+    from provisa.mv.coordination import wait_for_claim  # noqa: PLC0415
+
+    mv_id = key[1]
+    try:
+        mv = state.mv_registry.get(mv_id)
+        if mv is None or await _taken_newer(state, mv):
+            return
+        before = mv.last_refresh_at
+        await rebuild(state, mv_id)
+        mv = state.mv_registry.get(mv_id)
+        if mv is None:
+            return
+        if mv.last_error is None and mv.last_refresh_at == before and mv.consistency == "shared":
+            await wait_for_claim(state.tenant_db, mv_id)  # another worker's: its rows are taken
+            await _taken_newer(state, mv)
+        with _RUNNING_LOCK:
+            if mv.last_error is None:
+                _FAILED.pop(key, None)
+            else:
+                _FAILED[key] = (_FAILED.get(key, (0, 0.0))[0] + 1, time.time())
+    finally:
+        with _RUNNING_LOCK:
+            _ASKED.discard(key)
+
+
+async def _taken_newer(state: Any, mv: "MVDefinition") -> bool:
+    """Whether the region's record holds a build of ``mv`` that another worker finished after the
+    one known here and that is still within its TTL: it is then registered as built. Not asked of
+    a view marked stale here: the record does not say whether that build read the change."""
+    from provisa.mv.coordination import fresh_builds  # noqa: PLC0415
+    from provisa.mv.models import MVStatus  # noqa: PLC0415
+
+    if mv.consistency != "shared" or mv.status != MVStatus.FRESH or mv.last_refresh_at is None:
+        return False
+    build = (await fresh_builds(state.tenant_db, [mv.id])).get(mv.id)
+    if build is None or build["last_refresh_at"].timestamp() <= mv.last_refresh_at:
+        return False
+    return await _take_recorded(state, mv) and mv.is_fresh_at(time.time())
 
 
 async def rebuild_redefined(state: Any) -> list[str]:

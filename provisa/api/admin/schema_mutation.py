@@ -351,10 +351,10 @@ async def _save_relationship_as_caller(
 
     _pool_g = await _get_pool()
     async with _pool_g.acquire() as _gconn:
-        _refusal, _src_row, _tgt_row = await _relationship_tables(cast("Connection", _gconn), input)
+        _refusal, _ends = await _relationship_tables(cast("Connection", _gconn), input)
     if _refusal is not None:
         return _refusal
-    assert _src_row is not None  # _relationship_tables refuses an unresolved source
+    _src_row, _tgt_row = _ends["source"], _ends.get("target")
     _beyond = await _relationship_beyond_reads(info, input, _src_row, _tgt_row)  # REQ-2152
     if _beyond is not None:
         return _beyond
@@ -438,9 +438,10 @@ async def _parameter_columns(conn: Any, table_id: int) -> set[str]:
 
 async def _relationship_tables(
     conn: "Connection", input: RelationshipInput
-) -> "tuple[MutationResult | None, dict | None, dict | None]":
-    """The relationship's source and target tables, by the virtual names it gives them, or the
-    refusal naming the one that resolves to no table or to more than one. Checked before any
+) -> "tuple[MutationResult | None, dict[str, dict]]":
+    """The relationship's source, target and junction tables by end, each given by its name or
+    its id (REQ-2114), or the refusal naming the one that resolves to no table or to more than
+    one. A refusal repeats what was given, never the name an id stands for. Checked before any
     write: a refused save stores nothing."""
     from provisa.core.repositories import table as table_repo
 
@@ -452,7 +453,7 @@ async def _relationship_tables(
     rows: dict[str, dict] = {}
     for end, name in ends:
         try:
-            row = await table_repo.find_by_table_name(conn, name)
+            row = await table_repo.find_named_or_numbered(conn, name)
         except table_repo.AmbiguousTableName as amb:
             return (
                 MutationResult(
@@ -461,8 +462,7 @@ async def _relationship_tables(
                     code="schema.relationship_ambiguous_table",
                     params={"end": end, "table": name, "sources": ", ".join(amb.sources)},
                 ),
-                None,
-                None,
+                {},
             )
         if row is None:
             return (
@@ -472,11 +472,10 @@ async def _relationship_tables(
                     code=f"schema.relationship_unknown_{end}",
                     params={"table": name},
                 ),
-                None,
-                None,
+                {},
             )
         rows[end] = row
-    return None, rows["source"], rows.get("target")
+    return None, rows
 
 
 async def _relationship_id_refusal(
@@ -1635,15 +1634,15 @@ async def save_relationship(
         _conn = cast("Connection", conn)
         from provisa.api.admin._fake_guard import relationship_fake_refusal
 
-        _refusal, _src_row, _tgt_row = await _relationship_tables(_conn, input)
+        _refusal, _ends = await _relationship_tables(_conn, input)
         if _refusal is None:
             _refusal = await _relationship_id_refusal(_conn, input, creating=creating)
         if _refusal is None:
-            assert _src_row is not None  # _relationship_tables refuses an unresolved source
-            _refusal = await _relationship_alias_refusal(_conn, input, _src_row["id"])
+            _refusal = await _relationship_alias_refusal(_conn, input, _ends["source"]["id"])
         if _refusal is None and input.same_entity:
-            assert _src_row is not None
-            _refusal = await _same_entity_refusal(_conn, input, _src_row, _tgt_row)
+            _refusal = await _same_entity_refusal(
+                _conn, input, _ends["source"], _ends.get("target")
+            )
         if _refusal is not None:
             return _refusal
         # REQ-2281 (amended 2026-12-01): entity edges follow from the relationship kind, so a
@@ -1654,8 +1653,10 @@ async def save_relationship(
             async with _conn.transaction():
                 compiled = await MetricCheck.begin(_conn)  # REQ-2438
                 tags_before = await inherited_snapshot(_conn)  # REQ-2145
-                await rel_repo.require_registered_columns(_conn, model)  # REQ-2400
-                await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind)
+                ends = {"source": "Source", "target": "Target", "junction": "Junction"}
+                read = {ends[end]: row["id"] for end, row in _ends.items()}
+                await rel_repo.require_registered_columns(_conn, model, resolved=read)  # REQ-2400
+                await rel_repo.upsert(_conn, model, proposed_kind=proposed_kind, resolved=read)
                 # REQ-1494: the edge's two columns, both faked, must declare one fake; the save
                 # is undone when they do not.
                 await relationship_fake_refusal(_conn, input.id)
@@ -6284,6 +6285,9 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
                         # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                         # (amended 2026-12-09): a code table's tags with the code it was checked against.
+                        from provisa.mv import source_rules
+
+                        _rules_before = await source_rules.stored_rules(_conn)
                         table_id = await table_repo.upsert(
                             _conn,
                             model,
@@ -6291,6 +6295,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             manifest=await registration_manifest(_conn, model),
                             confirmed=input.confirmed,  # REQ-1969
                         )
+                        # REQ-1922: a column added to a materialized view, and each of one made so,
+                        # starts with its sources' masks and hidden columns.
+                        if table_id is not None:
+                            await source_rules.copy_source_rules(
+                                _conn, _rules_before, only=table_id
+                            )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
                                 review_moved_relationships,

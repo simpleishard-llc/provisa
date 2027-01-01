@@ -510,9 +510,9 @@ async def _prepared_dev_source(
         # REQ-2267: config-declared built-in source not yet saved through the admin path,
         # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
         # template or sandbox booting on a fresh folder, before any rebuild); write its
-        # code the same way an admin save does, then persist to the model store. Code that
-        # is present and differs from its record is never recorded: it is replaced by the
-        # recorded code (below) or prepare refuses it.
+        # code the same way an admin save does, then persist to the model store. A source
+        # that has code, but not the recorded code, is never recorded again: the recorded
+        # code is generated (below) or prepare refuses it.
         from provisa.codesource.builtin import reached_of
 
         if registered_anew:

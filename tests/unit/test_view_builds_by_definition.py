@@ -116,10 +116,20 @@ class _Org:
         ).fetchall()
 
 
+async def _rules_copied(conn) -> set[int]:
+    """The views judged by their own rules, where each was given its sources' as it was saved: a
+    view here is saved with no columns, and ``base`` is no registered table (REQ-1922;
+    test_view_rules_through_sql has the copying)."""
+    from provisa.mv.source_rules import stored_rules
+
+    return (await stored_rules(conn)).ruled_alone
+
+
 @pytest.fixture
 async def org(model, rebuilt, monkeypatch):  # noqa: F811 -- the fixtures imported above
     from sqlalchemy import insert
 
+    from provisa.api import app_rebuild
     from provisa.api.app import state
     from provisa.compiler.sql_types import CompilationContext
     from provisa.core.schema_org import tracked_functions
@@ -136,6 +146,7 @@ async def org(model, rebuilt, monkeypatch):  # noqa: F811 -- the fixtures import
     hold_registered_tables(monkeypatch, "base")
     context = CompilationContext()
     monkeypatch.setattr(state, "view_context", context)
+    monkeypatch.setattr(app_rebuild, "judged_by_their_own", _rules_copied)
     monkeypatch.setattr(state, "contexts", {"analyst": context})
     async with model.acquire() as conn:
         await conn.execute_core(
@@ -206,6 +217,9 @@ async def test_a_view_below_redefined_makes_every_build_above_it_stale(org) -> N
     assert org.mv("views.low").status == MVStatus.STALE
     assert org.mv("views.top").status == MVStatus.STALE
     assert org.mv("views.apart").status == MVStatus.FRESH  # reads no view redefined
+    # REQ-1922: a materialized view is read from its stored rows alone, by a build too.
+    assert (await org.refresh("views.top")).status == MVStatus.STALE
+    assert (await org.refresh("views.low")).status == MVStatus.FRESH
     assert (await org.refresh("views.top")).status == MVStatus.FRESH
     assert org.rows("views.top") == WEST_ROW
 

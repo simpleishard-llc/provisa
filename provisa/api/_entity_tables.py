@@ -27,7 +27,7 @@ import concurrent.futures
 import contextlib
 import logging
 import threading
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
@@ -307,8 +307,9 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     """Refresh every entity in service (or those ``names``) and, when ``edges`` (None: when every
     entity is refreshed), every edge view, through the materialized view machinery. The views'
     registrations are brought up to date first; when they changed the schema is rebuilt, so it
-    serves them: True then. Each materialized view adopting the records of an entity whose hub
-    the refresh built (or registered) is built then (:func:`build_golden_records`).
+    serves them: True then. Each materialized view adopting the records of an entity refreshed is
+    built then, where the refresh first built (or registered) the entity's hub or the view was
+    never built (:func:`build_golden_records`).
 
     A build that fails records each entity it was building as failed with the error (its scan
     status), and raises :class:`EntityRefreshFailed` naming the entity; a store refusal
@@ -331,27 +332,31 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
     await _rebuild_schemas(announce=False, if_stale=True)
     with_edges = names is None if edges is None else edges
     golden = await views.refresh(state, names, edges=with_edges)
-    if changed:
-        if names is None:
-            from provisa.entities import store
+    if names is None:
+        from provisa.entities import store
 
-            async with state.model_db.acquire() as conn:
-                names = {e["name"] for e in await store.list_entities(conn)}
+        async with state.model_db.acquire() as conn:
+            names = {e["name"] for e in await store.list_entities(conn)}
+    if changed:
         golden |= names
-    if golden:
-        await build_golden_records(golden)
+    if names:
+        await build_golden_records(golden, refreshed=names)
     return changed
 
 
-async def build_golden_records(names: set[str]) -> None:
+async def build_golden_records(names: set[str], *, refreshed: Collection[str] = ()) -> None:
     """REQ-2281: build each materialized view adopting the records of an entity of ``names``, and
     schedule its refresh, once the entity's hub is served: a view a configuration declares is
-    loaded before the first refresh builds the hub it reads."""
+    loaded before the first refresh builds the hub it reads. One adopting an entity of
+    ``refreshed`` is built where it never was: the event loop may have built the hub before the
+    refresh did, and a read of the view reads its stored rows alone (REQ-1922)."""
     from sqlalchemy import select
 
     from provisa.api.admin.schema_common import activate_view_mv
     from provisa.api.app import state
     from provisa.core.schema_org import registered_tables
+    from provisa.core.view_builds import view_build_id
+    from provisa.mv.view_rebuild import built_here_never
 
     assert state.model_db is not None, "an org's entities are its model"
     async with state.model_db.acquire() as conn:
@@ -369,7 +374,11 @@ async def build_golden_records(names: set[str]) -> None:
             )
         ).fetchall()
     for row in rows:
-        if row.golden_record["entity"] in names:
+        entity = row.golden_record["entity"]
+        if entity in names or (
+            entity in refreshed
+            and await built_here_never(state, view_build_id(row.schema_name, row.table_name))
+        ):
             await activate_view_mv(row.schema_name, row.table_name)
 
 

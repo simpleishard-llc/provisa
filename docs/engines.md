@@ -90,7 +90,7 @@ The 32 keys are the complete set, but two other places name a subset on purpose,
 the same list:
 
 - **The install wizard** offers 5 options: `duckdb`, `pg_duckdb`, `postgres_fdw`, `trino`,
-  `sqlalchemy`. These are provisioning choices, not builder keys. `pg_duckdb` and `postgres_fdw`
+  `sqlalchemy`. These are choices you make when you provision the engine. `pg_duckdb` and `postgres_fdw`
   are two ways to provision the one `pg` engine. A wizard option must declare its platforms,
   provisioning route and startup cost, and the demo preset may only use bundled instant ones.
 
@@ -112,7 +112,7 @@ copy, where join indexes do not help. See [Replicas](replicas.md).
 
 ## Known anomalies: functions an engine cannot write
 
-The functions Provisa ships for Cypher tools (the APOC set, see [Commands](commands.md#the-apoc-set-provisa-ships)) are SQL templates written in each engine's dialect. Where an engine's dialect has no equivalent, a call is refused by name when the statement is compiled, before anything is sent to the engine. A statement that would go directly to a source whose dialect cannot write the function goes to the engine instead. This table is generated from the templates.
+The functions Provisa ships for Cypher tools (the APOC set, see [Commands](commands.md#the-apoc-set-provisa-ships)) are SQL templates written in each engine's dialect. Where an engine's dialect has no equivalent, a call is refused when the statement is compiled, before anything is sent to the engine. A statement that would go directly to a source whose dialect cannot write the function goes to the engine instead. This table is generated from the templates.
 
 <!-- engine-function-anomalies:begin -->
 | Engine | Function not available |

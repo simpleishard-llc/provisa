@@ -11,10 +11,13 @@
 """A role computes only over what it can see, on a real server.
 
 ``east_reader`` has a row filter on ``orders`` (east rows) and a mask on ``email``; ``org_admin``
-has neither. Through the table, an inline view over it and a materialized view over it — on SQL
-over HTTP, pgwire and GraphQL — east_reader gets its rows, masked; its own filters and
-expressions on the masked column see the mask; and a nested SELECT carries its row filter.
-org_admin, the control, reads everything, and reads a materialized view from its stored rows."""
+has neither. Through the table and an inline view over it — on SQL over HTTP, pgwire and GraphQL —
+east_reader gets its rows, masked; its own filters and expressions on the masked column see the
+mask; and a nested SELECT carries its row filter. A materialized view over it has rules of its own
+(REQ-1922): it started with the table's mask and not its row filter, and every reader reads its
+stored rows. org_admin, the control, reads everything."""
+
+# Requirements: REQ-531, REQ-603, REQ-1922
 
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ from tests.integration.test_view_lowering_e2e import (  # noqa: F401
 pytestmark = [pytest.mark.integration]
 
 _EAST_MASKED = [(1, "east", "***"), (3, "east", "***")]
+_ALL_MASKED = [(1, "east", "***"), (2, "west", "***"), (3, "east", "***")]
 
 
 def _pgwire_rows(boot, role: str, sql: str) -> list[tuple]:
@@ -74,16 +78,17 @@ def test_an_inline_view_carries_the_readers_rules_on_the_table_it_reads(server):
     assert _sql_rows(server, "org_admin", "orders_inline") == _ALL
 
 
-def test_a_materialized_view_gives_a_narrowed_reader_only_what_its_inputs_allow(refreshed):  # noqa: F811
-    assert _sql_rows(refreshed, "east_reader", "orders_mat") == _EAST_MASKED
-    assert _graphql_rows(refreshed, "east_reader", "s__ordersMat") == _EAST_MASKED
+def test_a_materialized_view_is_read_by_its_own_rules(refreshed):  # noqa: F811
+    """REQ-1922 (amended 2026-12-27): the mask of the column it reads was copied as the view was
+    made; the row filter of its table is not, and does not apply to its readers."""
+    assert _sql_rows(refreshed, "east_reader", "orders_mat") == _ALL_MASKED
+    assert _graphql_rows(refreshed, "east_reader", "s__ordersMat") == _ALL_MASKED
 
 
-def test_a_reader_with_no_narrower_rule_reads_the_stored_rows(refreshed):  # noqa: F811
-    """Proof that org_admin reads the materialized view's stored rows and east_reader its
-    governed expansion: a row changed at the source behind the server (the view stays fresh)
-    shows to org_admin through the inline view and to east_reader's expansion, but not through
-    the materialized view org_admin reads."""
+def test_every_reader_of_a_materialized_view_reads_its_stored_rows(refreshed):  # noqa: F811
+    """A row changed at the source behind the server (the view stays fresh) shows to each reader
+    through the inline view, under the table's rules, but to neither through the materialized
+    one."""
     engine = sa.create_engine(refreshed.url, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
@@ -92,7 +97,8 @@ def test_a_reader_with_no_narrower_rule_reads_the_stored_rows(refreshed):  # noq
             assert _sql_rows(refreshed, "org_admin", "orders_inline")[2] == (3, "west", "u3@x")
             assert _sql_rows(refreshed, "org_admin", "orders_mat") == _ALL  # as built
             assert _graphql_rows(refreshed, "org_admin", "s__ordersMat") == _ALL
-            assert _sql_rows(refreshed, "east_reader", "orders_mat") == [(1, "east", "***")]
+            assert _sql_rows(refreshed, "east_reader", "orders_inline") == [(1, "east", "***")]
+            assert _sql_rows(refreshed, "east_reader", "orders_mat") == _ALL_MASKED  # as built
         finally:
             with engine.connect() as conn:
                 conn.execute(sa.text("UPDATE public.orders SET region = 'east' WHERE id = 3"))

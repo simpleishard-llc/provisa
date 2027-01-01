@@ -1,0 +1,65 @@
+/* REQ-2427: a row's lists, opened under it as subtables (NestedRows.tsx). */
+table tr > .nested-toggle {
+  width: 24px;
+  padding-inline: 4px;
+  text-align: center;
+}
+.nested-count {
+  font-size: 0.65rem;
+  color: var(--primary);
+  background: var(--surface);
+  border: 1px solid var(--surface-alt);
+  border-radius: 3px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+table .nested-under > td {
+  padding: 4px 8px 8px;
+  max-width: none;
+  overflow: visible;
+}
+.nested-name {
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--primary);
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+.nested-table {
+  border-collapse: collapse;
+  font-size: 0.72rem; /* the same however deep */
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+/* The table it stands in pins its own header; a subtable's scrolls with its rows. */
+table .nested-table thead th {
+  position: static;
+  height: auto;
+  box-shadow: none;
+  padding: 4px 10px;
+  text-align: start;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg);
+  cursor: default;
+}
+table .nested-table th,
+table .nested-table td {
+  font-size: inherit;
+}
+table .nested-table td {
+  padding: 4px 10px;
+  border-block: 1px solid var(--border);
+}
+/* An item without a value is still a row of the same height. */
+table .nested-table td:empty::before {
+  content: "\200b";
+}
+/* The outer row's hover is not its subtable's: only the row under the pointer lights up. */
+table tbody tr.nested-under:hover > td,
+table tbody tr.nested-under:hover .nested-table tr:not(:hover) > td {
+  background: var(--bg);
+}
+table .nested-table thead th:hover {
+  color: var(--text-muted);
+}
