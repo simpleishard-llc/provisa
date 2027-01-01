@@ -6210,11 +6210,11 @@ Backend API server runs on port 8001 with uvicorn hot-reload enabled for changes
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** infrastructure
 
-Provisa ships as three distinct artifact packages per platform (Core, Obs, Demo) to stay within the GitHub Actions 2 GB artifact limit. CI builds all three in parallel, each uploaded as a separate artifact. The package split maps directly to the three docker-compose layers.
+Provisa ships as three distinct artifact packages per platform (Core, Obs, Demo) to stay within the GitHub Actions 2 GB artifact limit. CI builds all three in parallel, each uploaded as a separate artifact. The package split maps directly to the three docker-compose layers. (Amended 2026-12-31, with [REQ-227](#REQ-227)'s amendment of 2026-11-25:) the three-package split is Windows' and Linux's. macOS ships one DMG, and its first launch downloads observability, demo, Trino and the compose tree from the release.
 
 **Use case:** Three-package split keeps each CI artifact under the 2 GB GitHub Actions limit while preserving logical separation between core, observability, and demo service sets.
 
-**Code:** `packaging/macos/build-dmg.sh`, `packaging/macos/build-dmg-obs.sh`, `packaging/macos/build-dmg-demo.sh`, `packaging/windows/build-sfx.ps1`, `packaging/windows/build-installer-obs.ps1`, `packaging/windows/build-installer-demo.ps1`, `packaging/linux/build-appimage.sh`
+**Code:** `packaging/macos/build-dmg.sh`, `packaging/windows/build-sfx.ps1`, `packaging/windows/build-installer-obs.ps1`, `packaging/windows/build-installer-demo.ps1`, `packaging/linux/build-appimage.sh`
 
 **Tests:** `tests/e2e/test_installer.py`, `tests/unit/test_infra_requirements.py`
 
@@ -6222,11 +6222,11 @@ Provisa ships as three distinct artifact packages per platform (Core, Obs, Demo)
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** constraint
 
-Package dependency chain: Core must be installed before Obs; Obs must be installed before Demo. The Demo installer checks for the presence of `~/.provisa/extensions/observability/` before proceeding. Dependency is enforced at install time by the installer scripts, not enforced by CI job ordering.
+Package dependency chain: Core must be installed before Obs; Obs must be installed before Demo. The Demo installer checks for the presence of `~/.provisa/extensions/observability/` before proceeding. Dependency is enforced at install time by the installer scripts, not enforced by CI job ordering. (Amended 2026-12-31:) the dependency chain of packages is that of the Windows installers; on macOS there are no Obs or Demo packages to order.
 
 **Use case:** Explicit install-time dependency checks prevent Demo from being installed without Obs, which would leave demo services unable to emit observability data.
 
-**Code:** `packaging/macos/build-dmg-demo.sh`, `packaging/windows/build-installer-demo.ps1`
+**Code:** `packaging/windows/build-installer-demo.ps1`
 
 **Tests:** `tests/e2e/test_installer.py`, `tests/unit/test_infra_requirements.py`
 
@@ -6246,11 +6246,11 @@ Linux AppImage bundles both core and observability (obs) images directly; there 
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** infrastructure
 
-macOS and Windows use an extension model: the container/compute tier is the only tier that requires an external container runtime. On macOS, it uses the user's Docker (Docker Desktop or colima); on Windows, it provisions WSL2 + containerd, never VirtualBox. App images (provisa, provisa-ui, zaychik) are built at DMG-build time, shipped in core-images.tar, docker load-ed at first launch, and resolved via docker-compose.airgap.yml. Obs and Demo are extension packages that load images into the existing runtime and write a compose file into `~/.provisa/extensions/<name>/`. The launcher enumerates `extensions/*/docker-compose.*.yml` at startup and appends each found file to the compose file list, composing the service set dynamically. `PROVISA_REDIRECT_ENABLED`, MinIO, and OTel env vars are set only when the obs extension is present. The native base tier ([REQ-979](#REQ-979)) has no runtime VM at all.
+macOS and Windows use an extension model: the container/compute tier is the only tier that requires an external container runtime. On macOS, it uses the user's Docker (Docker Desktop or colima); on Windows, it provisions WSL2 + containerd, never VirtualBox. App images (provisa, provisa-ui, zaychik) are built at DMG-build time, shipped in core-images.tar, docker load-ed at first launch, and resolved via docker-compose.airgap.yml. Obs and Demo are extension packages that load images into the existing runtime and write a compose file into `~/.provisa/extensions/<name>/`. The launcher enumerates `extensions/*/docker-compose.*.yml` at startup and appends each found file to the compose file list, composing the service set dynamically. `PROVISA_REDIRECT_ENABLED`, MinIO, and OTel env vars are set only when the obs extension is present. The native base tier ([REQ-979](#REQ-979)) has no runtime VM at all. (Amended 2026-12-31:) on macOS the Obs and Demo extensions are written by first launch, from files beside the installer or from the release's assets, not by packages of their own.
 
 **Use case:** Extension model lets users install observability and demo services incrementally without reinstalling Core, and lets the launcher automatically discover installed extensions without hard-coded feature flags.
 
-**Code:** `packaging/macos/build-dmg-obs.sh`, `packaging/macos/build-dmg-demo.sh`, `packaging/macos/ProvisaLauncher/Sources/ProvisaLauncher/Services/ScriptRunner.swift`, `packaging/windows/build-container.ps1`, `packaging/windows/install-container.ps1`, `packaging/windows/provisa-container.ps1`, `packaging/windows/wsl/provision-containerd.sh`, `packaging/windows/wsl/start-containerd.sh`, `packaging/windows/build-installer-obs.ps1`
+**Code:** `packaging/macos/first-launch.sh`, `packaging/macos/ProvisaLauncher/Sources/ProvisaLauncher/Services/ScriptRunner.swift`, `packaging/windows/build-container.ps1`, `packaging/windows/install-container.ps1`, `packaging/windows/provisa-container.ps1`, `packaging/windows/wsl/provision-containerd.sh`, `packaging/windows/wsl/start-containerd.sh`, `packaging/windows/build-installer-obs.ps1`
 
 **Tests:** `tests/e2e/test_installer.py`, `tests/unit/test_infra_requirements.py`
 
