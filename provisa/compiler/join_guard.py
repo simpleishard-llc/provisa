@@ -79,7 +79,7 @@ _ID_PATHS = (
 )
 #: The table of the session's own rows, which is no registered one.
 _SESSION_TABLE = -1
-#: The most nodes of a statement's tree its CTEs are written out to (:func:`_session_apart`).
+#: The most nodes the copies of a statement's CTEs are written out to (:func:`_session_apart`).
 _MOST_APART = 20_000
 
 
@@ -612,6 +612,8 @@ class _Resolver:
         self._table_id = resolve_table_id
         self._columns_of = columns_of
         self._choices: dict[int, _Choice] = {}
+        # A scope that is no union -> the choice each of its sources is, by the name it has there.
+        self._sources: dict[int, dict[str, _Choice]] = {}
         # Instances two parts of one combination can both read (_Choice.private).
         self.shared: set[int] = set()
         # first branch's query -> (that branch's scope, the union's scope), for every union
@@ -746,11 +748,11 @@ class _Resolver:
         if scope.set_operation_scopes:
             found = self.any_of([self.choices(branch) for branch in scope.set_operation_scopes])
         else:
-            per_source: list[_Choice] = []
-            for _name, (_node, source) in scope.selected_sources.items():
+            per_source: dict[str, _Choice] = {}
+            for name, (_node, source) in scope.selected_sources.items():
                 if isinstance(source, exp.Table):
                     base = self._base(source)
-                    per_source.append(self.one(frozenset({base.instance}) if base else frozenset()))
+                    per_source[name] = self.one(frozenset({base.instance}) if base else frozenset())
                 elif isinstance(source, Scope):
                     alts = self.choices(self._rows_of(source))
                     if id(source) in self._view_sources:
@@ -759,10 +761,17 @@ class _Resolver:
                         instance, _view_id = self._view_scopes[id(source)]
                         self.view_edges.update(frozenset({instance, i}) for i in alts.reach)
                         alts = self.all_of([alts, self.one(frozenset({instance}))])
-                    per_source.append(alts)
-            found = self.all_of(per_source)
+                    per_source[name] = alts
+            self._sources[key] = per_source
+            found = self.all_of(list(per_source.values()))
         self._choices[key] = found
         return found
+
+    def source(self, scope: Scope, item: exp.Expr) -> _Choice:
+        """The sets of instances ``item``, of ``scope``'s FROM or a join of it, combines."""
+        self.choices(scope)
+        held = self._sources[id(scope)].get(item.this.alias_or_name)
+        return self.one(frozenset()) if held is None else held
 
     def alternatives(self, scope: Scope) -> list[frozenset[int]]:
         """Each set of instances ``scope`` combines, listed (:meth:`choices`, expanded)."""
@@ -1015,7 +1024,8 @@ def _session_apart(tree: exp.Expr) -> exp.Expr | None:  # REQ-665
         readings = [t for t in tree.find_all(exp.Table) if not t.db and t.name == cte.alias]
         itself = any(not t.db and t.name == cte.alias for t in cte.this.find_all(exp.Table))
         named = sum(1 for c in tree.find_all(exp.CTE) if c.alias == cte.alias)
-        left -= len(readings) * sum(1 for _ in cte.this.walk())
+        # Read once, it is moved; each reading more is a copy of it.
+        left -= max(0, len(readings) - 1) * sum(1 for _ in cte.this.walk())
         if itself or named > 1 or left < 0:
             return None
         for table in readings:
@@ -1355,17 +1365,18 @@ def _unrelated_in(
             refuse(Unrelated(tables[0], tables[-1], NOT_EQUALITY), held[0], held[1])
 
     def session_matched(
-        scope: Scope, reach: frozenset[int], left: exp.Expr, right: exp.Expr
+        scope: Scope, filtered: frozenset[int], left: exp.Expr, right: exp.Expr
     ) -> bool:  # REQ-665
         """Whether a condition of ``scope`` equates two graph identities -- a node's, or an end of
         a session's relationship -- and so matches one node with itself: the rows a session's
-        relationship relates to the node at its end, and a node's row with the same row again."""
+        relationship relates to the node at its end, and a node's row with the same row again.
+        ``filtered``: the instances whose rows come out only where the condition holds."""
         ends = [resolver.identity(scope, side) for side in (left, right)]
         pairs = [(a, b) for a in ends[0] for b in ends[1] if a.instance != b.instance]
         for a, b in pairs:
-            if a.instance not in reach and b.instance not in reach:
-                # Of two rows of the statement around it: a filter that may keep the rows it does
-                # not hold of (NOT EXISTS) relates neither to the other.
+            if a.instance not in filtered and b.instance not in filtered:
+                # Of two rows that come out where it does not hold too -- a filter of the statement
+                # around it (NOT EXISTS), an outer join's -- it relates neither to the other.
                 return False
             if (
                 a.table_id == b.table_id != _SESSION_TABLE
@@ -1400,9 +1411,22 @@ def _unrelated_in(
             if not isinstance(query, exp.Expr):
                 break
         conditions: list[exp.Expr] = []
+        # REQ-665: an outer join's own condition -> the instances it joins: it filters those alone.
+        joins_only: dict[int, frozenset[int]] = {}
         if isinstance(query, exp.Select):
+            read_before = _read_by(query)[:1]
             for join in query.args.get("joins") or []:
                 on = join.args.get("on")
+                if session and join.side in ("LEFT", "FULL"):
+                    # Every row of what is read before it comes out, matched or not: they are
+                    # related by themselves, never by what the join brings.
+                    groups.append(resolver.all_of([resolver.source(scope, r) for r in read_before]))
+                if session and join.side:
+                    # A RIGHT or FULL join keeps what it joins too, so it filters nothing here.
+                    left_joined = join.side == "LEFT"
+                    only = resolver.source(scope, join).reach if left_joined else frozenset()
+                    joins_only.update((id(c), only) for c in _conjuncts(on))
+                read_before.append(join)
                 conditions += _conjuncts(on)
                 if isinstance(on, exp.Boolean) and on.this is False:
                     # Joined on FALSE: what a pattern naming a relationship that does not
@@ -1508,7 +1532,12 @@ def _unrelated_in(
             if (
                 session
                 and isinstance(condition, exp.EQ)
-                and session_matched(scope, reach, condition.left.unnest(), condition.right.unnest())
+                and session_matched(
+                    scope,
+                    joins_only.get(id(condition), reach),
+                    condition.left.unnest(),
+                    condition.right.unnest(),
+                )
             ):
                 continue
             columns = [c for c in condition.find_all(exp.Column) if id(c) in mine]

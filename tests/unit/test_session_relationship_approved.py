@@ -127,6 +127,13 @@ async def test_the_rows_it_relates_are_matched_along_it(held, statement, rows):
         "RETURN p.name, q.name",
         "MATCH (:Via)-[:LIKES*1..2]->(:Pet), (p:Person), (q:Pet) "
         "WHERE NOT (p)-[:LIKES*1..2]->(q) RETURN p.name, q.name",
+        # An optional match drops none of the rows it is matched from.
+        "MATCH (p:Person), (q:Pet) OPTIONAL MATCH (p)-[r:LIKES]->(q) RETURN p.name, q.name, r.n",
+        "MATCH (p:Person), (q:Pet) OPTIONAL MATCH (a:Person)-[:LIKES]->(b:Pet) "
+        "WHERE elementId(p) = elementId(q) RETURN p.name, q.name",
+        "MATCH (p:Person), (q:Pet) OPTIONAL MATCH (p)-[r:KNOWS]->(:Person)-[:LIKES]->(q) "
+        "RETURN p.name, q.name",
+        "MATCH (p:Person), (q:Pet) RETURN p.name, q.name, [(p)-[r:LIKES]->(q) | r.n]",
         "MATCH (p:Person)-[:LIKES]->(q:Pet) WHERE p.id = q.id RETURN p.name, q.name",
         "MATCH (p:Person)-[:LIKES]->(q:Pet) WHERE p.name < q.name RETURN p.name, q.name",
     ],
