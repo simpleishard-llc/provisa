@@ -46,6 +46,8 @@
     "blockingKeysDefault": "発音キーと最初の単語",
     "blockSizeLimitLabel": "ブロックサイズの上限",
     "blockSizeLimitHelp": "この数を超える行を持つブロックは比較されません。キーを絞り込めるよう Context Health に一覧表示されます。",
+    "hubSizeLimitLabel": "マージサイズの上限",
+    "hubSizeLimitHelp": "マージするとこの数を超える行を持つ 1 件のレコードになる行は、分離されたまま Context Health に一覧表示され、スチュワードが解放するか分離を維持します。",
     "blockingKey": {
       "phonetic": "発音キー",
       "first_token": "最初の単語",

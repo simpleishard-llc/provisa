@@ -1190,8 +1190,8 @@
         "description": "一間戶外裝備商的網店和客戶服務台在這個 PostgreSQL 數據庫之上的 Hasura v2 運作：客戶、產品目錄、訂單及其明細，並為客戶、客服人員和分析師設有角色。團隊將應用程式遷移至 Provisa，並在相同規則下，將銷售團隊的 Salesforce 帳戶與訂單並列使用。"
       },
       "hasuramigrationImport": {
-        "title": "一次匯入，即可運作",
-        "description": "Admin › Import 讀取了應用程式的 Hasura 元數據匯出，並在套用任何內容之前顯示它變成了什麼。<strong>原樣沿用</strong>：表、它們的自訂名稱、每一個關係，以及 select、insert、update 和 delete 權限，分別成為行規則、欄位限制和寫入限制。<strong>對應到更好的 Provisa 功能</strong>，每項都說明原因：繼承的角色、作為命令的 action、作為表變更觸發器的事件觸發器、工作階段變數及提供它的 claim。<strong>需手動重做</strong>，每項都說明該做什麼：計算欄位和觸發器重試。"
+        "title": "一次遷移，即可運作",
+        "description": "Admin › 遷移 讀取了應用程式的 Hasura 元數據匯出，並在套用任何內容之前顯示它變成了什麼。<strong>原樣沿用</strong>：表、它們的自訂名稱、每一個關係，以及 select、insert、update 和 delete 權限，分別成為行規則、欄位限制和寫入限制。<strong>對應到更好的 Provisa 功能</strong>，每項都說明原因：繼承的角色、作為命令的 action、作為表變更觸發器的事件觸發器、工作階段變數及提供它的 claim。<strong>需手動重做</strong>，每項都說明該做什麼：計算欄位和觸發器重試。"
       },
       "hasuramigrationTables": {
         "title": "應用程式所認識的表",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "未經改動的訂單紀錄",
-        "description": "Ana 是一位客戶。她的權杖帶有 <strong>x-hasura-user-id: 1</strong>，Provisa 把這個聲明讀作工作階段值 <strong>hasura_user_id</strong>，匯入的列規則就以它來比較。角色選擇器現在是 <strong>ana</strong>。商店的訂單紀錄查詢完全按照應用程式發給 Hasura 的樣子執行：根欄位 <strong>orders</strong>、Hasura 的欄位名稱、它的 order_by，以及關係 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身分執行，它回傳她的四張訂單，不包含任何其他人的訂單。"
+        "description": "Ana 是一位客戶。她的權杖帶有 <strong>x-hasura-user-id: 1</strong>，Provisa 把這個聲明讀作工作階段值 <strong>hasura_user_id</strong>，遷移過來的列規則就以它來比較。角色選擇器現在是 <strong>ana</strong>。商店的訂單紀錄查詢完全按照應用程式發給 Hasura 的樣子執行：根欄位 <strong>orders</strong>、Hasura 的欄位名稱、它的 order_by，以及關係 <strong>items</strong> 和 <strong>product</strong>。以 Ana 身分執行，它回傳她的四張訂單，不包含任何其他人的訂單。"
       },
       "hasuramigrationProfile": {
         "title": "按鍵讀取",
-        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原樣執行，帶著自訂名稱 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了計算欄位 <strong>full_name</strong>：它是畫面組合起來的兩個名字，匯入時被列為需要手動重建的項目。行規則仍將 Ana 限制在她自己的一行。"
+        "description": "Hasura 的 <strong>customers_by_pk</strong> 照原樣執行，帶著自訂名稱 <strong>givenName</strong> 和 <strong>familyName</strong>。只省去了計算欄位 <strong>full_name</strong>：它是畫面組合起來的兩個名字，遷移時被列為需要手動重建的項目。行規則仍將 Ana 限制在她自己的一行。"
       },
       "hasuramigrationSalesforce": {
         "title": "聯結 Salesforce",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "再加一個關係",
-        "description": "<strong>BUYS_FOR</strong> 將顧客連接到其 Salesforce 帳戶，與匯入帶來的關係一樣獲得批准。從這裡起，在每個介面、每個角色的規則之下，帳戶與每個顧客都只隔一個欄位。"
+        "description": "<strong>BUYS_FOR</strong> 將顧客連接到其 Salesforce 帳戶，與遷移帶來的關係一樣獲得批准。從這裡起，在每個介面、每個角色的規則之下，帳戶與每個顧客都只隔一個欄位。"
       },
       "hasuramigrationSupportScreen": {
         "title": "訂單及其帳戶",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "按行業統計的收入",
-        "description": "分析師可以讀取訂單總額及帳戶連結，但看不到姓名或電郵，亦永遠看不到已取消的訂單。這就是匯入帶過來的列規則及欄位清單。SQL 瀏覽器現在以 <strong>analyst</strong> 的身分執行。一條橫跨商店和 Salesforce 的 SQL 語句：按每張訂單背後帳戶的行業統計收入。分析師的規則與在 GraphQL 中一樣適用：已取消的訂單被排除，也不會讀取姓名或電郵。"
+        "description": "分析師可以讀取訂單總額及帳戶連結，但看不到姓名或電郵，亦永遠看不到已取消的訂單。這就是遷移帶過來的列規則及欄位清單。SQL 瀏覽器現在以 <strong>analyst</strong> 的身分執行。一條橫跨商店和 Salesforce 的 SQL 語句：按每張訂單背後帳戶的行業統計收入。分析師的規則與在 GraphQL 中一樣適用：已取消的訂單被排除，也不會讀取姓名或電郵。"
       },
       "hasuramigrationRecap": {
         "title": "你所看到的",
-        "description": "Hasura 應用程式一步完成匯入並即時可用，包括其資料表、名稱、關係、角色、行規則、寫入權限、動作和觸發程序。它的查詢未經改動即可執行，規則也一樣。再加一個關係，應用程式即可將 Salesforce 帳戶與訂單並列讀取，毋須保持任何同步。"
+        "description": "Hasura 應用程式一步完成遷移並即時可用，包括其資料表、名稱、關係、角色、行規則、寫入權限、動作和觸發程序。它的查詢未經改動即可執行，規則也一樣。再加一個關係，應用程式即可將 Salesforce 帳戶與訂單並列讀取，毋須保持任何同步。"
       },
       "reproduceScenario": {
         "title": "這個示範講甚麼",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "遷移 Hasura 應用程式",
-        "summary": "一個 Hasura v2 商店一步匯入，查詢未經改動即可執行，然後在同樣的規則下與銷售團隊的 Salesforce 帳戶連接起來。"
+        "summary": "一個 Hasura v2 商店一步遷移，查詢未經改動即可執行，然後在同樣的規則下與銷售團隊的 Salesforce 帳戶連接起來。"
       },
       "reproduce": {
         "title": "重現一份報告",

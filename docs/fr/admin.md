@@ -378,7 +378,7 @@ Une fois enregistrées, les tables apparaissent dans le schéma GraphQL et sont 
 
 ### Import Hasura / DDN {: #hasura-ddn-import }
 
-Convertissez un projet Hasura v2 ou Hasura DDN existant en configuration Provisa depuis l'interface ou l'API d'administration, sans que rien n'atterrisse avant votre approbation.
+Convertissez un projet Hasura v2 ou Hasura DDN existant en configuration Provisa depuis l'interface d'administration (Admin → Migrations) ou l'API, sans que rien n'atterrisse avant votre approbation.
 
 ```http
 POST /admin/import/hasura/preview

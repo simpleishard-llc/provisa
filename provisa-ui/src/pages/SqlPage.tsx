@@ -527,7 +527,14 @@ export function SqlPage() {
   }, [sqlText]);
 
   // Client-side grid state (sort/filter/group/page/widths/export) — shared hook.
-  const grid = useResultsGrid(resultRows, resultColumns, undefined, undefined, resultColumnTypes);
+  const grid = useResultsGrid(
+    resultRows,
+    resultColumns,
+    undefined,
+    undefined,
+    resultColumnTypes,
+    true,
+  );
   const { resetGrid } = grid;
 
   // ----- Query tab actions -----

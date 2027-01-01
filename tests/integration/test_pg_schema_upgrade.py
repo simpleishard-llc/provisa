@@ -691,6 +691,7 @@ _CREATE_ONLY = {
         "id entity hub_key domain_id table_name column_name raw_value reason excluded_by "
         "excluded_at reversed reversal_reason reversed_by reversed_at tenant_id"
     ),
+    "entity_held_decisions": "entity hub_key decision decided_by decided_at tenant_id",
     "entity_groundings": (
         "table_id column_name term_id role key_space survivorship confirmed_by "
         "confirmed_at tenant_id"
@@ -704,6 +705,7 @@ _CREATE_ONLY = {
     ),
     "graph_projections": "user_id name described graph created_at modified_at",
     "graph_session_statements": "id user_id statement params",
+    "paused_agent_answers": "ref user_id role_id agent_name rounds used_at",
     "text_entity_names": (
         "entity norm_value display_value confidence mentions examples approved rejected "
         "found_by decided_by decided_at first_found tenant_id"
