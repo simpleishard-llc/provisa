@@ -8,6 +8,9 @@
     "firstPage": "यह अनुरोध पहली {{rows}} पंक्तियाँ पढ़ता है। बाकी के लिए हर उत्तर में links.next का अनुसरण करें।",
     "firstPageOfLimit": "यह अनुरोध पहली {{rows}} पंक्तियाँ पढ़ता है। बाकी के लिए हर उत्तर में links.next का अनुसरण करें और {{limit}} पंक्तियों पर रुकें, जो स्टेटमेंट का LIMIT है।",
     "firstGroups": "यह अनुरोध पहली {{rows}} पंक्तियाँ पढ़ता है। हर अगले पृष्ठ के लिए page[number] को एक बढ़ाएँ।",
-    "firstGroupsOfLimit": "यह अनुरोध पहली {{rows}} पंक्तियाँ पढ़ता है। हर अगले पृष्ठ के लिए page[number] को एक बढ़ाएँ और {{limit}} पंक्तियों पर रुकें, जो स्टेटमेंट का LIMIT है।"
+    "firstGroupsOfLimit": "यह अनुरोध पहली {{rows}} पंक्तियाँ पढ़ता है। हर अगले पृष्ठ के लिए page[number] को एक बढ़ाएँ और {{limit}} पंक्तियों पर रुकें, जो स्टेटमेंट का LIMIT है।",
+    "createRelationship_one": "संबंध बनाएँ",
+    "createRelationship_other": "{{count}} संबंध बनाएँ",
+    "createStep": "{{total}} में से संबंध {{step}}"
   }
 }

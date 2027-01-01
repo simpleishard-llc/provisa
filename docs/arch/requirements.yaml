@@ -1624,7 +1624,13 @@
     choice cannot answer, no nearest query is written in its place: the answer says why, and names the next
     choice that can, if the role may use it; the choice is never changed for the person. An agent saved
     with Strict on becomes API; one with it off becomes SQL / Cypher, any join. This replaces what is said
-    above of strict and non-strict, the closest expressible query included; every other control still applies.'
+    above of strict and non-strict, the closest expressible query included; every other control still applies.
+    (Amended 2027-01-01, recommended option applied, from fix/graph-hops-after-session-label, REPLACES THE
+    LIMIT OF 500 WAYS in WALKS OVER SEVERAL TYPES above:) A walk of more than 3,000 ways, or over more than
+    200 relationships counted at each hop, is not written out; one joined flat is limited to 500 ways. An
+    unbounded walk over several types is searched as far as it can be written out, at most 20 hops, and
+    is refused by name when rows go on past that; it is never answered in part. Where a role''s or the model''s
+    depth limit is shorter than the model''s longest path, an unbounded path that was cut by it says so.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -91161,11 +91167,16 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: glossary-tags-ontology-terms
   priority: SHOULD
   type: behavioral
-  description: 'A term can be linked to the commands that carry it out, as it is bound to the tables and columns that
-    hold its data. A process, policy or operational term ("close of day", "refresh customer 360") names the governed
-    commands that perform it; the link is a steward''s, kept with the term''s other links, and shown on the term and on
-    the command. Term discovery returns a term''s linked commands; an agent reaches a command from its term and invokes
-    it under the command''s own grants. A linked command does not make a term grounded: grounding stays a path to data.'
+  description: 'A term can be linked to the commands that carry it out, as it is bound to the tables and
+    columns that hold its data. A process, policy or operational term ("close of day", "refresh customer
+    360") names the governed commands that perform it; the link is a steward''s, kept with the term''s other
+    links, and shown on the term and on the command. Term discovery returns a term''s linked commands; an
+    agent reaches a command from its term and invokes it under the command''s own grants. A linked command
+    does not make a term grounded: grounding stays a path to data. (Amended 2026-12-31, recommended option
+    applied:) A retired term keeps its command links as its record, as it keeps its experts; its successor
+    does not take them. Loading or merging a configuration that removes a command takes that command''s
+    links from the terms the target keeps, and an incoming file that links a term to an unknown command
+    is refused.'
   scenario: 'Given an approved term "refresh customer 360" linked to the command refresh_customer_360
     When an agent searches terms for "refresh customer 360"
     Then the result names the command, and the agent may invoke it if its role holds the command''s grant'

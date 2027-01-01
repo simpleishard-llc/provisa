@@ -303,3 +303,23 @@ describe("accepting a suggested relationship", () => {
     expect(DECIDE.apply).toHaveBeenCalledWith(3, { accept: [{ id: 1 }], not_again: [] });
   });
 });
+
+describe("+ Relationship by a person who may not create it in the domain", () => {
+  it("says the request was sent, and opens no relationship", async () => {
+    UPSERT.upsertRelationship.mockResolvedValue({
+      success: true,
+      message: "Queued as request #7.",
+      code: "schema.relationship_request_queued",
+      params: { id: 7, required: 2 },
+    });
+    render(<RelationshipsPage />, {
+      initialEntries: [
+        "/relationships?add=same-entity&source=1&sourceColumn=branch&target=2&targetColumn=price",
+      ],
+    });
+    fireEvent.change(await screen.findByTestId("rel-form-id"), { target: { value: "mine" } });
+    fireEvent.click(screen.getByTestId("rel-form-save"));
+    expect(await screen.findByTestId("rels-discover-msg")).toHaveTextContent(/request #7/);
+    expect(screen.queryByTestId("add-relationship-form")).toBeNull();
+  });
+});
