@@ -20,11 +20,12 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+import duckdb
 import pytest
 
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.gql.translator_types import CypherTranslateError
-from tests.governed_pg import governed_database
+from tests.governed_pg import Refused, governed_database
 from tests.unit.test_cypher_relationship_compared_directly import (
     _in_one_database,
     _on_duckdb,
@@ -154,19 +155,70 @@ async def test_the_keys_of_the_hops_ends_are_masked(governed, pg, role):  # noqa
         assert all((v is None) == (role == "keys masked") for row in rows for v in row)
 
 
-@pytest.mark.parametrize(
-    "match",
-    [
-        "MATCH (z) MATCH (z)-[]->(c)",
-        "MATCH (z) OPTIONAL MATCH (z)-[]->(c)",
-        "MATCH (z) WITH z MATCH (z)-[]->(c)",
-        "MATCH (z) MATCH (z)-[]->(c) WITH z, c",
-    ],
-)
-async def test_no_statement_reads_the_key_the_hop_is_joined_by(governed, match):  # noqa: F811
-    """The column that carries it is the compiler's: a property of its name is refused."""
-    with pytest.raises((CypherTranslateError, GovernanceRefused)):
-        await governed(f"{match} RETURN z.`__key0` AS k", _APART, "keys masked")
+_NO_LABEL = {
+    "a match": "MATCH (z) MATCH (z)-[]->(c)",
+    "an optional match": "MATCH (z) OPTIONAL MATCH (z)-[]->(c)",
+    "a with": "MATCH (z) WITH z MATCH (z)-[]->(c)",
+    "a with after": "MATCH (z) MATCH (z)-[]->(c) WITH z, c",
+    "a label": "MATCH (z:People) MATCH (z)-[]->(c)",
+}
+#: Each way a statement may read a property of ``z``, or keep the rows one is a key in.
+_READS_OF = [
+    "RETURN z.`{}` AS k",
+    "RETURN z['{}'] AS k",
+    "RETURN (z).`{}` AS k",
+    "RETURN (z)['{}'] AS k",
+    "RETURN z {{.`{}`}} AS k",
+    "RETURN properties(z)['{}'] AS k",
+    "RETURN properties(z).`{}` AS k",
+    "RETURN max(z['{}']) AS k",
+    "RETURN z.name AS n ORDER BY z['{}'] = 9001",
+    "WITH z AS y RETURN y['{}'] AS k",
+    "WITH z, '{}' AS n RETURN z[n] AS k",
+    "WITH collect(z) AS l RETURN [x IN l | x['{}']] AS k",
+    "WITH c, z['{}'] AS k RETURN k",
+    "CALL {{ WITH z RETURN z['{}'] AS k }} RETURN k",
+    "RETURN [(z)-[]->(d) | z['{}']] AS k",
+    "WHERE z['{}'] = 9001 RETURN 'held ' + 9001 AS k",
+    "WHERE (z)['{}'] = 9001 RETURN 'held ' + 9001 AS k",
+    "WHERE EXISTS {{ MATCH (z)-[]->(d) WHERE z['{}'] = 9001 }} RETURN 'held ' + 9001 AS k",
+    "WHERE EXISTS {{ MATCH (z)-[]->(d) WHERE z.`{}` = 9001 }} RETURN 'held ' + 9001 AS k",
+]
+
+
+@pytest.mark.parametrize("column", ["__key0", "__KEY0", "__all_rels_1_s__key0"])
+@pytest.mark.parametrize("read", _READS_OF)
+@pytest.mark.parametrize("match", _NO_LABEL.values(), ids=_NO_LABEL)
+async def test_no_statement_reads_the_key_the_hop_is_joined_by(
+    governed,  # noqa: F811
+    pg,
+    match,
+    read,
+    column,
+):
+    """The column that carries it is the compiler's: however a property of its name is read, it is
+    refused, or null of every node."""
+    try:
+        ran = await governed(f"{match} {read.format(column)}", _APART, "keys masked")
+    except (CypherTranslateError, GovernanceRefused, ValueError, NotImplementedError):
+        return
+    statement = _in_one_database(ran)
+    for answer, refused in ((pg.answer, Refused), (_on_duckdb, duckdb.Error)):
+        try:
+            rows = answer(statement, _TOLD)
+        except refused:
+            continue
+        assert not [row for row in rows if _KEY.search(str(row))], statement
+
+
+@pytest.mark.parametrize("read", ["z.name", "z['name']"])
+async def test_a_property_is_read_by_its_name_however_it_is_written(governed, pg, read):  # noqa: F811
+    for match in ("MATCH (z) MATCH (z)-[]->(c)", "MATCH (z) WITH z MATCH (z)-[]->(c)"):
+        statement = _in_one_database(
+            await governed(f"{match} RETURN {read} AS n", _APART, "keys masked")
+        )
+        for rows in (pg.answer(statement, _TOLD), _on_duckdb(statement, _TOLD)):
+            assert Counter(row[0] for row in rows) == {"Ann": 3, "Bo": 3}
 
 
 async def test_the_node_reached_has_no_property_of_that_name(governed, pg):  # noqa: F811

@@ -505,6 +505,8 @@ class TranslatorExprContext:
             if self._as_node_type(name) is not None:
                 return self._json_node_property(obj, name, labels)
             return self._json_node_value(obj, name)
+        from provisa.gql.translator_union import not_a_joined_key
+
         keys = self._map_keys_of(obj)
         if keys is not None:
             if name in keys:
@@ -633,7 +635,7 @@ class TranslatorExprContext:
             info = t._var_table.get(var)
             if info and info[1] is not None:
                 return self._node_property(info[0], info[1], name, written)
-            return _col(name, info[0] if info else var)
+            return _col(not_a_joined_key(name), info[0] if info else var)
         if (
             isinstance(obj, exp.Column)
             and obj.table
@@ -674,7 +676,7 @@ class TranslatorExprContext:
             )
         # Nested/computed object: attach the property as a quoted member of the lowered object.
         table = obj.name if isinstance(obj, exp.Column) else None
-        return exp.column(name, table=table, quoted=True)
+        return exp.column(not_a_joined_key(name), table=table, quoted=True)
 
     @staticmethod
     def _node_property(

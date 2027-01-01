@@ -16,6 +16,7 @@ instantiated alone.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -296,15 +297,27 @@ def _is_arm_of(arm: exp.Expression, nm: "NodeMapping") -> bool:  # pyright: igno
     )
 
 
+#: How the column a node's key is carried in to be joined on is named, alone or after the column of
+#: the end it is of, however an engine reads a name's case.
+_JOINED_KEY = re.compile(r"__key\d+$", re.IGNORECASE)
+
+
+def not_a_joined_key(name: str) -> str:
+    """``name``, which a statement reads as a property; refused where it names the column a node's
+    key is joined on, whose real value the role may read masked (REQ-039)."""
+    if _JOINED_KEY.search(name):
+        raise CypherTranslateError(f"{name} names the key a node is joined on, not a property")
+    return name
+
+
 def _arm_keys(arm: exp.Select, nm: "NodeMapping") -> list[exp.Expr]:
     """Each column of ``nm``'s key as ``arm``, a read of its table, carries it to be joined on
     (``__key<i>``): its real value, which a role may read masked (walk_checks.as_key), so no
     property a statement names may be the same column."""
     read = arm.args["from_"].this.alias
     keys = {f"__key{i}": k for i, k in enumerate(key_names(nm))}
-    for name in keys:
-        if name in arm.named_selects:
-            raise CypherTranslateError(f"{name} names the key a node is joined on, not a property")
+    for name in arm.named_selects:
+        not_a_joined_key(name)
     return [exp.alias_(as_key(_key_column(read, k)), name) for name, k in keys.items()]
 
 
