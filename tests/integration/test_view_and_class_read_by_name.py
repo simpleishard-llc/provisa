@@ -126,7 +126,10 @@ def server():
         pg_port=_PG_PORT,
         extra_config={
             "tables": _TABLES,
-            "glossary_terms": [{"name": "ledger", "definition": "A ledger.", "domains": ["sales"]}],
+            "glossary_terms": [
+                {"name": "id", "definition": "The key.", "domains": ["sales"]},
+                {"name": "ledger", "definition": "A ledger.", "domains": ["sales"]},
+            ],
             "relationships": [
                 {
                     "id": "legacy_of",
