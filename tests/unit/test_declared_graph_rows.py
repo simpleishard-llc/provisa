@@ -23,7 +23,7 @@ from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.graph_table import GraphTableRefused
 from tests.unit import graph_table_model as model
-from tests.unit.graph_table_model import CUSTOMERS, ORDERS, PEOPLE, PURCHASES, ROLE
+from tests.unit.graph_table_model import CUSTOMERS, FRIENDSHIPS, ORDERS, PEOPLE, PURCHASES, ROLE
 from tests.unit.test_graph_table_rows import _answer, engine  # noqa: F401 -- a fixture
 
 #: One table twice, one label on two tables, several labels on one, a key of two columns, an edge
@@ -287,3 +287,39 @@ async def test_a_graph_of_a_domain_the_role_does_not_reach_is_as_one_that_is_not
             await _answer(None, _graph("(c) COLUMNS (c.name)", name))
         said.append(str(refused.value).replace(name, "?"))
     assert len(set(said)) == 1
+
+
+async def test_an_end_held_by_two_columns_joins_on_both(engine, serve):  # noqa: F811
+    """The friendships each of whose pair is a person and that person's own manager."""
+    serve(
+        graphs=(
+            "CREATE PROPERTY GRAPH hr.bosses VERTEX TABLES (hr.people KEY (id)) EDGE TABLES ("
+            "hr.friendships KEY (person_id, friend_id) "
+            "SOURCE KEY (person_id, friend_id) REFERENCES people (id, manager_id) "
+            "DESTINATION KEY (friend_id) REFERENCES people (id))",
+        ),
+        relationships=[
+            model._relationship("friend", FRIENDSHIPS, "friend_id", PEOPLE, "id"),
+            model._relationship(
+                "own_boss",
+                FRIENDSHIPS,
+                "person_id,friend_id",
+                PEOPLE,
+                "id,manager_id",
+                graphql_alias="ownBoss",
+            ),
+        ],
+    )
+    answered = await _answer(
+        engine,
+        _graph(
+            "(a)-[f IS friendships]->(b) COLUMNS (a.name, f.since, b.name AS friend)", "hr.bosses"
+        ),
+    )
+    assert answered == await _answer(
+        engine,
+        "SELECT a.name, f.since, b.name AS friend FROM hr.friendships f JOIN hr.people a "
+        "ON f.person_id = a.id AND f.friend_id = a.manager_id JOIN hr.people b "
+        "ON f.friend_id = b.id",
+    )
+    assert answered[1] == [("Fay", 2003, "Fay")]

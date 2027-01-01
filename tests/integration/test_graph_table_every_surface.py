@@ -330,7 +330,10 @@ def test_a_graph_is_declared_read_by_each_role_and_dropped_on_each(server, surfa
     assert len(read(server, "owner", hidden)) == 3
     with pytest.raises(Exception, match="email"):
         read(server, "reader", hidden)
-    for refused in (f"DROP PROPERTY GRAPH sales.{name}", _DECLARED.format(name="other")):
+    for refused in (
+        f"DROP PROPERTY GRAPH sales.{name}",
+        _DECLARED.replace(", email", "").format(name="other"),
+    ):
         with pytest.raises(Exception, match="not dropped|not created"):
             change("reader", refused)
     with pytest.raises(Exception, match="already"):
@@ -414,3 +417,30 @@ def test_a_view_that_names_what_the_graph_has_not_is_not_saved(server):
         stored=False,
     )
     assert not refused["success"] and "nope" in refused["message"]
+
+
+def test_a_graph_over_a_join_no_relationship_makes_registers_it(server):
+    """The model is built again with the relationship, and every read of it still answers."""
+    _pgwire_change(
+        server,
+        "org_admin",
+        "CREATE PROPERTY GRAPH sales.numbered VERTEX TABLES (customers, products) EDGE TABLES ("
+        "purchases KEY (customer_id, product_id) SOURCE KEY (qty) REFERENCES customers (id) "
+        "DESTINATION products)",
+    )
+    by_hand = (
+        "SELECT c.name, x.name AS product FROM sales.purchases p JOIN sales.customers c "
+        "ON p.qty = c.id JOIN sales.products x ON p.product_id = x.id ORDER BY name, product"
+    )
+    said = (
+        "SELECT * FROM GRAPH_TABLE (sales.numbered MATCH (c IS customers)-[IS purchases]->"
+        "(x IS products) COLUMNS (c.name, x.name AS product)) AS g ORDER BY name, product"
+    )
+    assert _http(server, "owner", said) == [
+        {"name": "Ada", "product": "jam"},
+        {"name": "Bo", "product": "tea"},
+        {"name": "Cy", "product": "tea"},
+    ]
+    for role in _ROWS:
+        assert _http(server, role, said) == _http(server, role, by_hand)
+    _pgwire_change(server, "org_admin", "DROP PROPERTY GRAPH sales.numbered")

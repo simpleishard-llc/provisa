@@ -320,7 +320,49 @@ async def test_two_joins_to_one_table_are_two_fields_of_it(author):
             )
         )
         fields = {tuple(r) for r in found.fetchall()}
-    assert fields == {("total", "customersByTotal"), ("id", "customersById")}
+    assert fields == {("total", "salesCustomersIdByTotal"), ("id", "salesCustomersIdById")}
+
+
+async def test_the_model_is_built_with_every_relationship_graphs_make(author, monkeypatch):
+    """One column joined to two tables of one name, and to two columns of one table, is as many
+    relationships, each a field of its own: two of one field fail the whole model's build."""
+    for name, to, column in (
+        ("a", "sales.customers", "id"),
+        ("b", "crm.customers", "id"),
+        ("c", "hr.people", "manager_id"),
+        ("d", "hr.people", "salary"),
+    ):
+        await author(
+            f"CREATE PROPERTY GRAPH sales.{name} VERTEX TABLES (sales.orders, {to} AS v) EDGE "
+            "TABLES (sales.orders AS e SOURCE KEY (id) REFERENCES orders (id) DESTINATION KEY "
+            f"(total) REFERENCES v ({column}) NO PROPERTIES)"
+        )
+    async with author.db.acquire() as conn:
+        found = await conn.execute_core(
+            select(relationships).where(relationships.c.id.startswith("graph_"))
+        )
+        made = [
+            {**model._relationship(r["id"], 0, "", 0, ""), **{k: v for k, v in r.items() if v}}
+            for r in (dict(row._mapping) for row in found.fetchall())
+        ]
+    assert len(made) == 4
+    model.state(relationships=[*model.RELATIONSHIPS, *made])
+
+
+async def test_a_field_another_relationship_has_is_refused_before_anything_is_kept(author):
+    async with author.db.acquire() as conn:
+        await conn.execute_core(
+            relationships.update()
+            .where(relationships.c.id == "placed_by")
+            .values(graphql_alias="salesCustomersIdByTotal")
+        )
+    with pytest.raises(NotAvailableHere, match="the relationship placed_by"):
+        await author(
+            "CREATE PROPERTY GRAPH sales.n VERTEX TABLES (sales.orders, sales.customers) EDGE "
+            "TABLES (sales.orders AS e SOURCE KEY (id) REFERENCES orders (id) DESTINATION KEY "
+            "(total) REFERENCES customers (id) NO PROPERTIES)"
+        )
+    assert await author.kept() == []
 
 
 async def test_for_anyone_else_it_is_asked_for_with_the_graph_which_waits_for_it(author):
@@ -434,6 +476,7 @@ async def test_a_graph_is_carried_by_a_deploy_a_merge_and_their_removals(graph_i
         ("DROP PROPERTY GRAPH sales.g", "no CREATE PROPERTY GRAPH"),
         ("CREATE PROPERTY GRAPH hr.g VERTEX TABLES (hr.people)", "of the graph hr.g"),
         ("CREATE PROPERTY GRAPH g VERTEX TABLES (hr.people)", "of the graph g"),
+        ("CREATE PROPERTY GRAPH sales.provisa_graph VERTEX TABLES (hr.people)", "no other takes"),
         (GRAPH, "written in part"),
         (
             "CREATE PROPERTY GRAPH sales.g VERTEX TABLES (sales.orders AS o KEY (id) LABEL o "
@@ -453,6 +496,8 @@ async def test_a_tree_brings_no_definition_a_model_is_not_built_from(graph_in_pr
     tree = await _tree(prod)
     (path,) = [p for p in tree if p.startswith("property-graphs/")]
     tree[path] = {**tree[path], "definition": said}
+    if "provisa_graph" in said:  # by a file of that name
+        tree[path.replace("sales.g", "sales.provisa_graph")] = tree.pop(path)
     with pytest.raises(DeployError, match=why):
         await deploy_tree(prod, ORG, DEV, tree, ref="test")
     assert await _graphs(dev) == {}

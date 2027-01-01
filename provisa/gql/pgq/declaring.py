@@ -77,6 +77,8 @@ def declaration_problem(name: str, domain_id: str, definition: str) -> str | Non
     try:
         # REQ-913: admin-rule -- a declaration a tree brings is the model's, read before it is kept.
         tree = sqlglot.parse_one(definition, read="postgres")
+        if isinstance(tree, CreatePropertyGraph):
+            refuse_reserved(tree.this.this)
     except (SqlglotError, PropertyGraphRefused) as unread:
         return str(unread)
     if not isinstance(tree, CreatePropertyGraph):

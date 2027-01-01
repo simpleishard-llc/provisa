@@ -30,13 +30,15 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 import sqlglot
 import sqlglot.expressions as exp
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from provisa.compiler.cte_utils import folded_identifier, registered_spelling
 from provisa.compiler.naming import apply_gql_name, domain_to_sql_name
 from provisa.core import model_change
 from provisa.core.models import Cardinality, Relationship
 from provisa.core.schema_org import domains as domains_table
+from provisa.core.schema_org import relationships
+from provisa.gql.label_map import NodeMapping
 from provisa.gql.pgq.declaring import Join, Whole, refuse_reserved, registered_joins, whole
 from provisa.gql.pgq.names import no_such_graph
 from provisa.transpiler.property_graph import PropertyGraphRefused
@@ -219,19 +221,28 @@ async def _unregistered(conn: Connection, made: Whole) -> list[Join]:
 
 
 def _relationship(join: Join) -> Relationship:
-    """The relationship ``join`` is: many edges to one row, as a foreign key's. Its field says the
-    columns it joins on: an edge table's two ends may be one table, and no two relationships of a
+    """The relationship ``join`` is: many edges to one row, as a foreign key's. Its id and its field
+    say both tables and the columns it joins on: no two relationships have one id, and no two of a
     table are one field."""
     left, right = ",".join(join.left_columns), ",".join(join.right_columns)
+    of, to = _called(join.left), _called(join.right)
     return Relationship(
-        id=f"graph_{join.left.table_name}_{left}__{join.right.table_name}_{right}",
+        id=f"graph_{of}_{left}__{to}_{right}",
         source_table_id=str(join.left.table_id),
         target_table_id=str(join.right.table_id),
         source_column=left,
         target_column=right,
         cardinality=Cardinality.many_to_one,
-        graphql_alias=apply_gql_name(f"{join.right.table_name}_by_{'_'.join(join.left_columns)}"),
+        graphql_alias=apply_gql_name(
+            f"{to}_{'_'.join(join.right_columns)}_by_{'_'.join(join.left_columns)}"
+        ),
     )
+
+
+def _called(nm: NodeMapping) -> str:
+    """A table's name in the whole model: two domains may each have one of a name."""
+    assert nm.domain_id is not None  # a registered table is of a domain
+    return f"{domain_to_sql_name(nm.domain_id)}_{nm.table_name}"
 
 
 def _ends(join: Join) -> dict[str, int]:
@@ -240,7 +251,7 @@ def _ends(join: Join) -> dict[str, int]:
 
 async def _require_registrable(conn: Connection, missing: list[Join]) -> None:
     """Refuse a join the model cannot hold as a relationship, as saving one is (REQ-2400,
-    REQ-826)."""
+    REQ-826): a model it could not be built with is never stored."""
     from provisa.core.repositories import relationship as relationship_repo
     from provisa.core.repositories.key_size import (
         KeyColumnUnsized,
@@ -249,6 +260,7 @@ async def _require_registrable(conn: Connection, missing: list[Join]) -> None:
 
     try:
         for join in missing:
+            await _refuse_taken(conn, _relationship(join), join.left.table_id)
             await relationship_repo.require_registered_columns(
                 conn, _relationship(join), resolved=_ends(join)
             )
@@ -261,6 +273,28 @@ async def _require_registrable(conn: Connection, missing: list[Join]) -> None:
             )
     except (relationship_repo.ColumnNotRegistered, KeyColumnUnsized) as refused:
         raise PropertyGraphRefused(str(refused)) from refused
+
+
+async def _refuse_taken(conn: Connection, rel: Relationship, source_table_id: int) -> None:
+    """Refuse ``rel`` where a relationship has its id -- a retired one, or one not approved -- or
+    another of its table has its field."""
+    held = await conn.execute_core(
+        select(relationships.c.id).where(
+            or_(
+                relationships.c.id == rel.id,
+                and_(
+                    relationships.c.source_table_id == source_table_id,
+                    relationships.c.graphql_alias == rel.graphql_alias,
+                ),
+            )
+        )
+    )
+    taken = held.scalars().first()
+    if taken is not None:
+        raise PropertyGraphRefused(
+            f"an edge joins as the relationship {rel.id} would, and the relationship {taken}, which "
+            "is not of that join or is not in service, has its name"
+        )
 
 
 async def _keep(conn: Connection, asked: PropertyGraphInput, missing: list[Join]) -> None:
