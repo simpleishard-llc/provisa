@@ -74907,7 +74907,15 @@
     download nor copy of them, a file the assistant makes from them included, and say why. The answer over
     HTTP carries Cache-Control: no-store, so a browser keeps no copy. This is on by default for every homed
     table. In the home region nothing changes. It limits what the screens offer; it does not prevent a screenshot,
-    nor what another client does with rows it was allowed to read, and the documentation says so.'
+    nor what another client does with rows it was allowed to read, and the documentation says so. (Amended
+    2027-01-01, maintainer, THE DAILY CHECK READS PROVISA''S OWN AUDIT LOG TOO:) The daily check also reads
+    the query audit log and lists the reads of homed tables made from outside their home region, whatever
+    tool made them, so a tool that is not registered as a source is seen too. Each finding names the table
+    and its home region, who read it and under which role, the region it was read from, the protocol, and
+    how many statements and rows in the day; a read of many rows repeated on a schedule is marked as a possible
+    stored copy. It is a list of allowed reads for a person to judge, not of violations. So that it can
+    be told, an audit row records the region the statement was asked in beside the region whose data answered
+    it, and the client''s own name for itself where the protocol carries one.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
