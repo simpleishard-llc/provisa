@@ -7042,9 +7042,11 @@
   use_case: Generated embedding columns enable text-to-vector transformations without storing raw text.
   code:
   - provisa/vector/generation.py
+  - provisa/vector/chunks.py
   tests:
   - tests/unit/test_table_search.py
   - tests/unit/test_vector.py
+  - tests/unit/test_text_chunks.py
   since: 2026-01
   scenario: 'Given a virtual embedding column declared with a generated_from subquery
 

@@ -2162,9 +2162,9 @@ A virtual embedding column may be declared on a table with a `generated_from` su
 
 **Use case:** Generated embedding columns enable text-to-vector transformations without storing raw text.
 
-**Code:** `provisa/vector/generation.py`
+**Code:** `provisa/vector/generation.py`, `provisa/vector/chunks.py`
 
-**Tests:** `tests/unit/test_table_search.py`, `tests/unit/test_vector.py`
+**Tests:** `tests/unit/test_table_search.py`, `tests/unit/test_vector.py`, `tests/unit/test_text_chunks.py`
 
 **Docs:** [arch/vectors.md](../arch/vectors.md)
 
