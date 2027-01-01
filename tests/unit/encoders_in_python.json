@@ -179,6 +179,8 @@
     ["provisa/api/rest/cypher_router.py", "_session_write", "json", "a write's counters"],
     ["provisa/api/rest/generator.py", "_render_fields_selection", "joined", "GraphQL text Provisa writes"],
     ["provisa/api/rest/generator.py", "create_rest_router.rest_table_endpoint", "json", "a delivery's handle or an empty page; its rows are the Rust encoder's"],
+    ["provisa/api/rest/graph_tools_router.py", "_script_answer", "json", "the text of a Cypher script of statements Provisa builds"],
+    ["provisa/api/rest/neo4j_statements.py", "Statements.script_parts", "json", "property names in the comments of a script Provisa builds"],
     ["provisa/api/rest/registered_call.py", "_handle_procedure", "json", "the model's labels and types"],
     ["provisa/api/rest/sparql_router.py", "_updated", "json", "a write's counters"],
     ["provisa/api/rest/sparql_router.py", "solutions_of", "values", "values bound into a write"],
