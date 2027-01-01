@@ -87,6 +87,7 @@ def server(tmp_path_factory):
         "roles": [
             {
                 "id": _CLERK,
+                "description": "Clerk",
                 "capabilities": ["query_development", "table_registration"],
                 "domain_access": ["crm"],
             }
