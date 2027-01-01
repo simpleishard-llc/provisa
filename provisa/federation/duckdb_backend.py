@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 import threading
 
 import duckdb
+import sqlglot.expressions as exp
 
 from provisa.core import engine_memory
 
@@ -35,8 +36,6 @@ from provisa.security.source_errors import source_errors, told_stream
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    import sqlglot.expressions as exp
 
     from provisa.executor.result import ResultStream
     from provisa.transpiler.bind_style import BoundStatement
@@ -117,6 +116,13 @@ class DuckDBBackend(NativeEngineBackend):
         """REQ-2404: a read of a live relation Python refreshes first (an in-place Databricks
         table, REQ-1867) is not kept, as on PostgreSQL."""
         return not _reads_live_relation(self._runtime_for(state), tree)
+
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether DuckDB, an extension it loaded or Provisa defines all ``tree`` calls.
+        A call SQLGlot has a class for is a name written with no schema, which is looked for in this
+        instance's own database, where no one else makes a macro."""
+        runtime = self._runtime_for(state)
+        return all(runtime.defines(call.name) for call in tree.find_all(exp.Anonymous))
 
     def kept_read(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """REQ-2404: as :meth:`execute_sync`, its call made by the Rust driver where that loaded
