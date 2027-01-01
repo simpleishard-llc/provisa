@@ -47,7 +47,7 @@ _MYSQL_COLUMNS = {
     "time": "TIME(6)",
     "timestamp": "DATETIME(6)",
     "timestamptz": "TIMESTAMP(6)",
-    "uuid": "CHAR(36)",
+    "uuid": "VARCHAR(36)",
     "bytea": "LONGBLOB",
     "json": "JSON",
 }

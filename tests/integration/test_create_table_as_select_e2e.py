@@ -29,12 +29,15 @@ import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
+from datetime import time
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import bcrypt
 import httpx
 import psycopg
+import pyarrow as pa
 import pytest
 import sqlalchemy as sa
 
@@ -66,6 +69,17 @@ _ROLES = [
     for role, rights in _RIGHTS.items()
 ]
 _HIDDEN = "hidden"
+#: Rights to register a table are asked only where people sign in: each role is held by a person of
+#: its name. The bearer token of each, by server and name.
+_PASSWORD = "create-table-as-password"
+_AUTH = {
+    "provider": "basic",
+    "jwt_secret": "create-table-as-signing-key-not-a-secret",
+    "assignments_source": "provisa",
+    "default_role": "analyst",
+    "superuser": {"username": "operator", "password": "create-table-as-operator"},
+}
+_BEARERS: dict[tuple[str, str], str] = {}
 
 
 def _table(source: str, domain: str, schema: str, name: str, columns: dict[str, str]) -> dict:
@@ -91,6 +105,32 @@ def _run_on_source(boot: WorkerBoot, *statements: str) -> None:
         for statement in statements:
             conn.exec_driver_sql(statement)
     engine.dispose()
+
+
+def _sign_in(boot: WorkerBoot, role: str) -> None:
+    """A person named for ``role``, who holds it in every domain, signed in."""
+    held = bcrypt.hashpw(_PASSWORD.encode(), bcrypt.gensalt(4)).decode()
+    _run_on_source(  # the harness keeps the control plane in the same database
+        boot,
+        "INSERT INTO public.local_users (id, username, password_hash, email, roles, attributes) "
+        f"VALUES ('{role}', '{role}', '{held}', '{role}@ctas.test', '[]', '{{}}')",
+        f"INSERT INTO public.user_org_memberships (user_id, org_id) VALUES ('{role}', 'default')",
+        "INSERT INTO org_default.user_role_assignments (user_id, role_id, domain_id) "
+        f"VALUES ('{role}', '{role}', '*')",
+    )
+    signed_in = httpx.post(
+        f"http://127.0.0.1:{boot.ports['http']}/auth/login",
+        json={"username": role, "password": _PASSWORD},
+        timeout=60,
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    _BEARERS[boot.database, role] = signed_in.json()["access_token"]
+
+
+def _headers(boot: WorkerBoot, role: str) -> dict[str, str]:
+    bearer = _BEARERS.get((boot.database, role))  # none on a server with no sign-in
+    said = {} if bearer is None else {"authorization": f"Bearer {bearer}"}
+    return {"x-provisa-role": role, **said}
 
 
 @pytest.fixture(scope="module")
@@ -133,6 +173,7 @@ def server() -> Iterator[WorkerBoot]:
                 "price-list", "pricing", "main", "prices", {"id": "integer", "price": "integer"}
             ),
         ],
+        "auth": _AUTH,
         "roles": _ROLES,
         "rls_rules": [
             {
@@ -155,6 +196,8 @@ def server() -> Iterator[WorkerBoot]:
         )
         boot.start()
         boot.wait_all_ready(timeout=300)
+        for role in _READERS:
+            _sign_in(boot, role)
         yield boot
     finally:
         boot.cleanup()
@@ -171,7 +214,7 @@ def _http(boot: WorkerBoot, role: str, sql: str) -> list[tuple]:
     resp = httpx.post(
         f"http://127.0.0.1:{boot.ports['http']}/data/sql",
         json={"sql": sql},
-        headers={"X-Provisa-Role": role},
+        headers=_headers(boot, role),
         timeout=120,
     )
     if resp.status_code != 200:
@@ -184,7 +227,7 @@ def _connected(boot: WorkerBoot, role: str) -> psycopg.Connection:
         host="127.0.0.1",
         port=boot.ports["pgwire"],
         user=role,
-        password="provisa",
+        password=_PASSWORD,
         dbname="provisa",
         autocommit=True,
         connect_timeout=30,
@@ -208,9 +251,11 @@ def _flight(boot: WorkerBoot, role: str, sql: str) -> list[tuple]:
 
     client = fl.connect(f"grpc://127.0.0.1:{boot.ports['flight']}")
     try:
-        ticket = fl.Ticket(json.dumps({"query": sql, "role": role}).encode())
+        bearer = _BEARERS.get((boot.database, role))
+        token = {} if bearer is None else {"token": bearer}
+        ticket = fl.Ticket(json.dumps({"query": sql, "role": role, **token}).encode())
         read = client.do_get(ticket).read_all()
-    except fl.FlightError as exc:
+    except (fl.FlightError, pa.ArrowInvalid) as exc:
         raise Refused(str(exc)) from exc
     finally:
         client.close()
@@ -244,7 +289,7 @@ def _registered(boot: WorkerBoot, table: str) -> list[dict]:
         json={
             "query": "{ tables { tableName domainId sourceId columns { columnName dataType } } }"
         },
-        headers={"X-Provisa-Role": "org_admin"},
+        headers=_headers(boot, "org_admin"),
         timeout=120,
     )
     assert resp.status_code == 200 and "errors" not in resp.json(), resp.text
@@ -311,7 +356,6 @@ def test_the_extended_protocol_makes_it_once(server):
 
 
 def test_flight_sql_answers_an_update_with_the_rows_it_wrote(server):
-    import pyarrow as pa
     import pyarrow.flight as fl
 
     from provisa.api.flight import flightsql
@@ -324,7 +368,9 @@ def test_flight_sql_answers_an_update_with_the_rows_it_wrote(server):
         writer, answers = client.do_put(
             fl.FlightDescriptor.for_command(flightsql.pack(update)),
             pa.schema([]),
-            fl.FlightCallOptions(headers=[(b"x-provisa-role", b"maker")]),
+            fl.FlightCallOptions(
+                headers=[(k.encode(), v.encode()) for k, v in _headers(server, "maker").items()]
+            ),
         )
         writer.done_writing()
         answered = flightsql.pb.DoPutUpdateResult.FromString(answers.read().to_pybytes())
@@ -352,7 +398,7 @@ def test_a_failure_halfway_leaves_neither_table_nor_registration(server, surface
     name, ask = surface
     made = f"halfway_{name}"
     # PostgreSQL holds no zero byte in a text: the table is created, and its rows refused.
-    with pytest.raises(Refused, match="(?i)nul|0x00"):
+    with pytest.raises(Refused, match="refused the statement"):
         ask(server, "maker", f"CREATE TABLE sales.{made} AS SELECT order_id, name FROM zoo.birds")
     _nothing_left(server, made)
     # Nor is its name kept: the same statement over rows PostgreSQL takes makes it.
@@ -393,7 +439,7 @@ def test_a_source_that_takes_no_new_table_is_refused_by_name(server, surface, do
 
 def test_a_table_already_at_the_source_is_refused_and_kept(server, surface):
     _name, ask = surface
-    with pytest.raises(Refused, match="already"):
+    with pytest.raises(Refused, match="duplicate table"):
         ask(server, "maker", "CREATE TABLE sales.already AS SELECT id FROM sales.orders")
     assert _at_source(server, "already") == [(7,)]
     with pytest.raises(Refused, match="already exists"):
@@ -523,9 +569,11 @@ def typed(request: pytest.FixtureRequest) -> Iterator[tuple[WorkerBoot, str, str
 
 def _plain(value: Any) -> Any:
     """A value less what only the client's type of its column says: a document held as text is its
-    document, a UUID its text."""
+    document, a UUID its text. A TIME of MySQL, which also holds durations, is read as its text."""
     if isinstance(value, UUID):
         return str(value).lower()
+    if isinstance(value, time):
+        return value.isoformat()
     if isinstance(value, str) and value.startswith("{"):
         return json.loads(value)
     return value.lower() if isinstance(value, str) else value
