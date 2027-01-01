@@ -211,7 +211,7 @@ def _send(transport: str, client: Any, query: Any, role: str) -> Mapping[str, An
         )
     else:
         resp = client.post(
-            "/data/cypher", json={"query": query.cypher, "params": {}}, headers=headers
+            "/data/cypher", json={"query": query.cypher, "variables": {}}, headers=headers
         )
     checked(resp)
     return resp.json()

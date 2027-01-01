@@ -150,6 +150,19 @@ def _inside_a_token(pos: int, spans: list[tuple[int, int]] | None) -> bool:
     return any(s <= pos <= e for s, e in spans)
 
 
+_LINE_COMMENT_RE = _re.compile(r"--[^\n]*")
+
+
+def line_comments(sql: str) -> list[str]:
+    """The ``--`` comments of ``sql``, in order: what its directives are written in. A text like one
+    inside a string literal is that literal's."""
+    spans = _token_char_spans(sql)
+    # REQ-913: client-statement -- the client's own comments, which no tree holds as written.
+    return [
+        m.group() for m in _LINE_COMMENT_RE.finditer(sql) if not _inside_a_token(m.start(), spans)
+    ]
+
+
 def embed_params_comment(sql: str, params: list) -> str:
     """Prepend a provisa-params comment so the SQL is self-contained and executable."""
     if not params:
@@ -193,6 +206,17 @@ def spelled(text: str, written: Mapping[int, str]) -> str:
 # never text. Governance reads a masked column's mask in it, so it is no filter on the hidden value.
 IMPLIED_VALUE = trusted_mark("provisa_implied_value")  # REQ-039: keyed
 
+#: REQ-603: on the root of a statement compiled from a Cypher query whose comment opts out of the
+#: relationship guard, as the SQL comment does: the statement's half of the one bypass rule.
+GUARD_OPTED_OUT = trusted_mark("provisa_relationship_guard_opted_out")
+_GUARD_OPT_OUT_COMMENT = _re.compile(r"(?:--)?\s*relationship-guard\s*=\s*false\s*", _re.IGNORECASE)
+
+
+def comments_opt_out(comments: Sequence[str]) -> bool:  # REQ-603
+    """Whether one of a Cypher query's ``//`` comments, each without its slashes, is the
+    relationship guard's opt-out."""
+    return any(_GUARD_OPT_OUT_COMMENT.fullmatch(c) is not None for c in comments)
+
 
 @dataclass(frozen=True)
 class EntryStatement:  # REQ-913, REQ-1877
@@ -224,6 +248,11 @@ class EntryStatement:  # REQ-913, REQ-1877
     #: REQ-2518: written in Cypher, which knows a parameter by its plain name only: a refusal of
     #: the statement names it so.
     cypher: bool = False
+
+    @property
+    def opts_out(self) -> bool:
+        """Whether its query opts out of the relationship guard (:data:`GUARD_OPTED_OUT`)."""
+        return GUARD_OPTED_OUT in self.tree.meta
 
     def as_sent(self, text: str) -> str:
         """``text``, a form of this statement, with the values its caller wrote back in it."""

@@ -5,8 +5,6 @@
     "newTab": "Nuova scheda query",
     "detachedBadge": "scollegata",
     "nlPlaceholder": "Chiedi in linguaggio naturale per generare SQL…",
-    "nlStrict": "Rigoroso",
-    "nlStrictHint": "Rigoroso: generazione tramite il compilatore GraphQL validato sullo schema (solo join e aggregazioni approvati). Disattivato: generazione SQL diretta (più espressiva, validata solo dai controlli sui tentativi).",
     "nlCypherBadge": "Cypher disponibile. Fare clic per copiare.",
     "clear": "Cancella",
     "generate": "Genera SQL",

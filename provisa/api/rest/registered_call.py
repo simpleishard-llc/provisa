@@ -85,7 +85,7 @@ async def intercept_precompile(body, state, role_id, label_map) -> JSONResponse 
     from provisa.cypher.command_call import CommandCallRefused, parse_command_call
 
     try:
-        call = parse_command_call(body.query, body.params or {})
+        call = parse_command_call(body.query, body.variables)
         if call is None:
             return None
         from provisa.api.data.action_exec import run_cypher_call

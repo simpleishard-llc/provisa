@@ -37,6 +37,7 @@ export const HOLD_REASON_CODES = [
   "edited_in_provisa",
   "never_exchanged",
   "not_importable",
+  "matches_term",
   "left_to_export",
 ] as const;
 export type HoldReasonCode = (typeof HOLD_REASON_CODES)[number];
@@ -343,7 +344,14 @@ export async function runImport(id: string): Promise<ImportResult> {
 
 /** The kinds of difference, in the order the review lists them. */
 export type DiffKind =
-  "description" | "column_description" | "owner" | "tag" | "glossary_link" | "term_definition";
+  | "description"
+  | "column_description"
+  | "owner"
+  | "tag"
+  | "glossary_link"
+  | "term_definition"
+  /** A term only the catalog holds: taken as a draft term, or merged into an existing one. */
+  | "new_term";
 export const DIFF_KINDS: DiffKind[] = [
   "description",
   "column_description",
@@ -351,6 +359,7 @@ export const DIFF_KINDS: DiffKind[] = [
   "tag",
   "glossary_link",
   "term_definition",
+  "new_term",
 ];
 
 /** The kinds a catalog's value can be taken into Provisa for; the server refuses the others. */
@@ -358,6 +367,7 @@ export const IMPORTABLE_KINDS: DiffKind[] = [
   "description",
   "column_description",
   "term_definition",
+  "new_term",
 ];
 
 /** Which way a value goes: Export sends Provisa's to the system, Import takes the system's. */
@@ -385,11 +395,37 @@ export interface DiffRow {
   } | null;
   /** Which side moved off the value last exchanged; null when none was exchanged yet. */
   changed: "provisa" | "catalog" | "both" | null;
+  /** On a `new_term` row, whose `group` is the catalog's name for it and `object` its id there. */
+  new_term?: NewTermDetail;
 }
 
 /** A standing choice: take Provisa's value, take the other system's, or hold. */
 export type StandingChoice = "provisa" | "catalog" | "hold";
 export const STANDING_CHOICES: StandingChoice[] = ["provisa", "catalog", "hold"];
+
+/** The choices a kind takes in a direction. Provisa has no value of a new term, so only Import
+ *  lists one and its choices are to take it, as a draft, or to hold it. */
+export const standingChoicesOf = (
+  kind: DiffKind,
+  direction: ExchangeDirection,
+): StandingChoice[] => {
+  if (kind !== "new_term") return STANDING_CHOICES;
+  return direction === "import" ? ["catalog", "hold"] : [];
+};
+
+/** How a new term is aligned with an existing one proposed for it. */
+export type TermMatchType = "SAME_AS" | "SYNONYM_OF" | "KIND_OF" | "PART_OF";
+export const TERM_MATCH_TYPES: TermMatchType[] = ["SAME_AS", "SYNONYM_OF", "KIND_OF", "PART_OF"];
+
+/** What a new term's row says beside its definition. */
+export interface NewTermDetail {
+  /** The catalog's names of the terms it is a kind of. */
+  broader: string[];
+  /** The existing terms it may duplicate, strongest first. */
+  matches: { term_id: number; name: string; rel_type: TermMatchType }[];
+  /** Whether a term holds its name already, so it can only be merged. */
+  name_taken: boolean;
+}
 
 export interface DiffKindGroup {
   kind: DiffKind;
@@ -407,9 +443,10 @@ export interface EntryReview {
   kinds: DiffKindGroup[];
 }
 
-/** One decision: a side for a row (kind and object) or for a group (kind and table or term). */
+/** One decision: a side for a row (kind and object) or for a group (kind and table or term); a
+ *  new term's row may name the proposed term it is merged into. */
 export type DiffDecision =
-  | { side: DiffSide; kind: DiffKind; object: string }
+  | { side: DiffSide; kind: DiffKind; object: string; into?: number }
   | { side: DiffSide; kind: DiffKind; group: string };
 
 export interface ApplyResult {

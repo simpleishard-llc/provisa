@@ -57,6 +57,12 @@ def _columns() -> dict[str, set[str]]:
     return cols
 
 
+def _physical(name: str) -> str:
+    """The relation a seeded table is read as: its ``_meta`` view, but for the junction of TAGGED,
+    whose relation has its name (app_loaders._META_TABLE_ALIAS), which the edge is named by."""
+    return name if name == "tagged" else f"{name}_meta"
+
+
 def _type(column: str) -> str:
     return "integer" if column == "id" or column.endswith("_id") else "varchar"
 
@@ -110,7 +116,7 @@ def meta():
             {"id": "ontology", "description": "Ontology", "graphql_alias": "ont"},
         ],
         domain_prefix=True,
-        physical_table_map={("provisa-admin", name): f"{name}_meta" for name in cols},
+        physical_table_map={("provisa-admin", name): _physical(name) for name in cols},
     )
     ctx = build_context(si)
     # As the server builds it (cypher_exec._build_label_map): with every table and relationship.
@@ -131,7 +137,7 @@ def _connect(cols: dict[str, set[str]]) -> duckdb.DuckDBPyConnection:
     con.execute("CREATE SCHEMA provisa_admin.public")
     for name, columns in cols.items():
         defs = ", ".join(f'"{c}" {_type(c).upper()}' for c in sorted(columns))
-        con.execute(f'CREATE TABLE provisa_admin.public."{name}_meta" ({defs})')
+        con.execute(f'CREATE TABLE provisa_admin.public."{_physical(name)}" ({defs})')
     return con
 
 
@@ -139,7 +145,7 @@ def _insert(con, table: str, **values) -> None:
     names = ", ".join(f'"{k}"' for k in values)
     marks = ", ".join("?" for _ in values)
     con.execute(
-        f'INSERT INTO provisa_admin.public."{table}_meta" ({names}) VALUES ({marks})',
+        f'INSERT INTO provisa_admin.public."{_physical(table)}" ({names}) VALUES ({marks})',
         list(values.values()),
     )
 
@@ -1053,3 +1059,99 @@ def test_an_optional_undirected_fk_hop_returns_whole_entities(label_click):
     rows = _rows(label_click, _COLUMN_TABLE + "RETURN n, rRegisteredTa, mRegisteredTa LIMIT 2500")
     assert len(rows) == 3
     assert sum(1 for _n, r, m in rows if r is None and m is None) == 2
+
+
+# --- a tag's direct edge, beside the two steps through its assignment (REQ-2268, REQ-1585) -------
+# Table 10 has tag 1 (assignment 500); column 901 of it has tag 2 (assignment 501), and column 902
+# has tag 2 through its term, which is no assignment of the column's own.
+
+
+@pytest.fixture(scope="module")
+def tags(meta):
+    lm, _seeded = meta
+    con = _connect(_columns())
+    _insert(con, "registered_tables", id=10, name="orders")
+    _insert(con, "registered_tables", id=11, name="untagged")
+    for column in (901, 902, 903):
+        _insert(con, "table_columns", id=column, column_key=f"10:c{column}", table_id=10)
+    _insert(con, "tags", id=1, name="approved")
+    _insert(con, "tags", id=2, name="pii")
+    _insert(con, "tag_assignments", id=500, tag_id=1, table_id=10)
+    _insert(con, "tag_assignments", id=501, tag_id=2, column_key="10:c901")
+    _insert(con, "tagged", object_type="table", table_id=10, base_tag_id=1)
+    for column in (901, 902):
+        _insert(
+            con,
+            "tagged",
+            object_type="column",
+            table_id=10,
+            column_key=f"10:c{column}",
+            base_tag_id=2,
+        )
+    return lm, con
+
+
+@pytest.mark.parametrize(
+    ("cypher", "expected"),
+    [
+        (
+            "MATCH (t:Meta:RegisteredTables)-[:TAGGED]->(g:Meta:Tags) RETURN t.id, g.name",
+            [(10, "approved")],
+        ),
+        (
+            "MATCH (c:Meta:TableColumns)-[:TAGGED]->(g:Meta:Tags) RETURN c.id, g.name",
+            [(901, "pii"), (902, "pii")],
+        ),
+        (
+            "MATCH (g:Meta:Tags)<-[:TAGGED]-(c:Meta:TableColumns) RETURN c.id, g.name",
+            [(901, "pii"), (902, "pii")],
+        ),
+        # The requirement's own pattern: the tagged end is of either kind.
+        (
+            "MATCH (c)-[t:TAGGED]->(g:Tags {name: 'pii'}) RETURN c.id, g.name",
+            [(901, "pii"), (902, "pii")],
+        ),
+        ("MATCH (c)-[t:TAGGED]->(g:Tags) RETURN c.id, g.id", [(10, 1), (901, 2), (902, 2)]),
+        ("MATCH (c)-[t:TAGGED]->(g:Tags {name: 'approved'}) RETURN c.id, g.id", [(10, 1)]),
+    ],
+)
+def test_a_tagged_object_reaches_its_tag_in_one_hop(tags, cypher, expected):
+    assert _rows(tags, cypher) == expected
+
+
+@pytest.mark.parametrize(
+    ("cypher", "expected"),
+    [
+        (
+            "MATCH (c:Meta:TableColumns)-[:TAGGED]->(a:Meta:TagAssignments)-[:TAG]->(g:Meta:Tags) "
+            "RETURN c.id, a.id, g.name",
+            [(901, 501, "pii")],
+        ),
+        (
+            "MATCH (t:Meta:RegisteredTables)-[:TAGGED]->(a:Meta:TagAssignments)-[:TAG]->"
+            "(g:Meta:Tags) RETURN t.id, a.id, g.name",
+            [(10, 500, "approved")],
+        ),
+        (
+            "MATCH (c:Meta:TableColumns)-[:TAGGED]->(a)-[:TAG]->(g:Meta:Tags) RETURN c.id, g.name",
+            [(901, "pii")],
+        ),
+        (
+            "MATCH (c:Meta:TableColumns)-[:TAGGED]->()-[:TAG]->(g:Meta:Tags) RETURN c.id, g.name",
+            [(901, "pii")],
+        ),
+    ],
+)
+def test_the_two_steps_through_the_assignment_are_as_they_were(tags, cypher, expected):
+    assert _rows(tags, cypher) == expected
+
+
+def test_a_free_end_of_tagged_is_each_node_it_reaches(tags):
+    """A column's assignment, and its tag."""
+    rows = _rows(tags, "MATCH (c:Meta:TableColumns)-[:TAGGED]->(x) RETURN c.id, x.id")
+    assert rows == [(901, 2), (901, 501), (902, 2)]
+
+
+def test_the_tagged_junction_is_no_label(meta):
+    lm, _con = meta
+    assert "tagged" not in lm.nodes_by_table

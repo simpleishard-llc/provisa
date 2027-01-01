@@ -368,11 +368,17 @@ def _canonical(parsed: parse.Parsed) -> dict[str, Any]:
 
 def _as_export(parsed: parse.Parsed):
     terms = [
-        {"id": n, "name": item.name, "iri": item.iri, "definition": item.definition}
+        {
+            "id": n,
+            "name": item.name,
+            "iri": item.iri,
+            "status": "draft",
+            "definition": item.definition,
+        }
         for n, item in enumerate(parsed.items)
     ]
     edges = [(e.source, e.target, e.rel_type) for e in parsed.edges]
-    return graph_of(terms, edges, {n: item.statements for n, item in enumerate(parsed.items)})
+    return graph_of(terms, edges, {n: item.statements for n, item in enumerate(parsed.items)}, {})
 
 
 @pytest.mark.parametrize("fmt, file_name", [("turtle", "x.ttl"), ("xml", "x.rdf"), ("nt", "x.nt")])

@@ -42,7 +42,7 @@ Alcune cose differiscono da Neo4j. Una label che il modello non ha viene rifiuta
 
 Cypher raggiunge i vostri dati in tre modi, tutti sotto la stessa governance.
 
-**HTTP.** Inviate `POST /data/cypher` con un corpo JSON: `{"query": "...", "params": {...}}`. Una lettura restituisce righe tipizzate, e una scrittura restituisce `affected_rows` con i conteggi di ciò che ha creato, impostato ed eliminato. Nodi, relazioni e percorsi in un `RETURN` tornano come JSON:
+**HTTP.** Inviate `POST /data/cypher` con un corpo JSON: `{"query": "...", "variables": {...}}`. Una lettura restituisce righe tipizzate, e una scrittura restituisce `affected_rows` con i conteggi di ciò che ha creato, impostato ed eliminato. Nodi, relazioni e percorsi in un `RETURN` tornano come JSON:
 
 | Valore | Campi |
 |---|---|

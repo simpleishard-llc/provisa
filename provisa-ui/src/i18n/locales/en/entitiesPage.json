@@ -46,8 +46,6 @@
     "blockingKeysDefault": "Phonetic key and first word",
     "blockSizeLimitLabel": "Block size limit",
     "blockSizeLimitHelp": "A block holding more rows than this is never compared; it is listed on Context Health so its key can be narrowed.",
-    "hubSizeLimitLabel": "Merge size limit",
-    "hubSizeLimitHelp": "Rows that would merge into one record of more rows than this are kept separate and listed on Context Health, where a steward releases them or keeps them apart.",
     "blockingKey": {
       "phonetic": "Phonetic key",
       "first_token": "First word",
@@ -193,7 +191,6 @@
       "accepted": "Aliases added: {{count}}.",
       "declined": "Aliases declined: {{count}}.",
       "empty": "No alias suggestions.",
-      "hidden": "Hidden from your role: {{count}}",
       "signal": {
         "match": "Match score",
         "similarity": "Name similarity",
@@ -204,7 +201,8 @@
         "fuzzy": "{{column}} (near match)",
         "column": "{{column}} (alias of two names)",
         "mention": "Scanned text"
-      }
+      },
+      "hidden": "Hidden from your role: {{count}}"
     },
     "foundNames": {
       "title": "Names found in text",
@@ -264,6 +262,10 @@
     "definitionGenerated": "Generated",
     "textSource": "names found in text",
     "textSourceOf": "Names found in scanned text are records of this entity: {{type}}.",
-    "textHandling": "How names found in text are handled"
+    "textHandling": "How names found in text are handled",
+    "goldenKept": "Column {{column}} is empty: the entity no longer has it. It is kept because it is used by {{users}}",
+    "goldenKeptOthers": "objects you cannot see ({{count}})",
+    "hubSizeLimitLabel": "Merge size limit",
+    "hubSizeLimitHelp": "Rows that would merge into one record of more rows than this are kept separate and listed on Context Health, where a steward releases them or keeps them apart."
   }
 }

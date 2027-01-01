@@ -723,7 +723,7 @@ def test_an_id_given_as_a_parameter_finds_the_node_over_http_and_bolt(server):
             for found, params in (("= $p", {"p": first}), ("IN $p", {"p": [first]})):
                 read = f"MATCH (n:{label}) WHERE id(n) {found} RETURN id(n) AS id"
                 status, answer = _call(
-                    server, "POST", "/data/cypher", {"query": read, "params": params}
+                    server, "POST", "/data/cypher", {"query": read, "variables": params}
                 )
                 assert (status, answer["rows"]) == (200, [{"id": first}]), answer
                 assert _bolt_rows(server, read, **params) == [{"id": first}]
@@ -996,7 +996,7 @@ def test_a_governed_write_finds_its_node_by_id(server, surface):
         if surface == "bolt":
             _bolt_rows(server, statement, **params)
             return
-        body = {"query": statement, "params": params}
+        body = {"query": statement, "variables": params}
         status, answer = _call(server, "POST", "/data/cypher", body)
         assert status == 200, answer
 

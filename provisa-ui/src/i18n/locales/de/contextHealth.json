@@ -116,6 +116,7 @@
       "unknown_key": "Keine Zeile hat diese Schlüssel (Master-ID {{master}})",
       "several_rows": "Mehrere Zeilen haben diese Schlüssel (Master-ID {{master}})",
       "mdms_disagree": "MDMs widersprechen sich bei diesem Datensatz (Master-ID {{master}})"
-    }
+    },
+    "relationshipsCheck_one_side_repeats": "Werte, die auf der „Eins“-Seite einer Beziehung mehrfach vorkommen: {{count}}"
   }
 }

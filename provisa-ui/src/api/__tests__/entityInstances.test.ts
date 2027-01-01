@@ -38,7 +38,7 @@ const reply = (body: unknown, status = 200) =>
 const asked = () => {
   const [url, init] = fetchMock.mock.lastCall as [string, RequestInit];
   expect(url).toBe("/data/cypher");
-  return JSON.parse(init.body as string) as { query: string; params: Record<string, string> };
+  return JSON.parse(init.body as string) as { query: string; variables: Record<string, string> };
 };
 
 beforeEach(() => {
@@ -123,7 +123,7 @@ describe("a hop", () => {
         "MATCH (a:Entities:Customer)-[r:WORKS_AT]->(b:Entities:Company) WHERE a.hubKey = $key " +
         "RETURN b.hubKey AS neighbour_key, b.displayName AS neighbour_name, count(r) AS edge_count " +
         "ORDER BY neighbour_name, neighbour_key SKIP 0 LIMIT 51",
-      params: { key: "k1" },
+      variables: { key: "k1" },
     });
   });
 
@@ -194,7 +194,7 @@ it("lists a collapsed edge's own edges with what each comes from, a page at a ti
       "WHERE a.hubKey = $fromKey AND b.hubKey = $toKey " +
       "RETURN r.score AS score, r.sourceRef AS sourceRef, r.sourceRow AS sourceRow " +
       "ORDER BY score, sourceRef, sourceRow SKIP 20 LIMIT 21",
-    params: { fromKey: "k1", toKey: "c1" },
+    variables: { fromKey: "k1", toKey: "c1" },
   });
   // Only the edges shown are asked about.
   expect(url).toBe("/admin/entity-graph/edges");

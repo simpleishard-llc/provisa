@@ -156,7 +156,7 @@ def test_named_params_bound_correctly(client):
         "/data/cypher",
         json={
             "query": f"MATCH (n:{label}) WHERE n.id = $node_id RETURN n LIMIT 1",
-            "params": {"node_id": "1"},
+            "variables": {"node_id": "1"},
         },
     )
     # A ReadTimeout here is a real defect: a single-label LIMIT 1 query must

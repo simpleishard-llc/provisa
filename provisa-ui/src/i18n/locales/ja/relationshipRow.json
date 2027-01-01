@@ -92,6 +92,10 @@
         "jsonapi": "{{name}} を JSON:API で数える",
         "mcp": "{{name}} を MCP で数える"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} はこのリレーションシップの「一」側ですが、{{count}} 個の値が複数の行に出現します。",
+    "oneSideRepeats_other": "{{column}} はこのリレーションシップの「一」側ですが、{{count}} 個の値が複数の行に出現します。",
+    "oneSideRepeatsFix": "カーディナリティを修正するか、ジャンクションテーブルを使って多対多にしてください。",
+    "oneSideUnread": "値の重複は確認されていません。「一」側の列を読み取れないか、マスクされた状態で読み取っています。"
   }
 }

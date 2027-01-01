@@ -61,7 +61,7 @@ def _expected(column: str, listed: list[Any] | None, wanted: bool) -> list[int]:
 
 def _http(boot: WorkerBoot, query: str, listed: list[Any] | None) -> list[int] | tuple[int, Any]:
     """The ids answered; a refusal is its status and document."""
-    given = {"query": query, "params": {"v": None if listed is None else _as_json(listed)}}
+    given = {"query": query, "variables": {"v": None if listed is None else _as_json(listed)}}
     status, document = _sent(boot, "/data/cypher", given)
     return [row["id"] for row in document["rows"]] if status == 200 else (status, document)
 

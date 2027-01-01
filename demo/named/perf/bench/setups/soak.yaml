@@ -102,7 +102,10 @@ sources:
         base_column: order_id
         columns:
           - {name: order_id, domain: {kind: int_range, min: 1, max: 20000000}}
-          - {name: customer_id, domain: {kind: int_range, min: 1, max: 2500000}}
+          # No domain, so never filtered: the table is row_materialize on MongoDB, which neither
+          # DuckDB 2.0.1 nor PostgreSQL attaches, and MongoDB has no direct driver to apply a
+          # non-key filter, so only its key binds one (REQ-1915).
+          - {name: customer_id}
           - {name: status}
           - {name: shipping_carrier}
     joins: []
@@ -138,7 +141,7 @@ knobs:
   # Every knob on at a moderate share: a soak looks for what grows over hours of the mixed request,
   # not for the optimistic request's cost.
   fields: {probability: 0.5, distribution: {kind: uniform, min: 1, max: 3}}
-  filters: {probability: 0.5, distribution: {kind: constant, value: 1}}   # Neo4j filters on its key alone
+  filters: {probability: 0.5, distribution: {kind: constant, value: 1}}   # MongoDB and Neo4j filter on their key alone
   rows: {probability: 0.5, distribution: {kind: uniform, min: 1, max: 100}}
   joins_same_source: {probability: 0.2, distribution: {kind: constant, value: 1}}
   joins_cross_source: {probability: 0.2, distribution: {kind: constant, value: 1}}
@@ -153,10 +156,12 @@ knobs:
     derived_roles: 2
     telemetry: false
   source_weights:
-    bench-postgresql: 0.5
+    bench-postgresql: 0.75
     bench-clickhouse: 0.25
-    bench-mongodb: 0.25
-    bench-neo4j: 0   # REQ-1915 refuses a non-key filter (row rules too) on row-level Neo4j; the bench-features lane covers it
+    # REQ-1915 refuses a read with no filter, and a non-key filter (row rules too), on the row-level
+    # MongoDB and Neo4j tables; the bench-features lane covers them.
+    bench-mongodb: 0
+    bench-neo4j: 0
   # The route a request asks for, per source (for a request whose own table is in that source):
   # auto: no hint, the deployment decides (the optimistic test); direct: `route=direct`, straight
   # to the source; federated: `route=federated`, through the engine; mixed: either, with

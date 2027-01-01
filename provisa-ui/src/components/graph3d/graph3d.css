@@ -58,8 +58,10 @@
   height: 1.1em;
   margin-inline-end: 0.25em;
   vertical-align: -0.2em;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v8'/%3E%3Cpath d='M5 11h14'/%3E%3Cpath d='M8 15h8'/%3E%3Cpath d='M11 19h2'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v8'/%3E%3Cpath d='M5 11h14'/%3E%3Cpath d='M8 15h8'/%3E%3Cpath d='M11 19h2'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v8'/%3E%3Cpath d='M5 11h14'/%3E%3Cpath d='M8 15h8'/%3E%3Cpath d='M11 19h2'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v8'/%3E%3Cpath d='M5 11h14'/%3E%3Cpath d='M8 15h8'/%3E%3Cpath d='M11 19h2'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 .g3d-label-grounded::before {
   background: var(--mantine-color-teal-6);
@@ -71,6 +73,10 @@
 .g3d-label-unlinked::after {
   content: " \26A0";
   color: var(--mantine-color-orange-5);
+}
+/* REQ-2141: a term's role marker before its name, in its role's colour: told by its form. */
+.g3d-role-mark {
+  margin-inline-end: 0.35em;
 }
 /* REQ-2281 (amended 2026-12-03): a term with an entity block carries its entity badge: a resolved
    entity a lozenge, a keyed one a key. */

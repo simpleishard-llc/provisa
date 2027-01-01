@@ -25,6 +25,11 @@ import pytest
 from provisa.api.errors import ApiError, RowLevelFilterNotPushable, RowLevelFilterRequired
 from provisa.api.rest import cypher_router
 from provisa.compiler.complexity import Complexity, ComplexityLimitExceeded
+from provisa.compiler.write_admission import (
+    ReturningNotSupported,
+    WriteFormNotSupported,
+    WriteNotSupported,
+)
 from provisa.core.read_refusal import ReadRefused
 from tests.unit.test_far_end_refusal_surfaces import _http, recorded
 from tests.unit.test_far_end_served import _surfaces
@@ -129,7 +134,15 @@ async def test_a_role_refused_an_independent_call_is_answered_as_for_the_read_on
     assert (status, body) == await ask(_ALONE)
 
 
-@pytest.mark.parametrize("refusal", _REFUSALS, ids=lambda e: type(e).__name__)
+#: A write the table's source does not take, each answered 400 by the app (test_write_refusals_http).
+_WRITE_REFUSALS = [
+    WriteNotSupported("tagged", "insert"),
+    WriteFormNotSupported("pets", "merge"),
+    ReturningNotSupported("pets"),
+]
+
+
+@pytest.mark.parametrize("refusal", [*_REFUSALS, *_WRITE_REFUSALS], ids=lambda e: type(e).__name__)
 def test_a_write_lets_a_refusal_past_its_catch_all(refusal):
     """The write path answers a source's error of any type as "Write failed" (500); a refusal by
     name is not one of those -- it is raised on to the app's handler for it."""
