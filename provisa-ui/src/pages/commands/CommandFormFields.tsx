@@ -38,9 +38,12 @@ import {
   CODE_ENTERED,
   argumentsText,
   isSourceRead,
+  withReturnMode,
+  withRoutine,
 } from "./types";
 import type { FormState } from "./types";
 import { ColumnGovernanceFields } from "./ColumnGovernanceFields";
+import { OutputColumnsFields } from "./OutputColumnsFields";
 import { MultiSelect } from "../../components/MultiSelect";
 import { physicalRelationName } from "../../naming";
 import {
@@ -143,16 +146,6 @@ export function CommandFormFields({
       (form.arguments[idx].columns ?? []).filter((_, i) => i !== ci),
     );
 
-  // REQ-1159: canonical IR-typed output dataset contract.
-  const addOutputColumn = () =>
-    setForm({ ...form, outputColumns: [...form.outputColumns, { ...EMPTY_DATASET_COLUMN }] });
-  const changeOutputColumn = (ci: number, field: "name" | "type", value: string) => {
-    const cols = [...form.outputColumns];
-    cols[ci] = { ...cols[ci], [field]: value };
-    setForm({ ...form, outputColumns: cols });
-  };
-  const removeOutputColumn = (ci: number) =>
-    setForm({ ...form, outputColumns: form.outputColumns.filter((_, i) => i !== ci) });
   const bindingStr = (key: string): string => {
     const v = form.binding[key];
     if (v == null) return "";
@@ -256,7 +249,7 @@ export function CommandFormFields({
                             : undefined;
                           const code = selectedSrc ? CODE_SCHEMA[selectedSrc.type] : undefined;
                           setForm({
-                            ...form,
+                            ...withRoutine(form, availableFunctions, ""),
                             sourceId: val ?? "",
                             implKind: schema
                               ? "source_operation"
@@ -264,7 +257,6 @@ export function CommandFormFields({
                                 ? "code_columns"
                                 : "source_procedure",
                             schemaName: schema ?? code ?? form.schemaName,
-                            functionName: "",
                             ...(schema ? { kind: "mutation", arguments: [], returns: "" } : {}),
                             ...(code ? { kind: "query", arguments: [], returns: "" } : {}),
                           });
@@ -324,9 +316,10 @@ export function CommandFormFields({
                         <Autocomplete
                           label={t("commandFormFields.functionName")}
                           required
-                          data={availableFunctions.map((f) => f.name)}
+                          // Overloads share a name, and a picker refuses one option twice.
+                          data={[...new Set(availableFunctions.map((f) => f.name))]}
                           value={form.functionName}
-                          onChange={(val) => setForm({ ...form, functionName: val })}
+                          onChange={(val) => setForm(withRoutine(form, availableFunctions, val))}
                           placeholder={t("commandFormFields.dbFunctionNamePlaceholder")}
                           data-testid="command-function-input"
                         />
@@ -577,11 +570,13 @@ export function CommandFormFields({
                         ]}
                         value={form.returnSchemaMode}
                         onChange={(val) =>
-                          setForm({
-                            ...form,
-                            returnSchemaMode: (val ?? "table") as "table" | "dataset",
-                            returns: "",
-                          })
+                          setForm(
+                            withReturnMode(
+                              form,
+                              availableFunctions,
+                              (val ?? "table") as FormState["returnSchemaMode"],
+                            ),
+                          )
                         }
                         allowDeselect={false}
                         data-testid="command-return-type-select"
@@ -1009,60 +1004,13 @@ export function CommandFormFields({
           </>
         )}
       </FormLayout>
-      {/* REQ-1159: canonical IR-typed output dataset contract (returnSchema is its GraphQL projection). */}
-      {!essential && (
-        <>
-          <FormLayout>
-            {form.actionType === "function" &&
-              form.implKind !== "source_procedure" &&
-              !isSourceOperation &&
-              !declaresItsShape &&
-              form.returnSchemaMode === "dataset" && (
-                // The output dataset's columns: each an entry of its row. Who sees each and how it
-                // is masked is set on the Columns tab (REQ-1159).
-                <FormLayout data-testid="output-columns">
-                  <Title order={5}>{t("commandFormFields.outputColumnsTitle")}</Title>
-                  {form.outputColumns.map((col, ci) => (
-                    <FormEntry key={ci} data-testid={`output-column-${ci}`}>
-                      {/* Its boxes carry no label, so the remove sits level with them. */}
-                      <FieldGroup row className="form-field-group--bare">
-                        <FormField size="medium">
-                          <TextInput
-                            value={col.name}
-                            onChange={(e) => changeOutputColumn(ci, "name", e.currentTarget.value)}
-                            placeholder={t("commandFormFields.datasetColumnPlaceholder")}
-                          />
-                        </FormField>
-                        <FormField size="medium">
-                          <Select
-                            value={col.type}
-                            onChange={(val) => changeOutputColumn(ci, "type", val ?? "text")}
-                            data={IR_TYPES}
-                            allowDeselect={false}
-                          />
-                        </FormField>
-                        <ActionIcon
-                          variant="subtle"
-                          color="red"
-                          aria-label={t("commandFormFields.removeOutputColumn", {
-                            name: col.name || ci + 1,
-                          })}
-                          onClick={() => removeOutputColumn(ci)}
-                        >
-                          <X size={14} />
-                        </ActionIcon>
-                      </FieldGroup>
-                    </FormEntry>
-                  ))}
-                  <FormField size="full">
-                    <Button variant="subtle" size="xs" onClick={addOutputColumn}>
-                      {t("commandFormFields.addOutputColumn")}
-                    </Button>
-                  </FormField>
-                </FormLayout>
-              )}
-          </FormLayout>
-        </>
+      {form.actionType === "function" && !isSourceOperation && !declaresItsShape && (
+        <OutputColumnsFields
+          essential={essential}
+          form={form}
+          setForm={setForm}
+          offered={availableFunctions}
+        />
       )}
     </>
   );

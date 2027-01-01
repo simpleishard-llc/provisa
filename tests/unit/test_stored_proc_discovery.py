@@ -17,6 +17,8 @@ import pytest
 from provisa.api.admin.introspect import (
     DiscoveredRoutine,
     RoutineArg,
+    RoutineOutput,
+    _output_type,
     _pg_type_to_gql,
     classify_routine,
     native_routines,
@@ -301,3 +303,114 @@ async def test_a_source_with_no_routine_catalog_offers_no_routines(monkeypatch):
     info, _ = grant(monkeypatch, "table_registration", state=state)
     with patch("provisa.api.admin.introspect.native_routines", new=AsyncMock(return_value=None)):
         assert await Query().available_functions(info, source_id="src1", schema_name="x") == []
+
+
+# ── the values a routine answers, as a command's output columns (REQ-205) ────
+
+
+@pytest.mark.asyncio
+async def test_a_procedures_out_and_inout_values_are_its_outputs():
+    row = ("public", "close_order", "p", "v", False, ["total", "order_id", "note"])
+    row += (["bigint", "integer", "character varying"], None, ["o", "i", "b"])
+    (r,) = await native_routines("src1", "postgresql", "public", _pool([row]))
+    assert r.outputs == (RoutineOutput("total", "bigint"), RoutineOutput("note", "text"))
+
+
+@pytest.mark.asyncio
+async def test_an_unnamed_out_value_is_named_as_postgresql_answers_it():
+    row = ("public", "pair", "p", "v", False, ["", "n", ""])
+    row += (["integer", "integer", "text"], None, ["o", "i", "o"])
+    (r,) = await native_routines("src1", "postgresql", "public", _pool([row]))
+    assert r.outputs == (RoutineOutput("column1", "integer"), RoutineOutput("column2", "text"))
+
+
+@pytest.mark.asyncio
+async def test_a_functions_table_columns_are_its_outputs():
+    row = ("public", "orders_of", "f", "s", True, ["region", "id", "total"])
+    row += (["text", "integer", "numeric"], None, ["i", "t", "t"])
+    (r,) = await native_routines("src1", "postgresql", "public", _pool([row]))
+    assert r.outputs == (RoutineOutput("id", "integer"), RoutineOutput("total", "numeric"))
+
+
+@pytest.mark.asyncio
+async def test_a_sql_server_procedures_outputs_are_typed_by_its_dialect():
+    pool = _pool(
+        [
+            ("p", "p", None, "@gone", "INOUT", "bit", None, None, None),
+            ("p", "p", None, "@id", "IN", "int", None, 10, 0),
+            ("p", "p", None, "@total", "INOUT", "decimal", None, 10, 2),
+        ]
+    )
+    pool.dialect_for.return_value = "tsql"
+    (r,) = await native_routines("src1", "sqlserver", "dbo", pool)
+    assert r.outputs == (RoutineOutput("gone", "boolean"), RoutineOutput("total", "numeric"))
+
+
+@pytest.mark.asyncio
+async def test_an_oracle_procedure_that_opens_a_cursor_lists_no_outputs():
+    """Its call answers the cursor's rows, whose columns the catalog does not list."""
+    pool = _pool(
+        [
+            (1, "P", None, "RC", "OUT", "REF CURSOR", None, None, None),
+            (1, "P", None, "N", "OUT", "NUMBER", None, None, None),
+        ]
+    )
+    pool.dialect_for.return_value = "oracle"
+    (r,) = await native_routines("src1", "oracle", "APP", pool)
+    assert r.outputs == ()
+
+
+@pytest.mark.parametrize(
+    "dialect,source_type,expected",
+    [
+        ("mysql", "tinyint", "smallint"),
+        ("mysql", "mediumint", "integer"),
+        ("mysql", "datetime", "timestamp"),
+        ("mysql", "longblob", "bytea"),
+        ("tsql", "bit", "boolean"),
+        ("tsql", "nvarchar(50)", "text"),
+        ("tsql", "varbinary(max)", "bytea"),
+        ("tsql", "timestamp", "bytea"),
+        ("tsql", "datetimeoffset", "timestamptz"),
+        ("oracle", "NUMBER", "numeric"),
+        ("oracle", "DATE", "timestamp"),
+        ("oracle", "PL/SQL BOOLEAN", "boolean"),
+        ("oracle", "BINARY_INTEGER", "integer"),
+        ("db2", "DECFLOAT", "numeric"),
+        ("db2", "VARBINARY", "bytea"),
+        ("db2", "CHARACTER", "text"),
+        ("postgres", "integer[]", "json"),
+        ("postgres", "timestamp with time zone", "timestamptz"),
+    ],
+)
+def test_an_outputs_type_is_the_ir_type_its_value_answers(dialect, source_type, expected):
+    assert _output_type(source_type, dialect) == expected
+
+
+@pytest.mark.asyncio
+async def test_the_listing_carries_each_routines_outputs(monkeypatch):
+    from provisa.api.admin.schema_query import Query
+    from tests.unit.gate_identity import grant
+
+    state, _ = _offer_state(monkeypatch)
+    routines = [
+        DiscoveredRoutine(
+            schema_name="public",
+            routine_name="close_order",
+            kind="mutation",
+            returns_setof=False,
+            outputs=(RoutineOutput("total", "bigint"),),
+        ),
+        DiscoveredRoutine(
+            schema_name="public", routine_name="purge", kind="mutation", returns_setof=False
+        ),
+    ]
+    info, _ = grant(monkeypatch, "table_registration", state=state)
+    with patch(
+        "provisa.api.admin.introspect.native_routines", new=AsyncMock(return_value=routines)
+    ):
+        offered = await Query().available_functions(info, source_id="src1", schema_name="public")
+    assert [(o.name, [(c.name, c.type) for c in o.outputs]) for o in offered] == [
+        ("close_order", [("total", "bigint")]),
+        ("purge", []),
+    ]

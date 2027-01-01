@@ -164,12 +164,17 @@ def _called(boot, sql: str) -> list[dict]:
 
 @pytest.mark.usefixtures("commands")
 def test_the_form_is_offered_the_sources_procedures(server):
-    query = '{ availableFunctions(sourceId: "sales-pg", schemaName: "public") { name comment } }'
+    query = (
+        '{ availableFunctions(sourceId: "sales-pg", schemaName: "public") '
+        "{ name comment outputs { name type } } }"
+    )
     status, body = _http(server, "org_admin", "/admin/graphql", {"query": query})
     assert status == 200 and '"errors"' not in body, body
-    offered = {f["name"]: f["comment"] for f in json.loads(body)["data"]["availableFunctions"]}
-    assert offered["add_order"] == "mutation"
-    assert offered["drop_region"] == "mutation"
+    listed = json.loads(body)["data"]["availableFunctions"]
+    offered = {f["name"]: (f["comment"], f["outputs"]) for f in listed}
+    assert offered["add_order"] == ("mutation", [{"name": "in_region", "type": "bigint"}])
+    assert offered["drop_region"] == ("mutation", [])
+    assert offered["read_code"] == ("mutation", [{"name": "got", "type": "text"}])
 
 
 def test_a_call_answers_its_out_parameter_and_keeps_its_write(server, source):

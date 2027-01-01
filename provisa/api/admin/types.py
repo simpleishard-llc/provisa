@@ -992,6 +992,12 @@ class ImportSetType:  # REQ-1954
 
 
 @strawberry.type
+class RoutineOutputType:  # REQ-205
+    name: str
+    type: str  # IR type name, as a command's output columns are declared (REQ-1159)
+
+
+@strawberry.type
 class AvailableTableType:  # REQ-533
     name: str
     comment: str | None
@@ -1013,6 +1019,9 @@ class AvailableTableType:  # REQ-533
     # source, registered only under the source's name for it; the Commands page fills that name
     # in and it cannot be edited.
     source_read: bool = False
+    # REQ-205: a database routine's OUT and INOUT values, which the Commands form fills in as the
+    # command's output columns. Empty for a routine that lists none, and for anything else.
+    outputs: list[RoutineOutputType] = strawberry.field(default_factory=list)
 
 
 @strawberry.type

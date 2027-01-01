@@ -623,6 +623,8 @@ export interface TableMetadata {
   // REQ-1986 (amended 2026-12-08): an operation offered as a command that reads its source; it
   // is registered only under its own name, which the Commands page fills in and locks.
   sourceRead?: boolean;
+  // REQ-205: the values a database routine's OUT and INOUT parameters answer, each in an IR type.
+  outputs?: { name: string; type: string }[];
 }
 
 export interface ColumnMetadata {

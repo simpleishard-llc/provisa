@@ -58,6 +58,7 @@
     "routinesOffered_one": "{{count}} routine in dit schema is beschikbaar",
     "routinesOffered_other": "{{count}} routines in dit schema zijn beschikbaar",
     "outputColumnsTitle": "Kolommen van de uitvoerdataset",
+    "answersNothing": "{{name}} geeft waarden terug, maar deze opdracht heeft geen uitvoerkolommen. Zo opgeslagen antwoordt hij niets.",
     "addOutputColumn": "+ Uitvoerkolom toevoegen",
     "removeOutputColumn": "uitvoerkolom {{name}} verwijderen",
     "inputColumnsTitle": "Kolommen van de invoerdataset",
