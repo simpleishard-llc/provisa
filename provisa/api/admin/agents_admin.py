@@ -78,7 +78,9 @@ from pydantic.alias_generators import to_camel
 from provisa.agents import ask_your_data, widgets
 from provisa.agents.as_command import command_of, withheld
 from provisa.agents.contract import (
+    ANY_JOIN,
     LANGUAGES,
+    SQL_CYPHER,
     STRICT,
     WIDGETS,
     AgentContract,
@@ -91,6 +93,7 @@ from provisa.agents.contract import (
     is_headless,
     plain_layout,
     setting_refusal,
+    settings_for,
     settings_of,
     values_in_force,
 )
@@ -243,18 +246,19 @@ def _offer_answer(request: Request, offer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _fixed(request: Request) -> dict[str, Any]:
-    """The setting values the caller's role leaves no choice of: a role that may not bypass the
-    relationship guard follows the model's definitions strictly (REQ-603), and no query is written
-    beside the one that answers for a role that is shown none (REQ-2469)."""
+    """The setting values the caller's role leaves no choice of: no query is written beside the
+    one that answers for a role that is shown none (REQ-2469)."""
+    if has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
+        return {}
+    return {LANGUAGES: []}
+
+
+def _settings(request: Request, held: Mapping[str, Any]) -> list[AgentSetting]:
+    """The settings of the stored agent ``held`` as the caller's role is offered them (REQ-603)."""
     from provisa.api.app import state
     from provisa.nl.runner import nl_may_bypass
 
-    fixed: dict[str, Any] = {}
-    if not nl_may_bypass(acting_role_of_request(request), state):
-        fixed[STRICT] = True
-    if not has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
-        fixed[LANGUAGES] = []
-    return fixed
+    return settings_for(settings_of(held), nl_may_bypass(acting_role_of_request(request), state))
 
 
 def _reach(request: Request) -> Reach:
@@ -358,7 +362,7 @@ async def _served(request: Request, held: dict[str, Any]) -> ServedAgent:
         agent=held,
         domains=tuple(offer["domains"]),
         commands=commands,
-        settings=values_in_force(settings_of(held), offer["domains"], kept, _fixed(request)),
+        settings=values_in_force(_settings(request, held), offer["domains"], kept, _fixed(request)),
     )
 
 
@@ -739,7 +743,7 @@ async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Of
         layout = [b for b in layout if not _of_queries(b)]
     return _Offered(
         contract_of(held),
-        settings_of(held),
+        _settings(request, held),
         layout,
         held["views"],
         offer["domains"],
@@ -792,6 +796,15 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
             values = {k: v for k, v in before.items() if k in parts.fixed} | {
                 k: v for k, v in body.values.items() if k not in parts.fixed
             }
+            # REQ-603: likewise any join, which a role that may not use it is shown as the choice
+            # below it: saved unchanged, it is still what they chose.
+            offered_it = any(ANY_JOIN in s.options for s in parts.settings if s.name == STRICT)
+            if (before.get(STRICT), values.get(STRICT), offered_it) == (
+                ANY_JOIN,
+                SQL_CYPHER,
+                False,
+            ):
+                values[STRICT] = ANY_JOIN
             await agent_repo.keep_values(conn, name, person, values)
     return parts.page(name, values)
 

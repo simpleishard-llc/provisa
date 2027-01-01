@@ -29,7 +29,7 @@ from sqlalchemy import delete as _delete
 from sqlalchemy import select
 
 from provisa.agents import ask_your_data
-from provisa.agents.contract import named
+from provisa.agents.contract import STRICT, AgentSetting, named, query_choice
 from provisa.core import builtin_commands, model_change, model_uri
 from provisa.core.command_bindings import CommandBindingRefused, check_names
 from provisa.core.models import Agent
@@ -273,7 +273,15 @@ async def upsert(conn: "Connection", agent: Agent, *, beside: Iterable[Agent] = 
 
 async def get(conn: "Connection", name: str) -> dict | None:
     row = (await conn.execute_core(select(agents).where(agents.c.name == name))).fetchone()
-    return dict(row._mapping) if row is not None else None
+    return _held(row) if row is not None else None
+
+
+def _held(row: Any) -> dict:
+    """A stored agent, its settings as they are declared now (REQ-603: one saved with Strict holds
+    the choice it became)."""
+    held = dict(row._mapping)
+    settings = [AgentSetting.model_validate(s).model_dump() for s in held["settings"]]
+    return held | {"settings": settings}
 
 
 async def refs(conn: "Connection") -> tuple[tuple[str, str, tuple[str, ...]], ...]:  # REQ-2219
@@ -287,7 +295,7 @@ async def refs(conn: "Connection") -> tuple[tuple[str, str, tuple[str, ...]], ..
 
 async def list_all(conn: "Connection") -> list[dict]:
     result = await conn.execute_core(select(agents).order_by(agents.c.name))
-    return [dict(r._mapping) for r in result.fetchall()]
+    return [_held(r) for r in result.fetchall()]
 
 
 async def delete(conn: "Connection", name: str) -> bool:
@@ -319,7 +327,11 @@ async def kept_values(conn: "Connection", name: str, user_id: str) -> dict[str, 
     result = await conn.execute_core(
         select(v.setting, v.value).where(v.agent_name == name, v.user_id == user_id)
     )
-    return {r.setting: r.value for r in result.fetchall()}
+    # REQ-603: a value of Strict kept as on or off is the choice it became.
+    return {
+        r.setting: query_choice(r.value) if r.setting == STRICT else r.value
+        for r in result.fetchall()
+    }
 
 
 async def keep_values(

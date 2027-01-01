@@ -31,7 +31,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
     from provisa.api.http_sql import Written
     from provisa.gql.label_map import CypherLabelMap
@@ -45,6 +45,7 @@ from provisa.transpiler.metadata_settings import CatalogViewRefused
 from provisa.compiler.params import ParametersDoNotFit
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.federation.pgwire_replica import SourceStillStartingError
+from provisa.agents.contract import ANY_JOIN, API, SentChoice
 from provisa.api.admin._dev_shared import detect_target
 from provisa.api.errors import ApiError
 from provisa.api.error_answer import error_answer
@@ -909,16 +910,28 @@ def _collect_nl_user_tables(
     return all_tables, _user_nodes, _table_name_to_type, _lm
 
 
+def _nl_junctions(all_tables: list, ctx, lm, user_nodes: dict) -> list:
+    """The junction tables a question may name beside the nodes it may (REQ-1586)."""
+    from provisa.nl.junctions import junction_tables
+
+    return junction_tables(all_tables, ctx, lm, {n.domain_id for n in user_nodes.values()})
+
+
 async def _run_table_selection(
     user_nodes: dict,
     question: str,
     sql_domain_fn,
     table_name_to_type: dict[str, str],
     *,
+    junctions: Sequence[Any] = (),
     config: dict | None = None,
     api_keys: dict[str, str] | None = None,
 ) -> set[str]:
+    """``junctions`` (REQ-1586): the tables relationships go through, which are no nodes of the
+    graph: a question about the rows of one names it as any other table."""
     from provisa.llm.client import ProvisaLLMClient
+
+    from provisa.compiler.sql_rewrite import semantic_table_name
 
     def _listed(nm) -> str:
         # REQ-603: a table that requires a parameter answers only for a value the question gives.
@@ -926,7 +939,15 @@ async def _run_table_selection(
         name = f"{sql_domain_fn(nm.domain_id)}.{nm.table_name}"
         return f"{name} (requires {' and '.join(required)})" if required else name
 
-    table_list = ", ".join(_listed(nm) for nm in user_nodes.values())
+    table_list = ", ".join(
+        [
+            *(_listed(nm) for nm in user_nodes.values()),
+            *(f"{sql_domain_fn(t.domain_id)}.{semantic_table_name(t)}" for t in junctions),
+        ]
+    )
+    table_name_to_type = {
+        semantic_table_name(t): t.type_name for t in junctions
+    } | table_name_to_type
     _table_selector = ProvisaLLMClient("table_selection", config=config, api_keys=api_keys)
     pass1_text = await _table_selector.complete(
         prompt=f"Tables: {table_list}\n\nQuestion: {question}",
@@ -1024,6 +1045,7 @@ def _build_schema_block(
     ``None`` lists every join of the role's surface. A table's parameters are listed apart from its
     columns (REQ-355)."""
     from provisa.compiler.sql_rewrite import semantic_table_name
+    from provisa.nl.junctions import junction_joins
 
     schema_lines: list[str] = []
     table_columns: dict[str, set[str]] = {}
@@ -1054,6 +1076,12 @@ def _build_schema_block(
                     f"  Approved JOIN: {sql_domain_fn(jm.target.domain_id)}.{tgt_sql} "
                     f"ON {tbl_sql}.{jm.source_column} = {tgt_sql}.{jm.target_column}"
                 )
+        schema_lines += [
+            f"  Approved JOIN: {join}"
+            for join in junction_joins(
+                tbl, ctx, lambda t: f"{sql_domain_fn(t.domain_id)}.{semantic_table_name(t)}", scope
+            )
+        ]
 
     schema_block = "\n".join(schema_lines)
     if multihop_lines:
@@ -1124,16 +1152,16 @@ _AGG_KEYWORD_FUNCS: dict[str, tuple[str, ...]] = {
     "avg": ("AVG",),
     "mean": ("AVG",),
     "sum": ("SUM",),
-    "total": ("SUM",),
-    "count": ("COUNT",),
-    "number of": ("COUNT",),
-    "how many": ("COUNT",),
-    "minimum": ("MIN",),
-    "lowest": ("MIN",),
-    "smallest": ("MIN",),
-    "maximum": ("MAX",),
-    "highest": ("MAX",),
-    "largest": ("MAX",),
+    "total": ("SUM", "COUNT"),  # of an amount, or of things
+    "count": ("COUNT", "SUM"),  # of rows, or of a column that holds counts
+    "number of": ("COUNT", "SUM"),
+    "how many": ("COUNT", "SUM"),
+    "minimum": ("MIN", "ORDER BY"),  # the value itself, or the row that has it
+    "lowest": ("MIN", "ORDER BY"),
+    "smallest": ("MIN", "ORDER BY"),
+    "maximum": ("MAX", "ORDER BY"),
+    "highest": ("MAX", "ORDER BY"),
+    "largest": ("MAX", "ORDER BY"),
 }
 
 
@@ -1149,6 +1177,7 @@ def _check_missing_aggregate(question: str, tree) -> str | None:  # REQ-1362
         "COUNT": exp.Count,
         "MIN": exp.Min,
         "MAX": exp.Max,
+        "ORDER BY": exp.Order,
     }
     present = {name for name, cls in agg_types_by_name.items() if tree.find(cls) is not None}
     q = question.lower()
@@ -1157,10 +1186,10 @@ def _check_missing_aggregate(question: str, tree) -> str | None:  # REQ-1362
             continue
         if any(f in present for f in funcs):
             continue
-        names = "/".join(f"{f}()" for f in funcs)
+        names = " or ".join(f if f == "ORDER BY" else f"{f}()" for f in funcs)
         return (
-            f"The question's phrase {phrase!r} implies a {names} aggregate, but the generated "
-            f"SQL contains no {names} call. Wrap the relevant measure column in {names}."
+            f"The question's phrase {phrase!r} implies {names}, and the generated SQL has none. "
+            f"Use {names} on the measure the question asks for."
         )
     return None
 
@@ -1177,19 +1206,22 @@ async def _run_sql_generation_loop(
     config: dict | None = None,
     api_keys: dict[str, str] | None = None,
     check: "Callable[[str], Awaitable[str | None]] | None" = None,
-    best_effort: bool = False,
+    any_join: bool,
     scoped: bool,
 ) -> tuple[str, int, str]:
     """``check``: the governed run of a generated statement, answering its error or None -- given,
     it takes the place of the local governance check, so the statement is refined against the
-    path it runs on (the NL page shows no statement with an error). ``best_effort``: an error
-    saying the question cannot be expressed is answered with the closest expressible query.
+    path it runs on (the NL page shows no statement with an error). ``any_join`` (REQ-603): it may
+    join tables outside the approved relationships. :class:`~provisa.nl.declined.CannotAnswer`
+    when the writer says, and says again when asked once more, that no statement answers the
+    question.
     ``scoped`` (REQ-2253): the domain filter narrowed the schema block, so a statement reading a
     table it does not list is refined against, never run."""
     import sqlglot
     from provisa.llm.client import ProvisaLLMClient
     from provisa.compiler.sql_validator import validate_sql
-    from provisa.nl.prompt import BEST_EFFORT_RETRY, EVERY_COLUMN, NEEDS_A_VALUE
+    from provisa.nl.declined import RETRY, CannotAnswer, asked_again, declined, how_to_decline
+    from provisa.nl.prompt import EVERY_COLUMN, NEEDS_A_VALUE
     from provisa.compiler import pivot
     from provisa.nl.sql_group_by import (
         GROUP_BY_GUIDANCE,
@@ -1198,17 +1230,26 @@ async def _run_sql_generation_loop(
         check_group_by_semantics,
     )
 
+    joins = (
+        "where an 'Approved JOIN' condition listed above relates two tables, use it. Where none "
+        "does, join them on the listed columns that hold the same thing (e.g. orders.customer_id "
+        "= customers.id).\n"
+        if any_join
+        else "use ONLY the 'Approved JOIN' conditions listed above, character for character. "
+        "Never write a JOIN ON condition that is not in the list above.\n"
+    )
+    declining = how_to_decline(*(() if any_join else ("RELATIONSHIP",)), "DATA")
     sql_gen_system = (
         "You are a SQL generator for the Provisa data platform.\n"
-        "Output ONLY a valid PostgreSQL SELECT statement — no explanation, no markdown, no code fences.\n\n"
+        "Output ONLY a valid PostgreSQL SELECT statement, or the one line rule 6 gives for a "
+        "question none can answer — no explanation, no markdown, no code fences.\n\n"
         f"Available tables and approved joins:\n{schema_block}\n\n"
         "STRICT RULES — violating any rule causes a validation error:\n"
         "1. Table names: use domain.table_name exactly as listed (e.g. pet_store.pets). Never quote schema names.\n"
         "2. Column names: use ONLY the column names listed under each table, exactly as shown (case-sensitive). Never invent names. "
         f"{NEEDS_A_VALUE} In SQL such a name is listed under 'Needs a value' or 'Takes a value': "
         "give it by equality in WHERE or an approved join, and never select it.\n"
-        "3. JOINs: use ONLY the 'Approved JOIN' conditions listed above, character for character. "
-        "Never write a JOIN ON condition that is not in the list above.\n"
+        f"3. JOINs: {joins}"
         "4. Include a LIMIT clause (default 100).\n"
         "5. Never use table aliases. In SELECT, ON, and WHERE, qualify every column "
         "with the BARE table name only — never the domain/schema prefix. Use "
@@ -1217,21 +1258,19 @@ async def _run_sql_generation_loop(
         "The domain prefix (pet_store., shelter.) is used ONLY in FROM/JOIN table refs, "
         "never in a column reference. A FROM/JOIN clause must not introduce an alias "
         "either (write 'JOIN pet_store.pets ON ...', never 'JOIN pet_store.pets p ON ...').\n"
-        "6. SQL can express everything any other query language here can and more (GROUP BY, "
-        "aggregates, joins, window functions) — always generate a SELECT statement. Never respond "
-        "NOT_APPLICABLE. If the question requires a relationship between tables that does not "
-        "appear in the approved joins list above, do not use that join: instead answer with the "
-        "closest query the approved joins and available tables can express (e.g. aggregate over "
-        "a single table alone, or omit the unsupported side of the relationship).\n"
+        f"6. {declining}\n"
         "7. Aggregate every measure/quantity phrase in the question: 'average'/'mean' -> AVG(), "
-        "'total'/'sum' -> SUM(), 'count'/'number of'/'how many' -> COUNT(), "
-        "'minimum'/'lowest'/'smallest' -> MIN(), 'maximum'/'highest'/'largest' -> MAX(). "
+        "'sum' -> SUM(), 'total' -> SUM() of an amount or COUNT() of things, "
+        "'count'/'number of'/'how many' -> COUNT(), or SUM() of a column that holds counts, "
+        "'minimum'/'lowest'/'smallest' -> MIN(), 'maximum'/'highest'/'largest' -> MAX(), or "
+        "ORDER BY where the question asks for the row that has it. "
         "Never return the bare column when the question asks for one of these — wrap it in the "
         "matching aggregate function.\n"
         f"8. {GROUP_BY_GUIDANCE}\n"
         f"9. {PIVOT_GUIDANCE} Its source's alias and its name are the only aliases allowed.\n"
         f"10. {EVERY_COLUMN['sql']}\n"
-        "11. Output only the SQL statement — no explanation, no markdown fences."
+        "11. Output only the SQL statement, or the one line of rule 6 — no explanation, no "
+        "markdown fences."
     )
 
     _sql_gen = ProvisaLLMClient("sql_generation", config=config, api_keys=api_keys)
@@ -1239,13 +1278,13 @@ async def _run_sql_generation_loop(
     last_sql: str = ""
     attempt: int = 0
     current_prompt: str = question
+    said: CannotAnswer | None = None
 
     for attempt in range(1, 4):
         if last_error:
             current_prompt = (
                 f"{question}\n\nPrevious attempt:\n{last_sql}\n\n"
-                f"Error: {last_error}\nFix this error and output only the corrected SQL."
-                + (f" {BEST_EFFORT_RETRY}" if best_effort else "")
+                f"Error: {last_error}\nFix this error and output only the corrected SQL. {RETRY}"
             )
 
         last_sql = await _sql_gen.complete(
@@ -1254,11 +1293,12 @@ async def _run_sql_generation_loop(
             max_tokens=1024,
         )
         last_sql = last_sql.strip()
-        if last_sql == "NOT_APPLICABLE":
-            last_error = (
-                "NOT_APPLICABLE is not a valid response — SQL can always express this question "
-                "using the approved tables/joins above. Generate the actual SELECT statement."
-            )
+        decline = declined(last_sql)
+        if decline is not None:
+            if said is not None:
+                raise decline
+            said = decline
+            last_error = asked_again(decline)
             continue
         if last_sql.startswith("```"):
             last_sql = "\n".join(
@@ -1311,7 +1351,9 @@ async def _run_sql_generation_loop(
         else:
             # REQ-913: the statement's tree, lowered, is judged; it is never written back to text.
             physical = lowered_to_physical(tree.copy(), ctx)
-            violations = validate_sql(physical, ctx, gov_ctx, role_obj, raw_tables)
+            violations = validate_sql(
+                physical, ctx, gov_ctx, role_obj, raw_tables, bypass_relationship_guard=any_join
+            )
             if violations:
                 last_error = "; ".join(f"[{v.code}] {v.message}" for v in violations)
                 continue
@@ -1328,7 +1370,7 @@ class NLToSQLRequest(BaseModel):
     # not one joined string: the no-domain domain's id is the empty string.
     domains: list[str] | None = None
     role: str = "org_admin"  # REQ-1327: dev default is the DATA-plane admin; "admin"≡platform_admin is control-plane
-    strict: bool = True  # REQ-1400: strict routes via the schema-validated GraphQL compiler; off is direct-SQL LLM generation
+    strict: SentChoice = API  # REQ-603, REQ-1400: what the statement may use
 
 
 @router.post("/nl-to-sql")
@@ -1365,17 +1407,29 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
     role_obj = require_role(state.roles, role_id)
     scope = selected_scope(role_obj, request.domains)
 
-    if request.strict:
+    from provisa.nl.declined import CannotAnswer, with_next_choice
+    from provisa.nl.runner import choice_in_force, nl_may_bypass
+
+    choice = choice_in_force(request.strict, role_id, state)
+
+    def _declined(said: CannotAnswer) -> ApiError:
+        reason = with_next_choice(said, choice, nl_may_bypass(role_id, state))
+        return ApiError(422, "data.question_not_answered", f"Not answered: {reason}", reason=reason)
+
+    if choice == API:
         from provisa.nl.runner import _generate_graphql_sql_from_nl
 
-        _graphql, sql, cypher, error = await _generate_graphql_sql_from_nl(
-            request.question, role_id, state, scope=scope
-        )
+        try:
+            _graphql, sql, cypher, error = await _generate_graphql_sql_from_nl(
+                request.question, role_id, state, scope=scope
+            )
+        except CannotAnswer as said:
+            raise _declined(said) from said
         if error:
             raise ApiError(
                 422,
                 "data.sql_generation_failed",
-                f"Could not generate valid SQL via the strict (GraphQL-backed) path: {error}",
+                f"Could not generate valid SQL by way of the API languages: {error}",
                 error=str(error),
             )
         return {"sql": sql, "cypher": cypher, "attempts": 1}
@@ -1400,28 +1454,33 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
         request.question,
         _sql_domain,
         _table_name_to_type,
+        junctions=_nl_junctions(all_tables, ctx, _lm, _user_nodes),
         config=llm_config,
         api_keys=llm_api_keys,
     )
 
-    multihop_lines = _build_multihop_lines(selected_types, _lm, _sql_domain)
+    multihop_lines = _build_multihop_lines(selected_types & _lm.nodes.keys(), _lm, _sql_domain)
     relevant_type_names = _build_relevant_type_names(selected_types, _lm, _user_nodes)
     schema_block, table_columns = _build_schema_block(
         all_tables, relevant_type_names, ctx, _sql_domain, multihop_lines, scope
     )
 
-    last_sql, attempt, last_error = await _run_sql_generation_loop(
-        request.question,
-        schema_block,
-        ctx,
-        gov_ctx,
-        role_obj,
-        raw_tables,
-        table_columns,
-        config=llm_config,
-        api_keys=llm_api_keys,
-        scoped=scope is not None,
-    )
+    try:
+        last_sql, attempt, last_error = await _run_sql_generation_loop(
+            request.question,
+            schema_block,
+            ctx,
+            gov_ctx,
+            role_obj,
+            raw_tables,
+            table_columns,
+            config=llm_config,
+            api_keys=llm_api_keys,
+            any_join=choice == ANY_JOIN,
+            scoped=scope is not None,
+        )
+    except CannotAnswer as said:
+        raise _declined(said) from said
 
     if last_error:
         raise ApiError(
@@ -1432,16 +1491,18 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
         )
 
     from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
-    from provisa.nl.runner import best_effort_cypher_for_sql
+    from provisa.nl.runner import GUARD_OPT_OUT, best_effort_cypher_for_sql
 
     assert last_sql is not None
+    # REQ-603: with any join it opts out of the relationship guard, as it was judged.
+    shown = f"{GUARD_OPT_OUT}\n{last_sql}" if choice == ANY_JOIN else last_sql
     try:
         cypher = best_effort_cypher_for_sql(last_sql, ctx, role_id, state)
     except UnresolvedRelationship as exc:
         # REQ-464: a join no one relationship type resolves has no Cypher form; it says so by name.
-        return {"sql": last_sql, "cypher": None, "cypher_error": str(exc), "attempts": attempt}
+        return {"sql": shown, "cypher": None, "cypher_error": str(exc), "attempts": attempt}
 
-    return {"sql": last_sql, "cypher": cypher, "attempts": attempt}
+    return {"sql": shown, "cypher": cypher, "attempts": attempt}
 
 
 @router.get("/engine/state")

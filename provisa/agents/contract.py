@@ -53,9 +53,10 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, localcontext
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
+    BeforeValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -82,11 +83,44 @@ RESULT = "result"
 #: The languages an answer's queries are written in (``provisa.nl.job.NlTarget``).
 QUERY_LANGUAGES = ("cypher", "graphql", "sql", "grpc", "jsonapi", "openapi")
 
-#: The settings of these names are the query generator's own (``search_commands``): whether it
-#: follows the model's definitions strictly, and the languages it writes a query in. Provisa keeps
-#: them itself, whatever the agent's model says, so each has one type.
+#: What an answer's query may use (REQ-603, REQ-1400), from the narrowest: what the API languages
+#: can express; all of SQL and Cypher along approved relationships; the same with any join.
+QueryChoice = Literal["api", "sql_cypher", "any_join"]
+API: QueryChoice = "api"
+SQL_CYPHER: QueryChoice = "sql_cypher"
+ANY_JOIN: QueryChoice = "any_join"
+#: Each choice by the name it is shown under, in the order it is offered.
+QUERY_CHOICES: dict[QueryChoice, str] = {
+    API: "API",
+    SQL_CYPHER: "SQL / Cypher",
+    ANY_JOIN: "SQL / Cypher, any join",
+}
+
+
+def query_choice(value: Any) -> Any:
+    """``value`` as the choice it is. REQ-603: what was saved of Strict, or is sent by a caller of
+    it, is a choice: on is API, off is SQL / Cypher, any join. Any other value is left as it is,
+    for its reader to refuse."""
+    if isinstance(value, bool):
+        return API if value else ANY_JOIN
+    return value
+
+
+#: The choice as a request sends it.
+SentChoice = Annotated[QueryChoice, BeforeValidator(query_choice)]
+
+
+def allowed_choice(choice: QueryChoice, any_join: bool) -> QueryChoice:
+    """``choice`` as a role is answered by it: without the right to bypass approved relationships
+    (``any_join``), SQL / Cypher stands for SQL / Cypher, any join (REQ-603)."""
+    return SQL_CYPHER if choice == ANY_JOIN and not any_join else choice
+
+
+#: The settings of these names are the query generator's own (``search_commands``): what the
+#: queries it writes may use (REQ-603: its stored name is Strict's), and the languages it writes
+#: them in. Provisa keeps them itself, whatever the agent's model says, so each has one type.
 STRICT, LANGUAGES = "strict", "languages"
-GENERATOR_SETTINGS: dict[str, ValueType] = {STRICT: "boolean", LANGUAGES: "choices"}
+GENERATOR_SETTINGS: dict[str, ValueType] = {STRICT: "choice", LANGUAGES: "choices"}
 
 
 def value_refusal(
@@ -187,6 +221,23 @@ class AgentSetting(_TypedValue):
     # Who may set it: whoever defines the agent, by its default, or the person using it, for
     # themselves.
     setter: Literal["definer", "person"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strict_as_a_choice(cls, held: Any) -> Any:
+        """REQ-603: an agent saved while Strict was on or off holds the choice it became."""
+        if (
+            isinstance(held, Mapping)
+            and held.get("name") == STRICT
+            and held.get("type") == "boolean"
+        ):
+            return {
+                **held,
+                "type": "choice",
+                "options": list(QUERY_CHOICES),
+                "default": query_choice(held.get("default")),
+            }
+        return held
 
     @model_validator(mode="after")
     def _has_a_default(self) -> "AgentSetting":
@@ -643,6 +694,8 @@ def settings_refusal(settings: Sequence[AgentSetting], contract: AgentContract) 
             return f"the setting {setting.name} is the query generator's and is a {type_}"
         if setting.name == LANGUAGES and not set(setting.options) <= set(QUERY_LANGUAGES):
             return f"the setting {LANGUAGES} is made of {', '.join(QUERY_LANGUAGES)}"
+        if setting.name == STRICT and not set(setting.options) <= set(QUERY_CHOICES):
+            return f"the setting {STRICT} is one of {', '.join(QUERY_CHOICES)}"
     return None
 
 
@@ -1188,6 +1241,24 @@ def settings_of(agent: Mapping[str, Any]) -> list[AgentSetting]:
     return [AgentSetting.model_validate(s) for s in agent["settings"]]
 
 
+def settings_for(settings: Iterable[AgentSetting], any_join: bool) -> list[AgentSetting]:
+    """``settings`` as a role is offered them (:func:`allowed_choice`): the choice of any join is
+    offered only to one that may bypass approved relationships (``any_join``)."""
+    return [
+        s.model_copy(
+            update={
+                "options": list(
+                    dict.fromkeys(allowed_choice(query_choice(o), any_join) for o in s.options)
+                ),
+                "default": allowed_choice(s.default, any_join),
+            }
+        )
+        if s.name == STRICT
+        else s
+        for s in settings
+    ]
+
+
 def setting_refusal(
     settings: Sequence[AgentSetting], name: str, value: Any, domains: Iterable[str]
 ) -> str | None:
@@ -1222,6 +1293,8 @@ def values_in_force(
             continue
         default = list(domains) if setting.type == "domains" else setting.default
         value = kept.get(setting.name)
+        if setting.name == STRICT and value is not None and ANY_JOIN not in setting.options:
+            value = allowed_choice(value, any_join=False)
         if setting.type == "domains" and isinstance(value, list):
             value = [d for d in value if d in domains]
         own = value is not None and (

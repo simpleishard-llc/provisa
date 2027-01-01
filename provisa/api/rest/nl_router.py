@@ -12,7 +12,7 @@
 """Natural Language Query endpoints (Phase AV, REQ-354–359).
 
 POST /query/nl         — submit NL query, return { job_id }
-GET  /query/nl/mode    — whether the acting role may run non-strict NL (REQ-603)
+GET  /query/nl/mode    — what the acting role may choose an answer to use (REQ-603)
 POST /query/nl/examples — example questions for the acting role's model (REQ-2427)
 GET  /query/nl/{id}   — poll for result
 GET  /query/nl/{id}/stream — SSE stream, one event per branch result
@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from provisa.api.app import AppState
     from provisa.executor.redirect import Delivery
 
+from provisa.agents.contract import API, QUERY_CHOICES, QueryChoice, SentChoice, allowed_choice
 from provisa.api.errors import ApiError
 from provisa.api.json_response import AppJSONResponse as JSONResponse
 from provisa.api.json_response import dumps
@@ -52,7 +53,7 @@ _job_store = make_job_store()
 class NlRequest(BaseModel):
     q: str
     role: str = "default"
-    strict: bool = False  # REQ-1400
+    strict: SentChoice = API  # REQ-603, REQ-1400: what its queries may use
     # REQ-1194: deliver each branch's result to the results store and answer its handle.
     redirect: bool = False
     redirect_format: str | None = None
@@ -115,7 +116,7 @@ async def submit_nl_query(
             content={"error": "invalid_redirect_format", "detail": str(exc)},
         )
 
-    from provisa.nl.runner import effective_strict
+    from provisa.nl.runner import choice_in_force
 
     from provisa.nl.scope import selected_scope
     from provisa.security.rights import require_role
@@ -123,9 +124,9 @@ async def submit_nl_query(
     # REQ-2253: the job works only within the selected domains the role reaches.
     scope = selected_scope(require_role(state.roles, role_id), body.domains)
     job_id = new_job_id()
-    # REQ-603: a role that may not bypass the relationship guard runs strict, never refused.
-    strict = effective_strict(body.strict, role_id, state)
-    job = NlJob(job_id=job_id, nl_query=body.q, role=role_id, strict=strict)
+    # REQ-603: a role that may not bypass the relationship guard is answered without any join.
+    choice = choice_in_force(body.strict, role_id, state)
+    job = NlJob(job_id=job_id, nl_query=body.q, role=role_id, strict=choice)
     await _job_store.put(job)
 
     llm = await _get_llm(state)
@@ -135,7 +136,7 @@ async def submit_nl_query(
     # from the request thread it runs on the process loop, whose default executor runs its parallel
     # LLM branches on real worker threads.
     spawn_background(
-        _run_job(job_id, body.q, role_id, state, llm, strict, delivery, scope),
+        _run_job(job_id, body.q, role_id, state, llm, choice, delivery, scope),
         name=f"nl-job:{job_id}",
     )
 
@@ -144,16 +145,17 @@ async def submit_nl_query(
 
 @router.get("/query/nl/mode")
 async def nl_mode(request: Request) -> JSONResponse:  # REQ-603
-    """Whether the acting role(s) may run non-strict NL: only a role that may bypass the
-    relationship guard, by the one bypass rule (``nl_may_bypass``). The NL page holds its Strict
-    switch on for any other. Declared before ``/query/nl/{job_id}``, which would read "mode" as a
+    """What the acting role(s) may choose an answer's queries to use: any join only where the role
+    may bypass the relationship guard, by the one bypass rule (``nl_may_bypass``). Declared before ``/query/nl/{job_id}``, which would read "mode" as a
     job id."""
     from provisa.api.acting_role import acting_role
     from provisa.api.app import state
     from provisa.nl.runner import nl_may_bypass
 
     role_id = acting_role(request, None, None, "default")
-    return JSONResponse(content={"non_strict": nl_may_bypass(role_id, state)})
+    any_join = nl_may_bypass(role_id, state)
+    choices = dict.fromkeys(allowed_choice(c, any_join) for c in QUERY_CHOICES)
+    return JSONResponse(content={"choices": list(choices)})
 
 
 @router.post("/query/nl/examples")
@@ -232,7 +234,7 @@ async def _run_job(
     role: str,
     app_state: AppState,
     llm,
-    strict: bool,
+    choice: QueryChoice,
     delivery: "Delivery | None",
     scope: "frozenset[str] | None",
 ) -> None:
@@ -246,7 +248,7 @@ async def _run_job(
             app_state,
             _job_store,
             llm,
-            strict=strict,
+            choice=choice,
             deliver=delivery,
             scope=scope,
         )

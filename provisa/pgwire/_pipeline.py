@@ -9250,6 +9250,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     _key = (
         sdl_joins,
         statement.implied,  # as validated: the text does not say it (EntryStatement)
+        statement.opts_out,  # likewise
         as_of or "",
         temp_tables.plan_key(),
     )
@@ -9989,7 +9990,9 @@ async def _govern_compiled(
     from provisa.compiler.sql_validator import validate_sql
 
     _role = view.role
-    _reader_bypass = relationship_guard_bypassed(_role, state, statement_opts_out=False)
+    _reader_bypass = relationship_guard_bypassed(
+        _role, state, statement_opts_out=statement.opts_out
+    )
     violations = validate_sql(
         _validated if _views_expanded else _compiled_tree,
         ctx,

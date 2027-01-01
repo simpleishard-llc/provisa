@@ -29,6 +29,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from provisa.nl.declined import CannotAnswer, asked_again, declined
 from provisa.nl.prompt import NlTarget, build_prompt
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ async def generation_loop(  # REQ-355, REQ-356
     llm: LLMClient,
     max_iterations: int = MAX_ITERATIONS,
     relevant_entities: str = "",
-    best_effort: bool = False,
+    any_join: bool = False,
     paths: str = "",
 ) -> tuple[str | None, str | None]:
     """Run a single generate→validate loop for one target language.
@@ -80,15 +81,19 @@ async def generation_loop(  # REQ-355, REQ-356
         compiler: Callable that validates a query string → CompileResult.
         llm: LLM client used to generate query text.
         max_iterations: Maximum number of generate-validate cycles.
-        best_effort: non-strict -- a retry whose error says the language cannot express part of
-            the question answers with the closest query it can (build_prompt).
+        any_join: REQ-603 -- the query may relate tables outside the approved relationships.
         paths: the registered path connecting the tables the question names, in this language
             (provisa.nl.paths.paths_first, REQ-603), given in every prompt from the first.
 
     Returns:
         (valid_query, None) on success, or (None, last_error) on exhaustion.
+
+    Raises:
+        CannotAnswer: the writer says, and says again when asked once more, that no query of this
+            language can answer the question with what it may use (REQ-603).
     """
     prior_error: str | None = None
+    said: CannotAnswer | None = None
 
     for iteration in range(max_iterations):
         prompt = build_prompt(
@@ -97,7 +102,7 @@ async def generation_loop(  # REQ-355, REQ-356
             schema_sdl,
             prior_error,
             relevant_entities,
-            best_effort=best_effort,
+            any_join=any_join,
             paths=paths,
         )
         try:
@@ -108,14 +113,14 @@ async def generation_loop(  # REQ-355, REQ-356
             continue
 
         generated = generated.strip()
-        # No target's prompt permits NOT_APPLICABLE (REQ-355/356) — treat a stray one as an
-        # ordinary invalid generation and retry with corrective feedback, same as any compile
-        # failure, instead of bailing out on the LLM's first non-compliant response.
-        if generated == "NOT_APPLICABLE":
-            prior_error = (
-                "NOT_APPLICABLE is not a valid response — this language can express the "
-                "question. Generate the actual query."
-            )
+        # REQ-603: a question declined is asked once more, so that one which can be answered is,
+        # and then declined for good.
+        decline = declined(generated)
+        if decline is not None:
+            if said is not None:
+                raise decline
+            said = decline
+            prior_error = asked_again(decline)
             continue
         # Strip leading "cypher" keyword some LLMs emit for Cypher queries
         if target == "cypher" and generated.lower().startswith("cypher "):

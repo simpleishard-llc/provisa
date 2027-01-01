@@ -35,7 +35,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
-from provisa.agents.contract import settings_of
+from provisa.agents.contract import API, QUERY_CHOICES, STRICT, QueryChoice, settings_of
 from provisa.agents.skills import SKILL_FILE, Skill
 from provisa.core.environments import PROD
 from provisa.core.request_context import active_env
@@ -111,6 +111,23 @@ def serving(agent: ServedAgent) -> Iterator[None]:
         _served.reset(token)
 
 
+def _may_use(choice: QueryChoice) -> str:
+    """What an agent is told of the choice its answers' queries are written by (REQ-603,
+    REQ-1400)."""
+    said = (
+        f"Its answers may use: {QUERY_CHOICES[choice]}. Only the person, or whoever defines the "
+        "agent, changes that. When a question cannot be answered with it, say so with the reason "
+        "the query generator gives, and the choice it names when it names one."
+    )
+    if choice != API:
+        return said
+    return (
+        f"{said} An answer is a query the API languages can express, and nothing is added on top "
+        "of it to finish what they cannot: no SQL over its rows, no run_sql or other tool in its "
+        "place, no Python, and no arithmetic of your own."
+    )
+
+
 def instructions(rules: str, served: ServedAgent) -> str:
     """What a client at the agent's address is told: ``rules``, the server's own, whole and first,
     then the agent's, naming its environment when that is not prod. The owners' text is introduced as theirs, so that nothing in it reads as one
@@ -135,8 +152,12 @@ def instructions(rules: str, served: ServedAgent) -> str:
         values = "; ".join(
             f"{name}: {', '.join(value) if isinstance(value, list) else value}"
             for name, value in served.settings.items()
+            if name != STRICT
         )
-        said.append(f"Its settings: {values}.")
+        if values:
+            said.append(f"Its settings: {values}.")
+    if STRICT in served.settings:
+        said.append(_may_use(served.settings[STRICT]))
     if served.commands:
         said.append(
             f"Its commands: {', '.join(served.commands)}. Use one, before a query of your own, "

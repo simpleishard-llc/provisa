@@ -29,6 +29,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from provisa.agents.contract import ANY_JOIN, API, SQL_CYPHER, QueryChoice, allowed_choice
 from provisa.api.jsonapi.naming import physical_rel_name
 from provisa.api.role_surface import role_surface
 from provisa.compiler.naming import model_table_name
@@ -44,8 +45,11 @@ from provisa.nl.answered import (
     note_described,
     note_run_error,
 )
+from provisa.nl.approved import refuse_unapproved_joins
 from provisa.nl.context_terms import NO_CONTEXT, QuestionContext, read_context
+from provisa.nl.declined import CannotAnswer, with_next_choice
 from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobStore
+from provisa.nl.junctions import ends_of
 from provisa.nl.paths import ConnectingPath, Unconnected, joinable_selection
 from provisa.nl.prompt import format_context
 from provisa.nl.loop import (
@@ -89,9 +93,11 @@ def _branches_for(
     return [t for t in _TARGETS if t in needed], answered
 
 
-#: Non-strict NL's SQL opts out of the relationship guard (REQ-603): the statement's half of the one
-#: bypass rule, which takes effect only for a role whose flag allows it (relationship_guard_bypassed).
+#: A query of SQL / Cypher, any join opts out of the relationship guard (REQ-603), and no other
+#: does: the statement's half of the one bypass rule, which takes effect only for a role whose flag
+#: allows it (relationship_guard_bypassed). In SQL, and as Cypher writes a comment.
 GUARD_OPT_OUT = "-- relationship-guard=false"
+CYPHER_GUARD_OPT_OUT = "// relationship-guard=false"
 
 #: A panel's answer when no valid query of its language could be produced: the reason, no query.
 NOT_AVAILABLE = "Not available: {reason}"
@@ -100,8 +106,7 @@ NOT_AVAILABLE = "Not available: {reason}"
 def nl_may_bypass(role: str, app_state: Any) -> bool:
     """Whether the acting role(s) may relate tables outside the approved relationships when the
     statement opts out (REQ-603): the one bypass rule (``relationship_guard_bypassed``), for the
-    role the pipeline resolves (``effective_domain_access_role``). A role that may not uses strict
-    NL only: a non-strict request from it is run as strict, never refused."""
+    role the pipeline resolves (``effective_domain_access_role``)."""
     from provisa.pgwire._pipeline import relationship_guard_bypassed
     from provisa.security.rights import effective_domain_access_role
 
@@ -110,10 +115,10 @@ def nl_may_bypass(role: str, app_state: Any) -> bool:
     )
 
 
-def effective_strict(requested: bool, role: str, app_state: Any) -> bool:
-    """Whether an NL job runs strict: as requested, and always for a role that may not bypass the
-    relationship guard (:func:`nl_may_bypass`)."""
-    return requested or not nl_may_bypass(role, app_state)
+def choice_in_force(requested: QueryChoice, role: str, app_state: Any) -> QueryChoice:
+    """What an NL job's queries may use: as requested, and never any join for a role that may not
+    bypass the relationship guard (``agents.contract.allowed_choice``, REQ-603)."""
+    return allowed_choice(requested, nl_may_bypass(role, app_state))
 
 
 def not_available(reason: str) -> str:
@@ -205,7 +210,7 @@ class AggregationPlan(NamedTuple):
 
 
 def _aggregation_plan_from_graphql(ctx: Any, graphql_query: str) -> AggregationPlan | None:
-    """Rewrite the strict chain's GraphQL query into the protocol plan (REQ-1408).
+    """Rewrite the API chain's GraphQL query into the protocol plan (REQ-1408).
 
     Strict mode has already produced a schema-validated GraphQL query, and JSON:API/REST/gRPC
     expose variants of that same governed shape, so the rewrite is mechanical: root field → table,
@@ -697,8 +702,10 @@ async def _generate_sql_from_nl(
     scope: "frozenset[str] | None" = None,
     paths: str = "",
     context: QuestionContext = NO_CONTEXT,
+    any_join: bool,
 ) -> tuple[str | None, str | None]:
-    """Generate semantic SQL via the proven endpoint_dev pipeline -- non-strict NL's SQL.
+    """Generate semantic SQL via the proven endpoint_dev pipeline -- the SQL of both SQL / Cypher
+    choices. ``any_join`` (REQ-603): it may join tables outside the approved relationships.
 
     ``paths`` (REQ-603, paths first): the JOINs walking the registered path that connects the
     tables the question names, given with the schema from the first attempt.
@@ -709,8 +716,7 @@ async def _generate_sql_from_nl(
     ``scope`` (REQ-2253): the domain filter's selection within the role's authority; only its
     tables are sent to the model or read. ``None`` is no selection.
 
-    The statement is the semantic SQL with the relationship guard's opt-out (GUARD_OPT_OUT,
-    REQ-603). ``check`` runs it through the governed path; each attempt is refined against that
+    The statement is the semantic SQL (:func:`written_sql`). ``check`` runs it through the governed path; each attempt is refined against that
     run, so a statement with an error is never answered. Returns (sql, None) on success or
     (None, error_message) on failure.
     """
@@ -720,6 +726,7 @@ async def _generate_sql_from_nl(
         _build_multihop_lines,
         _build_relevant_type_names,
         _build_schema_block,
+        _nl_junctions,
         _run_sql_generation_loop,
     )
     from provisa.compiler.naming import domain_to_sql_name
@@ -751,10 +758,11 @@ async def _generate_sql_from_nl(
             nl_query,
             _sql_domain,
             table_name_to_type,
+            junctions=_nl_junctions(all_tables, ctx, lm, user_nodes),
             config=llm_config,
             api_keys=llm_api_keys,
         )
-    multihop_lines = _build_multihop_lines(selected_types, lm, _sql_domain)
+    multihop_lines = _build_multihop_lines(selected_types & lm.nodes.keys(), lm, _sql_domain)
     relevant_type_names = _build_relevant_type_names(selected_types, lm, user_nodes)
     schema_block, table_columns = _build_schema_block(
         all_tables, relevant_type_names, ctx, _sql_domain, multihop_lines, scope
@@ -770,7 +778,7 @@ async def _generate_sql_from_nl(
 
     async def _check_shown(sql: str) -> str | None:
         assert check is not None
-        return await check(non_strict_sql(sql, ctx))
+        return await check(written_sql(sql, ctx, any_join=any_join))
 
     last_sql, attempts, last_error = await _run_sql_generation_loop(
         nl_query,
@@ -783,14 +791,14 @@ async def _generate_sql_from_nl(
         config=llm_config,
         api_keys=llm_api_keys,
         check=None if check is None else _check_shown,
-        best_effort=True,
+        any_join=any_join,
         scoped=scope is not None,
     )
     note_attempts(attempts)
 
     if last_error:
         return None, last_error
-    return non_strict_sql(last_sql, ctx), None
+    return written_sql(last_sql, ctx, any_join=any_join), None
 
 
 def _relationship_hints(
@@ -816,10 +824,10 @@ def _relationship_hints(
     )
 
 
-def non_strict_sql(sql: str, ctx: Any) -> str:
-    """Non-strict NL's statement for the model's ``sql``: its semantic SQL, opting out of the
-    relationship guard (REQ-603) -- the bypass takes effect only for a role whose flag allows it.
-    Strict NL's SQL never carries the opt-out."""
+def written_sql(sql: str, ctx: Any, *, any_join: bool) -> str:
+    """The statement for the model's ``sql``: its semantic SQL. With ``any_join`` it opts out of
+    the relationship guard (REQ-603) -- the bypass takes effect only for a role whose flag allows
+    it."""
     import sqlglot
 
     from provisa.compiler.sql_rewrite import lowered_to_physical, make_semantic_sql
@@ -831,13 +839,19 @@ def non_strict_sql(sql: str, ctx: Any) -> str:
     # _execute_sql re-runs make_semantic_sql, so semantic input round-trips correctly.
     # REQ-913: client-statement -- the model's SQL, read once where it enters the pipeline.
     physical = lowered_to_physical(sqlglot.parse_one(sql, read="postgres"), ctx)
-    return f"{GUARD_OPT_OUT}\n{make_semantic_sql(physical, ctx).sql(dialect='postgres')}"
+    semantic = make_semantic_sql(physical, ctx).sql(dialect="postgres")
+    return f"{GUARD_OPT_OUT}\n{semantic}" if any_join else semantic
+
+
+def opted_out_cypher(query: str) -> str:
+    """The Cypher of SQL / Cypher, any join as it is run and shown (REQ-603)."""
+    return f"{CYPHER_GUARD_OPT_OUT}\n{query}"
 
 
 def _nl_cypher_compiler(
     surface: Any, role: str, app_state: AppState, scope: "frozenset[str] | None" = None
 ) -> Any:
-    """The validator non-strict NL's Cypher is refined against: with the role's label map, an
+    """The validator both SQL / Cypher choices' Cypher is refined against: with the role's label map, an
     unbound name that is a bound variable's property is offered as it in the refusal the retry is
     given (REQ-778), as every other Cypher surface offers it. ``scope`` (REQ-2253): a label
     outside the selected domains is unknown to it."""
@@ -876,9 +890,9 @@ def best_effort_cypher_for_sql(
     role: str,
     app_state: AppState,
 ) -> str | None:
-    """Best-effort semantic-SQL -> Cypher translation for the direct-SQL (non-strict) path.
+    """Best-effort semantic-SQL -> Cypher translation for SQL written on its own (/nl-to-sql).
 
-    Reuses the same translator as the strict (GraphQL-backed) path. There is no compiled-query
+    Reuses the same translator as the API choice (GraphQL-backed). There is no compiled-query
     list here with per-query result_limit/params, so the whole SQL string is passed through once.
     Returns None (not an error) when the SQL has no Cypher-representable pattern — the SQL result
     is still valid and useful on its own. A join no one relationship type resolves raises
@@ -901,7 +915,9 @@ async def _generate_graphql_sql_from_nl(
     context: QuestionContext = NO_CONTEXT,
     tables: "frozenset[str] | None" = None,
 ) -> tuple[str | None, str | None, str | None, str | None]:
-    """Generate GraphQL, SQL, and Cypher via the GraphQL-backed pipeline ("strict" mode).
+    """Generate GraphQL, SQL, and Cypher via the GraphQL-backed pipeline (the API choice,
+    REQ-1400). :class:`CannotAnswer` when the API languages cannot express the question, or no
+    approved relationship joins its tables: nothing is added to an API answer to finish it.
 
     ``scope`` (REQ-2253): the SDL sent to the model and the schema its query is validated against
     are the role's narrowed to the selected domains, so nothing outside them is sent or read.
@@ -920,7 +936,7 @@ async def _generate_graphql_sql_from_nl(
 
     ``check`` (the NL page, REQ-603): the GraphQL and its SQL are run through the governed path as
     the loop's last validation, so an error -- a V002 refusal among them -- is regenerated against,
-    never shown. Strict is exact or refused: no best-effort fallback. It is given each statement's
+    never shown. An API answer is exact or refused. It is given each statement's
     target and text, and the SQL's compiled tree: a statement Provisa wrote, run as its own, so the
     names governance wrote into it are not refused as a client's (REQ-266).
 
@@ -965,18 +981,28 @@ async def _generate_graphql_sql_from_nl(
     # → compile to semantic SQL → check its tree. Anything that fails becomes the prior_error the
     # next iteration refines against, so a SQL error is regenerated instead of rendered.
     compiled_for: dict[str, dict] = {}
+    # REQ-603: the errors that say the question was not expressed, not that its query did not run.
+    inexpressible: set[str | None] = set()
+
+    def _not_expressed(result: CompileResult) -> CompileResult:
+        inexpressible.add(result.error)
+        return result
 
     async def _compile_through_to_sql(query: str) -> CompileResult:
         gql = validate_graphql(query)
         if not gql.valid:
-            return gql
+            return _not_expressed(gql)
         try:
             results = await _compile_query_governed(role, query, {})
         except ValueError as exc:
-            return CompileResult(valid=False, error=f"The query does not compile to SQL: {exc}")
+            return _not_expressed(
+                CompileResult(valid=False, error=f"The query does not compile to SQL: {exc}")
+            )
         if not results:
-            return CompileResult(
-                valid=False, error="The query compiled to no fields. Select a root field."
+            return _not_expressed(
+                CompileResult(
+                    valid=False, error="The query compiled to no fields. Select a root field."
+                )
             )
         # One root field per document is what the GraphQL validator enforces, and
         # _compile_query_governed returns one entry per root field, so this is the one statement.
@@ -986,7 +1012,9 @@ async def _generate_graphql_sql_from_nl(
         if not sql.valid:
             # The model wrote GraphQL and never sees this SQL: the correction names the GraphQL
             # to change, with the SQL check's own words after it (REQ-355).
-            return CompileResult(valid=False, error=_graphql_correction(query, sql.error))
+            return _not_expressed(
+                CompileResult(valid=False, error=_graphql_correction(query, sql.error))
+            )
         if check is not None:
             for target, statement, own in (
                 ("graphql", query, None),
@@ -1008,6 +1036,8 @@ async def _generate_graphql_sql_from_nl(
         relevant_entities=format_context(context, "graphql", tables),
         paths=paths,
     )
+    if error in inexpressible and error is not None:
+        raise CannotAnswer("LANGUAGE", error)
     if error or valid_query is None:
         return None, None, None, error or "GraphQL generation failed"
 
@@ -1053,11 +1083,15 @@ async def select_question_tables(
     the reply names none. ``label_map`` is the role's narrowed to ``scope``. A table read only by
     its argument, selected beside tables a path connects, is left out (REQ-603,
     ``joinable_selection``). /query/nl/examples holds each example to the same selection."""
-    from provisa.api.data.endpoint_dev import _collect_nl_user_tables, _run_table_selection
+    from provisa.api.data.endpoint_dev import (
+        _collect_nl_user_tables,
+        _nl_junctions,
+        _run_table_selection,
+    )
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.security.rights import require_role
 
-    _, nodes, table_types, _ = _collect_nl_user_tables(
+    tables, nodes, table_types, _ = _collect_nl_user_tables(
         ctx, require_role(app_state.roles, role)["domain_access"], scope
     )
     config, api_keys = await _resolve_llm_org_ctx(app_state)
@@ -1067,6 +1101,7 @@ async def select_question_tables(
         "\n\n".join(p for p in (question, format_context(question_context, "sql")) if p),
         lambda d: domain_to_sql_name(d) if d else "default",
         table_types,
+        junctions=_nl_junctions(tables, ctx, label_map, nodes),
         config=config,
         api_keys=api_keys,
     )
@@ -1107,7 +1142,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     app_state: AppState,
     job_store: JobStore,
     llm: LLMClient,
-    strict: bool = False,
+    choice: QueryChoice = API,
     *,
     deliver: "Delivery | None",
     scope: "frozenset[str] | None" = None,
@@ -1127,14 +1162,17 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     ``deliver``: the delivery the request forced (REQ-1194), or None; each branch's statement is
     delivered to the results store and its handle is the branch's result.
 
-    ``strict`` (REQ-1400) selects the generation order for the graphql/sql/cypher branches:
-    strict compiles NL -> GraphQL first (schema-validated), then GraphQL -> SQL, and prints the
-    Cypher from its IR (exact, or not available), so join reachability and aggregate shape come
-    from the approved schema relationships rather than prompt discipline. Non-strict generates
-    SQL, GraphQL and Cypher independently, each the model's best effort from the question, and
-    its SQL carries the relationship guard's opt-out (REQ-603). grpc/jsonapi/openapi are derived
-    from the GraphQL in both modes. A role that may not bypass the relationship guard runs strict
-    whatever is asked (:func:`effective_strict`).
+    ``choice`` (REQ-603, REQ-1400) is what the queries may use. ``api``: NL -> GraphQL first
+    (schema-validated), then GraphQL -> SQL, and the Cypher printed from its IR (exact, or not
+    available), so join reachability and aggregate shape come from the approved relationships
+    rather than prompt discipline. ``sql_cypher`` and ``any_join``: SQL, GraphQL and Cypher are
+    each written on their own, along approved relationships only or with any join; any_join alone
+    carries the relationship guard's opt-out. grpc/jsonapi/openapi are derived from the GraphQL in
+    every choice. A role that may not bypass the relationship guard is never answered with any
+    join (:func:`choice_in_force`).
+
+    A question a language cannot answer with what the choice allows says why, and names the next
+    choice that can when the role may use it; no nearest query is written (``nl.declined``).
 
     No panel shows a query with an error (REQ-603): every query is run through the governed path
     before it is answered, a generator's retries are refined against that run, and a panel with no
@@ -1142,8 +1180,12 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     """
     branches, answered = _branches_for(languages)
     await job_store.set_state(job_id, "running")
-    # REQ-603: a role that may not bypass the relationship guard uses strict NL only.
-    strict = effective_strict(strict, role, app_state)
+    may_bypass = nl_may_bypass(role, app_state)
+    choice = allowed_choice(choice, may_bypass)
+    of_api, any_join = choice == API, choice == ANY_JOIN
+
+    def _reason(said: CannotAnswer) -> str:
+        return with_next_choice(said, choice, may_bypass)
 
     # One snapshot of the role's surface for the whole job: its schema and its context.
     surface = role_surface(app_state, role)
@@ -1198,15 +1240,14 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             log.debug("Query embedding failed: %s", exc)
     relevant_entities = format_entities(matcher.top_k(query_emb), table_roles=_table_roles)
 
-    # A role may have no GraphQL schema. Non-strict mode never validates the GraphQL branch
-    # with the Cypher compiler (that masks the absence); instead the graphql compiler is
-    # omitted so the graphql branch fails independently as a per-branch error (see
-    # _run_branch), leaving the other branches unaffected. Strict mode's graphql/sql/cypher
-    # branches run through the shared chain below instead of this compiler map.
+    # A role may have no GraphQL schema. The GraphQL branch is never validated with the Cypher
+    # compiler (that masks the absence); instead the graphql compiler is omitted so the graphql
+    # branch fails independently as a per-branch error (see _run_branch), leaving the other
+    # branches unaffected. The API choice's graphql/sql/cypher branches run through the shared
+    # chain below instead of this compiler map.
     compilers: dict[str, Any] = {}
-    if not strict:
-        # Non-strict: each of SQL, GraphQL and Cypher is the model's best effort from the question,
-        # generated on its own (REQ-603); Cypher is generated like GraphQL, not derived from SQL.
+    if not of_api:
+        # Each of SQL, GraphQL and Cypher is written from the question on its own (REQ-603).
         compilers["cypher"] = _nl_cypher_compiler(surface, role, app_state, scope)
         if graphql_schema is not None:
             compilers["graphql"] = make_graphql_compiler(graphql_schema)
@@ -1219,6 +1260,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     # _run_branch converts a branch-local exception into that branch's error string.
     shared_selected_types: set[str] = set()
     shared_user_nodes: dict = {}
+    # REQ-1586: what the API languages follow to the rows of a junction the question names.
+    junction_ends: set[str] = set()
     # REQ-2427: the tables the SDL describes, every one of the role's within ``scope``.
     sdl_tables = 0
     table_selection_error: str | None = None
@@ -1257,22 +1300,27 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             log.warning("NL shared table selection failed: %s", exc)
             table_selection_error = str(exc)
         shared_user_nodes = _u_nodes
+        junction_ends = ends_of(
+            shared_selected_types - scoped_label_map.nodes.keys(), scoped_label_map
+        )
 
     # REQ-603, paths first: before the first generation, the shortest registered path connecting
-    # every table the question names. Each language's first prompt is given it; tables no path
-    # connects make every panel Not available, naming them, with no generation.
+    # every table the question names. Each language's first prompt is given it. An API query reaches
+    # every table from one root, so tables no path connects make every panel Not available, naming
+    # them, with no generation; SQL and Cypher may read them side by side, and say so of a question
+    # that needs them joined.
     question_paths = (
         None
         if surface is None
         else _question_paths(surface, role, app_state, scope, graphql_schema, shared_selected_types)
     )
     connecting = question_paths if isinstance(question_paths, ConnectingPath) else None
-    unconnected = question_paths if isinstance(question_paths, Unconnected) else None
+    unconnected = question_paths if of_api and isinstance(question_paths, Unconnected) else None
 
     def _paths(target: NlTarget) -> str:
         return "" if connecting is None else connecting.for_target(target)
 
-    # Strict mode (REQ-1400): graphql/sql/cypher come from a single NL -> GraphQL -> SQL ->
+    # The API choice (REQ-1400): graphql/sql/cypher come from a single NL -> GraphQL -> SQL ->
     # Cypher chain, run once and shared by all three branches, instead of being generated
     # independently. The chain's future caches its result, so awaiting it from three branches
     # only runs the chain once.
@@ -1295,20 +1343,21 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
     accounts: dict[tuple[str, str], Account | None] = {}
     sent: dict[NlTarget, ModelInput] = {}
 
-    strict_graphql: list[str] = []  # the one query strict's three languages are of
+    api_graphql: list[str] = []  # the one query the API choice's three languages are of
+    outside: set[str] = set()  # the errors that refuse a join outside the relationships
 
     def _how(target: NlTarget, query: str) -> dict | None:
-        """How ``target``'s answer was reached. Strict's SQL and Cypher are compiled from its
-        GraphQL, the one query the model wrote: that query's own run says what all three used."""
-        source: NlTarget = "graphql" if strict and target in ("sql", "cypher") else target
+        """How ``target``'s answer was reached. The API choice's SQL and Cypher are compiled from
+        its GraphQL, the one query the model wrote: that query's own run says what all three used."""
+        source: NlTarget = "graphql" if of_api and target in ("sql", "cypher") else target
         if source not in sent:
             return None
-        key = (source, query if source == target else strict_graphql[0])
+        key = (source, query if source == target else api_graphql[0])
         account = accounts[key]
         return None if account is None else account.to_dict(sent[source], key[1], nl_query)
 
     async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
-        """``own``: the SQL tree Provisa wrote ``query`` from (strict's compiled GraphQL), run as
+        """``own``: the SQL tree Provisa wrote ``query`` from (the API choice's compiled GraphQL), run as
         Provisa's own statement (REQ-266) with the hints ``query`` carries; None: ``query`` is
         run as a client's text."""
         from provisa.compiler.sql_validator import GovernanceRefused
@@ -1316,6 +1365,8 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         run = bind_run()
         started = time.perf_counter()
         try:
+            if choice == SQL_CYPHER:
+                refuse_unapproved_joins(target, query, role, app_state)
             checked[(target, query)] = (
                 await _execute(query, target, role, app_state, deliver=deliver)
                 if own is None
@@ -1323,8 +1374,11 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             )
         except GovernanceRefused as refused:
             # Two tables joined outside a relationship: the retry is given the registered path
-            # between them, and a strict "Not available" names it (REQ-603).
-            return "\n".join([str(refused), *_relationship_hints(refused, role, app_state, scope)])
+            # between them, and a "Not available" names it (REQ-603).
+            error = "\n".join([str(refused), *_relationship_hints(refused, role, app_state, scope)])
+            if any(v.code == "V002" for v in refused.violations):
+                outside.add(error)
+            return error
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Per-branch NL execution boundary: running a generated query against the pluggable engine has an unbounded failure surface; a failure is that query's error, which its generation loop refines against or its panel shows as the reason it has no query -- never an abort of the other branches."
         except Exception as exc:
             note_run_error()
@@ -1339,22 +1393,25 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             compiled = compiler(query)
             if not compiled.valid:
                 return compiled
-            error = await _governed(target, query)
+            shown = opted_out_cypher(query) if any_join and target == "cypher" else query
+            error = await _governed(target, shown)
             return CompileResult(valid=error is None, error=error)
 
         return _check
 
-    strict_chain_fut: "concurrent.futures.Future[tuple[str | None, str | None, str | None, str | None]] | None" = None
-    if strict and unconnected is None:
+    api_chain_fut: "concurrent.futures.Future[tuple[str | None, str | None, str | None, str | None]] | None" = None
+    if of_api and unconnected is None:
         # The question's own tables and those its path goes through (REQ-603). A selection naming no
         # table says nothing of which are needed: the generation reads every one.
         chain_tables = (
-            frozenset(shared_selected_types).union(() if connecting is None else connecting.tables)
+            frozenset(shared_selected_types | junction_ends).union(
+                () if connecting is None else connecting.tables
+            )
             if shared_selected_types
             else None
         )
 
-        async def _run_strict_chain() -> tuple[str | None, str | None, str | None, str | None]:
+        async def _run_api_chain() -> tuple[str | None, str | None, str | None, str | None]:
             sent["graphql"] = bind_model_input(len(shared_user_nodes))
             note_described(sdl_tables if chain_tables is None else len(chain_tables))
             try:
@@ -1369,16 +1426,18 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     tables=chain_tables,
                 )
                 if chain[0] is not None:
-                    strict_graphql.append(chain[0])
+                    api_graphql.append(chain[0])
                 return chain
-            # complexity-gate: allow-ble=3 reason="[file ceiling 3] The strict chain runs an
+            except CannotAnswer as said:
+                return None, None, None, _reason(said)
+            # complexity-gate: allow-ble=3 reason="[file ceiling 3] The API chain runs an
             # LLM + compiler pipeline with an unbounded failure surface; a failure must become
             # the shared error surfaced to the graphql/sql/cypher branches, not crash the job."
             except Exception as exc:
-                log.warning("NL strict chain failed: %s", exc)
+                log.warning("NL API chain failed: %s", exc)
                 return None, None, None, str(exc)
 
-        strict_chain_fut = run_on_own_thread(_run_strict_chain, name="nl-strict-chain")
+        api_chain_fut = run_on_own_thread(_run_api_chain, name="nl-api-chain")
 
     async def _generate_branch(target: NlTarget) -> tuple[NlTarget, str | None, str | None]:
         # Each branch is independent: a failure in one (e.g. SQL generation
@@ -1386,10 +1445,10 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
         # other branches' results. Convert any exception into a branch error.
         try:
             if unconnected is not None:
-                return target, None, unconnected.reason
-            if strict and target in ("graphql", "sql", "cypher") and strict_chain_fut is not None:
+                raise CannotAnswer("RELATIONSHIP", unconnected.reason)
+            if target in ("graphql", "sql", "cypher") and api_chain_fut is not None:
                 graphql_query, chain_sql, chain_cypher, chain_error = await asyncio.wrap_future(
-                    strict_chain_fut
+                    api_chain_fut
                 )
                 if target == "graphql":
                     return target, graphql_query, chain_error if graphql_query is None else None
@@ -1398,7 +1457,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 if chain_sql is None:
                     return target, None, chain_error
                 if chain_cypher is None:
-                    # Strict is exact or refused: the query's IR has no Cypher form.
+                    # Exact or refused: the query's IR has no Cypher form.
                     return target, None, "the question's query has no Cypher form"
                 # REQ-2376: a generated query names every label and type; the SQL's Cypher form
                 # with a wildcard (a join no relationship type resolves) is refused, by name.
@@ -1424,7 +1483,10 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     scope=scope,
                     paths=_paths("sql"),
                     context=question_context,
+                    any_join=any_join,
                 )
+                if error in outside:
+                    raise CannotAnswer("RELATIONSHIP", error)
                 return target, valid_query, error
             if target in _DERIVED:
                 # REQ-1359: wait for the SQL branch's compiled semantic SQL so these three
@@ -1434,17 +1496,22 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                     return target, None, table_selection_error
                 plan = None
                 # REQ-1408: these three surfaces expose variants of the GraphQL shape, so the plan
-                # is a mechanical rewrite of the GraphQL branch's own query — strict or not. The
+                # is a mechanical rewrite of the GraphQL branch's own query, in every choice. The
                 # SQL-derived plan cannot express it: a query whose GraphQL carries a nodes
                 # sub-selection compiles to SQL with a subquery in its outer FROM, so no table
                 # resolves and every surface degrades to a plain row fetch of another table.
+                # A question GraphQL has no query for has none in them (REQ-603), and the same reason.
                 _, graphql_query, graphql_error = await asyncio.wrap_future(branch_futs["graphql"])
-                if graphql_query is not None and graphql_error is None and ctx is not None:
+                if graphql_error is not None:
+                    return target, None, graphql_error
+                if graphql_query is not None and ctx is not None:
                     plan = _aggregation_plan_from_graphql(ctx, graphql_query)
                 if plan is None:
                     _, sql_query, sql_error = await asyncio.wrap_future(branch_futs["sql"])
                     if sql_query is not None and sql_error is None and ctx is not None:
                         plan = _resolve_aggregation_plan(ctx, app_state, sql_query)
+                if plan is None:
+                    return target, None, "the query that answers the question has no form here"
                 gen_fn = {
                     "grpc": _generate_grpc_query,
                     "jsonapi": _generate_jsonapi_query,
@@ -1465,17 +1532,23 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
                 _run_checked(compiler, target),
                 CountedLLM(llm),  # type: ignore[arg-type]
                 relevant_entities="\n\n".join(p for p in (relevant_entities, read_with) if p),
-                best_effort=True,
+                any_join=any_join and target == "cypher",
                 paths=_paths(target),
             )
+            if error in outside:
+                raise CannotAnswer("RELATIONSHIP", error)
+            if valid_query is not None and any_join and target == "cypher":
+                valid_query = opted_out_cypher(valid_query)
             return target, valid_query, error
+        except CannotAnswer as said:
+            return target, None, _reason(said)
         # complexity-gate: allow-ble=3 reason="[file ceiling 3] Per-branch NL compilation boundary: each target (graphql/cypher/…) runs an LLM + compiler pipeline with an unbounded failure surface; a failing branch must be captured as that branch's error string and returned so sibling branches still complete — never abort the whole NL run."
         except Exception as exc:
             log.warning("NL branch %s failed: %s", target, exc)
             return target, None, str(exc)
 
     async def _run_branch(target: NlTarget) -> tuple[NlTarget, str | None, str | None]:
-        # A query no loop ran (a metric's, strict's Cypher, a protocol plan's) is run here, once:
+        # A query no loop ran (a metric's, the API choice's Cypher, a protocol plan's) is run here, once:
         # one that fails is not answered, its error is (REQ-603).
         target, query, error = await _generate_branch(target)
         if query is not None and error is None and (target, query) not in checked:

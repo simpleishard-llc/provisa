@@ -113,6 +113,7 @@ from provisa.gql.translator_helpers import (
     read_as_value,
     via_column,
 )
+from provisa.compiler.params import GUARD_OPTED_OUT, comments_opt_out
 from provisa.compiler.sql_types import LeftOut
 from provisa.core.builtin_commands import json_outputs, path_outputs
 from provisa.gql.given_lists import inline_given_lists
@@ -181,6 +182,7 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind], tuple[LeftOut, ...]]:
     """:func:`cypher_to_sql`, with the relationships left out for the reader (gql.left_out): a
     kept translation records them, server-side."""
+    comments = ast.comments  # REQ-603: the query's own, before it is rewritten
     # REQ-2426: a hop along a relationship the reader cannot follow matches nothing, before
     # anything else reads the statement.
     ast, left_out = leave_out(ast, label_map)
@@ -195,7 +197,10 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     translator._one_shape = one_shape or any(not is_all for _, is_all in ast.union_parts)
     translator._answers = answers
     sql_ast, ordered, graph_vars = translator.translate()
-    return quote_keywords(sql_ast), ordered, graph_vars, left_out
+    answer = quote_keywords(sql_ast)
+    if comments_opt_out(comments):
+        answer.meta[GUARD_OPTED_OUT] = True
+    return answer, ordered, graph_vars, left_out
 
 
 #: The keywords sqlglot reads back as other than a column (``like``, ``qualify``) when its own

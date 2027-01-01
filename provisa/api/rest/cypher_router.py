@@ -83,6 +83,7 @@ from provisa.api.rest.cypher_exec import (
 )
 from provisa.api.rest.cypher_plan import CypherTranslation, record_unserved_hop
 from provisa.compiler.complexity import ComplexityLimitExceeded
+from provisa.compiler.params import GUARD_OPTED_OUT
 from provisa.gql.mistakes import UnservedHopRefused
 from provisa.graph_analytics import node_numbers
 
@@ -543,7 +544,7 @@ def access_violations(semantic: exp.Expr, surface: Any, view: ModelView) -> Resp
         # (provisa.pgwire._pipeline._govern_compiled), by the one bypass rule; here it is
         # decided by that same rule, never switched off for the surface.
         bypass_relationship_guard=relationship_guard_bypassed(
-            role, state, statement_opts_out=False
+            role, state, statement_opts_out=GUARD_OPTED_OUT in semantic.meta
         ),
         bypass_uncovered_relationships=True,
     )
