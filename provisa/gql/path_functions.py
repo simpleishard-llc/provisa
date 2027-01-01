@@ -48,7 +48,12 @@ from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
 from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
 from provisa.gql.shortest_by_length import SEARCHED, _any_in, _tells_short
-from provisa.gql.translator_helpers import _make_junction_joins, is_bound, via_column  # REQ-1586
+from provisa.gql.translator_helpers import (  # REQ-1586
+    _make_junction_joins,
+    composite_key_on,
+    is_bound,
+    via_column,
+)
 from provisa.gql.written_walk import (
     HOPS,
     NODES,
@@ -477,6 +482,9 @@ def _select_candidate_paths(
 
 def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
     """The ON condition of a single FK/PK hop from ``src_ref`` to ``tgt_alias``."""
+    composite = composite_key_on(rel, src_ref, tgt_alias)
+    if composite is not None:
+        return composite
     return exp.EQ(
         this=(
             exp.Literal.string(str(rel.source_constant))
@@ -1787,6 +1795,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     )
                 ),
             )
+            composite = composite_key_on(rel_mapping, prev_alias, nxt_alias)
+            if composite is not None:
+                on_cond = composite
             join_table = exp.alias_(
                 exp.Table(
                     this=exp.Identifier(this=nxt_nm.sql_table_name, quoted=True),

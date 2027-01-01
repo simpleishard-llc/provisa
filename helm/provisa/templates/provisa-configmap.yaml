@@ -29,6 +29,7 @@ data:
         database: provisa
         username: ""
         password: ""
+        cache_ttl: 300
       {{- end }}
 
     domains:

@@ -151,7 +151,14 @@ def _config(mongo: _Mongo, engine: str) -> dict:
             }
         ],
         "sources": [
-            {"id": "pathdocs", "type": "mongodb", "host": mongo.uri, "port": 0, "database": _DB}
+            {
+                "id": "pathdocs",
+                "type": "mongodb",
+                "host": mongo.uri,
+                "port": 0,
+                "database": _DB,
+                "cache_ttl": 300,  # REQ-1907: DuckDB reads it from a replica
+            }
         ],
         "tables": [
             {

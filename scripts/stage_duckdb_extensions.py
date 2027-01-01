@@ -26,7 +26,7 @@ from pathlib import Path
 
 from provisa.federation.duckdb_extensions import (
     BundledExtensionsMissing,
-    CORE_EXTENSION_WHEELS,
+    CORE_EXTENSIONS,
     DRIVER_EXTENSION,
     EXT_PACKAGE,
     EXT_PACKAGE_RELEASE,
@@ -67,9 +67,9 @@ def install_statements(extension: str, *, from_community: bool) -> list[str]:
 
 
 def wanted() -> dict[str, bool]:
-    """name -> from the community registry: the core wheels' extensions, what the connectors declare.
+    """name -> from the community registry: the core extensions, what the connectors declare.
     The extensions Provisa builds patched are not among them: install_patched stages those."""
-    extensions = dict.fromkeys(CORE_EXTENSION_WHEELS, False)
+    extensions = dict.fromkeys(CORE_EXTENSIONS, False)
     extensions.update(dict.fromkeys(EXTENSION_REPOSITORIES, False))
     extensions.update(dict.fromkeys(CUSTOM_CONNECTOR_EXTENSIONS, False))
     for connector in duckdb_extension_connectors():
@@ -104,6 +104,15 @@ def patched_requirement(name: str) -> str:
     return f"{EXT_PACKAGE}=={EXT_PACKAGE_RELEASE}.{parts[0]}"
 
 
+def patched_directories() -> tuple[Path, Path]:
+    """Where a connection reads the ``provisa`` repository's extensions and its trust anchor."""
+    anchors = extension_config().get("extension_repository_directory")
+    return (
+        Path(extension_directory() or _DUCKDB_HOME / "extensions"),
+        Path(str(anchors)) if anchors else _DUCKDB_HOME / "extension_repositories",
+    )
+
+
 def install_patched(fetch: Fetcher = pip_download) -> None:
     """INSTALL each extension Provisa builds patched from the pinned ``provisa-duckdb-ext`` part that
     carries it, fetched from the configured package index, from the ``provisa`` repository, into the
@@ -113,9 +122,7 @@ def install_patched(fetch: Fetcher = pip_download) -> None:
     one that cannot be fetched or does not load stops the staging."""
     patched = _packaging("patched_extensions")
     raw_version, platform = running_version_platform()
-    ext_dir = Path(extension_directory() or _DUCKDB_HOME / "extensions")
-    anchors = extension_config().get("extension_repository_directory")
-    repositories = Path(str(anchors)) if anchors else _DUCKDB_HOME / "extension_repositories"
+    ext_dir, repositories = patched_directories()
     for name in patched.patched_names():
         requirement = patched_requirement(name)
         if patched.is_installed(name, requirement, ext_dir, repositories, raw_version, platform):

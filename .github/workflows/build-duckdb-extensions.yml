@@ -1,12 +1,10 @@
 name: Build DuckDB Extensions
 
 # Family A: mirror the DuckDB extensions provisa-duckdb-ext carries (derived from the connector defs)
-# for the pinned DuckDB version, per platform, and prove each LOADs. No compilation — these are the
-# official community builds and Query.Farm's crypto and airport, pinned + collected into a self-hostable repo
-# layout for offline installs. Contrast build-pg-extensions.yml (Family B: native PG .so/.dylib we
-# compile). TEMPORARY for DuckDB 2.0 (REQ-1142 amendment, TEMPORARY EXTENSION SOURCES FOR DUCKDB 2.0):
-# the core extensions (postgres_scanner, httpfs, sqlite_scanner, iceberg, azure, delta, avro) come from the
-# third-party per-extension PyPI wheels the embedded extra pins, so they are not mirrored here.
+# for the pinned DuckDB version, per platform, and prove each LOADs. No compilation — these are DuckDB's
+# own core builds, the official community builds and Query.Farm's crypto and airport, pinned + collected
+# into a self-hostable repo layout for offline installs. Contrast build-pg-extensions.yml (Family B:
+# native PG .so/.dylib we compile).
 #
 # Family A's one compiled member: postgres_scanner, which Provisa builds itself from duckdb-postgres at
 # the commit DuckDB pins, with Provisa's patches applied (packaging/duckdb-ext/postgres_scanner/: the
@@ -396,9 +394,10 @@ jobs:
           RUSTC="$(rustc --print sysroot)/bin/rustc"
           echo "PROVISA_DRIVER_RUSTC=docker run --rm --user $(id -u):$(id -g) -v $HOME:$HOME:ro -v $PWD:$PWD -v /tmp:/tmp -w $PWD $IMAGE $RUSTC" >> "$GITHUB_ENV"
 
-      # Community from DuckDB's community repository; crypto and airport from Query.Farm's (query_farm,
-      # https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from nowhere else), kept in DuckDB's
-      # repositories/query_farm/ layout so the runtime LOADs it offline from the staged copy.
+      # The core ones from DuckDB's core repository, community from its community one; crypto and airport
+      # from Query.Farm's (query_farm, https://duckdb-extensions.query.farm -- DuckDB 2.0 loads them from
+      # nowhere else), kept in DuckDB's repositories/query_farm/ layout so the runtime LOADs it offline
+      # from the staged copy.
       - name: Mirror + prove-load DuckDB extensions
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -73,6 +73,31 @@ def test_every_parquet_named_file_is_read(tmp_path):
         refuse_brotli(_files(tmp_path), same_host=True)
 
 
+@pytest.mark.parametrize("scheme", ["", "file://"])
+@pytest.mark.parametrize("link", ["linked", "one.parquet"])
+def test_the_check_opens_only_files_inside_the_source(tmp_path, monkeypatch, scheme, link):
+    """The adapter follows a link, so a Parquet file one leads out to is refused by name, whatever
+    its codec, and is not opened to say so. A link that stays inside is followed."""
+    folder = tmp_path / "drop"
+    kept = _write(folder / "a.parquet", "zstd")
+    (folder / "same.parquet").symlink_to(kept)
+    outside = _write(tmp_path / "beside" / "b.parquet", "zstd")
+    opened = []
+    column_of = parquet_brotli.brotli_column
+    monkeypatch.setattr(
+        parquet_brotli, "brotli_column", lambda f: opened.append(f.name) or column_of(f)
+    )
+    refuse_brotli(_files(f"{scheme}{folder}"), same_host=True)
+    assert sorted(Path(name).name for name in opened) == ["a.parquet", "same.parquet"]
+    (folder / link).symlink_to(outside if link.endswith(".parquet") else outside.parent)
+    with pytest.raises(ParquetNotChecked, match="it is a link that leads out") as refused:
+        refuse_brotli(_files(f"{scheme}{folder}"), same_host=True)
+    assert link in refused.value.params["file"]
+    assert all(Path(name).parent == folder for name in opened)
+    # One that the source's own glob leaves out stops nothing.
+    refuse_brotli(_files(f"{folder}/a.*"), same_host=True)
+
+
 def test_a_file_that_is_not_readable_as_parquet_is_refused(tmp_path):
     (tmp_path / "a.parquet").write_text("not a parquet file")
     with pytest.raises(ParquetNotChecked, match="a.parquet"):
@@ -162,6 +187,59 @@ def test_a_store_provisa_does_not_list_is_refused():
         refuse_brotli(source, same_host=True)
 
 
+def test_a_file_is_parquet_by_what_it_is_and_not_by_its_ending(tmp_path):
+    folder = tmp_path / "drop"
+    folder.mkdir()
+    (folder / "a.csv").write_text("id\n1\n")
+    (folder / "empty.csv").write_text("")
+    refuse_brotli(_files(folder), same_host=True)
+    held = _write(folder / "b.csv", "zstd")
+    for path in (folder, f"{folder}/*.csv", held, f"file://{folder}"):
+        refuse_brotli(_files(path), same_host=True)
+    _write(held, "brotli")
+    for path in (folder, f"{folder}/*.csv", held, f"file://{folder}"):
+        with pytest.raises(BrotliParquetRefused, match="b.csv"):
+            refuse_brotli(_files(path), same_host=True)
+    refuse_brotli(_files(f"{folder}/a*.csv"), same_host=True)
+
+
+def test_a_link_out_that_is_not_named_parquet_stops_no_other_table(tmp_path):
+    """The adapter is not given it, and it is not opened."""
+    folder = tmp_path / "drop"
+    _write(folder / "a.parquet", "zstd")
+    (folder / "lf.csv").symlink_to(_write(tmp_path / "beside" / "b.parquet", "brotli"))
+    refuse_brotli(_files(folder), same_host=True)
+
+
+@pytest.mark.parametrize("at", ["ld", "sub/ld"])
+def test_a_folder_reached_through_a_link_out_is_refused_by_the_link_alone(tmp_path, at):
+    folder, beside = tmp_path / "drop", tmp_path / "beside"
+    (folder / "sub").mkdir(parents=True)
+    _write(beside / "deep" / "held.parquet", "zstd")
+    (folder / at).symlink_to(beside)
+    with pytest.raises(ParquetNotChecked) as refused:
+        refuse_brotli(_files(folder), same_host=True)
+    assert refused.value.params["file"] == str(folder / at)
+    assert "leads out of the source's folder" in str(refused.value)
+    (beside / "deep" / "held.parquet").unlink()
+    (beside / "deep").chmod(0)
+    try:
+        with pytest.raises(ParquetNotChecked, match="cannot be listed") as refused:
+            refuse_brotli(_files(folder), same_host=True)
+    finally:
+        (beside / "deep").chmod(0o755)
+    for told in (str(refused.value), *refused.value.params.values()):
+        assert "deep" not in told and "held" not in told
+    assert str(folder / at) in str(refused.value)
+
+
+def test_a_file_already_read_is_not_opened_again_whatever_it_is(tmp_path, monkeypatch):
+    (tmp_path / "a.csv").write_text("id\n1\n")
+    refuse_brotli(_files(tmp_path), same_host=True)
+    monkeypatch.setattr(parquet_brotli, "_opened", lambda _file: pytest.fail("opened again"))
+    refuse_brotli(_files(tmp_path), same_host=True)
+
+
 # -- where it is asked ---------------------------------------------------------
 
 
@@ -186,6 +264,78 @@ def test_a_statement_is_refused_when_a_brotli_file_arrives_on_a_running_server(t
     _write(tmp_path / "a.parquet", "brotli")
     with pytest.raises(BrotliParquetRefused):
         replica.require_serving()
+
+
+class _Bundle:
+    def __init__(self, at: Path) -> None:
+        (at / "bin").mkdir(parents=True)
+        self.at = at
+
+    def resolve(self, _spec):
+        return self.at
+
+
+def _replica(tmp_path: Path, monkeypatch, path: Path) -> pr.ConnectorReplica:
+    """A files replica on ``path`` whose server is a process that never exits."""
+    monkeypatch.setattr(pr, "server_state_dir", lambda *_a: tmp_path / "state")
+    process = SimpleNamespace(poll=lambda: None, terminate=lambda: None, pid=0)
+    return pr.ConnectorReplica(
+        _files(path),
+        resolver=_Bundle(tmp_path / "bundle"),
+        spawn=lambda *_a, **_k: process,
+        health_check=lambda *_a: True,
+        port_is_free=lambda _port: True,
+    )
+
+
+def test_the_file_a_one_file_sources_link_leads_to_is_what_is_checked(tmp_path, monkeypatch):
+    good = tmp_path / "good.csv"
+    good.write_text("id\n1\n")
+    link = tmp_path / "link.csv"
+    link.symlink_to(good)
+    refuse_brotli(_files(link), same_host=True)
+    link.unlink()
+    link.symlink_to(_write(tmp_path / "real.parquet", "brotli"))
+    replica = pr.ConnectorReplica(_files(link), resolver=_Unresolved())
+    for use in (replica.start, replica.endpoint, replica.require_serving):
+        with pytest.raises(BrotliParquetRefused):
+            use()
+
+
+@pytest.mark.parametrize("folder", [False, True])
+def test_a_running_server_is_asked_of_the_file_it_reads(tmp_path, monkeypatch, folder):
+    """It was given where the source's link led when it started, and reads that."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    read, other = _write(first / "a.parquet", "zstd"), _write(second / "a.parquet", "zstd")
+    link = tmp_path / ("link" if folder else "link.csv")
+    link.symlink_to(first if folder else read)
+    replica = _replica(tmp_path, monkeypatch, link)
+    replica.start()
+    link.unlink()
+    link.symlink_to(second if folder else other)
+    _write(read, "brotli")
+    with pytest.raises(BrotliParquetRefused, match="first"):
+        replica.require_serving()
+
+
+def test_a_link_led_elsewhere_between_the_check_and_the_start_is_refused(tmp_path, monkeypatch):
+    good = tmp_path / "good.csv"
+    good.write_text("id\n1\n")
+    link = tmp_path / "link.csv"
+    link.symlink_to(good)
+    replica = _replica(tmp_path, monkeypatch, link)
+    bad = _write(tmp_path / "bad.parquet", "brotli")
+    resolve = replica._resolver.resolve
+
+    def _moved(spec):
+        link.unlink()
+        link.symlink_to(bad)
+        return resolve(spec)
+
+    monkeypatch.setattr(replica._resolver, "resolve", _moved)
+    with pytest.raises(BrotliParquetRefused):
+        replica.start()
+    assert replica._server is None
 
 
 def test_an_attach_skips_a_refused_source_by_name():

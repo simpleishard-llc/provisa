@@ -258,6 +258,7 @@ class ModelView:
         if role is None:
             raise refused_role(state, role_id, statement)
         self.role: dict = role
+        self.masking_rules = model.masking_rules
         self.generation = _generation_of(state, runtime, surface.model)
         self.anchors = (surface.context, surface.rls, *_anchors(state, runtime, role, model))
         self.settings = governance_settings(state)
