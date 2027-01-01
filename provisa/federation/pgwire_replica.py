@@ -41,7 +41,7 @@ import subprocess  # noqa: S404 - launches the pinned first-party pgwire bundle 
 import time
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from collections.abc import Collection, Hashable, Iterator
+from collections.abc import AsyncIterator, Collection, Hashable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -61,6 +61,7 @@ from provisa.runtime_deps import BundleResolver, BundleSpec, bundle_spec_for
 
 if TYPE_CHECKING:
     from provisa.file_source.adapter_state import AdapterState
+    from provisa.file_source.files_glob import FilesAsRead
 
 _log = logging.getLogger(__name__)
 
@@ -1256,7 +1257,9 @@ async def _read_information_schema(source: Any, statement: str) -> list[Any]:
 
 
 async def adapter_tables(source: Any, schema: str) -> list[str]:
-    """The tables of one schema of the source's server: one statement."""
+    """The tables of one schema of the source's server, those that may be read: one statement."""
+    import asyncio
+
     schema = _identifier(schema, "schema")
     listing = (
         exp.select("table_name")
@@ -1267,7 +1270,7 @@ async def adapter_tables(source: Any, schema: str) -> list[str]:
     rows = await _read_information_schema(source, _pg(listing))
     # Read by position: the server labels a result column in its own lexical case (TABLE_NAME
     # under its ORACLE lexer), so the label is not the name the statement wrote.
-    return [row[0] for row in rows]
+    return await asyncio.to_thread(tables_inside, source, [row[0] for row in rows])
 
 
 async def servicenow_table_list(source: Any, schema: str) -> list[tuple[str, str, str]]:
@@ -1373,7 +1376,10 @@ async def adapter_columns(
     source: Any, schema: str, table: str | None = None
 ) -> dict[str, list[tuple[str, str]]]:
     """``{table: [(column, type), ...]}`` for one schema of the source's server — every table
-    of it, or ``table`` alone — in one statement, columns in their order."""
+    of it, or ``table`` alone — in one statement, columns in their order. A files source's columns
+    are what its files name, so those of a table that may not be read are left out."""
+    import asyncio
+
     schema = _identifier(schema, "schema")
     which = [exp.column("table_schema").eq(exp.Literal.string(schema))]
     if table is not None:
@@ -1388,7 +1394,8 @@ async def adapter_columns(
     columns: dict[str, list[tuple[str, str]]] = {}
     for row in rows:  # by position, as in adapter_tables
         columns.setdefault(row[0], []).append((row[1], row[2]))
-    return columns
+    inside = await asyncio.to_thread(tables_inside, source, list(columns))
+    return {name: columns[name] for name in inside}
 
 
 async def schema_columns(source: Any, schema: str) -> dict[str, list[str]]:
@@ -1535,8 +1542,13 @@ class ConnectorReplica:  # REQ-954/955/956
     def source_type(self) -> str:
         return _source_type(self._source)
 
-    def _ensure_server(self) -> PgwireServer:
-        self._refuse_brotli()
+    def _ensure_server(self, *, asked_next: bool = False) -> PgwireServer:
+        """The server, started if it does not run. ``asked_next``: the caller asks a running one of
+        its files next, before it reads any. Of a remote source each check lists the whole folder,
+        so its files are asked of here only where nothing else asks before they are read: a start
+        asks for itself."""
+        if not (self._lists_a_remote() if self._server is None else asked_next):
+            self._refuse_brotli()
         with self._start_lock:
             return self._ensure_server_locked()
 
@@ -1625,6 +1637,14 @@ class ConnectorReplica:  # REQ-954/955/956
             else:
                 self._refuse_brotli_in(self._given, self._reads_from)
 
+    def _lists_a_remote(self) -> bool:
+        """Whether the source is a files source whose files are not on a filesystem of this host."""
+        if self.source_type != "files":
+            return False
+        path = _rs(self._source.path) or ""
+        stored = (getattr(self._source, "mapping", None) or {}).get("storage_type")
+        return bool(stored) or ("://" in path and not path.startswith("file://"))
+
     @staticmethod
     def _refuse_brotli_in(source: Any, directory: str | None) -> None:
         from provisa.file_source.parquet_brotli import refuse_brotli
@@ -1658,23 +1678,63 @@ class ConnectorReplica:  # REQ-954/955/956
         )
         return True
 
-    async def _refuse_read_of(self, table_name: str) -> None:
-        """:meth:`refuse_files` for a SELECT sent to the source's server past the engine's terminals,
-        which ask it for theirs: just before it, and again before its rows are handed on, since a
+    def files_as_read(self, tables: Collection[str]) -> FilesAsRead | None:
+        """What ``tables`` of a files source are read through as its running server reads them now
+        (``files_glob.files_as_read``); None when no server runs."""
+        from provisa.federation.served_tables import served_glob_tables
+        from provisa.file_source.files_glob import files_as_read
+
+        if self._server is None:
+            return None
+        globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(self._source.id)}
+        return files_as_read(
+            self._given.path or "",
+            {name: globs.get(name) for name in sorted(tables)},
+            directory=self._reads_from,
+        )
+
+    def tables_inside(self, names: list[str]) -> list[str] | None:
+        """Of ``names``, the tables the running server of a files source lists, those
+        :meth:`refuse_files` refuses no statement; None when no server runs. One walk for them
+        all."""
+        from provisa.federation.served_tables import served_glob_tables
+        from provisa.file_source.files_glob import tables_inside
+
+        if not self.refuse_files(()):
+            return None
+        globs = {spec["name"]: spec["file_glob"] for spec in served_glob_tables(self._source.id)}
+        return tables_inside(
+            self._given.path or "",
+            {name: globs.get(name) for name in names},
+            directory=self._reads_from,
+            withheld=self._withheld,
+        )
+
+    @contextlib.asynccontextmanager
+    async def _asked_read_of(self, table_name: str) -> AsyncIterator[None]:
+        """The block a SELECT of ``table_name`` is sent to the source's server in, past the engine's
+        terminals, which ask of theirs: :meth:`refuse_files` just before it, and again before its
+        rows are handed on, with what the table is read through unmoved between the two, since a
         file replaced as it was read is in them and a landing would keep them. The rule is a files
         source's alone."""
         import asyncio
 
         if self.source_type != "files":
+            yield
             return
+        stood = await asyncio.to_thread(self.files_as_read, {table_name})
+        if stood is None or not await asyncio.to_thread(self.refuse_files, {table_name}):
+            raise _not_asked(self._source.id)
+        yield
         if not await asyncio.to_thread(self.refuse_files, {table_name}):
             raise _not_asked(self._source.id)
+        await asyncio.to_thread(stood.require_unmoved)
 
     def start(self) -> None:
         """Start the server if it is not running; does not wait for it to listen."""
         self._ensure_server()
 
-    def endpoint(self, *, timeout: float | None = None) -> PortPair:
+    def endpoint(self, *, timeout: float | None = None, asked_next: bool = False) -> PortPair:
         """The healthy server's endpoint: start it if needed and wait for its listener (the JVM
         takes seconds to bind); a server that never answers is loud (REQ-955).
 
@@ -1684,8 +1744,10 @@ class ConnectorReplica:  # REQ-954/955/956
         pass a short value and treat the resulting ``ServerLifecycleError`` as "still starting",
         not a hard failure. Never starts a SECOND server or restarts a slow one: the JVM keeps
         booting in the background regardless of this call's own timeout, cached in ``_ENDPOINTS``,
-        so a later poll (same or longer timeout) picks up wherever it actually is."""
-        server = self._ensure_server()
+        so a later poll (same or longer timeout) picks up wherever it actually is.
+
+        ``asked_next``: see :meth:`_ensure_server`."""
+        server = self._ensure_server(asked_next=asked_next)
         wait = SERVER_READY_SECONDS if timeout is None else timeout
         deadline = time.monotonic() + wait
         while not server.health():
@@ -1714,21 +1776,20 @@ class ConnectorReplica:  # REQ-954/955/956
 
         table_name = getattr(table, "table_name", table)
         _require_served_inside(self._source, table_name)
-        ports = self.endpoint()
-        await self._refuse_read_of(table_name)
+        ports = self.endpoint(asked_next=True)
         # REQ-2062: a registered table's landing filter, read by the server as PostgreSQL; a bare
         # name is no registered table and has none.
         where = None if isinstance(table, str) else landing_predicate(table)
-        rows = await land_via_select(
-            ports,
-            self._schema_of(table),
-            table_name,
-            password=sign_in_password(self._source),
-            connect=self._connect,
-            where=where,
-            columns=_registered_columns(table),
-        )
-        await self._refuse_read_of(table_name)
+        async with self._asked_read_of(table_name):
+            rows = await land_via_select(
+                ports,
+                self._schema_of(table),
+                table_name,
+                password=sign_in_password(self._source),
+                connect=self._connect,
+                where=where,
+                columns=_registered_columns(table),
+            )
         return rows
 
     def _schema_of(self, table: Any) -> str:
@@ -1742,18 +1803,17 @@ class ConnectorReplica:  # REQ-954/955/956
         the ``load_keys`` counterpart to :meth:`load`, same server-start-if-needed shape."""
         table_name = getattr(table, "table_name", table)
         _require_served_inside(self._source, table_name)
-        ports = self.endpoint()
-        await self._refuse_read_of(table_name)
-        rows = await land_via_select_keys(
-            ports,
-            self._schema_of(table),
-            table_name,
-            pk_columns,
-            keys,
-            password=sign_in_password(self._source),
-            connect=self._connect,
-        )
-        await self._refuse_read_of(table_name)
+        ports = self.endpoint(asked_next=True)
+        async with self._asked_read_of(table_name):
+            rows = await land_via_select_keys(
+                ports,
+                self._schema_of(table),
+                table_name,
+                pk_columns,
+                keys,
+                password=sign_in_password(self._source),
+                connect=self._connect,
+            )
         return rows
 
     def require_serving(self) -> None:
@@ -2159,13 +2219,41 @@ def refuse_files(source_id: str, tables: Collection[str]) -> bool:
     return replica is not None and replica.refuse_files(tables)
 
 
-def refuse_read_of(source: Any) -> None:
-    """:func:`refuse_files` of the table ``source`` names, for a read of it through an engine's
-    attach made past the engine's terminals: just before it, and again before its rows are handed
-    on (``ConnectorReplica._refuse_read_of``). Asks nothing of a source that is not a
-    files source."""
-    if _source_type(source) == "files" and not refuse_files(source.id, {source.table_name}):
+def files_as_read(source_id: str, tables: Collection[str]) -> FilesAsRead | None:
+    """:meth:`ConnectorReplica.files_as_read` of the files source ``source_id``; None when no server
+    of it runs in this process."""
+    replica = _served_by(source_id)
+    return None if replica is None else replica.files_as_read(tables)
+
+
+@contextlib.contextmanager
+def asked_read_of(source: Any) -> Iterator[None]:
+    """The block the table ``source`` names is read in through an engine's attach, past the engine's
+    terminals: asked of as ``ConnectorReplica._asked_read_of`` asks. Asks nothing of a source that
+    is not a files source."""
+    if _source_type(source) != "files":
+        yield
+        return
+    tables = {source.table_name}
+    stood = files_as_read(source.id, tables)
+    if stood is None or not refuse_files(source.id, tables):
         raise _not_asked(source.id)
+    yield
+    if not refuse_files(source.id, tables):
+        raise _not_asked(source.id)
+    stood.require_unmoved()
+
+
+def tables_inside(source: Any, names: list[str]) -> list[str]:
+    """Of ``names``, the tables ``source``'s running server lists, those a statement may read
+    (``ConnectorReplica.tables_inside``): all of them for a source that is not a files source."""
+    if _source_type(source) != "files" or not names:
+        return names
+    replica = _served_by(source.id)
+    inside = None if replica is None else replica.tables_inside(names)
+    if inside is None:
+        raise _not_asked(source.id)
+    return inside
 
 
 def _not_asked(source_id: str) -> ServerLifecycleError:

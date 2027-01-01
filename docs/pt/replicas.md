@@ -119,6 +119,29 @@ Fontes corporativas raramente suportam tempo real. Os dados chegam por carga em 
 
 Uma sonda que não tem com o que comparar (sem watermark, sentinel ou consulta de sonda) degrada para o TTL.
 
+### Um comando de atualidade {: #a-freshness-command }
+
+Um [comando](commands.md) registrado pode responder por uma tabela quando outro sistema sabe que os dados dela mudaram, como uma execução do dbt, um manifesto de arquivos ou uma stored procedure. O Provisa chama o comando com o nome da tabela, `source_id.schema.table`, e guarda o único valor que ele devolve ao lado da cópia da tabela. Esse valor é uma versão: serve um timestamp, um ID de execução ou um hash. Quando uma chamada posterior devolve um valor diferente, a cópia está desatualizada.
+
+O comando deve ser somente leitura, receber um argumento de texto e devolver uma linha com um único valor. No formulário dele, marque **Responde se uma tabela está atualizada** e preencha as três configurações. Em um arquivo de configuração, elas são o `freshness_contract` do comando:
+
+```yaml
+    freshness_contract:
+      min_interval: 60      # seconds between two calls about one table
+      time_limit: 5         # seconds one call may take
+      role: data_steward    # the role it is called as, whoever's query needs the answer
+```
+
+Depois escolha o comando na tabela, com um sinal de mudança `probe` ou `ttl_probe`:
+
+```yaml
+    change_signal: probe
+    probe_type: command
+    freshness_command: orders_version
+```
+
+Até que `min_interval` tenha passado, vale a última resposta. Uma chamada que falha, ou que ultrapassa `time_limit`, deixa desconhecida a atualidade da tabela. A página da tabela mostra então o erro, e uma consulta que espera pela atualidade da tabela é recusada com esse erro. As views seguem as suas entradas e não podem indicar um comando de atualidade.
+
 ### Quase tempo real a partir de um feed de mudanças {: #near-real-time-from-a-change-feed }
 
 Quando uma fonte não aguenta carga de consultas ao vivo, mas já publica suas mudanças, um feed de mudanças dá dados quase em tempo real sem tocar a fonte no momento da consulta. As consultas leem a réplica local, que é rápida e não coloca carga na fonte, enquanto o laço de eventos aplica as mudanças conforme chegam. Os dados atrasam apenas o que o feed atrasa, tipicamente segundos.

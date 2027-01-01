@@ -27,11 +27,13 @@ from typing import Any, NamedTuple
 import pytest
 from sqlglot import exp
 
-from provisa.compiler import join_guard
+from provisa.api.rest.cypher_plan import CypherTranslation
+from provisa.compiler import join_guard, walk_checks
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext, as_rule
 from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_selection import MOST_TAKEN
 from provisa.compiler.sql_validator import GovernanceRefused
 from tests.governed_pg import governed_database
@@ -122,7 +124,7 @@ def _tables(model: Model, columns: dict[int, tuple[str, list[str]]]) -> list[dic
 def governed(governed_in):  # noqa: F811  # the fixture imported
     """The statement of ``query`` over ``model``, governed for ``role``."""
 
-    async def _govern(query: str, model: Model, role: str, columns=None):
+    async def _govern(query: str, model: Model, role: str, columns=None, views=None):
         columns = columns or _COLUMNS
         tables = _tables(model, columns)
         context = build_context(
@@ -164,7 +166,7 @@ def governed(governed_in):  # noqa: F811  # the fixture imported
             tables,
             rls=RLSContext(rules={table: as_rule(rule) for table, rule in rules.items()}),
             masks=_KEYS_MASKED if role == "keys masked" else {},
-            views=None,
+            views=views,
         )
 
     return _govern
@@ -213,6 +215,15 @@ def _trails(
     """Each path from a node of ``start`` to one of ``end`` that takes no relationship twice, as
     the names of its nodes and the types of its relationships."""
     names = _names(role)
+    for nodes, taken in _paths(model, role, start, end, least, most, either_way):
+        yield [names[n] for n in nodes], [edge[0] for edge in taken]
+
+
+def _paths(
+    model: Model, role: str, start: int, end: int | None, least: int, most: int, either_way: bool
+) -> Iterator[tuple[list[_Node], list[_Edge]]]:
+    """Those paths (:func:`_trails`) as their nodes and their relationships."""
+    names = _names(role)
     edges: list[_Edge] = []
     for row in _HELD["public.people"]:
         for kind, column, table in model.links:
@@ -222,7 +233,7 @@ def _trails(
 
     def onward(at: _Node, nodes: list[_Node], taken: list[_Edge]):
         if len(taken) >= least and end in (None, at[0]):
-            yield [names[n] for n in nodes], [edge[0] for edge in taken]
+            yield nodes, taken
         for edge in edges if len(taken) < most else ():
             _, _, source, target = edge
             if edge in taken:
@@ -345,6 +356,110 @@ async def test_a_walk_joins_on_the_key_the_role_reads_masked(governed, pg, role,
 
 
 @pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("walk", ["(z:People)-[*1..2]-(g:Pets)", "(z:People)-[*0..2]-(g:People)"])
+async def test_a_walk_taken_from_its_narrower_end_joins_on_the_masked_key(governed, pg, role, walk):
+    """The walk starts from the end the statement names, and is joined to its start by the key."""
+    name = "Rex" if "Pets" in walk else "Bo"
+    trails = [(n, t) for n, t in _trails(_APART, role, *_WALKS[walk]) if n[-1] == name]
+    assert trails
+    await _holds(
+        governed,
+        pg,
+        f"MATCH p = {walk} WHERE g.name = '{name}' RETURN z.name AS z, [n IN nodes(p) | n.name] AS n",
+        _APART,
+        role,
+        [[nodes[0], nodes] for nodes, _ in trails],
+    )
+
+
+#: A walk, and the pattern beside it from the walk's start ``z`` or its end ``g``: each a pattern
+#: as it is written and as _paths reads it.
+_BESIDE = {
+    "a hop read as a join": ("z", "(z)-[:BOSS]->(c:People)", (PEOPLE, PEOPLE, 1, 1, False)),
+    "a hop of any type": ("z", "(z)-[]->(c:People)", (PEOPLE, PEOPLE, 1, 1, False)),
+    "a hop to any node": ("z", "(z)-[]->(c)", (PEOPLE, None, 1, 1, False)),
+    "another walk": ("z", "(z)-[*1..2]-(c:Pets)", (PEOPLE, PETS, 1, 2, True)),
+    "a walk to any node": ("z", "(z)-[*1..2]->(c)", (PEOPLE, None, 1, 2, False)),
+    "a walk of one route": ("z", "(z)-[:OWNS*1..1]->(c:Pets)", (PEOPLE, PETS, 1, 1, False)),
+    "a hop from its end": ("g", "(g)<-[:OWNS]-(c:People)", (PETS, PEOPLE, 1, 1, True)),
+}
+
+
+@pytest.mark.parametrize("walk", ["(z:People)-[*1..2]-(g:Pets)", "(z:People)-[*1..2]->(g)"])
+@pytest.mark.parametrize(
+    ("beside", "role"),
+    # A hop to any node from a node already held finds no row by a masked key, walk or none.
+    [
+        (beside, role)
+        for beside in _BESIDE
+        for role in _ROLES
+        if (beside, role) != ("a hop to any node", "keys masked")
+    ],
+)
+async def test_a_walk_and_a_pattern_beside_it_take_no_relationship_twice(
+    governed, pg, role, walk, beside
+):
+    """Told apart by their keys, which the role may read masked and the statement never shows."""
+    at, other, read_as = _BESIDE[beside]
+    if at == "g" and "(g:Pets)" not in walk:
+        other, read_as = "(z)<-[:BOSS]-(c:People)", (PEOPLE, PEOPLE, 1, 1, True)
+        at = "z"
+    names = _names(role)
+    kinds = {"OWNS", "BOSS"} if "OWNS" in other or "BOSS" in other else {"OWNS", "BOSS", "DRIVES"}
+    kinds = {k for k in kinds if ":" + k in other} or kinds
+    expected = []
+    dropped = 0
+    for nodes, taken in _paths(_APART, role, *_WALKS[walk]):
+        for more, also in _paths(_APART, role, *read_as):
+            if (
+                more[0] != (nodes[0] if at == "z" else nodes[-1])
+                or not {e[0] for e in also} <= kinds
+            ):
+                continue
+            if "<-" in other and also[0][3] != more[0]:
+                continue
+            if any(edge in taken for edge in also):
+                dropped += 1
+                continue
+            expected.append([names[nodes[0]], names[nodes[-1]], names[more[-1]]])
+    # Ann's boss Bo leads on to Mia alone, whom the role that reads part of the rows does not see.
+    assert dropped or role == "part of the rows"
+    asked = "RETURN z.name AS z, g.name AS g, c.name AS c"
+    await _holds(governed, pg, f"MATCH {walk}, {other} {asked}", _APART, role, expected)
+
+
+@pytest.mark.parametrize("reused", [True, False], ids=["reused", "only kept"])
+async def test_a_kept_translation_is_admitted_after_others_checks_took_its_places(
+    governed, monkeypatch, reused
+):
+    """A kept translation is governed again and not translated again, however many checks other
+    statements recorded since."""
+
+    translate = _translated_in
+
+    def translated(context, tables, query):
+        kept = CypherTranslation(
+            semantic=make_semantic_sql(translate(context, tables, query), context),
+            ordered_params=(),
+            param_names=(),
+            graph_vars={},
+            left_out=(),
+        )
+        walk_checks.recall(tuple(f"another statement's {n}" for n in range(walk_checks._KEPT)))
+        if reused:
+            kept.statement([])
+        return kept.semantic
+
+    monkeypatch.setitem(globals(), "_translated_in", translated)
+    query = "MATCH (z:People)-[*1..2]-(g:Pets), (z)-[*1..2]-(c:Pets) RETURN g.name, c.name"
+    if reused:
+        await governed(query, _APART, "full")
+        return
+    with pytest.raises(GovernanceRefused):
+        await governed(query, _APART, "full")
+
+
+@pytest.mark.parametrize("role", _ROLES)
 @pytest.mark.parametrize("arrow", ["-", "->"])
 async def test_a_walk_with_no_bound_over_one_type_joins_on_the_masked_key(
     governed, pg, role, arrow
@@ -421,6 +536,40 @@ async def test_no_statement_reads_the_key_a_walk_is_joined_by(governed, pg, colu
         return
     for rows in (pg.answer(_in_one_database(ran), _HELD), _on_duckdb(_in_one_database(ran), _HELD)):
         assert [row[0] for row in rows] == [None] * paths
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize(
+    ("other", "read_as"),
+    [
+        ("(z)-[:BOSS]->(c:People)", (PEOPLE, PEOPLE, 1, 1, False)),
+        ("(z)-[:OWNS]-(c:Pets)", (PEOPLE, PETS, 1, 1, True)),
+        ("(z)-[:BOSS|OWNS*1..2]-(c:People)", (PEOPLE, PEOPLE, 1, 2, True)),
+    ],
+    ids=["a hop", "a hop either way", "a walk"],
+)
+@pytest.mark.parametrize("optional", [False, True], ids=["match", "optional match"])
+@pytest.mark.parametrize("walk_first", [True, False], ids=["walk first", "walk last"])
+async def test_a_walk_is_apart_from_a_pattern_taken_either_way_or_not_at_all(
+    governed, pg, role, other, read_as, optional, walk_first
+):
+    names = _names(role)
+    expected = []
+    for start in (node for node in names if node[0] == PEOPLE):
+        found = [
+            [names[start], names[nodes[-1]], names[more[-1]]]
+            for nodes, taken in _paths(_APART, role, PEOPLE, PETS, 1, 2, True)
+            for more, also in _paths(_APART, role, *read_as)
+            if start == nodes[0] == more[0]
+            and all(edge[0] in other for edge in also)
+            and not any(edge in taken for edge in also)
+        ]
+        expected += found or ([[names[start], None, None]] if optional else [])
+    walk = "(z)-[*1..2]-(g:Pets)"
+    first, last = (walk, other) if walk_first else (other, walk)
+    match = f"MATCH (z:People) {'OPTIONAL ' if optional else ''}MATCH {first}, {last}"
+    asked = "RETURN z.name AS z, g.name AS g, c.name AS c"
+    await _holds(governed, pg, f"{match} {asked}", _APART, role, expected)
 
 
 @pytest.mark.parametrize("role", _ROLES)
@@ -725,3 +874,113 @@ async def test_a_walk_from_a_keyless_start_that_reaches_no_end_is_null(governed,
         role,
         [[name, None] for name in people],
     )
+
+
+#: A table no relationship reaches, beside the three of the model.
+_WITH_SALARIES = {**_COLUMNS, 4: ("salaries", ["id", "person", "amount"])}
+#: What each people row's salary row reads as, were it a walk that took no relationship.
+_SALARY_TRAIL = (
+    "(SELECT s.amount, '|People>People:BOSS:' || CAST(s.person AS VARCHAR) || '>1||"
+    "People>People:BOSS:' || CAST(s.person AS VARCHAR) || '>2|' AS trail "
+    "FROM public.salaries AS s) AS t"
+)
+_PET_CHECKED = (
+    "NOT EXISTS (SELECT 1 FROM public.pets AS _nxt WHERE _nxt.id = {of}.pet_id AND {check})"
+)
+_SAME_PERSON = (
+    "EXISTS (SELECT 1 FROM public.people AS mid WHERE mid.id = _cur.id AND " + _PET_CHECKED + ")"
+)
+_NAMES = "(SELECT STRING_AGG(_cur.name, ',') FROM public.people AS _cur WHERE {where})"
+#: Statements that hold people to unrelated salaries by a walk's own check alone, the check in a
+#: subquery a registered key ties to people.
+_BY_THE_CHECK_ALONE = {
+    "beside it": f"SELECT t.amount, _cur.name FROM public.people AS _cur, {_SALARY_TRAIL} "
+    f"WHERE {_PET_CHECKED.format(of='_cur', check='{check}')}",
+    "one level": f"SELECT t.amount, {_NAMES.format(where=_PET_CHECKED.format(of='_cur', check='{check}'))} "
+    f"AS who FROM {_SALARY_TRAIL}",
+    "two levels, tied to the outer": "SELECT t.amount, "
+    f"{_NAMES.format(where=_SAME_PERSON.format(of='_cur', check='{check}'))} AS who "
+    f"FROM {_SALARY_TRAIL}",
+    "two levels, tied to the inner": "SELECT t.amount, "
+    f"{_NAMES.format(where=_SAME_PERSON.format(of='mid', check='{check}'))} AS who "
+    f"FROM {_SALARY_TRAIL}",
+    "a lateral": f"SELECT t.amount, w.name FROM {_SALARY_TRAIL}, LATERAL (SELECT _cur.name "
+    f"FROM public.people AS _cur WHERE {_PET_CHECKED.format(of='_cur', check='{check}')}) AS w",
+}
+
+
+@pytest.fixture
+def after_a_walk(governed):
+    """The one recorded check ``chosen`` picks once ``query`` has been governed."""
+
+    async def _recorded(query: str, chosen, views=None) -> str:
+        walk_checks._RECORDED.clear()
+        await governed(query, _APART, "full", columns=_WITH_SALARIES, views=views)
+        return next(check for check in walk_checks._RECORDED if chosen(check))
+
+    return _recorded
+
+
+@pytest.mark.parametrize("as_view", [False, True])
+@pytest.mark.parametrize("shape", list(_BY_THE_CHECK_ALONE))
+async def test_a_walks_check_stands_in_for_no_relationship_between_the_tables_it_reads(
+    after_a_walk, shape, as_view
+):
+    from provisa.pgwire._pipeline import govern_statement
+
+    views: dict[str, str] = {}
+    check = await after_a_walk(
+        "MATCH (z:People)-[:BOSS*1..2]->(g:People) RETURN z.name, g.name",
+        lambda c: "_cur" in c and "_nxt" in c and " t.trail" in c,
+        views,
+    )
+    text = _BY_THE_CHECK_ALONE[shape].format(check=check)
+    if as_view:
+        views["public.leak"] = text
+        text = "SELECT * FROM public.leak"
+    with pytest.raises(GovernanceRefused, match="combined with no condition relating them"):
+        await govern_statement(text, "admin")
+
+
+#: People beside their pets by the registered key, and by a walk's check as well.
+_PEOPLE_AND_PETS = (
+    "FROM (SELECT id, pet_id, name, id AS \"__hops\", '|' || name || '|' AS \"__trail\" "
+    "FROM public.people) AS {few} JOIN (SELECT id, name, '|' || name || '|' AS \"__trail\" "
+    "FROM public.pets) AS {many} ON {few}.pet_id = {many}.id AND ({check})"
+)
+_BY_A_NUMBER = {
+    "one level": "SELECT {few}.name, {many}.name AS pet " + _PEOPLE_AND_PETS,
+    "two levels": "SELECT p.name FROM public.people AS p WHERE EXISTS (SELECT 1 "
+    + _PEOPLE_AND_PETS
+    + " WHERE {few}.id = p.id)",
+}
+
+
+@pytest.mark.parametrize("as_view", [False, True])
+@pytest.mark.parametrize("shape", list(_BY_A_NUMBER))
+async def test_a_walks_check_with_another_number_is_refused_once_the_check_is_kept(
+    after_a_walk, shape, as_view
+):
+    from provisa.pgwire._pipeline import govern_statement
+
+    views: dict[str, str] = {}
+    check = await after_a_walk(
+        "MATCH (z:People)-[*1..2]-(g:Pets), (z)-[*1..2]-(c:Pets) RETURN g.name, c.name",
+        lambda c: " OR " in c and '"__hops" < 1 ' in c,
+        views,
+    )
+    (few,) = re.findall(r'(\w+)\."__hops" < 1 ', check)
+    (many,) = set(re.findall(r'(\w+)\."__trail"', check)) - {few}
+
+    def reading(view: str, said: str) -> str:
+        text = _BY_A_NUMBER[shape].format(few=few, many=many, check=said)
+        if as_view:
+            views[f"public.{view}"] = text
+            return f"SELECT v.name FROM public.{view} AS v"
+        return text
+
+    as_recorded = reading("recorded", check)
+    another = reading("another", check.replace("< 1 ", "< 99 "))
+    await govern_statement(as_recorded, "admin")
+    with pytest.raises(GovernanceRefused, match="something other than an equality"):
+        await govern_statement(another, "admin")
