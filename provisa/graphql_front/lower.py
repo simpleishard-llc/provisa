@@ -43,6 +43,7 @@ from typing import Any
 
 from graphql import FieldNode, OperationDefinitionNode
 
+from provisa.compiler.object_columns import StoredNames, stored_name
 from provisa.gql.expr_ast import (
     Binary,
     Case,
@@ -261,28 +262,34 @@ class _Lowering:
             raise GraphQLLoweringRefused(f"{field_name} of {table.field_name} is no property")
         return prop
 
-    def column(self, var: str, prop: str, f: FieldNode) -> CypherExpr:
-        """The column ``prop`` of the node ``var`` as ``f`` selects it: its value; an object
+    def column(self, table: Any, var: str, prop: str, f: FieldNode) -> CypherExpr:
+        """The column ``prop`` of ``table``'s node ``var`` as ``f`` selects it: its value; an object
         column's selected fields as a map, null where the column is, as GraphQL answers it."""
         held = Property(Variable(var), prop)
         if f.selection_set is None:
             return held
         absent = (IsNull(held, negated=False), Literal(None, "null"))
-        return Case(None, [absent], MapLiteral(self.object_fields(held, f)))
+        served = self.ctx.served_objects.get((table.table_id, f.name.value))
+        names = served.stored if served is not None else None
+        return Case(None, [absent], MapLiteral(self.object_fields(held, f, names)))
 
-    def object_fields(self, held: CypherExpr, f: FieldNode) -> list[tuple[str, CypherExpr]]:
+    def object_fields(
+        self, held: CypherExpr, f: FieldNode, names: StoredNames | None
+    ) -> list[tuple[str, CypherExpr]]:
+        """The fields ``f`` selects inside the object ``held``, each read by its name there."""
         assert f.selection_set is not None
         entries: list[tuple[str, CypherExpr]] = []
         for inner in f.selection_set.selections:
             if not isinstance(inner, FieldNode) or inner.name.value.startswith("_"):
                 raise GraphQLLoweringRefused(f"a fragment or a meta field in {f.name.value}")
-            value = Property(held, inner.name.value)
+            name, below = stored_name(names, inner.name.value)
+            value = Property(held, name)
             entries.append(
                 (
                     inner.alias.value if inner.alias else inner.name.value,
                     value
                     if inner.selection_set is None
-                    else MapLiteral(self.object_fields(value, inner)),
+                    else MapLiteral(self.object_fields(value, inner, below)),
                 )
             )
         return entries
@@ -453,11 +460,11 @@ class _Lowering:
                     raise GraphQLLoweringRefused(f"arguments on the column {name}")
                 prop = self.prop(table, nm, name)
                 if self.projection == GRAPHQL:
-                    out.append(_Entry(key, self.column(var, prop, f)))
+                    out.append(_Entry(key, self.column(table, var, prop, f)))
                 elif self.projection == FIELDS:
                     # An object column is written with the fields selected inside it.
                     whole = prop if f.selection_set is None else None
-                    out.append(_Entry(prop, self.column(var, prop, f), prop=whole))
+                    out.append(_Entry(prop, self.column(table, var, prop, f), prop=whole))
                 continue
             junction = self.junction(table, name, join)
             if junction is not None:
@@ -835,7 +842,7 @@ class _Lowering:
             if (table.type_name, c.name.value) in self.ctx.joins:
                 raise GraphQLLoweringRefused(f"the relationship {c.name.value} in nodes")
             key = c.alias.value if c.alias else c.name.value
-            entries.append((key, self.column(var, self.prop(table, nm, c.name.value), c)))
+            entries.append((key, self.column(table, var, self.prop(table, nm, c.name.value), c)))
         return ReturnItem(FunctionCall("collect", [MapLiteral(entries)]), alias="nodes")
 
     def aggregate_root(self, table: Any, nm: Any, var: str, sel: FieldNode) -> list[ReturnItem]:

@@ -45,6 +45,7 @@ from provisa.compiler.naming import (
     postgraphile_filter_type,
     to_type_name,
 )
+from provisa.compiler.object_columns import object_field_name
 from provisa.compiler.type_map import (
     FILTER_TYPE_MAP,
     NativeArrayFilter,
@@ -92,7 +93,7 @@ def _build_object_type(
     sub_fields: dict[str, GraphQLField] = {}
     for sf in object_fields:
         sf_name = sf["name"]
-        sf_alias = sf.get("alias") or apply_gql_name(sf_name, override)
+        sf_alias = object_field_name(sf, override)
         nested = sf.get("fields") or []
         if nested and sf.get("type") == "object":
             sf_gql: GraphQLOutputType = _build_object_type(

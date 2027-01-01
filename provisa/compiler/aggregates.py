@@ -315,7 +315,9 @@ def _nodes_column(
             inside = object_or_items(
                 sel_name,
                 held,
-                object_fields(node_sel.selection_set.selections),
+                object_fields(
+                    node_sel.selection_set.selections, served.stored if served is not None else None
+                ),
                 json_member(ctx, table, phys, held.copy())
                 if served is not None and served.whole
                 else None,

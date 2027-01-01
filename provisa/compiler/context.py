@@ -334,9 +334,13 @@ def _register_table_in_ctx(
         object_fields = col.get("object_fields")
         if object_fields and isinstance(object_fields, list):
             ctx.gql_json_columns.add((t.table_id, gql))
-            ctx.served_objects[(t.table_id, gql)] = served_object(col)
+            ctx.served_objects[(t.table_id, gql)] = served_object(
+                col, getattr(t, "gql_convention_override", None)
+            )
         elif phys in (si.gql_object_columns.get(t.table_name) or {}):
-            ctx.served_objects[(t.table_id, phys)] = served_object(col)
+            ctx.served_objects[(t.table_id, phys)] = served_object(
+                col, getattr(t, "gql_convention_override", None)
+            )
 
     for col_name in si.gql_object_columns.get(t.table_name) or {}:
         ctx.gql_json_columns.add((t.table_id, col_name))

@@ -24,29 +24,63 @@ from typing import TYPE_CHECKING, Any
 
 from graphql import GraphQLObjectType
 
+from provisa.compiler.naming import apply_gql_name
+
 if TYPE_CHECKING:
     from provisa.compiler.sql_gen import CompilationContext
 
 #: A selection inside an object column: field name -> the selection inside it, None for its value.
 FieldTree = dict[str, "FieldTree | None"]
 
+#: The fields of an object as GraphQL names them: name -> the name the value holds it under, and the
+#: names inside it, None for a scalar.
+StoredNames = dict[str, tuple[str, "StoredNames | None"]]
+
 
 @dataclass(frozen=True)
 class ServedObject:
     """What a role is served of an object column: ``fields``, the tree of its declared fields by the
     names the value holds them under, None where it declares none; ``whole``, whether no declared
-    field is left out, so the value may be answered as it is."""
+    field is left out, so the value may be answered as it is; ``stored``, each field's name there
+    by the name GraphQL serves it under, None where ``fields`` is."""
 
     fields: FieldTree | None
     whole: bool
+    stored: StoredNames | None
 
 
-def served_object(column: Mapping[str, Any]) -> ServedObject:
-    """The :class:`ServedObject` of a visible column (``security.rights.with_served_fields``)."""
+def served_object(column: Mapping[str, Any], convention: str | None) -> ServedObject:
+    """The :class:`ServedObject` of a visible column (``security.rights.with_served_fields``) of a
+    table whose fields are named by ``convention``, None for the active one."""
     declared = column.get("object_fields")
     if not declared:
-        return ServedObject(None, True)
-    return ServedObject(_declared_tree(declared), column["object_fields_whole"])
+        return ServedObject(None, True, None)
+    return ServedObject(
+        _declared_tree(declared),
+        column["object_fields_whole"],
+        _stored_names(declared, convention),
+    )
+
+
+def object_field_name(field: Mapping[str, Any], convention: str | None) -> str:
+    """The name GraphQL serves a declared object field under."""
+    return field.get("alias") or apply_gql_name(field["name"], convention)
+
+
+def _stored_names(declared: list[dict], convention: str | None) -> StoredNames:
+    return {
+        object_field_name(f, convention): (
+            f["name"],
+            _stored_names(f["fields"], convention) if f.get("fields") else None,
+        )
+        for f in declared
+    }
+
+
+def stored_name(names: StoredNames | None, served: str) -> tuple[str, StoredNames | None]:
+    """The name the value holds the field GraphQL serves as ``served`` under, and the names inside
+    it. An object that declares no fields (``names`` None) serves them by the names it holds."""
+    return (served, None) if names is None else names[served]
 
 
 def _declared_tree(declared: list[dict]) -> FieldTree:

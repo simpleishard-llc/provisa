@@ -29,6 +29,7 @@ from graphql import (
     FieldNode,
 )
 
+from provisa.compiler.object_columns import StoredNames, stored_name
 from provisa.compiler.params import ParamCollector
 from provisa.core.numeric_type import numeric_size
 from provisa.core.source_type_descriptor import types_with
@@ -495,17 +496,16 @@ def _lateral_join(
     return left_join(lateral, exp.true())
 
 
-def object_fields(sels) -> Fields:
-    """The fields the selections ``sels`` read inside an object column."""
-    return [
-        (
-            ss.alias.value if ss.alias else ss.name.value,
-            ss.name.value,
-            object_fields(ss.selection_set.selections) if ss.selection_set else None,
-        )
-        for ss in sels
-        if isinstance(ss, FieldNode)
-    ]
+def object_fields(sels, names: StoredNames | None = None) -> Fields:
+    """The fields the selections ``sels`` read inside an object column, each by the name ``names``
+    says the value holds it under, by the selected one where it says none."""
+    fields: Fields = []
+    for ss in sels:
+        if isinstance(ss, FieldNode):
+            held, below = stored_name(names, ss.name.value)
+            inside = object_fields(ss.selection_set.selections, below) if ss.selection_set else None
+            fields.append((ss.alias.value if ss.alias else ss.name.value, held, inside))
+    return fields
 
 
 def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:

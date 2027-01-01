@@ -222,6 +222,35 @@ def test_a_map_of_columns_is_refused_on_clickhouse_with_an_object_column_or_with
             transpile(sql, "clickhouse", generated=True)
 
 
+@pytest.mark.parametrize(
+    "held", [{"first_name": "Ada"}, [{"first_name": "Ada"}]], ids=["an object", "a list"]
+)
+def test_a_field_is_read_by_the_name_the_value_holds_it_under(held):
+    """GraphQL serves ``first_name`` as ``firstName``, and an aliased field by its alias."""
+    from provisa.executor.json_encoders import graphql_field, result_batches
+    from provisa.executor.result import QueryResult
+
+    si = _schema_input()
+    fields = [_field("first_name"), _field("home", hidden=True), _field("no", alias="number")]
+    si.tables[0]["columns"][2] = _column("contact", object_fields=fields)
+    found = SimpleNamespace(schema=generate_schema(si), context=build_context(si), role=si.role)
+    inside = "contact { firstName number }"
+    read: Any = {"firstName": "Ada", "number": None}
+    read = [read] if isinstance(held, list) else read
+    for graphql in READS.values():
+        cypher = generated_cypher(found, graphql.replace(_INSIDE, inside))
+        sql, variables = cypher_sql(found, cypher)
+        assert contact_of(*_on_duckdb(sql, held), variables) == read
+    grouped = READS["a group's nodes"].replace(_INSIDE, inside)
+    document = parse_query(found.schema, grouped, {}, ctx=found.context)
+    (compiled,) = compile_query(document, found.context, {})
+    columns, row = _on_duckdb(compiled.sql, held)
+    (group,) = json.loads(
+        graphql_field(result_batches(QueryResult([row], columns)), compiled.columns).body
+    )
+    assert group["nodes"][0]["contact"] == read
+
+
 # -- a dialect with no form of a list -----------------------------------------------------------------
 
 _NO_FORM = ["mysql", "sqlite", "snowflake", "bigquery", "databricks"]
