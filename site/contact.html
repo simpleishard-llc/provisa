@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Contact sales — Provisa</title>
-  <meta name="description" content="Contact the Provisa sales team about commercial licensing, production use and support." />
+  <meta name="description" content="Talk to Provisa's founder about commercial licensing, production use and support." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -47,10 +47,20 @@
         <p class="crumb"><a href="/">Provisa</a> <span>/</span> <span>Contact sales</span></p>
         <h1>Contact sales</h1>
         <p class="lead">
-          Tell us what you are building. Your message goes to the sales team, and we reply to the
-          email address you give.
+          Tell us what you are building. Your message goes straight to Provisa's founder, who
+          replies to the email address you give.
         </p>
       </div>
+
+      <section class="book" aria-labelledby="book-a-meeting">
+        <h2 id="book-a-meeting">Book a meeting</h2>
+        <p>
+          Thirty minutes with the founder, or an hour to work through your use case. Bring the
+          sources you want to connect and the question you want answered.
+        </p>
+        <a class="btn btn-ghost" href="https://bookings.cloud.microsoft/book/Provisa@kenstott.onmicrosoft.com/" target="_blank" rel="noopener">Pick a time</a>
+        <p class="book-or">Or send a message.</p>
+      </section>
 
       <form id="contact" class="signup" style="max-width:520px;" novalidate>
         <div class="signup-row" style="flex-direction:column;align-items:stretch;gap:.75rem;">
@@ -92,6 +102,7 @@
         <a href="/why/interfaces">Interfaces</a>
         <a href="/why/governance">Governance</a>
         <a href="/why/sources">Sources</a>
+        <a href="/why/engines">Engines</a>
         <a href="/why/materialized-views">Materialized views</a>
         <a href="/why/catalog">Catalog</a>
         <a href="/why/no-lock-in">No lock-in</a>
@@ -150,7 +161,7 @@
           const j = await r.json().catch(() => ({}));
           if (r.ok && j.ok) {
             form.reset();
-            status.textContent = "Thanks. Your message reached our sales team, and we'll reply by email.";
+            status.textContent = "Thanks. Your message reached Provisa's founder, who will reply by email.";
             status.classList.add('is-ok');
           } else {
             status.textContent = j.error || 'Something went wrong. Try again.';
