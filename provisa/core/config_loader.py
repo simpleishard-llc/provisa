@@ -72,6 +72,7 @@ from provisa.core.repositories import (
 if TYPE_CHECKING:
     from provisa.compiler.rls_validate import RuleNaming
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
 
 log = logging.getLogger(__name__)
 
@@ -2472,6 +2473,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     defer_unregistered: bool,
     replace: bool = False,
     recorded: dict[str, dict],
+    contract_right: "ContractRight | None" = None,
 ) -> list[str]:
     """Add and update, through the model store, everything the config declares, within the
     caller's transaction. Nothing the config does not declare is removed; ``replace`` (a demo
@@ -2481,6 +2483,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     ``recorded``: the built-in sources' mappings with their code recorded
     (:func:`_record_builtin_code`), stored in place of their mappings as declared.
 
+    ``contract_right`` is asked for every freshness contract the store did not hold (REQ-858).
+
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
     _refuse_placed_outside_one_domain(config)
@@ -2489,6 +2493,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     from provisa.api.admin._metric_compile import MetricCheck
 
     compiled = None if defer_unregistered else await MetricCheck.begin(conn)
+    contracts = await function_repo.freshness_contracts(conn)
 
     # REQ-1591: a term's domains are derived by joining its refs to registered_tables, so the
     # snapshot step 11's sweep needs is taken here — before the column replace in _upsert_tables
@@ -2573,6 +2578,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
 
     _validate_profilers(config)  # REQ-1934
     _validate_probe_type(config)
+    _validate_freshness_commands(config)
     _validate_watermark_columns(config)
     _validate_seeded_sources(config)
     _validate_control_plane_sources(config)
@@ -2603,6 +2609,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     await source_rules.copy_source_rules(conn, rules_before, declared=config.tables)
     if compiled is not None:
         await compiled.require(conn, saved={m.name for m in config.metrics})
+    await function_repo.ask_for_freshness_contracts(conn, contracts, contract_right)
     return failed_feeds
 
 
@@ -2831,6 +2838,36 @@ def _validate_probe_type(config) -> None:  # REQ-982
             )
         except ValueError as exc:
             raise ValueError(f"Table {table.table_name!r}: {exc}") from exc
+
+
+def _validate_freshness_commands(config) -> None:  # REQ-858
+    """A table judged by a command names a registered one that declares the freshness contract, and
+    a contract names a role that exists: refused at load by name, never asked to fail."""
+    from provisa.core.change_signal import resolve  # noqa: PLC0415
+    from provisa.core.freshness_contract import refusal  # noqa: PLC0415
+
+    roles = {r.id for r in config.roles} | set(SYSTEM_ROLE_IDS)
+    declared = [*config.functions, *config.webhooks]
+    for command in declared:
+        contract = command.freshness_contract
+        if contract is not None and contract.role not in roles:
+            raise ValueError(
+                f"command {command.name!r}: its freshness contract names unknown role "
+                f"{contract.role!r}"
+            )
+    commands = {c.name: {"freshness_contract": c.freshness_contract} for c in declared}
+    signals = {s.id: s.change_signal for s in config.sources}
+    for table in config.tables:
+        refused = refusal(
+            named=f"table {table.table_name!r}",
+            probe_type=table.probe_type,
+            freshness_command=table.freshness_command,
+            is_view=table.view_sql is not None or table.view_metrics is not None,
+            change_signal=resolve(table.change_signal, signals.get(table.source_id)),
+            commands=commands,
+        )
+        if refused is not None:
+            raise ValueError(refused)
 
 
 def _validate_role_ttl(config) -> None:  # REQ-1907
@@ -3483,7 +3520,13 @@ async def rebuild_from_config(  # REQ-1919: DEMO ORGANISATIONS ARE THEIR CONFIG
         reset=reset,
         carried_runs=carried_runs,
         carried_scans=carried_scans,
+        contract_right=_operators_own,
     )
+
+
+def _operators_own(_command: str, _role: str) -> None:
+    """REQ-858: the right asked of the deployment's own file, read at start-up or by a demo's
+    rebuild: whoever writes it runs the deployment, and may have a command called as any role."""
 
 
 async def _apply(
@@ -3498,6 +3541,7 @@ async def _apply(
     carried_runs: Path | None = None,
     carried_scans: Path | None = None,
     naming_by: str | None = None,
+    contract_right: "ContractRight | None",
 ) -> list[str]:
     from provisa.core import model_change
     from provisa.core.org_settings import declared_naming_applied
@@ -3534,6 +3578,7 @@ async def _apply(
                         defer_unregistered=defer_unregistered,
                         replace=replace,
                         recorded=recorded,
+                        contract_right=contract_right,
                     )
                 if carried_runs is not None:
                     from provisa.profiler.carry import load_runs  # noqa: PLC0415
@@ -3561,6 +3606,7 @@ async def apply_config(  # REQ-1919, REQ-164
     engine: Any = None,
     *,
     naming_by: str | None = None,
+    contract_right: "ContractRight | None" = None,
 ) -> list[str]:
     """Apply a configuration as an explicit one-time seed: add and update, through the model
     store (its guards and versions), everything the configuration declares, and remove nothing.
@@ -3570,6 +3616,7 @@ async def apply_config(  # REQ-1919, REQ-164
     applying it to their org: the naming keys it declares are written into the org's settings, in
     the same transaction, and it is registered under the domain mode the org then has
     (``org_settings.declared_naming_applied``); None writes the model alone, under the file's mode.
+    ``contract_right`` is that person's, asked for every freshness contract the store did not hold.
     Returns the source ids whose change feed could not be reached.
     """
     _validate_destinations(config)
@@ -3581,6 +3628,7 @@ async def apply_config(  # REQ-1919, REQ-164
         label="configuration applied",
         defer_unregistered=False,
         naming_by=naming_by,
+        contract_right=contract_right,
     )
 
 
@@ -3606,6 +3654,8 @@ async def dry_run_config(  # REQ-2222
     conn: "Connection",
     engine: Any,
     check_build: Callable[["Connection"], Awaitable[None]],
+    *,
+    contract_right: "ContractRight | None" = None,
 ) -> DryRun:
     """:func:`apply_config`, in a transaction that is rolled back. Every statement runs as an
     apply's would, against the store as it is, under the apply's lock; ``check_build`` then judges
@@ -3633,7 +3683,12 @@ async def dry_run_config(  # REQ-2222
                     # each built-in source is stored as declared.
                     async with declared_naming_applied(conn, config, applied_by="dry run"):
                         failed = await _apply_in_txn(
-                            config, conn, engine, defer_unregistered=False, recorded={}
+                            config,
+                            conn,
+                            engine,
+                            defer_unregistered=False,
+                            recorded={},
+                            contract_right=contract_right,
                         )
                         await check_build(conn)
                     raise _RollBack(DryRun(model_changes(before, await store_model(conn)), failed))
@@ -3655,7 +3710,14 @@ async def seed_config(  # REQ-1919
             return False
     # The boot registers its remote sources' tables after the seed and retries the relationships
     # naming them (api.app, after _load_grpc_remote_sources_from_db).
-    await _apply(config, conn, engine, label="configuration seed", defer_unregistered=True)
+    await _apply(
+        config,
+        conn,
+        engine,
+        label="configuration seed",
+        defer_unregistered=True,
+        contract_right=_operators_own,
+    )
     return True
 
 
