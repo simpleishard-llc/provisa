@@ -50,7 +50,6 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -104,7 +103,7 @@ from provisa.security.rights import (
     reaches_domain,
     unserved_join_message,
 )
-from provisa.transpiler.server_functions import refused_in_a_governed_statement
+from provisa.transpiler.server_functions import postgres_functions, refused_in_a_governed_statement
 from provisa.transpiler.xml_syntax import MAPPINGS
 
 if TYPE_CHECKING:
@@ -693,14 +692,6 @@ _JSON_ROWS = frozenset(
         "to_recordset",
     )
 ) | {"jsonb_path_query", "jsonb_path_query_tz"}
-
-
-@functools.cache
-def postgres_functions() -> frozenset[str]:
-    """The name of every function PostgreSQL ships."""
-    from provisa.pgcatalog_core.pg17_procs import PROCS  # noqa: PLC0415
-
-    return frozenset(proc[1] for proc in PROCS)
 
 
 def _lateral_violation(  # REQ-001, REQ-266

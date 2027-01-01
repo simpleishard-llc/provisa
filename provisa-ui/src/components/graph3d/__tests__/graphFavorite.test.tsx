@@ -25,6 +25,7 @@ import { FACTS } from "./fixture";
 vi.mock("../../../api/favorites", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/favorites")>()),
   createFavorite: vi.fn(),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] as unknown[] })),
   fetchFavorite: vi.fn(),
 }));
 const createFavorite = vi.mocked(favoritesApi.createFavorite);
@@ -128,7 +129,9 @@ const kept = () => {
 
 const press = async (testId: string) => {
   const calls = createFavorite.mock.calls.length;
-  fireEvent.click(await screen.findByTestId(testId));
+  const star = await screen.findByTestId(testId);
+  await waitFor(() => expect(star).toBeEnabled());
+  fireEvent.click(star);
   await waitFor(() => expect(createFavorite.mock.calls.length).toBe(calls + 1));
 };
 
@@ -208,6 +211,21 @@ describe("the star", () => {
     const { settings } = kept().target.state;
     expect(settings).toMatchObject({ flat: false, depth: "2", grid: true, includeViews: false });
     expect(Object.keys(settings).sort()).toEqual(Object.keys(SETTINGS).sort());
+  });
+});
+
+describe("a graph that is in Favorites", () => {
+  it("has its star filled in, and hollow once a setting changes", async () => {
+    const { state, ...listed } = opened("p:c360", { focus: ["p:c360"] });
+    vi.mocked(favoritesApi.fetchFavorites).mockResolvedValueOnce({ favorites: [listed] });
+    fetchFavorite.mockResolvedValue({ ...listed, state });
+    filter.checkedDomains = new Set(["sales"]);
+    open("?favorite=9", 1);
+    const star = await screen.findByTestId("graph3d-favorite");
+    await waitFor(() => expect(star).toHaveAttribute("data-filled", "true"));
+    fireEvent.click(screen.getByRole("radio", { name: "2D" }));
+    await waitFor(() => expect(star).toHaveAttribute("data-filled", "false"));
+    filter.checkedDomains = new Set(["sales", "hr"]);
   });
 });
 

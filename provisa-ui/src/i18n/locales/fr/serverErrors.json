@@ -1173,7 +1173,10 @@
       "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque.",
       "unknown_text_type": "{{type}} n'est pas un type de nom trouvé dans le texte.",
       "text_type_keyed": "L'entité {{entity}} possède une clé : seule sa source de référence y ajoute des lignes.",
-      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}."
+      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}.",
+      "bad_hub_size_limit": "Une taille maximale de fusion est un nombre entier d'au moins 2 lignes, pas {{limit}}.",
+      "bad_held_decision": "Une fusion retenue est libérée ou gardée séparée, pas {{decision}}.",
+      "held_not_found": "{{entity}} n'a pas de fusion retenue {{key}} dont vous puissiez décider."
     },
     "channel": {
       "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
@@ -1216,12 +1219,12 @@
     "agents": {
       "database_unavailable": "Le plan de contrôle est injoignable",
       "not_found": "Aucun agent nommé {{name}}",
+      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
+      "name_taken": "Non enregistré : {{reason}}",
       "invalid": "L'agent n'est pas valide : {{reason}}",
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
       "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
-      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
-      "name_taken": "Non enregistré : {{reason}}",
       "no_widget": "La page de {{name}} n'a pas de bloc {{at}}",
       "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
       "value_refused": "Une valeur de la page a été refusée : {{reason}}",

@@ -1173,7 +1173,10 @@
       "mdm_mapping_withdrawn": "{{table}} מסומנת כמיפוי MDM והוסרה משימוש. יש לשחזר אותה או לבטל את הסימון.",
       "unknown_text_type": "{{type}} אינו סוג של שם שנמצא בטקסט.",
       "text_type_keyed": "לישות {{entity}} יש מפתח: רק המקור המוסמך שלה מוסיף לה שורות.",
-      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}."
+      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}.",
+      "bad_hub_size_limit": "מגבלת גודל מיזוג היא מספר שלם של 2 שורות לפחות, לא {{limit}}.",
+      "bad_held_decision": "מיזוג מעוכב משוחרר או מושאר בנפרד, לא {{decision}}.",
+      "held_not_found": "ל-{{entity}} אין מיזוג מעוכב {{key}} שאתם רשאים להחליט עליו."
     },
     "channel": {
       "already_invited": "ל-{{invitee}} כבר יש הזמנה ל-#{{channel}}",
@@ -1216,12 +1219,12 @@
     "agents": {
       "database_unavailable": "מישור הבקרה אינו זמין",
       "not_found": "אין סוכן בשם {{name}}",
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "name_taken": "לא נשמר: {{reason}}",
       "invalid": "הסוכן אינו תקין: {{reason}}",
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
-      "name_taken": "לא נשמר: {{reason}}",
       "no_widget": "לדף של {{name}} אין בלוק {{at}}",
       "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
       "value_refused": "ערך של הדף נדחה: {{reason}}",
