@@ -287,7 +287,7 @@ def check_route(
         ):
             raise Pythons("the encoder reads it from no libpq, and no driver of the engine runs it")
         # The adapter sends a lent connection the statement itself, past the engine's terminals.
-        if libpq_columns is not None and state.federation_engine.reads_files(
+        if (libpq_columns is not None or asks) and state.federation_engine.reads_files(
             plan.physical_tree, plan_authorization(plan)
         ):
             raise Pythons("the files it reads are asked of before each read")  # REQ-788

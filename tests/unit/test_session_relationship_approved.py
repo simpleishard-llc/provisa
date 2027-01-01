@@ -30,6 +30,7 @@ from provisa.ephemeral import seam
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import UnregisteredRelationshipType
+from tests.unit import table_ids
 from tests.unit.ephemeral_harness import Session
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
@@ -165,6 +166,16 @@ async def test_the_rows_it_relates_are_matched_along_it(held, statement, rows):
 async def test_it_relates_no_other_rows_of_the_two_tables(held, statement):
     with pytest.raises(PermissionError, match=_REFUSED):
         await held.read(statement, {})
+
+
+async def test_a_refusal_names_its_tables_the_same_whatever_test_ran_before(monkeypatch):
+    """Another test of the process may have named the tables first, and taken their ids."""
+    monkeypatch.setattr(table_ids, "_IDS", {"Town": 1, "Pet": 2, "Person": 3})
+    h = Session(monkeypatch, {n: (_COLUMNS, rows) for n, rows in _ROWS.items()})
+    h.guarded = True
+    for other, table in (("Pet", "pet"), ("Town", "town")):
+        with pytest.raises(PermissionError, match=f"Invalid JOIN: person and {table}"):
+            await h.read(f"MATCH (p:Person), (o:{other}) RETURN p.name, o.name", {})
 
 
 _OPTIONAL = "MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(q)"
