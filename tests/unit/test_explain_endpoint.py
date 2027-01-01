@@ -215,7 +215,7 @@ class TestEachLanguage:
         response = await _explain(door, "cypher", "MATCH (o) RETURN o", arguments={"a": 1})
         _assert_explained(response, "cypher")
         body = planned_read.await_args.args[0]
-        assert (body.query, body.params) == ("MATCH (o) RETURN o", {"a": 1})
+        assert (body.query, body.variables) == ("MATCH (o) RETURN o", {"a": 1})
         assert planned_read.await_args.kwargs == {"explain": False}
 
     async def test_sparql(self, door, monkeypatch):
@@ -314,7 +314,7 @@ class TestEachLanguage:
         arguments = {"cypher": "MATCH (o) RETURN o", "params": {"a": 1}}
         response = await _explain(door, "mcp", "run_cypher", arguments=arguments)
         _assert_explained(response, "mcp")
-        assert planned_read.await_args.args[0].params == {"a": 1}
+        assert planned_read.await_args.args[0].variables == {"a": 1}
 
     async def test_mcp_query_metric(self, door, monkeypatch):
         metric_sql = MagicMock(return_value="SELECT total FROM metric")
@@ -445,7 +445,7 @@ class TestCypherStopsAtTheHandoff:
         from tests.unit.test_cypher_kept_plan import _CYPHER
 
         pipe, request = self._setup(monkeypatch)
-        body = CypherRequest(query=_CYPHER, params={"min": 1})
+        body = CypherRequest(query=_CYPHER, variables={"min": 1})
         planned = await planned_read(body, request, explain=False)
         assert isinstance(planned, PlannedRead)
         assert "orders" in pipe.governed[0][0].lower()
@@ -465,7 +465,9 @@ class TestCypherStopsAtTheHandoff:
         monkeypatch.setattr("provisa.api.rest.cypher_router.intercept_precompile", intercept)
         from tests.unit.test_cypher_kept_plan import _CYPHER
 
-        await planned_read(CypherRequest(query=_CYPHER, params={"min": 1}), request, explain=False)
+        await planned_read(
+            CypherRequest(query=_CYPHER, variables={"min": 1}), request, explain=False
+        )
         intercept.assert_not_awaited()
 
     async def test_a_composed_command_is_refused_not_run(self, monkeypatch):
@@ -479,7 +481,7 @@ class TestCypherStopsAtTheHandoff:
         put_rows = AsyncMock()
         monkeypatch.setattr("provisa.api.data.cypher_commands.put_command_rows", put_rows)
         answer = await planned_read(
-            CypherRequest(query=_CYPHER, params={"min": 1}), request, explain=False
+            CypherRequest(query=_CYPHER, variables={"min": 1}), request, explain=False
         )
         assert answer.status_code == 400
         assert json.loads(bytes(answer.body))["code"] == "cypher.not_explainable"

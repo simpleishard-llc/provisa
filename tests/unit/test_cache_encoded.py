@@ -414,7 +414,7 @@ async def _cypher_body(h, entry, *, query=None):
     served = QueryResult(rows=[(10.5,), (20.0,)], column_names=["amount"], cache_entry=entry)
     h.monkeypatch.setattr(_pipeline, "_execute_plan", AsyncMock(return_value=served))
     h.monkeypatch.setattr("provisa.api.app.state", h.state, raising=False)
-    body = CypherRequest(query=query or _CYPHER, params={"min": 1})
+    body = CypherRequest(query=query or _CYPHER, variables={"min": 1})
     return await cypher_query(body, h.request, query_id=None, x_provisa_stats=None)
 
 

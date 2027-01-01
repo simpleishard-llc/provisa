@@ -369,6 +369,7 @@ HOSTS: dict[str, str] = {
     "docs.oasis-open.org": _NAMESPACE,
     "maven.apache.org": _NAMESPACE,
     "openlineage.io": _NAMESPACE,
+    "purl.org": _NAMESPACE,
     "purview.azure.net": _NAMESPACE,
     "schemas.microsoft.com": _NAMESPACE,
     "shopify.dev": _NAMESPACE,

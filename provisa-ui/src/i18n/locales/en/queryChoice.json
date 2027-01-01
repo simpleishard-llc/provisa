@@ -1,0 +1,12 @@
+{
+  "queryChoice": {
+    "label": "Answers may use",
+    "help": "What answers may use",
+    "api": "API",
+    "sql_cypher": "SQL / Cypher",
+    "any_join": "SQL / Cypher, any join",
+    "api_help": "API: queries the API languages can express, along approved relationships. Nothing is added on top of them.",
+    "sql_cypher_help": "SQL / Cypher: all of SQL and Cypher, along approved relationships.",
+    "any_join_help": "SQL / Cypher, any join: all of SQL and Cypher, and tables may be joined without an approved relationship."
+  }
+}

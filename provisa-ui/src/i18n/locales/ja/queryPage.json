@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "{{surface}} で見る",
+    "openApi": "OpenAPI",
     "selectRole": "ロールを選択してください。",
     "redirectLabel": "リダイレクト",
     "thresholdLabel": "しきい値",

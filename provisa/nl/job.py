@@ -34,6 +34,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Literal, get_args
 
+from provisa.agents.contract import API, QueryChoice
 from provisa.api.errors import ApiError
 from provisa.api.json_response import dumps, loads
 from provisa.core import request_deadline, settings_registry
@@ -116,7 +117,7 @@ class NlJob:  # REQ-354
     state: NlJobState = "pending"
     created_at: float = field(default_factory=time.time)
     branches: dict[NlTarget, BranchResult] = field(default_factory=dict)
-    strict: bool = False  # REQ-1400
+    strict: QueryChoice = API  # REQ-603, REQ-1400: what its queries may use
 
     def to_dict(self) -> dict:
         return {
@@ -137,7 +138,7 @@ class NlJob:  # REQ-354
             role=d["role"],
             state=d["state"],
             created_at=d["created_at"],
-            strict=d.get("strict", False),
+            strict=d["strict"],
         )
         for k, v in d.get("branches", {}).items():
             job.branches[k] = BranchResult(  # type: ignore[index]

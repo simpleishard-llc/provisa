@@ -86,7 +86,7 @@ Hay dos formas de pasar V002. La primera es una capacidad: un rol con `ignore_re
 La segunda necesita dos cosas a la vez:
 
 1. **Indicador del rol**: `relationship_guard: false` en la definición del rol (el valor predeterminado es `true`).
-2. **Exclusión por consulta**: el comentario `--relationship-guard=false` en el SQL.
+2. **Exclusión por consulta**: el comentario `--relationship-guard=false` en el SQL, o `// relationship-guard=false` en el Cypher.
 
 Cualquiera de las dos por sí sola no hace nada.
 

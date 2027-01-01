@@ -24,6 +24,7 @@ from typing import cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.params import GUARD_OPTED_OUT
 from provisa.gql.translator_types import NODE_COLUMN, PART_KINDS, GraphVarKind
 from provisa.gql.label_map import GRAPH_ID, CypherLabelMap, NodeMapping
 from provisa.transpiler import distinct_rows
@@ -51,6 +52,8 @@ def apply_graph_rewrites(  # REQ-349, REQ-350
         if compared is select:
             continue
         if select is rewritten:
+            if GUARD_OPTED_OUT in select.meta:  # REQ-603: said of the statement, its root
+                compared.meta[GUARD_OPTED_OUT] = True
             rewritten = compared
         else:
             select.replace(compared)

@@ -21,6 +21,7 @@ import respx
 import httpx
 
 from provisa_client.adbc import adbc_connect, AdbcConnection, AdbcCursor
+from provisa_client.dbapi import DataError, OperationalError, ProgrammingError
 
 BASE = "http://localhost:8001"
 
@@ -41,15 +42,14 @@ def test_adbc_connect_authenticates():
 
 
 @respx.mock
-def test_adbc_connect_falls_back_to_user_as_role_when_auth_fails():
+def test_adbc_connect_raises_and_opens_no_flight_connection_when_auth_fails():
     respx.post(f"{BASE}/auth/login").mock(
-        return_value=httpx.Response(401, json={"error": "bad creds"})
+        return_value=httpx.Response(401, json={"detail": "bad creds"})
     )
-    mock_flight = MagicMock()
-    with patch("pyarrow.flight.connect", return_value=mock_flight):
-        conn = adbc_connect(BASE, user="tester", password="wrong")
-    assert conn._token is None
-    assert conn._role == "tester"
+    with patch("pyarrow.flight.connect", return_value=MagicMock()) as flight:
+        with pytest.raises(OperationalError, match="401.*bad creds"):
+            adbc_connect(BASE, user="tester", password="wrong")
+    flight.assert_not_called()
 
 
 @respx.mock
@@ -244,6 +244,31 @@ def test_description_returns_column_tuples():
     desc = cur.description
     assert desc is not None
     assert [d[0] for d in desc] == ["id", "status"]
+
+
+def _ticket(query: str, parameters=None) -> dict:
+    """The ticket ``query`` is read by with ``parameters``."""
+    flight = MagicMock()
+    conn = AdbcConnection(flight_client=flight, role=None, token="tok", base_url=BASE)
+    conn.cursor().execute(query, parameters)
+    return json.loads(flight.do_get.call_args.args[0].ticket)
+
+
+def test_parameters_are_the_tickets_variables():
+    query = "MATCH (o:Order) WHERE o.region = $region RETURN o.id"
+    ticket = _ticket(query, {"region": "x' OR '1'='1"})
+    assert ticket == {"query": query, "token": "tok", "variables": {"region": "x' OR '1'='1"}}
+
+
+def test_no_parameters_name_no_variables():
+    assert _ticket("SELECT 1") == {"query": "SELECT 1", "token": "tok"}
+
+
+def test_parameters_a_ticket_cannot_carry_are_refused():
+    with pytest.raises(DataError, match="'v'"):
+        _ticket("RETURN $v", {"v": b"x"})
+    with pytest.raises(ProgrammingError, match="by name"):
+        _ticket("RETURN $v", [1])
 
 
 def test_description_none_before_execute():

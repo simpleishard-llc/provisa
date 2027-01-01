@@ -92,6 +92,10 @@
         "jsonapi": "用 JSON:API 統計 {{name}}",
         "mcp": "用 MCP 統計 {{name}}"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} 是此關係的「一」側，但其中 {{count}} 個值出現在多列中。",
+    "oneSideRepeats_other": "{{column}} 是此關係的「一」側，但其中 {{count}} 個值出現在多列中。",
+    "oneSideRepeatsFix": "請更正基數，或透過聯結資料表將此關係改為多對多。",
+    "oneSideUnread": "未檢查重複值：您無法讀取「一」側的欄，或讀取到的是遮罩後的值。"
   }
 }
