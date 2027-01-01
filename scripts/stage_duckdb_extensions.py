@@ -22,8 +22,13 @@ import functools
 import importlib.util
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
+import duckdb
+
+from provisa.core.engine_memory import motherduck_extension_limit
+from provisa.federation.connector_duckdb import DuckDBMotherDuckConnector
 from provisa.federation.duckdb_extensions import (
     BundledExtensionsMissing,
     CORE_EXTENSIONS,
@@ -33,17 +38,24 @@ from provisa.federation.duckdb_extensions import (
     EXTENSION_REPOSITORIES,
     PATCHED_EXTENSIONS,
     connect,
-    duckdb_extension_connectors,
     extension_config,
     extension_directory,
     probe_extensions,
     running_version_platform,
+    unbuilt_extensions,
+    write_manifest,
 )
+from provisa.federation.engine import duckdb_engine_connectors
 from provisa.federation.stage_duckdb_extensions import Fetcher, pip_download
 
 #: DuckDB's own defaults where no directory is named: its per-user extension directory and the
 #: directory it keeps user-provided repositories' trust anchors in (DuckDB 2.0).
 _DUCKDB_HOME = Path.home() / ".duckdb"
+
+
+#: What fills in the extensions the running DuckDB lacks: what start-ui-install.sh runs before the
+#: backend, and the fix an extension that could not be staged names.
+MISSING_STAGE_FIX = ".venv/bin/python scripts/stage_duckdb_extensions.py --missing"
 
 
 #: REQ-1177: the core extensions a checkout's custom connectors name in their config (the examples
@@ -67,15 +79,42 @@ def install_statements(extension: str, *, from_community: bool) -> list[str]:
 
 
 def wanted() -> dict[str, bool]:
-    """name -> from the community registry: the core extensions, what the connectors declare.
-    The extensions Provisa builds patched are not among them: install_patched stages those."""
+    """name -> from the community registry: the core extensions, what the connectors declare, less
+    those with no build for the running DuckDB. Read from every connector the engine can have, not
+    from those it can attach here: that depends on what is already staged. The extensions Provisa
+    builds patched are not among them: install_patched stages those."""
     extensions = dict.fromkeys(CORE_EXTENSIONS, False)
     extensions.update(dict.fromkeys(EXTENSION_REPOSITORIES, False))
     extensions.update(dict.fromkeys(CUSTOM_CONNECTOR_EXTENSIONS, False))
-    for connector in duckdb_extension_connectors():
-        name = connector.extension or ""
-        extensions[name] = extensions.get(name, False) or bool(connector.install_from_community)
-    return {name: c for name, c in extensions.items() if name not in PATCHED_EXTENSIONS}
+    connectors = duckdb_engine_connectors()
+    if motherduck_extension_limit(duckdb.__version__) is None:
+        connectors.append(DuckDBMotherDuckConnector())
+    for connector in connectors:
+        if connector.extension is not None:
+            name = connector.extension
+            extensions[name] = extensions.get(name, False) or bool(connector.install_from_community)
+    left_out = {*PATCHED_EXTENSIONS, *unbuilt_extensions()}
+    return {name: c for name, c in extensions.items() if name not in left_out}
+
+
+def missing() -> list[str]:
+    """The wanted extensions a LOAD would not find for the running DuckDB: no file or no ``.info``
+    beside it in the extension directory or, for one of a named repository, no trust anchor."""
+    raw_version, platform = running_version_platform()
+    ext_dir, anchors = patched_directories()
+    held = ext_dir / raw_version / platform
+
+    def is_there(name: str) -> bool:
+        where = held
+        if name in EXTENSION_REPOSITORIES:
+            repository, _ = EXTENSION_REPOSITORIES[name]
+            if not (anchors / f"{repository}.duckdb_extension.repo.json").is_file():
+                return False
+            where = held / "repositories" / repository
+        file = where / f"{name}.duckdb_extension"
+        return file.is_file() and file.with_name(f"{file.name}.info").is_file()
+
+    return [name for name in wanted() if not is_there(name)]
 
 
 @functools.cache
@@ -152,12 +191,12 @@ def install_patched(fetch: Fetcher = pip_download) -> None:
             print(f"  [OK  ] {name} from {requirement}")
 
 
-def install() -> dict[str, str]:
-    """INSTALL each extension on a connection of its own; return those with no build here, each
+def install(names: Iterable[str] | None = None) -> dict[str, str]:
+    """INSTALL each wanted extension, or those of ``names``, on a connection of its own; return those with no build here, each
     with why. httpfs goes first: a named repository's https URL is fetched through it."""
     unavailable: dict[str, str] = {}
     extensions = wanted()
-    for name in sorted(extensions, key=lambda n: (n != "httpfs", n)):
+    for name in sorted(extensions if names is None else names, key=lambda n: (n != "httpfs", n)):
         con = connect()
         try:
             if name in EXTENSION_REPOSITORIES:
@@ -169,6 +208,26 @@ def install() -> dict[str, str]:
         finally:
             con.close()
     return unavailable
+
+
+def install_missing() -> int:
+    """INSTALL what the running DuckDB lacks (:func:`missing`), nothing once it is there, so the
+    start after DuckDB moves has what its sources load: a backend that lacks one ends at its boot.
+    Exit code 1, naming each that could not be staged and the command that stages it."""
+    lacking = missing()
+    if lacking:
+        print(f"Staging the DuckDB extensions this DuckDB lacks: {', '.join(lacking)}", flush=True)
+    failed = install(lacking)
+    directory = extension_directory()
+    if directory is not None and lacking:
+        # A named directory is read by its manifest (REQ-1142, ATTACHABLE MEANS STAGED).
+        raw_version, platform = running_version_platform()
+        write_manifest(Path(directory) / raw_version / platform, raw_version, platform)
+    for name, why in failed.items():
+        print(f"FAIL: DuckDB extension {name}: {why}", file=sys.stderr)
+    if failed:
+        print(f"To fix it, run `{MISSING_STAGE_FIX}`.", file=sys.stderr)
+    return 1 if failed else 0
 
 
 async def _main() -> int:
@@ -197,7 +256,8 @@ async def _main() -> int:
 def main(argv: list[str]) -> int:
     """``--patched`` stages only the extensions Provisa builds patched: what every start script runs
     before the backend (start-ui-install.sh, start-ui.sh), since a connection to the control plane
-    loads postgres from the ``provisa`` repository. With no argument, every extension."""
+    loads postgres from the ``provisa`` repository. ``--missing`` stages the others the running
+    DuckDB lacks (start-ui-install.sh, after ``--patched``). With no argument, every extension."""
     if argv == ["--patched"]:
         print(
             "Staging the patched DuckDB extensions into: "
@@ -205,8 +265,10 @@ def main(argv: list[str]) -> int:
         )
         install_patched()
         return 0
+    if argv == ["--missing"]:
+        return install_missing()
     if argv:
-        print("usage: stage_duckdb_extensions.py [--patched]", file=sys.stderr)
+        print("usage: stage_duckdb_extensions.py [--patched | --missing]", file=sys.stderr)
         return 2
     return asyncio.run(_main())
 
