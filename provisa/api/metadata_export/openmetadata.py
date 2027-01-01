@@ -135,12 +135,17 @@ STAGE_PROPERTY = "provisaStage"
 # before a rename or a move; its current one is the table's sourceUrl.
 PREVIOUS_URIS_PROPERTY = "provisaPreviousUris"
 
+# REQ-2375: the table custom property holding, for a view of an entity's golden records, the rules
+# its source rows belong by.
+RECORD_RULES_PROPERTY = "provisaRecordRules"
+
 # Every table custom property Provisa authors, each with the description it is declared with. Each
 # tracks the snapshot, its removal included; a steward's own properties stand.
 TABLE_PROPERTIES = {
     RELATIONSHIP_PROPERTY: "Relationships a Provisa steward approved on this table, as a JSON array.",
     ENVIRONMENT_PROPERTY: "The Provisa environment this table was published from.",
     PREVIOUS_URIS_PROPERTY: "The Provisa URIs this table had before, as a JSON array.",
+    RECORD_RULES_PROPERTY: "The rules by which source rows belong to the records this table holds, as JSON.",
     STAGE_PROPERTY: "The stage of the Provisa environment this table was published from.",
 }
 
@@ -523,6 +528,9 @@ def _table_entity(snapshot: MetadataSnapshot, table: TableAsset) -> Entity:
                 ]
             )
         }
+    rules = snapshot.rules_of(table)
+    if rules is not None:  # REQ-2375
+        body.setdefault("extension", {})[RECORD_RULES_PROPERTY] = json.dumps(rules.as_document())
     if snapshot.environment is not None:  # REQ-2261
         body.setdefault("extension", {}).update(
             {
@@ -1856,8 +1864,8 @@ class OpenMetadataExport(MetadataExport, CatalogReader):  # REQ-1069
                             asset=AssetRefStub(RELATIONSHIP_PROPERTY),
                             message=(
                                 f"custom property {names}: {describe_http_failure(exc)}. Approved "
-                                "relationships, environment and stage were not published; every "
-                                "other asset was."
+                                "relationships, environment, stage, earlier URIs and record rules "
+                                "were not published; every other asset was."
                             ),
                         )
                     )

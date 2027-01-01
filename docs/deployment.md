@@ -32,7 +32,7 @@ Every production path needs the Provisa artifacts before any deployment can run.
 
 **DuckDB extensions and connector bundles.** Every installer works the same way: it stays small, and one stage command, `python -m provisa.runtime_deps.stage_assets [home]`, places the DuckDB extensions and the connector bundles (file, SharePoint, Salesforce, ServiceNow, Jira, CloudOps, Splunk, GovData) in local directories outside the installed application. It runs once, at install or first launch, on the macOS, Windows, Linux and `pip` installs; the container image is built with these assets inside it. DuckDB and the connectors never download anything at runtime: a missing extension or bundle fails naming it and this command.
 
-The assets come from package repositories an enterprise Artifactory proxy typically carries. The core DuckDB extensions are the `duckdb-extension-*` projects on PyPI and the community extensions are the version parts of `provisa-duckdb-ext`, fetched with `pip download` from the index pip is configured for (`pip.conf`, `PIP_INDEX_URL`). The connector bundles are Maven artifacts (`io.simpleishard:pgwire-<connector>-<platform>` and the `pgwire-shared-<platform>` files they have in common) fetched from `PROVISA_MAVEN_REPOSITORY`, else the mirror of `central` in `~/.m2/settings.xml`, else Maven Central.
+The assets come from package repositories an enterprise Artifactory proxy typically carries. The DuckDB extensions are the version parts of `provisa-duckdb-ext` on PyPI, fetched with `pip download` from the index pip is configured for (`pip.conf`, `PIP_INDEX_URL`). The connector bundles are Maven artifacts (`io.simpleishard:pgwire-<connector>-<platform>` and the `pgwire-shared-<platform>` files they have in common) fetched from `PROVISA_MAVEN_REPOSITORY`, else the mirror of `central` in `~/.m2/settings.xml`, else Maven Central.
 
 `python -m provisa.federation.duckdb_extensions` and `python -m provisa.runtime_deps.pgwire_bundles` check an install and name anything missing. An extension declared by a [custom connector](sources.md#custom-connectors) isn't staged; put it in `PROVISA_DUCKDB_EXT_DIR` yourself. A MotherDuck source needs its service reachable: the extension asks `api.motherduck.com` for its build when it loads.
 
@@ -196,9 +196,22 @@ To also send telemetry to Datadog, Honeycomb, Grafana Cloud or another provider 
 
 ## macOS Installer
 
-This path is for developer workstations and evaluation. It's fully air-gapped and needs no internet after download.
+This path is for developer workstations and evaluation.
 
 The base installer is a **native install**: the DuckDB federation engine, an embedded PostgreSQL model store (pgserver) and an in-memory (fakeredis) cache, with no Docker, VM, Trino, Redis or MinIO. You choose the federation engine in the wizard: DuckDB (native, the default), Trino on Docker, or an external engine. Observability is self-telemetry that's always on and viewable in Admin; the Docker collector, Prometheus and Grafana stack is a separate optional demonstration, and it doesn't switch that on or off. The demo data pack is optional and off by default. Trino, the Docker observability stack and the demo are heavy add-ons. They're looked for locally first (the directory next to the installer, mounted volumes, `~/Downloads`) and only then fetched from the GitHub release, so enterprises can pre-stage the tarballs for air-gapped installs.
+
+`Provisa-<version>-macOS.dmg` is the only macOS installer. A deployment that runs on Docker also needs these files from the same release. First launch downloads them, or uses the copies you put next to the installer:
+
+| File | Needed for |
+| --- | --- |
+| `provisa-compose-<version>.tar.gz` | Trino, or observability or the demo on Docker |
+| `provisa-trino-plugins-<version>.tar.gz` | Trino, or observability or the demo on Docker |
+| `provisa-trino-image-<version>.tar.gz` | Trino, or observability or the demo on Docker |
+| `provisa-core-images-arm64-<version>.sha256` and every file it lists | Trino, or observability or the demo on Docker |
+| `provisa-obs-images-<version>.tar.gz` | Observability on Docker |
+| `provisa-demo-images-<version>.tar.gz` | The demo on Docker |
+
+These files don't hold every image the Docker stack runs: the Hive metastore and the MinIO client are missing, and the MinIO server comes only with the observability images. Docker pulls those on the first start, so a machine with no network needs them loaded beforehand.
 
 ### Steps
 

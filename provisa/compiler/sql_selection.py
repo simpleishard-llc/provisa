@@ -29,6 +29,7 @@ from graphql import (
     FieldNode,
 )
 
+from provisa.compiler.object_columns import StoredNames, stored_name
 from provisa.compiler.params import ParamCollector
 from provisa.core.numeric_type import numeric_size
 from provisa.core.source_type_descriptor import types_with
@@ -85,6 +86,7 @@ from provisa.compiler.sql_where import (
     where_names_relationship,
 )
 from provisa.transpiler.json_member import DIGITS, array_kind, member_kind, member_marker
+from provisa.transpiler.object_lists import Fields, object_pairs
 
 
 # --- Nodes ---------------------------------------------------------------------------------
@@ -494,23 +496,30 @@ def _lateral_join(
     return left_join(lateral, exp.true())
 
 
-def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:
-    """Recursively build KEY/VALUE pairs by extracting fields from a JSON blob column."""
-    pairs: list[exp.JSONKeyValue] = []
+def object_fields(sels, names: StoredNames | None = None) -> Fields:
+    """The fields the selections ``sels`` read inside an object column, each by the name ``names``
+    says the value holds it under, by the selected one where it says none."""
+    fields: Fields = []
     for ss in sels:
-        if not isinstance(ss, FieldNode):
-            continue
-        sn = ss.name.value
-        sk = ss.alias.value if ss.alias else sn
-        if ss.selection_set:
-            sub_pairs = _extract_json_blob_kv(
-                ss.selection_set.selections, json_key(blob_base.copy(), sn, scalar=False)
-            )
-            if sub_pairs:
-                pairs.append(key_value(sk, json_object(sub_pairs)))
-        else:
-            pairs.append(key_value(sk, json_key(blob_base.copy(), sn, scalar=True)))
-    return pairs
+        if isinstance(ss, FieldNode):
+            held, below = stored_name(names, ss.name.value)
+            inside = object_fields(ss.selection_set.selections, below) if ss.selection_set else None
+            fields.append((ss.alias.value if ss.alias else ss.name.value, held, inside))
+    return fields
+
+
+def _extract_json_blob_kv(sels, blob_base: exp.Expr) -> list[exp.JSONKeyValue]:
+    """KEY/VALUE pairs extracting the selected fields from a JSON blob column, at any depth."""
+    return object_pairs(object_fields(sels), blob_base)
+
+
+def object_value(selections, column: exp.Expr) -> exp.Expr:
+    """An object column's value: a JSON object of the fields ``selections`` reads inside it, null
+    where the column is, as a row's own object column answers."""
+    return exp.Case(
+        ifs=[exp.If(this=exp.Is(this=column.copy(), expression=exp.Null()), true=exp.Null())],
+        default=json_object(_extract_json_blob_kv(selections, column)),
+    )
 
 
 def _build_rel_json_kv(
@@ -589,12 +598,11 @@ def _build_rel_json_kv(
             kv_pairs.append(key_value(key, sub_value))
         else:
             if sel.selection_set and (table_meta.table_id, name) in ctx.gql_json_columns:
-                sub_kv = _extract_json_blob_kv(sel.selection_set.selections, col(name, table_alias))
-                if sub_kv:
-                    kv_pairs.append(key_value(key, json_object(sub_kv)))
-                    if built is not None:
-                        built.text.add(f"{key_prefix}{key}")
-                        built.checked = True
+                value = object_value(sel.selection_set.selections, col(name, table_alias))
+                kv_pairs.append(key_value(key, value))
+                if built is not None:
+                    built.text.add(f"{key_prefix}{key}")
+                    built.checked = True
             elif name == "__typename":  # the object's GraphQL type, not a column
                 kv_pairs.append(key_value(key, str_value(type_name)))
             else:
@@ -668,6 +676,57 @@ EMPTY_JSON_LIST = "CAST('[]' AS JSON)"
 #: (_key0, _key1, ...), and the field's JSON value.
 READ_KEY = "_key"
 READ_VALUE = "_value"
+#: The columns a Cypher walk's relations hold JSON objects in (gql.written_walk): the node a walk
+#: stands at, the one its last hop left, and that hop's relationship's properties. A JSON object
+#: that has one as a member holds it as the JSON it is.
+NODE_VALUE = "__node"
+NODE_VALUE_FROM = "__node_from"
+EDGE_PROPERTIES = "__rel_properties"
+JSON_VALUES = frozenset({NODE_VALUE, NODE_VALUE_FROM, EDGE_PROPERTIES})
+#: The columns of a walk's rows that hold the keys of its last relationship's two nodes, as text.
+EDGE_ENDS = frozenset({"__rel_start", "__rel_end"})
+#: What the name of a walk's relation starts with, and the most ways through the model a walk over
+#: nodes of several types is written out for (gql.written_walk): past it, it is one recursion. Hops
+#: are shared by the ways over them, so cost follows MOST_TAKEN: the demo's walk of 525 ways over
+#: 103 relationships took 22 s in CI, and its walk of 3,056 over 161 took 35 s.
+WALK = "_traverse_"
+MOST_WAYS = 3000
+#: The most ways a walk joined flat is looked for over (gql.written_walk.ways_between): each is
+#: written there as joins of its own.
+MOST_JOINED = 500
+#: The most relationships such a walk is written out over, each counted at every hop that may take
+#: it. What a walk costs to check and plan follows them, not its ways: one of 64 is an eighth of
+#: the request timeout (limits.request_timeout), and one of 200 under half of it.
+MOST_TAKEN = 200
+#: The rows a walk's relation is written from, by the name it reads them under.
+WALKED_ROWS = "_at"
+
+
+def recursing_walk(tree: exp.Expr) -> bool:
+    """Whether ``tree`` holds a Cypher walk over several tables that is one recursion."""
+    for cte in tree.find_all(exp.CTE):
+        if cte.alias.startswith(WALK):
+            read = list(cte.find_all(exp.Table))
+            tables = {(t.catalog, t.db, t.name) for t in read if t.db}
+            if len(tables) > 1 and any(t.name == cte.alias and not t.db for t in read):
+                return True
+    return False
+
+
+def is_walk_json(node: exp.Expr) -> bool:
+    """Whether ``node`` is a column of a walk's rows that holds a JSON object (JSON_VALUES), or a
+    choice between two of them: an end of a relationship its hop may take either way."""
+    if isinstance(node, exp.Case):
+        chosen = [i.args["true"] for i in node.args["ifs"]]
+        return all(is_walk_json(v) for v in (*chosen, node.args.get("default")) if v is not None)
+    return isinstance(node, exp.Column) and node.name in JSON_VALUES and node.table == WALKED_ROWS
+
+
+def is_walk_key(node: exp.Expr) -> bool:
+    """Whether ``node`` is a column of a walk's rows that holds a node's key as text (EDGE_ENDS)."""
+    return isinstance(node, exp.Column) and node.name in EDGE_ENDS and node.table == WALKED_ROWS
+
+
 #: A row's place among its key's rows, in a read that keeps the head of each key's rows, and the
 #: derived table of those numbered rows.
 READ_ROW = "_row"

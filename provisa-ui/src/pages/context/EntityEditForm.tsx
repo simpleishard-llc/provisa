@@ -126,6 +126,7 @@ export function EntityEditForm({
   // REQ-2374: none picked blocks by the roles' defaults.
   const [blockingKeys, setBlockingKeys] = useState<string[]>([...(entity.blocking_keys ?? [])]);
   const [blockLimit, setBlockLimit] = useState<number | string>(entity.block_size_limit);
+  const [hubLimit, setHubLimit] = useState<number | string>(entity.hub_size_limit);
   const [canonical, setCanonical] = useState<string[]>(
     entity.canonical.map((c) => groundingKey(c)),
   );
@@ -237,6 +238,7 @@ export function EntityEditForm({
         blocking_keys: blockingKeys.length > 0 ? blockingKeys : null,
         // A field cleared while typing changes no limit.
         ...(typeof blockLimit === "number" ? { block_size_limit: blockLimit } : {}),
+        ...(typeof hubLimit === "number" ? { hub_size_limit: hubLimit } : {}),
         // Every key picked is an option, and every option is a place.
         canonical: picked.filter((key) => !awaiting.has(key)).map((key) => places.get(key)!),
         closed,
@@ -362,6 +364,22 @@ export function EntityEditForm({
               value={blockLimit}
               onChange={setBlockLimit}
               data-testid="entity-block-size-limit"
+            />
+          </FormField>
+          {/* REQ-2375: a hub row past the limit is held on Context Health, never merged unasked. */}
+          <FormField
+            help={t("entitiesPage.hubSizeLimitHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.hubSizeLimitLabel")}
+              min={2}
+              step={100}
+              allowDecimal={false}
+              value={hubLimit}
+              onChange={setHubLimit}
+              data-testid="entity-hub-size-limit"
             />
           </FormField>
         </FieldGroup>

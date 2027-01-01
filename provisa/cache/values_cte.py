@@ -195,6 +195,16 @@ def _no_literal(value: Any, engine_dialect: str) -> bool:  # noqa: ANN401 — an
     )
 
 
+#: The alias of the VALUES a table's rows are written in.
+_ROWS = "_values"
+
+
+def holds_rows(sql: str) -> bool:
+    """Whether a table's rows may be written in ``sql`` as constants (:func:`_values_cte`). A
+    statement that has a name like the rows' own is taken for one."""
+    return _ROWS in sql
+
+
 def _inlined_type(ir_type: str) -> str:
     """The type a column registered ``ir_type`` has where its rows are inlined: its own, or double
     for a numeric that declares no size (REQ-826)."""
@@ -266,12 +276,22 @@ def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401
     if ir_type is not None:
         served = _inlined_type(ir_type)
         if served != ir_type and value is not None:
-            value = float(value)
+            value = _as_double(value, ir_type)
         return _typed_literal(value, served)
     literal = literal_expr(value)
     if isinstance(value, float):
         return exp.cast(literal, "DOUBLE PRECISION")
     return literal
+
+
+def _as_double(value: Any, ir_type: str) -> float:  # noqa: ANN401 — any value a hot row holds
+    """``value`` as a double; refused naming the type it was read for and not the value, which can
+    be of a row the reader's rules hide (REQ-2087)."""
+    try:
+        return float(value)
+    except (ValueError, TypeError, OverflowError):
+        pass  # refused below, where Python's own error is no longer the context of the refusal
+    raise ValueError(f"a value read for a column of type {ir_type} is not a number")
 
 
 def _typed_literal(value: Any, ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression
@@ -312,7 +332,7 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
             # Named here too: a dialect with no VALUES relation (MySQL, MariaDB) writes the rows as
             # SELECTs, whose columns are otherwise named by their first values, and two may be alike.
             alias=exp.TableAlias(
-                this=exp.to_identifier("_values"), columns=[c.copy() for c in columns]
+                this=exp.to_identifier(_ROWS), columns=[c.copy() for c in columns]
             ),
         )
         # The form the engines have been given: rows read from a derived VALUES table.

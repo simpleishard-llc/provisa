@@ -74,7 +74,7 @@ result = await client.aquery("{ orders { id amount } }")
 
 ### Arrow Flight (high-throughput columnar)
 
-Use Flight for large result sets. Data streams as Arrow record batches and is never materialized on the server.
+Use Flight for large result sets. The data travels as Arrow record batches, and [most answers](api-reference.md#arrow-flight-endpoint) are sent as the server reads them.
 
 ```python
 import pyarrow as pa
@@ -115,8 +115,9 @@ tables_df = client.list_tables()
 | Parameter | Default | Description |
 | ----------- | --------- | ------------- |
 | `url` | `http://localhost:8001` | Provisa server base URL |
-| `token` | `None` | Bearer credential, either a provider token or a personal access token; omit for password auth |
-| `role` | `None` | Role to act as, sent as `X-Provisa-Role` and honored only when assigned to the user; omit to run as the identity's own role |
+| `token` | `None` | Bearer credential, either a provider token or a personal access token; omit when the server has sign-in turned off |
+| `role` | `None` | Role to act as, sent as `X-Provisa-Role` and honored only when assigned to the user; omit to run as the identity's own role. Over Flight, a server with sign-in turned off needs one |
+| `org` | `None` | Organization the requests are for; required on a multi-tenant deployment |
 | `flight_port` | `8815` | Arrow Flight gRPC port |
 | `flight_tls` | `None` | Whether Flight uses TLS; `None` follows `url`, so `https://` means TLS |
 
@@ -157,7 +158,7 @@ Set those variables in your shell before starting Jupyter, or load a `.env` file
 
 ### One call: `query()`
 
-`provisa_client.query()` takes a SQL, GraphQL or Cypher statement and returns a pandas DataFrame. The server works out which language it is. Nothing is constructed first, because the connection comes from the environment or a profile file.
+`provisa_client.query()` takes a SQL, GraphQL or Cypher statement, or a SPARQL `SELECT`, and returns a pandas DataFrame. The server works out which language it is. Nothing is constructed first, because the connection comes from the environment or a profile file.
 
 ```python
 import provisa_client
@@ -187,6 +188,26 @@ username = ana
 
 A `token` is a personal access token or a session token. Give a `username` and `password` instead, and the client exchanges them for a session token at `POST /auth/login`. That works on a deployment whose sign-in provider takes a password (basic, simple, LDAP). Keep the password in `PROVISA_PASSWORD`, out of the file. A refused sign-in, a missing URL or a named profile that isn't in the file raises an error with the reason. Provisa has no sign-in flow a notebook can drive through a browser, so for single sign-on deployments use a personal access token.
 
+### Write to a Parquet file: `query_to_parquet()`
+
+For a result too large for memory, write it to a file. The rows go there as they arrive over Arrow Flight:
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` holds what the server said about the result, such as that a row limit cut it. An existing file raises `FileExistsError` unless you pass `replace=True`, and a read that fails leaves no file under that name. `role=` and `variables=` work as they do in `query()`. `ProvisaClient` has the same call as `flight_parquet(query, path)`.
+
+It needs a desktop Python and a connection whose transport is Arrow Flight. In the browser, or with `transport` set to `http`, it raises an error that says so.
+
+Columns read back with `pandas.read_parquet` as `query()` gives them, except where Parquet has no matching type:
+
+| Column | In the DataFrame | Read back from the file |
+| --- | --- | --- |
+| Interval | `pandas.DateOffset` | A dict of `months`, `days` and `nanoseconds`; `pandas.DateOffset(**value)` rebuilds it |
+| Timestamp in whole seconds | `datetime64[s]` | The same time as `datetime64[ms]` |
+
 ### Cell magics
 
 ```python
@@ -199,7 +220,9 @@ A `token` is a personal access token or a session token. Give a `username` and `
 SELECT region, customer_email FROM shop.orders
 ```
 
-`%%sql`, `%%graphql` and `%%cypher` answer the cell with `query()`. The DataFrame is the cell's result. A name after the magic also binds it in the notebook (`eu` above); `--role` acts as that role for the cell.
+`%%sql`, `%%graphql`, `%%cypher` and `%%sparql` answer the cell with `query()`. The DataFrame is the cell's result. A name after the magic also binds it in the notebook (`eu` above); `--role` acts as that role for the cell.
+
+`--parquet FILE` writes the rows to a file with `query_to_parquet()` instead of making a DataFrame, and the cell answers with the path, row count and size. Add `--replace` to replace a file that exists.
 
 JupySQL (`%load_ext sql`) defines a `%%sql` as well. Load both and `%%sql` belongs to whichever extension loaded last. Provisa's takes `--role` and reads over Arrow Flight. JupySQL works too, through the SQLAlchemy dialect: `%sql provisa+http://user:password@host:port` connects, `%sql`/`%%sql` run governed statements, and `%sqlcmd tables -s <domain>` and `%sqlcmd columns -t <table> -s <domain>` list the catalog.
 
@@ -208,10 +231,10 @@ JupySQL (`%load_ext sql`) defines a `%%sql` as well. Load both and `%%sql` belon
 Under Pyodide, `query()` reads from the server that served the page, as the page's signed-in user. The host page keeps that user on the kernel's global scope:
 
 ```javascript
-self.provisaAuth = { baseUrl: "", role: "analyst_eu", bearer: "<token>", org: null };
+self.provisaAuth = { baseUrl: "", role: "analyst_eu", bearer: "<token>", org: null, env: null };
 ```
 
-`baseUrl` is empty for the page's own origin. The client reads `provisaAuth` on every request, so a rotated token takes effect without a restart. Results arrive as Arrow when `pyarrow` is loaded; without it they come as JSON. A Cypher statement always comes back as JSON. `query()` blocks, which a Web Worker (where a notebook kernel runs) can do; on the page's main thread it raises and `await provisa_client.aquery(...)` is the call to use.
+All five keys must be present. `baseUrl` is empty for the page's own origin, and `env` is null for the production environment. The client reads `provisaAuth` on every request, so a rotated token takes effect without a restart. Results arrive as Arrow when `pyarrow` is loaded; without it they come as JSON. A Cypher statement or a SPARQL `SELECT` always comes back as JSON. `query()` blocks, which a Web Worker (where a notebook kernel runs) can do; on the page's main thread it raises and `await provisa_client.aquery(...)` is the call to use.
 
 ### DataFrames from GraphQL, SQL, and Cypher
 
@@ -266,7 +289,7 @@ engine = create_engine(f"provisa+http://{user}:{pwd}@{host}")
 df = pd.read_sql("SELECT id, amount FROM orders", engine)
 ```
 
-The dialect posts the username and password to `/auth/login` once and holds the resulting token for the life of the engine. The credentials aren't sent again with each query.
+The dialect posts the username and password to `/auth/login` each time the engine's pool opens a connection, and that connection keeps the token it gets. The credentials aren't sent again with each query.
 
 ---
 

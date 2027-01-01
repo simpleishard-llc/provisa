@@ -859,3 +859,32 @@ def test_a_label_map_of_a_role_whose_record_is_gone_is_refused(monkeypatch):
         _build_label_map(context, "analyst", state, _CYPHER)
     ((pending, status, _state_),) = [call.args for call in written.await_args_list]
     assert (pending.role_id, pending.query_text, status) == ("analyst", _CYPHER, 403)
+
+
+def test_the_columns_a_role_does_not_read_as_stored_are_its_own_and_any_member_roles():
+    # REQ-665: what decides whether a write of a key may say where a row points.
+    from provisa.api.rest.cypher_plan import GraphModel
+    from provisa.compiler.rls import HIDDEN, PLAIN, MemberReads, RLSContext
+
+    state = _state()
+    state.masking_rules = {(1, "analyst"): {"amount": object()}, (1, "admin"): {"id": object()}}
+    context = state.contexts["analyst"]
+    # A role with no row rules holds no context of them.
+    assert GraphModel(state, "analyst", context).masked() == {1: frozenset({"amount"})}
+    plain = (PLAIN, None, "integer")
+    state.rls_contexts = {
+        "analyst": RLSContext(
+            rules={},
+            member_reads={
+                1: MemberReads(("TRUE", "id = 1"), {"id": (plain, plain)}),
+                2: MemberReads(
+                    ("TRUE", "id = 1"),
+                    {"key": (plain, (HIDDEN, None, "integer")), "name": (plain, plain)},
+                ),
+            },
+        )
+    }
+    assert GraphModel(state, "analyst", state.contexts["analyst"]).masked() == {
+        1: frozenset({"amount"}),
+        2: frozenset({"key"}),
+    }

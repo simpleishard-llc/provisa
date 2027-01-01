@@ -179,7 +179,7 @@ def test_trino_is_given_a_walks_nodes_as_objects_and_its_path_as_json(pattern):
     assert items and all(isinstance(item, exp.ParseJSON) for item in items), items
     for key in ("nodes", "edges"):
         assert re.search(
-            rf"'{key}': JSON_FORMAT\(CAST\(_t\S*\"\w+\" AS JSON\)\) FORMAT JSON", sql
+            rf"'{key}': JSON_FORMAT\(CAST\(\w+\.\"\w+\" AS JSON\)\) FORMAT JSON", sql
         ), sql
 
 

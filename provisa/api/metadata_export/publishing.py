@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from provisa.api.engine_error_names import client_text
 from provisa.api.metadata_export.builder import build_snapshot
 from provisa.api.metadata_export.dq_outcomes import read_latest_outcomes
 from provisa.api.metadata_export.previous_uris import (
@@ -52,6 +53,7 @@ from provisa.api.metadata_export.previous_uris import (
     with_previous_uris,
 )
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
+from provisa.api.metadata_export.record_rules import entry_record_rules
 from provisa.api.metadata_export.registry import metadata_export
 from provisa.api.metadata_export.scope import for_domains, for_role
 from provisa.api.metadata_export.sync_values import provisa_values
@@ -557,6 +559,14 @@ def publish_lock_key(org_id: str) -> int:
     return (_PUBLISH_LOCK_CLASS << 32) | zlib.crc32(org_id.encode())
 
 
+def _not_sent(target: MetadataExportTarget, message: str) -> PublishResult:
+    """The outcome of an entry whose whole publish ``message`` stopped, reported against itself."""
+    return PublishResult(
+        provider_name=target.provider,
+        errors=[AssetError(asset=AssetRefStub(target.id), message=message)],
+    )
+
+
 async def _publish_targets(
     state: Any, model_db: Any, snapshot: "MetadataSnapshot", targets: list[MetadataExportTarget]
 ) -> dict[str, PublishResult]:
@@ -567,34 +577,37 @@ async def _publish_targets(
     for target in targets:
         if target.role is None:
             # REQ-2152 (Q1): a catalog is published as a role; one naming none is sent nothing.
-            results[target.id] = PublishResult(
-                provider_name=target.provider,
-                errors=[
-                    AssetError(
-                        asset=AssetRefStub(target.id),
-                        message=(
-                            f"catalog {target.id!r} names no role to publish as: set the role "
-                            "whose reads it is sent"
-                        ),
-                    )
-                ],
+            results[target.id] = _not_sent(
+                target,
+                f"catalog {target.id!r} names no role to publish as: set the role whose reads it "
+                "is sent",
             )
             # REQ-2259: nothing was sent, so no product has an outcome; the entry's failure is kept.
             await _record_publish(model_db, target.id, results[target.id], ())
             continue
         exporter = metadata_export(target)
-        published = await for_entry(state, snapshot, target.domains, target.role)
+        try:
+            published = await for_entry(state, snapshot, target.domains, target.role)
+            if exporter.needs_export_views:
+                # REQ-1912: the org (bound above) and the replica-served decision are worked out
+                # here, by the one decision the reconcile and the reads use, and passed in.
+                from provisa.federation.replica_routing import export_view_addresses
+
+                exporter.export_views = await export_view_addresses(state)
+        except Exception as exc:
+            # REQ-2375: what one entry is sent is read as its own role. A read of it that fails is
+            # that entry's failure, and the entries after it are still published.
+            logger.exception("catalog %s: what it is sent could not be read", target.id)
+            results[target.id] = _not_sent(
+                target, f"what it is sent could not be read: {client_text(str(exc))}"
+            )
+            await _record_publish(model_db, target.id, results[target.id], ())
+            continue
         async with model_db.acquire() as conn:
             # REQ-1389: hand the provider the vendor ids captured by its earlier publishes,
             # so a physically re-addressed asset rebinds the SAME catalog entity instead of
             # trusting the vendor's name-keyed upsert. Kept per target (REQ-2118).
             exporter.stored_bindings = await catalog_binding.load_bindings(conn, target.id)
-        if exporter.needs_export_views:
-            # REQ-1912: the org (bound above) and the replica-served decision are worked out
-            # here, by the one decision the reconcile and the reads use, and passed in.
-            from provisa.federation.replica_routing import export_view_addresses
-
-            exporter.export_views = await export_view_addresses(state)
         sent = _for_target(published, exporter.stored_bindings)
         try:
             result = await exporter.publish(sent)
@@ -602,17 +615,10 @@ async def _publish_targets(
             # A refusal the adapter does not report per asset (its token, a listing) is the
             # target's failure, named by the request and the catalog's answer, rather than
             # a 500 that names neither and stops the targets after it.
-            result = PublishResult(
-                provider_name=target.provider,
-                errors=[
-                    AssetError(
-                        asset=AssetRefStub(target.id),
-                        message=(
-                            f"{exc.request.method} {exc.request.url}: HTTP "
-                            f"{exc.response.status_code}: {exc.response.text[:500]}"
-                        ),
-                    )
-                ],
+            result = _not_sent(
+                target,
+                f"{exc.request.method} {exc.request.url}: HTTP "
+                f"{exc.response.status_code}: {exc.response.text[:500]}",
             )
         if result.ok and not exporter.binds_products:
             # REQ-1634 STATUS: what this target now holds, so a retirement reaches it later.
@@ -636,6 +642,13 @@ async def _publish_targets(
                     ((v.kind, v.object, v.value) for v in provisa_values(sent).values()),
                     decided_by=catalog_exchange.PUBLISH,
                 )
+        # REQ-2375: everything else was sent and is kept as sent; the rules that could not be read
+        # are this entry's failure.
+        result.errors.extend(
+            AssetError(asset=r.view, message=f"its record rules could not be read: {r.failure}")
+            for r in published.record_rules
+            if r.failure is not None
+        )
         await _record_publish(model_db, target.id, result, sent.data_products)
         results[target.id] = result
     return results
@@ -697,12 +710,17 @@ async def for_entry(
 ) -> "MetadataSnapshot":
     """What an entry is published, and what its catalog is read back for: its domains' tables and
     data products alone (REQ-2122), and only what the role it is published as reads (REQ-2152),
-    with the latest profile of each product member it keeps, as that role reads it (REQ-1953)."""
+    with the latest profile of each product member it keeps, as that role reads it (REQ-1953), and
+    the rules the rows of each entity's records it keeps belong by (REQ-2375)."""
     published = for_role(
         for_domains(snapshot, domains), await role_reader(state, role), role_reach(state, role)
     )
     published = definitions_withheld(state, published, role)
-    return dataclasses.replace(published, profiles=await entry_profiles(state, published, role))
+    return dataclasses.replace(
+        published,
+        profiles=await entry_profiles(state, published, role),
+        record_rules=await entry_record_rules(state, published, role, domains),
+    )
 
 
 def definitions_withheld(state: Any, snapshot: "MetadataSnapshot", role: str) -> "MetadataSnapshot":

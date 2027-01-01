@@ -1,0 +1,19 @@
+{
+  "freshnessCommand": {
+    "declares": "Answers whether a table is fresh",
+    "declaresHelp": "It only reads, takes the table's name as its one text argument, and returns one value: a version that changes when the table does.",
+    "minInterval": "Least time between calls (seconds)",
+    "minIntervalHelp": "It is called no more often than this for one table. Until then its last answer stands.",
+    "timeLimit": "Longest a call may take (seconds)",
+    "timeLimitHelp": "An answer later than this does not count, and the table's freshness is unknown.",
+    "role": "Called as role",
+    "roleHelp": "The role it is called as, whoever's query needs the answer.",
+    "probeTypeOption": "command → replace",
+    "command": "Freshness command",
+    "commandHelp": "Asked for the table's current version, which is compared with the one its copy was built from. Only commands that answer whether a table is fresh are listed.",
+    "commandPlaceholder": "Choose a command",
+    "freshness": "Freshness",
+    "unknown": "Freshness unknown",
+    "roleNeeded": "Choose the role the command is called as when it answers whether a table is fresh."
+  }
+}

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Notarization helpers shared by build-dmg.sh, build-dmg-obs.sh and build-dmg-demo.sh.
+# Notarization helpers for notarize-dmg.sh.
 # Sourced, not run: the caller defines info/ok/err and runs under `set -euo pipefail`.
 
 # Apple's notarization log for a submission. It is printed for every submission, accepted or

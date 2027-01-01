@@ -19,7 +19,11 @@
       "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
       "system_command_not_found": "'{{name}}' אינה פקודת מערכת",
       "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
-      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה"
+      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה",
+      "definition_refused": "לא ניתן לשמור את הפקודה '{{name}}': {{reason}}",
+      "procedure_ambiguous": "פקודה '{{name}}': למקור יש יותר משגרה אחת בשם '{{function}}'. ציינו את שמות הארגומנטים של השגרה שהפקודה קוראת לה.",
+      "procedure_not_listed": "פקודה '{{name}}': המקור '{{source}}' אינו מציג פרוצדורה שמורה '{{function}}' שפקודה רשאית לקרוא לה.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
@@ -180,6 +184,7 @@
       "parameter_wrong_type": "הפרמטר {{parameter}} מקבל ערך מסוג {{type}}; '{{value}}' אינו כזה.",
       "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}",
       "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים.",
+      "view_not_built": "התצוגה {{view}} עדיין לא נבנתה. ניתן יהיה לקרוא אותה לאחר שהבנייה הראשונה שלה תסתיים.",
       "statement_not_served": "הצהרה זו אינה נתמכת: נתמכות רק שאילתה, כתיבת נתונים (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) והטבלאות הזמניות של ההפעלה עצמה."
     },
     "discovery": {
@@ -219,10 +224,10 @@
       "defined_table_range_invalid": "טווח הזמן {{range}} אינו מספר שאחריו s, m, h או d, למשל 1h.",
       "defined_table_engine_reads_live": "מנוע זה קורא את {{source_type}} דרך המחבר שלו, שאין בו טבלאות מוגדרות. בחרו את הטבלה מהרשימה.",
       "defined_table_registered": "הטבלה {{table}} של מקור זה כבר רשומה.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "יש לבחור את הטבלה שלפחות מערכת אחת ממופה אליה.",
       "mdm_rule_stale": "הטבלה או הישות שלה השתנו מאז ההצעה: {{what}} כבר לא שם. יש להריץ את הגילוי שוב.",
-      "mdm_sql_refused": "לא ניתן לקרוא את ה-SQL: {{reason}}"
+      "mdm_sql_refused": "לא ניתן לקרוא את ה-SQL: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "הבקשה למודל נכשלה: {{reason}}",
@@ -269,7 +274,8 @@
       "no_plain_list": "אף פעולה של המקור '{{source_id}}' ללא פרמטר חובה אינה מחזירה את השורות של '{{operation}}', ולכן הטבלה שלה נשארת מופעלת",
       "plain_list_unregistered": "'{{operation}}' של המקור '{{source_id}}' מחזירה את השורות של הרשימה שלה {{lists}}; יש לרשום תחילה את הרשימה הזו כטבלה",
       "table_has_dependents": "אובייקטים אחרים עדיין מפנים לטבלה '{{table}}' של הפונקציה '{{name}}'; יש להסיר תחילה את ההפניות האלה",
-      "statement_failed": "הפקודה '{{name}}' נכשלה: {{error}}"
+      "statement_failed": "הפקודה '{{name}}' נכשלה: {{error}}",
+      "procedure_not_committed": "הפקודה '{{name}}' לא נשמרה במסד הנתונים: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspection נכשל: {{error}}",
@@ -361,7 +367,8 @@
       "catalog_view_refused": "{{view}} היא תצוגת קטלוג של תחום meta ולא ניתן לקרוא אותה בהוראה אחת יחד עם טבלה של מקור נתונים: קראו אותן בשתי הוראות.",
       "engine_starting": "מנוע השאילתות {{engine}} עדיין עולה, והשאילתה הזו זקוקה לו. נסה שוב בקרוב.",
       "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}.",
-      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב."
+      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב.",
+      "freshness_unknown": "לא ידוע אם {{table}} עדכנית: {{reason}}"
     },
     "replication": {
       "answer_not_json": "התשובה שנקראה עבור הרפליקה של {{table}} אינה JSON תקין: [{{content_type}}] {{cause}} (ב-{{kib}} KiB שלפני בית {{before_byte}} בתשובה).",
@@ -634,17 +641,18 @@
       "log_not_attached": "היומן לא צורף למקור {{source}}: {{reason}}",
       "log_attached": "היומן של {{logs_source}} שייך כעת למקור {{source}}",
       "table_is_a_sources_log": "הטבלה '{{name}}' היא היומן של המקור {{source}}: כבו את היומן באותו מקור",
+      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}",
+      "view_calls_agent": "לא נשמר: התצוגה {{view}} קוראת לסוכן {{agent}}, ותצוגה אינה קוראת לשום סוכן. שאלו את הסוכן במשפט שקורא את התצוגה.",
       "trigger_agent_required": "טריגר {{trigger}}: טריגר של סוכן מציין את הסוכן שהוא מפעיל",
       "trigger_table_unread": "טריגר {{trigger}}: הוא מוגדר על {{table}}, שהתפקיד שלך {{role}} אינו קורא. טריגר של סוכן פועל בשמך, ולכן הוא מוגדר על טבלה שאתה קורא",
-      "view_calls_agent": "לא נשמר: התצוגה {{view}} קוראת לסוכן {{agent}}, ותצוגה אינה קוראת לשום סוכן. שאלו את הסוכן במשפט שקורא את התצוגה.",
-      "view_pivot_refused": "התצוגה (View) '{{view}}' לא נשמרה. {{reason}}",
+      "materialize_view_required": "מימוש התצוגה {{view}} דורש את ההרשאה 'materialize_view' בכל דומיין שאליו היא שייכת או שממנו היא קוראת: {{domains}}",
+      "metric_rewrites_materialized": "שינוי המדד {{metric}} ישנה את השאילתה של התצוגות הממומשות {{views}}, ולכך נדרשת ההרשאה 'materialize_view' בכל דומיין שאליו הן שייכות או שממנו הן קוראות.",
       "view_sql_from_entity": "ה-SQL של התצוגה '{{view}}' נוצר מהישות '{{entity}}': שנו את הישות, או צרו תצוגה משלכם שקוראת אותה",
       "view_sql_from_entities": "ה-SQL של התצוגה '{{view}}' נוצר מהישויות של הארגון: שנו את הישות, או צרו תצוגה משלכם שקוראת אותה",
       "view_sql_from_library": "ה-SQL של התצוגה '{{view}}' נוצר מספריית העיון: שנו את המסמכים שלה, או צרו תצוגה משלכם שקוראת אותה",
       "view_sql_from_metrics": "ה-SQL של התצוגה '{{view}}' נוצר מהמדדים שלה: שנו אותם או את בחירת המדדים והממדים שמרכיבים אותה, או צרו תצוגה משלכם שקוראת אותה",
       "golden_record_materialized": "התצוגה '{{view}}' מכילה את רשומות הזהב של הישות '{{entity}}', ולכן היא נשארת ממומשת; הסירו את התצוגה כדי להפסיק לאמץ אותן",
-      "materialize_view_required": "מימוש התצוגה {{view}} דורש את ההרשאה 'materialize_view' בכל דומיין שאליו היא שייכת או שממנו היא קוראת: {{domains}}",
-      "metric_rewrites_materialized": "שינוי המדד {{metric}} ישנה את השאילתה של התצוגות הממומשות {{views}}, ולכך נדרשת ההרשאה 'materialize_view' בכל דומיין שאליו הן שייכות או שממנו הן קוראות."
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -658,7 +666,8 @@
       "unknown_mode": "מצב אבטחה לא מוכר '{{mode}}'",
       "data_residency_refused": "לא ניתן להגדיר את האזור של {{object}}: הרשאת data_residency אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
       "data_residency_missing": "לא ניתן להגדיר את האזור של {{object}}: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
-      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת"
+      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת",
+      "session_value_refused": "ערך סשן מכיל תו שאף משפט אינו יכול להכיל"
     },
     "settings": {
       "auth_required": "לא ניתן לשנות את {{field}} עד שהאימות יוגדר.",
@@ -770,11 +779,12 @@
       "undefined_variable_property": "{{clause}} קורא את {{variable}}, ששום דבר במשפט אינו קושר: משתנה נקשר בתבנית MATCH, ב-WITH, ב-UNWIND או ב-CALL. קשורים כאן: {{bound}}. האם התכוונתם ל-{{suggestion}}? {{owner}} קשור ל-:{{label}}, שיש לו מאפיין {{variable}}.",
       "undefined_variable_properties": "{{clause}} קורא את {{variable}}, ששום דבר במשפט אינו קושר: משתנה נקשר בתבנית MATCH, ב-WITH, ב-UNWIND או ב-CALL. קשורים כאן: {{bound}}. האם התכוונתם ל-{{suggestions}}? כל אחד מהם קשור לתווית שיש לה מאפיין {{variable}}.",
       "non_finite_number": "התשובה מכילה מספר ש-JSON אינו יכול לייצג: {{column}} הוא {{value}}.",
-      "nested_too_deep": "השאילתה מקוננת עמוק מכדי שמנוע זה יוכל לתכנן אותה. כל קפיצה במסלול מוסיפה רמה: תנו למסלול מגבלת קפיצות, או מגבלה נמוכה יותר.",
-      "too_many_stages": "בשאילתה יש יותר שלבים ממה שמנוע זה מריץ בשאילתה אחת. כל קפיצה במסלול מוסיפה שלבים: תנו למסלול מגבלת קפיצות נמוכה יותר, או ציינו פחות סוגי קשרים.",
       "try_cast_needs_postgres_16": "toInteger, toFloat ו-toBoolean של ערך שעשוי לא להיות ניתן להמרה דורשים PostgreSQL 16 ומעלה במנוע זה.",
       "relationship_unread": "לא ניתן היה לקרוא קשר, ולכן הקשתות שלו אינן מוצגות: {{statement}}: {{reason}}",
-      "_modelPartKept": "נתוני המודל שהצהרה זו כתבה לפני שנכשלה נשמרים; מה שכתבה במפגש הגרף בוטל."
+      "_modelPartKept": "נתוני המודל שהצהרה זו כתבה לפני שנכשלה נשמרים; מה שכתבה במפגש הגרף בוטל.",
+      "nested_too_deep": "השאילתה מקוננת עמוק מכדי שמנוע זה יוכל לתכנן אותה. כל קפיצה במסלול מוסיפה רמה: תנו למסלול מגבלת קפיצות, או מגבלה נמוכה יותר.",
+      "too_many_stages": "בשאילתה יש יותר שלבים ממה שמנוע זה מריץ בשאילתה אחת. כל קפיצה במסלול מוסיפה שלבים: תנו למסלול מגבלת קפיצות נמוכה יותר, או ציינו פחות סוגי קשרים.",
+      "relationship_kept_in_session": "הקשר {{type}} נשמר בהפעלה בלבד: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "הזכות שלכם לאשר קשרים אינה מגיעה לאף דומיין שהבקשה הזו נוגעת בו ({{domains}})",
@@ -1172,7 +1182,10 @@
       "mdm_mapping_withdrawn": "{{table}} מסומנת כמיפוי MDM והוסרה משימוש. יש לשחזר אותה או לבטל את הסימון.",
       "unknown_text_type": "{{type}} אינו סוג של שם שנמצא בטקסט.",
       "text_type_keyed": "לישות {{entity}} יש מפתח: רק המקור המוסמך שלה מוסיף לה שורות.",
-      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}."
+      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}.",
+      "bad_hub_size_limit": "מגבלת גודל מיזוג היא מספר שלם של 2 שורות לפחות, לא {{limit}}.",
+      "bad_held_decision": "מיזוג מעוכב משוחרר או מושאר בנפרד, לא {{decision}}.",
+      "held_not_found": "ל-{{entity}} אין מיזוג מעוכב {{key}} שאתם רשאים להחליט עליו."
     },
     "channel": {
       "already_invited": "ל-{{invitee}} כבר יש הזמנה ל-#{{channel}}",
@@ -1215,28 +1228,28 @@
     "agents": {
       "database_unavailable": "מישור הבקרה אינו זמין",
       "not_found": "אין סוכן בשם {{name}}",
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "name_taken": "לא נשמר: {{reason}}",
       "invalid": "הסוכן אינו תקין: {{reason}}",
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
-      "approval_empty": "אמרו במילים שלכם מה הוא רשאי לעשות בלי לשאול",
-      "no_question": "אין כאן שאלה כזו שממתינה לכם",
-      "question_names_no_change": "השאלה הזו אינה מבקשת שינוי",
-      "question_withheld": "מה שהשאלה הזו עוסקת בו אינו מוצג לתפקיד שלך, ולכן אי אפשר לבצע אותה מכאן",
-      "site_not_listed": "לא ניתן להטמיע את הסוכן {{name}} באתר {{site}}: הבעלים שלו קובעים באילו אתרים מותר להטמיע אותו",
-      "name_taken": "לא נשמר: {{reason}}",
+      "no_widget": "לדף של {{name}} אין בלוק {{at}}",
+      "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
+      "value_refused": "ערך של הדף נדחה: {{reason}}",
+      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}",
       "no_page": "לסוכן {{name}} אין דף: קוראים לו כפקודה",
       "uses_itself": "לא נשמר: הסוכן היה משתמש בעצמו: {{circle}}",
       "in_use": "לא נמחק: {{reason}}",
       "call_refused": "הסוכן {{name}}: {{reason}}",
       "call_failed": "הסוכן {{name}} לא נתן תשובה: {{reason}}",
       "called_per_row": "הסוכן {{name}} נשאל פעם אחת, ולעולם לא פעם אחת לכל שורה: קראו לו לבדו או ב-FROM, עם ערכים וללא עמודה",
-      "no_widget": "לדף של {{name}} אין בלוק {{at}}",
-      "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
-      "value_refused": "ערך של הדף נדחה: {{reason}}",
-      "widget_refused": "הנתונים של ווידג'ט זה נדחו: {{reason}}",
+      "site_not_listed": "לא ניתן להטמיע את הסוכן {{name}} באתר {{site}}: הבעלים שלו קובעים באילו אתרים מותר להטמיע אותו",
       "plan_not_fixed": "לא ניתן לקבע את התוכנית: {{reason}}",
+      "approval_empty": "אמרו במילים שלכם מה הוא רשאי לעשות בלי לשאול",
+      "no_question": "אין כאן שאלה כזו שממתינה לכם",
+      "question_names_no_change": "השאלה הזו אינה מבקשת שינוי",
+      "question_withheld": "מה שהשאלה הזו עוסקת בו אינו מוצג לתפקיד שלך, ולכן אי אפשר לבצע אותה מכאן",
       "command_outside_domains": "לא נשמר: הפקודה {{command}} נמצאת בתחום {{domain}}, שאינו אחד מתחומי הסוכן. הוסיפו את {{domain}} תחת תחומים נוספים, או הסירו את הפקודה."
     },
     "improvement_request": {

@@ -16,6 +16,7 @@ prerequisite: live demos fast to open, maintainer 2026-11-02). Printing only: no
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import httpx
@@ -140,3 +141,25 @@ def test_a_demo_whose_first_open_fails_has_no_time_and_no_second_open(tmp_path, 
     assert [f.split(":", 1)[0] for f in failures] == ["alpha"]
     assert "alpha: first open ready" not in out and "alpha: second open" not in out, out
     assert "== slowest open: first beta 9.0 s, second beta 2.0 s" in out, out
+
+
+def test_demos_are_walked_at_once_and_failures_keep_the_demos_order(monkeypatch, tmp_path):
+    """REQ-2421: a release's servers may run four hours in one go, so its walk opens ``at_once``
+    demos beside one another; the third waits for a place, and the failures stay in demo order."""
+    both, open_now, most, lock = threading.Barrier(2, timeout=10), [], [], threading.Lock()
+
+    def verify_demo(_client, demo, _deadline, _named, **_kw):
+        with lock:
+            open_now.append(demo)
+            most.append(len(open_now))
+        if demo != "c":
+            both.wait()  # passes only while the other is open too
+        with lock:
+            open_now.remove(demo)
+        return [f"{demo} step"]
+
+    monkeypatch.setattr(demo_walk, "verify_demo", verify_demo)
+    with httpx.Client(base_url="http://site.test") as client:
+        failures = demo_walk.verify(client, ["a", "b", "c"], tmp_path, at_once=2)
+    assert failures == ["a: a step", "b: b step", "c: c step"]
+    assert max(most) == 2

@@ -48,10 +48,11 @@
     "itemAuthentication": "אימות",
     "itemAiModels": "מודלי AI",
     "itemPackageRegistries": "מאגרי חבילות",
-    "itemImport": "ייבוא",
+    "itemMigrations": "הגירות",
     "itemTags": "תגיות",
     "itemClassificationKinds": "סיווג",
     "itemDataProducts": "מוצרים",
+    "itemAgents": "סוכנים",
     "itemReports": "דוחות",
     "itemGlossary": "מילון מונחים",
     "itemObservability": "Observability",
@@ -85,8 +86,8 @@
     "itemContextHealth": "תקינות ההקשר",
     "itemDocuments": "מסמכים",
     "itemContextSync": "סנכרון הקשר",
-    "itemEntities": "ישויות",
     "itemSearch": "חיפוש",
+    "itemEntities": "ישויות",
     "listNarrow": "הצרת הרשימה",
     "listWiden": "הרחבת הרשימה",
     "clusterLanguages": "שפות שאילתה",
@@ -109,7 +110,6 @@
     "shortContainerRegistries": "קונטיינרים",
     "shortObservability": "טלמטריה",
     "shortPlatformObservability": "טלמטריית פלטפורמה",
-    "shortRequests": "בקשות",
-    "itemAgents": "סוכנים"
+    "shortRequests": "בקשות"
   }
 }

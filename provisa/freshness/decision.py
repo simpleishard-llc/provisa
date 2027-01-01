@@ -12,7 +12,7 @@
 
 The freshness module answers one question — given a subject and its observable
 state, is it fresh? — and returns fresh / stale / failed plus a human-readable
-reason. It is a pure decision: no triggering, no refresh, no side effects. Those
+reason, or unknown where the command asked for it gave no answer (REQ-858). It is a pure decision: no triggering, no refresh, no side effects. Those
 are caller responsibilities.
 """
 
@@ -26,6 +26,9 @@ class Freshness(str, Enum):  # REQ-856
     FRESH = "fresh"
     STALE = "stale"
     FAILED = "failed"
+    #: REQ-858: the command that answers for the subject failed, answered late or outside its
+    #: contract. Never read as fresh, nor as stale.
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True)
@@ -50,3 +53,7 @@ def stale(reason: str) -> Decision:
 
 def failed(reason: str) -> Decision:
     return Decision(Freshness.FAILED, reason)
+
+
+def unknown(reason: str) -> Decision:
+    return Decision(Freshness.UNKNOWN, reason)

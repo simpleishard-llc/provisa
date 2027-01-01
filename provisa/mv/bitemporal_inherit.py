@@ -59,6 +59,8 @@ from provisa.mv.bitemporal import (
 from provisa.mv.store_shape import shape_probe
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.mv.models import MVDefinition
 
 log = logging.getLogger(__name__)
@@ -97,26 +99,58 @@ def _identity_output(view_sql: str, valid_time: str) -> str | None:
 
 def with_inherited_read_columns(row: dict, spec: BitemporalSpec) -> dict:
     """The registered row ``row`` of a view inheriting its versions (``spec``), its columns given
-    the times every read of a bitemporal view answers (REQ-2064), granted as the first of its key
-    is. A view declaring its versions has them registered where it is declared
+    the times every read of a bitemporal view answers (REQ-2064): the two read from its valid time
+    granted as that column is and naming it (``read_from``, for :func:`read_time_masks`), the
+    append stamp as the first of its key. A view declaring its versions has them registered where it is declared
     (``bitemporal.with_read_columns``); this one declared nothing, so its build adds them, and a
     governed relation of the view exposes them like any column it holds (REQ-039). ``row`` is
     changed in place and returned."""
-    from provisa.mv.bitemporal import describe_read_column, READ_COLUMNS
+    from provisa.mv.bitemporal import describe_read_column, READ_COLUMNS, RECORDED_AT
 
-    held = {c["column_name"] for c in row["columns"]}
-    clock = next(c for c in row["columns"] if c["column_name"] == spec.key[0])
+    held = {c["column_name"]: c for c in row["columns"]}
+    read_from = {
+        name: spec.key[0] if name == RECORDED_AT else spec.valid_column for name in READ_COLUMNS
+    }
     row["columns"] = row["columns"] + [
         {
             "column_name": name,
             "data_type": "timestamp",
-            "visible_to": list(clock.get("visible_to") or []),
+            "visible_to": list(held[read_from[name]].get("visible_to") or []),
             "description": describe_read_column(name),
+            **({} if name == RECORDED_AT else {"read_from": read_from[name]}),
         }
         for name in READ_COLUMNS
-        if name not in held
+        # A time read from an output the view does not register is not registered either.
+        if name not in held and read_from[name] in held
     ]
     return row
+
+
+def read_time_masks(
+    masked: list[tuple[int, str, list[dict], str]],
+    faked: set[tuple[int, str]],
+    tables: "Iterable[dict]",
+) -> list[tuple[int, str, list[dict], str]]:
+    """The masks (as ``masked`` holds them: table id, column, mask list, data type) of the times
+    :func:`with_inherited_read_columns` gave ``tables``: they hold the view's valid time, so a
+    reader it is masked for reads them masked (REQ-1922). A truncation applies as it is; any other
+    mask, and a fake (``faked``: the columns a test environment fakes), is made for the valid
+    time's own values and leaves them completely masked."""
+    lists = {(table_id, column): masks for table_id, column, masks, _type in masked}
+    from provisa.mv.bitemporal import masks_of_time
+
+    out = []
+    for table in tables:
+        for column in table["columns"]:
+            clock = (table["id"], column.get("read_from"))
+            if clock in faked:
+                masks = [{"to": None, "mask": {"type": "constant", "value": None}}]
+            elif clock in lists:
+                masks = masks_of_time(lists[clock])
+            else:
+                continue
+            out.append((table["id"], column["column_name"], masks, column["data_type"]))
+    return out
 
 
 def inherited_spec(view_sql: str, tables: list[dict]) -> BitemporalSpec | None:

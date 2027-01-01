@@ -33,6 +33,7 @@ _EXPORTS = {
     "ENCRYPTED_DIRECTIVE_SDL": "provisa_client.graphql_decrypt",
     "query": "provisa_client.reader",
     "aquery": "provisa_client.reader",
+    "query_to_parquet": "provisa_client.reader",
     "sign_in": "provisa_client.reader",
 }
 
@@ -49,6 +50,7 @@ __all__ = [
     "ENCRYPTED_DIRECTIVE_SDL",
     "query",
     "aquery",
+    "query_to_parquet",
     "sign_in",
 ]
 

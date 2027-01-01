@@ -30,6 +30,7 @@ from provisa.compiler.naming import (
 from provisa.compiler.drifted_columns import DriftedColumns, drifted
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import RegisteredColumns, SubtypeColumns
+from provisa.compiler.object_columns import served_object
 from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
 from graphql import GraphQLEnumType
@@ -278,6 +279,9 @@ def _register_table_in_ctx(
     ctx.pk_columns[t.table_id] = [
         col["column_name"] for col in t.visible_columns if col.get("is_primary_key")
     ]
+    key = {col["column_name"] for col in raw["columns"] if col.get("is_primary_key")}
+    if not key <= set(ctx.pk_columns[t.table_id]):
+        ctx.partial_keys.add(t.table_id)
     ctx.write_ops[t.table_id] = t.write_ops
     if t.write_limit is not None:
         ctx.write_limits[t.table_id] = t.write_limit  # REQ-2272
@@ -333,6 +337,13 @@ def _register_table_in_ctx(
         object_fields = col.get("object_fields")
         if object_fields and isinstance(object_fields, list):
             ctx.gql_json_columns.add((t.table_id, gql))
+            ctx.served_objects[(t.table_id, gql)] = served_object(
+                col, getattr(t, "gql_convention_override", None)
+            )
+        elif phys in (si.gql_object_columns.get(t.table_name) or {}):
+            ctx.served_objects[(t.table_id, phys)] = served_object(
+                col, getattr(t, "gql_convention_override", None)
+            )
 
     for col_name in si.gql_object_columns.get(t.table_name) or {}:
         ctx.gql_json_columns.add((t.table_id, col_name))
@@ -1166,8 +1177,9 @@ def _register_unserved_ends(  # REQ-440, REQ-444, REQ-1132
     domain_alias_map: dict[str, str],
 ) -> None:
     """Every registered relationship from a table the role is served to one it is served no column
-    of, in either direction -- but for one hiding its target, and one reaching a system domain the
-    role does not hold, neither of which the role is described (rights.compute_meta_row_scope)."""
+    of, in either direction -- but for one hiding its target, one hiding its ends (an entity's,
+    generated between two domains: REQ-2281), and one reaching a system domain the role does not
+    hold, none of which the role is described (rights.compute_meta_row_scope)."""
     from provisa.compiler.schema_gen import SchemaInput
 
     assert isinstance(si, SchemaInput)
@@ -1178,6 +1190,9 @@ def _register_unserved_ends(  # REQ-440, REQ-444, REQ-1132
         if len(unserved) != 1 or unserved[0] not in rows:
             continue
         (far_id,) = unserved
+        # Only a generated relationship states it; to this role it is a name nobody made.
+        if rel.get("hide_ends_meta"):
+            continue
         if far_id == rel["target_table_id"] and rel["hide_target_meta"]:
             continue
         far = rows[far_id]
@@ -1201,7 +1216,8 @@ def _register_left_out_fields(  # REQ-2426
     role cannot read its target or its junction (REQ-2426, amended 2026-12-20, EVERY RELATIONSHIP
     IS OPTIONAL, NO ATTRIBUTE): no join is registered for it (_register_relationship_joins), and a
     statement naming it has it left out rather than refused. Named as a served one is
-    (_join_field_name), from the registry rows of the ends the role is not served."""
+    (_join_field_name), from the registry rows of the ends the role is not served. One hiding its
+    ends (REQ-2281) does not exist for a role not served both: its field is an unknown one."""
     from provisa.compiler.schema_gen import SchemaInput
 
     assert isinstance(si, SchemaInput)
@@ -1213,6 +1229,8 @@ def _register_left_out_fields(  # REQ-2426
         via_id = rel.get("via_table_id")
         if tgt_id in table_lookup and junction_read(rel, table_lookup, si.tables, si.role["id"]):
             continue  # followed: _register_relationship_joins registered it
+        if rel.get("hide_ends_meta") and tgt_id not in table_lookup:
+            continue
         if tgt_id not in rows or (via_id and via_id not in rows):
             continue  # an end outside the registry: no table it could reach
         target = rows[tgt_id]

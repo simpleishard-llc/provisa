@@ -134,6 +134,8 @@ pub enum Reads {
     Cached(Cached),
     /// As `Cached`, of a SQL or a Cypher request.
     Encoded(Encoded),
+    /// A Bolt RUN's one statement, whose rows are records.
+    Bolt(Box<crate::bolt::Read>),
 }
 
 /// The role's requests a second (REQ-369): the bucket it is counted in, and its limit.
@@ -164,7 +166,7 @@ impl Served {
         match &self.reads {
             Reads::Fields(fields) => fields.iter().all(|field| field.stats.is_some()),
             Reads::Cached(cached) => cached.stats,
-            Reads::Statement(_) | Reads::Encoded(_) => false,
+            Reads::Statement(_) | Reads::Encoded(_) | Reads::Bolt(_) => false,
         }
     }
 }
@@ -180,6 +182,7 @@ impl Servable for Served {
         match &self.reads {
             Reads::Fields(fields) => fields.iter().any(closed),
             Reads::Statement(statement) => closed(&statement.read),
+            Reads::Bolt(read) => read.closed(),
             Reads::Cached(_) | Reads::Encoded(_) => false,
         }
     }
@@ -429,6 +432,11 @@ impl Adapter {
         if let Some(line) = line {
             locked(&self.log).push(line);
         }
+    }
+
+    /// A RUN is answered here, whose bytes its own front meters.
+    pub(crate) fn count_run(&self) {
+        self.served.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The requests answered here since the start.

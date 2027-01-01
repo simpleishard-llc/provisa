@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Clé phonétique et premier mot",
     "blockSizeLimitLabel": "Taille maximale de bloc",
     "blockSizeLimitHelp": "Un bloc contenant plus de lignes que cette limite n'est jamais comparé ; il est listé dans Context Health pour que sa clé puisse être resserrée.",
+    "hubSizeLimitLabel": "Taille maximale de fusion",
+    "hubSizeLimitHelp": "Les lignes qui fusionneraient en un enregistrement de plus de lignes que cette limite restent séparées et sont listées dans Context Health, où un intendant les libère ou les garde séparées.",
     "blockingKey": {
       "phonetic": "Clé phonétique",
       "first_token": "Premier mot",
@@ -258,12 +260,12 @@
     "pickNoTerm": "Aucun terme ne convient ? Une entité a d'abord besoin d'un terme.",
     "pickCreate": "Créer un terme dans le glossaire",
     "pickCreateNamed": "Créer le terme « {{name}} » dans le glossaire",
-    "linkCount_many": "{{count}} de liens",
-    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
     "goldenRelationships": "Relations créées avec elle :",
     "definitionGenerated": "Générée",
     "textSource": "noms trouvés dans le texte",
     "textSourceOf": "Les noms trouvés dans le texte analysé sont des enregistrements de cette entité : {{type}}.",
-    "textHandling": "Traitement des noms trouvés dans le texte"
+    "textHandling": "Traitement des noms trouvés dans le texte",
+    "linkCount_many": "{{count}} de liens",
+    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines."
   }
 }

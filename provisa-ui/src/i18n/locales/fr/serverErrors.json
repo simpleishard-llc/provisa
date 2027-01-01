@@ -19,7 +19,11 @@
       "system_command_read_only": "'{{name}}' est une commande système : sa définition ne peut pas être modifiée",
       "system_command_not_found": "'{{name}}' n'est pas une commande système",
       "agent_exists": "Un agent, qui est aussi une commande, s'appelle « {{name}} »",
-      "template_column_not_returned": "Commande {{name}} : son modèle {{template}} nécessite la colonne {{column}}, que la commande ne renvoie pas"
+      "template_column_not_returned": "Commande {{name}} : son modèle {{template}} nécessite la colonne {{column}}, que la commande ne renvoie pas",
+      "definition_refused": "Impossible d'enregistrer la commande '{{name}}' : {{reason}}",
+      "procedure_ambiguous": "Commande '{{name}}' : la source a plusieurs routines nommées '{{function}}'. Indiquez les noms des arguments de celle qu'elle appelle.",
+      "procedure_not_listed": "Commande '{{name}}' : la source '{{source}}' ne répertorie aucune procédure stockée '{{function}}' qu'une commande puisse appeler.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "chaque entrée vector_models requiert id, provider et dimensions",
@@ -180,6 +184,7 @@
       "parameter_wrong_type": "Le paramètre {{parameter}} prend une valeur de type {{type}} ; '{{value}}' n'en est pas une.",
       "statement_failed": "L'instruction a échoué dans le serveur ({{kind}}) : {{error}}",
       "view_being_rebuilt": "La vue {{view}} est en cours de reconstruction : elle, ou une vue qu'elle lit, a été redéfinie depuis la construction de ses lignes. Elle pourra être lue une fois cette reconstruction terminée.",
+      "view_not_built": "La vue {{view}} n'a pas encore été construite. Elle pourra être lue une fois sa première construction terminée.",
       "statement_not_served": "Cette instruction n'est pas prise en charge : seules le sont une requête, une écriture de données (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) et les tables temporaires propres à la session."
     },
     "discovery": {
@@ -219,10 +224,10 @@
       "defined_table_range_invalid": "La plage de temps {{range}} n'est pas un nombre suivi de s, m, h ou d, par exemple 1h.",
       "defined_table_engine_reads_live": "Ce moteur lit {{source_type}} avec son propre connecteur, qui n'a pas de tables définies. Choisissez la table dans la liste.",
       "defined_table_registered": "La table {{table}} de cette source est déjà enregistrée.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Choisissez la table à laquelle correspond au moins un système.",
       "mdm_rule_stale": "La table ou son entité a changé depuis cette suggestion : {{what}} n'y est plus. Relancez la découverte.",
-      "mdm_sql_refused": "Le SQL est illisible : {{reason}}"
+      "mdm_sql_refused": "Le SQL est illisible : {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "La requête au modèle a échoué : {{reason}}",
@@ -269,7 +274,8 @@
       "no_plain_list": "Aucune opération de la source '{{source_id}}' sans paramètre obligatoire ne renvoie les lignes de '{{operation}}' ; sa table reste donc activée",
       "plain_list_unregistered": "'{{operation}}' de la source '{{source_id}}' renvoie les lignes de sa liste {{lists}} ; enregistrez d'abord cette liste comme table",
       "table_has_dependents": "La table '{{table}}' de la fonction '{{name}}' est encore référencée par d'autres objets ; supprimez d'abord ces références",
-      "statement_failed": "La commande '{{name}}' a échoué : {{error}}"
+      "statement_failed": "La commande '{{name}}' a échoué : {{error}}",
+      "procedure_not_committed": "La commande '{{name}}' n'a pas été validée : {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Échec de l'introspection : {{error}}",
@@ -361,7 +367,8 @@
       "catalog_view_refused": "{{view}} est une vue de catalogue du domaine meta et ne peut pas être lue dans une même instruction avec une table d'une source de données : lisez-les en deux instructions.",
       "engine_starting": "Le moteur de requêtes {{engine}} est encore en cours de démarrage et cette requête en a besoin. Réessayez sous peu.",
       "function_unsupported": "{{function}}() n'a pas d'équivalent sur {{dialect}}.",
-      "audit_unavailable": "La requête n'a pas été exécutée : son enregistrement d'audit n'a pas pu être sauvegardé, et ce déploiement n'exécute aucune requête sans lui. Réessayez sous peu."
+      "audit_unavailable": "La requête n'a pas été exécutée : son enregistrement d'audit n'a pas pu être sauvegardé, et ce déploiement n'exécute aucune requête sans lui. Réessayez sous peu.",
+      "freshness_unknown": "On ne sait pas si {{table}} est à jour : {{reason}}"
     },
     "replication": {
       "answer_not_json": "La réponse lue pour la réplique de {{table}} n'est pas du JSON valide : [{{content_type}}] {{cause}} (dans les {{kib}} Kio précédant l'octet {{before_byte}} de la réponse).",
@@ -634,17 +641,18 @@
       "log_not_attached": "Le journal n'a pas été rattaché à la source {{source}} : {{reason}}",
       "log_attached": "Le journal de {{logs_source}} appartient désormais à la source {{source}}",
       "table_is_a_sources_log": "La table '{{name}}' est le journal de la source {{source}} : désactivez le journal dans cette source",
+      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
+      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue.",
       "trigger_agent_required": "Déclencheur {{trigger}} : un déclencheur d'agent nomme l'agent qu'il démarre",
       "trigger_table_unread": "Déclencheur {{trigger}} : il porte sur {{table}}, que votre rôle {{role}} ne lit pas. Un déclencheur d'agent agit en votre nom, il doit donc porter sur une table que vous lisez",
-      "view_calls_agent": "Non enregistré : la vue {{view}} appelle l'agent {{agent}}, et une vue n'appelle aucun agent. Interrogez l'agent dans l'instruction qui lit la vue.",
-      "view_pivot_refused": "La vue '{{view}}' n'a pas été enregistrée. {{reason}}",
+      "materialize_view_required": "Matérialiser la vue {{view}} exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit : {{domains}}",
+      "metric_rewrites_materialized": "Modifier la métrique {{metric}} changerait la requête des vues matérialisées {{views}}, ce qui exige le droit 'materialize_view' dans chaque domaine auquel elles appartiennent ou qu'elles lisent.",
       "view_sql_from_entity": "Le SQL de la vue '{{view}}' est généré à partir de l'entité '{{entity}}' : modifiez l'entité ou créez votre propre vue qui la lit",
       "view_sql_from_entities": "Le SQL de la vue '{{view}}' est généré à partir des entités de l'organisation : modifiez l'entité ou créez votre propre vue qui la lit",
       "view_sql_from_library": "Le SQL de la vue '{{view}}' est généré à partir de la bibliothèque de référence : modifiez ses documents ou créez votre propre vue qui la lit",
       "view_sql_from_metrics": "Le SQL de la vue '{{view}}' est généré à partir de ses métriques : modifiez-les, changez les métriques et dimensions qui la composent ou créez votre propre vue qui la lit",
       "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter",
-      "materialize_view_required": "Matérialiser la vue {{view}} exige le droit 'materialize_view' dans chaque domaine auquel elle appartient ou qu'elle lit : {{domains}}",
-      "metric_rewrites_materialized": "Modifier la métrique {{metric}} changerait la requête des vues matérialisées {{views}}, ce qui exige le droit 'materialize_view' dans chaque domaine auquel elles appartiennent ou qu'elles lisent."
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",
@@ -658,7 +666,8 @@
       "unknown_mode": "mode de sécurité « {{mode}} » inconnu",
       "data_residency_refused": "La région de {{object}} ne peut pas être définie : l'autorisation data_residency ne couvre pas {{value}} ; une autorisation data_residency qui l'inclut le permet",
       "data_residency_missing": "La région de {{object}} ne peut pas être définie : aucune autorisation data_residency de l'appelant ne couvre {{value}} ; une autorisation data_residency qui l'inclut le permet",
-      "withdraw_residency_refused": "{{object}} ne peut pas être retiré : aucune autorisation data_residency de l'appelant ne couvre {{value}}, où il est conservé ; une autorisation data_residency qui l'inclut le permet"
+      "withdraw_residency_refused": "{{object}} ne peut pas être retiré : aucune autorisation data_residency de l'appelant ne couvre {{value}}, où il est conservé ; une autorisation data_residency qui l'inclut le permet",
+      "session_value_refused": "une valeur de session contient un caractère qu'aucune instruction ne peut contenir"
     },
     "settings": {
       "auth_required": "{{field}} ne peut pas être modifié tant que l'authentification n'est pas configurée.",
@@ -770,11 +779,12 @@
       "undefined_variable_property": "{{clause}} lit {{variable}}, que rien dans l'instruction ne lie : une variable est liée par un motif MATCH, WITH, UNWIND ou CALL. Liées ici : {{bound}}. Vouliez-vous dire {{suggestion}} ? {{owner}} est liée à :{{label}}, qui a une propriété {{variable}}.",
       "undefined_variable_properties": "{{clause}} lit {{variable}}, que rien dans l'instruction ne lie : une variable est liée par un motif MATCH, WITH, UNWIND ou CALL. Liées ici : {{bound}}. Vouliez-vous dire {{suggestions}} ? Chacune est liée à un libellé ayant une propriété {{variable}}.",
       "non_finite_number": "La réponse contient un nombre que JSON ne peut pas représenter : {{column}} vaut {{value}}.",
-      "nested_too_deep": "La requête est trop profondément imbriquée pour que ce moteur la planifie. Chaque saut d'un chemin ajoute un niveau : donnez au chemin une limite de sauts, ou une limite plus basse.",
-      "too_many_stages": "La requête comporte plus d'étapes que ce moteur n'en exécute en une requête. Chaque saut d'un chemin ajoute des étapes : donnez au chemin une limite de sauts plus basse ou nommez moins de types de relation.",
       "try_cast_needs_postgres_16": "toInteger, toFloat et toBoolean d'une valeur qui peut ne pas se convertir nécessitent PostgreSQL 16 ou ultérieur sur ce moteur.",
       "relationship_unread": "Une relation n’a pas pu être lue, ses arêtes ne sont donc pas affichées : {{statement}} : {{reason}}",
-      "_modelPartKept": "Les données du modèle écrites par cette instruction avant son échec sont conservées ; ce qu'elle a écrit dans la session de graphe est annulé."
+      "_modelPartKept": "Les données du modèle écrites par cette instruction avant son échec sont conservées ; ce qu'elle a écrit dans la session de graphe est annulé.",
+      "nested_too_deep": "La requête est trop profondément imbriquée pour que ce moteur la planifie. Chaque saut d'un chemin ajoute un niveau : donnez au chemin une limite de sauts, ou une limite plus basse.",
+      "too_many_stages": "La requête comporte plus d'étapes que ce moteur n'en exécute en une requête. Chaque saut d'un chemin ajoute des étapes : donnez au chemin une limite de sauts plus basse ou nommez moins de types de relation.",
+      "relationship_kept_in_session": "La relation {{type}} n'a été conservée que dans la session : {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Votre droit d'approuver des relations n'atteint aucun domaine concerné par cette demande ({{domains}})",
@@ -1172,7 +1182,10 @@
       "mdm_mapping_withdrawn": "{{table}} est marquée comme correspondance MDM et a été retirée. Rétablissez-la ou enlevez la marque.",
       "unknown_text_type": "{{type}} n'est pas un type de nom trouvé dans le texte.",
       "text_type_keyed": "L'entité {{entity}} possède une clé : seule sa source de référence y ajoute des lignes.",
-      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}."
+      "text_type_taken": "Les noms de type {{type}} trouvés dans le texte sont déjà des enregistrements de l'entité {{entity}}.",
+      "bad_hub_size_limit": "Une taille maximale de fusion est un nombre entier d'au moins 2 lignes, pas {{limit}}.",
+      "bad_held_decision": "Une fusion retenue est libérée ou gardée séparée, pas {{decision}}.",
+      "held_not_found": "{{entity}} n'a pas de fusion retenue {{key}} dont vous puissiez décider."
     },
     "channel": {
       "already_invited": "{{invitee}} a déjà une invitation à #{{channel}}",
@@ -1215,28 +1228,28 @@
     "agents": {
       "database_unavailable": "Le plan de contrôle est injoignable",
       "not_found": "Aucun agent nommé {{name}}",
+      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
+      "name_taken": "Non enregistré : {{reason}}",
       "invalid": "L'agent n'est pas valide : {{reason}}",
       "unknown_reference": "L'agent nomme un élément ({{kind}}) qui n'existe pas : {{names}}",
       "change_not_permitted": "Cela modifierait l'agent {{name}} : il faut {{right}} dans {{domains}}",
       "setting_refused": "Le paramètre {{setting}} n'a pas été enregistré : {{reason}}",
-      "no_chat_page": "L'agent {{name}} n'a pas de page de chat",
-      "approval_empty": "Dites avec vos propres mots ce qu'il peut faire sans demander",
-      "no_question": "Aucune question de ce type ne vous attend ici",
-      "question_names_no_change": "Cette question ne demande aucune modification",
-      "question_withheld": "L'objet de cette question n'est pas montré à votre rôle : elle ne peut donc pas être exécutée ici",
-      "site_not_listed": "L'agent {{name}} ne peut pas être intégré dans {{site}} : ses propriétaires indiquent les sites où il peut être intégré",
-      "name_taken": "Non enregistré : {{reason}}",
+      "no_widget": "La page de {{name}} n'a pas de bloc {{at}}",
+      "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
+      "value_refused": "Une valeur de la page a été refusée : {{reason}}",
+      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}",
       "no_page": "L'agent {{name}} n'a pas de page : il est appelé comme une commande",
       "uses_itself": "Non enregistré : l'agent s'utiliserait lui-même : {{circle}}",
       "in_use": "Non supprimé : {{reason}}",
       "call_refused": "L'agent {{name}} : {{reason}}",
       "call_failed": "L'agent {{name}} n'a donné aucune réponse : {{reason}}",
       "called_per_row": "L'agent {{name}} est interrogé une fois, jamais une fois par ligne : appelez-le seul ou dans FROM, avec des valeurs et sans colonne",
-      "no_widget": "La page de {{name}} n'a pas de bloc {{at}}",
-      "no_source": "Le bloc {{at}} de la page de {{name}} ne lit aucune ligne d'une source propre",
-      "value_refused": "Une valeur de la page a été refusée : {{reason}}",
-      "widget_refused": "Les données de ce widget ont été refusées : {{reason}}",
+      "site_not_listed": "L'agent {{name}} ne peut pas être intégré dans {{site}} : ses propriétaires indiquent les sites où il peut être intégré",
       "plan_not_fixed": "Le plan ne peut pas être fixé : {{reason}}",
+      "approval_empty": "Dites avec vos propres mots ce qu'il peut faire sans demander",
+      "no_question": "Aucune question de ce type ne vous attend ici",
+      "question_names_no_change": "Cette question ne demande aucune modification",
+      "question_withheld": "L'objet de cette question n'est pas montré à votre rôle : elle ne peut donc pas être exécutée ici",
       "command_outside_domains": "Non enregistré : la commande {{command}} se trouve dans le domaine {{domain}}, qui ne fait pas partie des domaines de l'agent. Ajoutez {{domain}} sous Autres domaines ou retirez la commande."
     },
     "improvement_request": {

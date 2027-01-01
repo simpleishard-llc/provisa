@@ -239,11 +239,14 @@ def _nodes_column(
     ColumnRef, the alias the table is read under and the reads joined to it, the tables it
     reads), or None when ``nodes`` is not selected. One statement: the rows are never read again
     beside it, nor joined back to the groups (REQ-196)."""
+    from provisa.compiler.object_columns import is_object_column
+    from provisa.transpiler.object_lists import object_or_items
     from provisa.compiler.sql_selection import (
         empty_list_if_none,
         grouped_read,
         holds_decimals,
         json_member,
+        object_fields,
     )
 
     assert field_node.selection_set is not None
@@ -301,6 +304,26 @@ def _nodes_column(
             joins.append(read_join)
             built.text.add(key)
             pairs.append(key_value(key, json_expr))
+        elif node_sel.selection_set and is_object_column(
+            ctx, table.type_name, table.table_id, sel_name
+        ):
+            # An object column: the fields selected inside it, or inside each item of a list. Its
+            # whole value only where the engine has no form of a list and the role is served it all.
+            phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
+            held = _col(ctx.written(table.table_id, phys), root_alias)
+            served = ctx.served_objects.get((table.table_id, sel_name))
+            inside = object_or_items(
+                sel_name,
+                held,
+                object_fields(
+                    node_sel.selection_set.selections, served.stored if served is not None else None
+                ),
+                json_member(ctx, table, phys, held.copy())
+                if served is not None and served.whole
+                else None,
+            )
+            built.checked = True
+            pairs.append(key_value(key, inside))
         else:
             phys = ctx.exposed_to_physical.get((table.table_id, sel_name), sel_name)
             value = json_member(
