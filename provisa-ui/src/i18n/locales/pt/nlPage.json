@@ -69,6 +69,8 @@
     "howSentTerms_other": "As definições de {{count}} termos",
     "howSentPassages_one": "{{count}} trecho da biblioteca de referência",
     "howSentPassages_many": "{{count}} de trechos da biblioteca de referência",
-    "howSentPassages_other": "{{count}} trechos da biblioteca de referência"
+    "howSentPassages_other": "{{count}} trechos da biblioteca de referência",
+    "leftOut": "Colunas não mostradas: {{columns}}",
+    "leftOutOf": "{{table}} ({{columns}})"
   }
 }

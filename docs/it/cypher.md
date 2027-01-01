@@ -1,221 +1,291 @@
-# Supporto query Cypher {: #cypher-query-support }
+# Cypher sui vostri dati relazionali {: #cypher-over-your-relational-data }
 
-Provisa traduce un sottoinsieme di openCypher in SQL tramite il modulo `provisa/cypher/`. Le query vengono analizzate da un parser custom recursive-descent (nessuna libreria Cypher esterna), risolte contro il modello, ed emesse come SQL, poi instradate al motore di esecuzione target.
+**Le vostre tabelle sono già un grafo.** Una riga è un nodo. Una chiave esterna o una tabella di giunzione è una relazione. Provisa vi permette di interrogarle con Cypher dove si trovano, senza nulla da copiare e nessun database a grafo da caricare.
 
-## Funzionalità implementate {: #implemented-features }
+```cypher
+MATCH (c:Customer)-[:PLACED]->(o:Order)
+WHERE o.total > 1000
+RETURN c.name, count(o) AS orders
+ORDER BY orders DESC
+```
+
+## Come le tabelle diventano un grafo {: #how-tables-become-a-graph }
+
+| Nel vostro modello | In Cypher |
+|---|---|
+| Tabella | Label |
+| Riga | Nodo |
+| Colonna | Proprietà del nodo |
+| Chiave esterna valorizzata | Una relazione senza proprietà |
+| Riga di giunzione | Una relazione |
+| Le altre colonne della giunzione | Proprietà della relazione |
+| La colonna di tipo della giunzione, se ne ha una | Il tipo di quella relazione |
+
+Vedete solo ciò che il vostro ruolo può vedere. Regole di riga e maschere si applicano a una query Cypher come all'SQL, e una relazione verso una tabella che il vostro ruolo non può leggere non corrisponde a nulla.
+
+In lettura, una chiave esterna funziona esattamente come una tabella di giunzione. Contiene meno: ogni riga punta al massimo a un'altra riga, e il collegamento non ha proprietà.
+
+## Usate ciò che conoscete {: #use-what-you-know }
+
+Provisa supera 3.570 dei 3.880 casi della suite di test standard di openCypher e non ne fallisce nessuno. Gli altri 310 sono saltati di proposito, e la [pagina di conformità](conformance/cypher.md) dà il motivo di ciascuno.
+
+Neo4j Browser e i driver di Neo4j si connettono [tramite Bolt](#connect). Queste librerie sono comprese:
+
+- **Algoritmi per grafi.** 22 della libreria Graph Data Science di Neo4j si eseguono con i loro nomi Neo4j, tra cui PageRank e Louvain. Vedere [Analisi dei grafi](#graph-analytics).
+- **APOC.** Avete le chiamate che si usano comunemente per consultare uno schema, seguire percorsi e lavorare con testo, elenchi e date. [L'insieme APOC fornito da Provisa](commands.md#the-apoc-set-provisa-ships) le nomina una per una.
+
+Alcune cose differiscono da Neo4j. Una label che il modello non ha viene rifiutata, così un errore di battitura non può passare per una risposta vuota. Gli orari sono conservati al microsecondo.
+
+---
+
+## Connettersi {: #connect }
+
+Cypher raggiunge i vostri dati in tre modi, tutti sotto la stessa governance.
+
+**HTTP.** Inviate `POST /data/cypher` con un corpo JSON: `{"query": "...", "variables": {...}}`. Una lettura restituisce righe tipizzate, e una scrittura restituisce `affected_rows` con i conteggi di ciò che ha creato, impostato ed eliminato. Nodi, relazioni e percorsi in un `RETURN` tornano come JSON:
+
+| Valore | Campi |
+|---|---|
+| Nodo | `id`, `label`, `tableLabel`, `properties` |
+| Relazione | `identity`, `start`, `end`, `type`, `properties`, `startNode`, `endNode` |
+| Percorso | `nodes`, `edges` |
+
+**Bolt.** Neo4j Browser, Bloom e i driver Bolt si connettono a Provisa come a un server Neo4j. Impostate `PROVISA_BOLT_PORT` su un valore diverso da zero per avviarlo; è disattivato per impostazione predefinita. Per TLS, impostate `PROVISA_BOLT_CERT` e `PROVISA_BOLT_KEY`.
+
+Connettetevi con `bolt://` o `neo4j://`, oppure con `bolt+s://` o `neo4j+s://` su TLS. Un driver `neo4j://` chiede quali server usare, e Provisa risponde con l'indirizzo a cui il driver si è connesso, quindi funziona un proxy o una porta di container mappata. A un client che non invia alcun indirizzo vengono dati `PROVISA_HOSTNAME` (`server.hostname`) e la porta Bolt. Se non è impostato, la richiesta fallisce e nomina l'impostazione.
+
+Accedete a Bolt con il vostro utente Provisa, e il database che scegliete è il vostro ruolo. `SHOW DATABASES` elenca `provisa_<role>`, che contiene i vostri domini di business, e `provisa_ops_<role>`, che aggiunge i domini di sistema. Passate dall'uno all'altro con `:use`.
+
+**Arrow Flight.** Flight invia il risultato come record batch Arrow. Usatelo per portare un grande risultato in un data frame o in un file. Vedere [Esportare grandi risultati Cypher con Arrow Flight](cypher-over-flight.md).
+
+Su HTTP e Bolt, un comando registrato è una procedura: `CALL command(args) YIELD col1, col2`. Gli argomenti posizionali riempiono in ordine gli argomenti dichiarati del comando. Vedere [Comandi](commands.md).
+
+---
+
+## Leggere {: #read }
 
 ### Clausole {: #clauses }
 
-| Clausola | Stato | Note |
-| -------- | -------- | ------- |
-| `MATCH (n:Label)` | ✓ | Pattern nodo con etichette, variabili, proprietà inline |
-| `OPTIONAL MATCH` | ✓ | Emette LEFT JOIN |
-| `WHERE` | ✓ | Supporto completo di espressioni; applicato dopo MATCH |
-| `RETURN` | ✓ | Star, accesso proprietà, espressioni, alias |
-| `RETURN DISTINCT` | ✓ | Emette SELECT DISTINCT |
-| `WITH` | ✓ | Emette una CTE nominata (`_w0`, `_w1`, …); supporta `WITH … WHERE` |
-| `ORDER BY` | ✓ | ASC / DESC |
-| `SKIP` / `LIMIT` | ✓ | Mappa a SQL OFFSET / LIMIT |
-| `UNION` / `UNION ALL` | ✓ | Union ricorsiva tra sotto-AST |
-| `CALL { … }` | ✓ | Decomposizione della subquery call top-level via `cypher_calls_to_sql_list` |
-| `CALL { WITH x … }` | ✓ | Subquery correlata → `CROSS JOIN LATERAL`; vedi §CALL correlata |
-| `CALL db.labels()` | ✓ | Restituisce le etichette dei nodi dal modello; nessuna traduzione SQL |
-| `CALL db.relationshipTypes()` | ✓ | Restituisce i tipi di relazione dal modello |
-| `CALL db.propertyKeys()` | ✓ | Restituisce tutti i nomi delle chiavi di proprietà su tutti i tipi nodo |
-| `UNWIND` | ✓ | Espansione array-a-righe; il primo elemento diventa FROM, i successivi diventano CROSS JOIN UNNEST |
-
-### Pattern Match {: #match-patterns }
-
-| Pattern | Stato | Note |
-| --------- | -------- | ------- |
-| `(n)` (nodo senza etichetta) | ✓ | UNION ALL su tutti i tipi conosciuti |
-| `(n:Label)` | ✓ | Mappa alla tabella registrata per quel tipo GraphQL |
-| `(n:Label {prop: val})` | ✓ | Filtro proprietà inline diventa WHERE |
-| `(a)-[:TYPE]->(b)` | ✓ | Diretto, singolo hop |
-| `(a)<-[:TYPE]-(b)` | ✓ | Attraversamento all'indietro; colonne di join invertite |
-| `(a)-[]->(b)` | ✓ | Qualsiasi relazione diretta a→b; UNION ALL se più tipi corrispondono |
-| `(a)-[]-(b)` | ✓ | Bidirezionale; si espande a UNION ALL di tutte le relazioni forward e backward |
-| `(a)-[:TYPE*..N]->(b)` | ✓ | Lunghezza variabile con limite superiore; CTE ricorsiva per self-referenziale, JOIN piatto altrimenti |
-| `(a)-[:TYPE*]->(b)`, `[*n..]` | ✓ | Lunghezza variabile senza limite superiore; percorre fino alla profondità massima (vedi sotto) |
-| `(a)-[]->(b)-[]->(c)` | ✓ | JOIN concatenati multi-hop |
-| `(n:DomainLabel)` | ✓ | Etichetta di dominio → subquery UNION ALL su tutti i tipi nel dominio |
-| `(n:A\|B)` | ✓ | Alternanza di etichette → dominio ad-hoc iniettato nella mappa etichette; UNION ALL sui tipi corrispondenti |
-| `shortestPath(…)` | ✓ | JOIN piatto per endpoint eterogenei; CTE WITH RECURSIVE per stesso-tipo/self-referenziale |
-| `allShortestPaths(…)` | ✓ | Come shortestPath senza LIMIT 1 |
-
-### Espressioni e predicati {: #expressions-and-predicates }
-
-| Funzionalità | Stato | Mapping SQL |
-| --------- | -------- | ------------ |
-| Accesso proprietà `n.prop` | ✓ | `n."prop"` |
-| Parametri `$name` | ✓ | Posizionale `$N` |
-| Parametri legacy `{name}` | ✓ | Normalizzato a `$name` al momento del parsing |
-| Confronto `=`, `<>`, `<`, `>`, `<=`, `>=` | ✓ | Diretto |
-| `AND`, `OR`, `NOT` | ✓ | Diretto |
-| `IS NULL` / `IS NOT NULL` | ✓ | Diretto |
-| `IN [list]` | ✓ | SQL IN; sintassi a parentesi quadre `[...]` di Cypher riscritta come `(...)` |
-| `STARTS WITH` | ✓ | `starts_with(col, val)` |
-| `ENDS WITH` | ✓ | `col LIKE CONCAT('%', val)` |
-| `CONTAINS` | ✓ | `strpos(col, val) > 0` |
-| `=~` regex | ✓ | `regexp_like(col, pattern)` |
-| `exists(n.prop)` | ✓ | `(n.prop) IS NOT NULL` |
-| `EXISTS { MATCH … }` | ✓ | Subquery correlata `EXISTS (SELECT 1 FROM …)` |
-| `COUNT { MATCH … }` | ✓ | Subquery correlata `(SELECT count(*) FROM …)` |
-| `COLLECT { MATCH … RETURN x }` | ✓ | Subquery correlata `ARRAY(SELECT x FROM …)` |
-| `id(n)` | ✓ | L'id intero permanente del nodo: quello che Bolt invia per esso e che una procedura GDS restituisce come `nodeId`. Due nodi non hanno mai lo stesso, qualunque sia la loro etichetta. La chiave è una proprietà (`n._id`). `elementId(n)` è lo stesso id come testo |
-| `labels(n)` | ✓ | `ARRAY['Label']` |
-| `keys(n)` | ✓ | `ARRAY['prop1', 'prop2', …]` |
-| `type(r)` | ✓ | Risolto a tempo di compilazione a un literal stringa `'REL_TYPE'`; nessuna colonna runtime |
-| `length(p)` | ✓ | `_t.hops` per path CTE ricorsivi; `1` per path JOIN piatto |
-| `CASE WHEN … THEN … ELSE … END` | ✓ | Diretto (forme searched e simple) |
-| GROUP BY implicito | ✓ | Gli elementi RETURN non aggregati diventano chiavi GROUP BY quando un elemento qualsiasi ha un aggregato |
-
-### Proiezioni map {: #map-projections }
-
-| Sintassi | Mapping SQL |
-| -------- | ------------ |
-| `n { .prop1, .prop2 }` | `MAP(ARRAY['prop1','prop2'], ARRAY[n."prop1",n."prop2"])` |
-| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])`, espanso dallo schema |
-| `n { .*, extra: expr }` | Tutte le proprietà dello schema più chiave nominata; MAP combinata |
-| `n { key: expr }` | `MAP(ARRAY['key'], ARRAY[expr])` |
-
-**Proprietà oggetto.** Una colonna che contiene un oggetto dichiarato (l'oggetto incorporato di un tipo GraphQL remoto, o qualsiasi colonna registrata con campi oggetto) è una proprietà mappa: `RETURN n.address` la restituisce come mappa, in qualunque forma la restituisca il motore, e il nodo `n` la porta tra le sue proprietà. Un campo GraphQL remoto che punta a un tipo registrato, un oggetto o una lista, non è una proprietà; si raggiunge attraverso la sua relazione.
-
-### Funzioni di aggregazione {: #aggregation-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `count(*)`, `count(x)` | diretto |
-| `count(DISTINCT x)` | `count(DISTINCT x)` |
-| `collect(x)` | `array_agg(x)` |
-| `avg`, `sum`, `min`, `max` | diretto |
-| `stDev(x)` | `stddev_samp(x)` |
-| `stDevP(x)` | `stddev_pop(x)` |
-| `percentileCont(x, p)` | `approx_percentile(x, p)` |
-| `percentileDisc(x, p)` | `approx_percentile(x, p)` |
-
-### Funzioni stringa {: #string-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toLower(x)` | `lower(x)` |
-| `toUpper(x)` | `upper(x)` |
-| `ltrim(x)`, `rtrim(x)`, `trim(x)` | diretto |
-| `replace(x, a, b)` | diretto |
-| `reverse(x)` | diretto |
-| `split(x, d)` | diretto |
-| `left(x, n)` | `left(x, n)` |
-| `right(x, n)` | `right(x, n)` |
-| `substring(x, start, len)` | `substr(x, start+1, len)` (indice 0→1) |
-| `size(string)` | `char_length(string)` |
-| `size(list)` | `cardinality(list)` |
-
-### Funzioni di conversione tipo {: #type-conversion-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `toString(x)` | `CAST(x AS VARCHAR)` |
-| `toInteger(x)` | `TRY_CAST(x AS BIGINT)` |
-| `toFloat(x)` | `TRY_CAST(x AS DOUBLE)` |
-| `toBoolean(x)` | `TRY_CAST(x AS BOOLEAN)` |
-| `toStringOrNull`, `toIntegerOrNull`, `toFloatOrNull`, `toBooleanOrNull` | varianti `TRY_CAST` |
-
-### Funzioni matematiche {: #math-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `log(x)` | `ln(x)` (logaritmo naturale) |
-| `log2(x)` | `log2(x)` |
-| `range(start, end)` | `sequence(start, end)` |
-| `abs`, `sqrt`, `ceil`, `floor`, `round`, `sign` | passate direttamente |
-
-### Funzioni lista {: #list-functions }
-
-| Cypher | SQL |
-| -------- | ----- |
-| `head(list)` | `element_at(list, 1)` |
-| `last(list)` | `element_at(list, -1)` |
-| `tail(list)` | `slice(list, 2, cardinality(list))` |
-| `isEmpty(list)` | `cardinality(list) = 0` |
-
-### List Comprehension {: #list-comprehensions }
-
-| Sintassi | Mapping SQL |
-| -------- | ------------ |
-| `[x IN list \| f(x)]` | `transform(list, x -> f(x))` |
-| `[x IN list WHERE p(x)]` | `filter(list, x -> p(x))` |
-| `[x IN list WHERE p(x) \| f(x)]` | `transform(filter(list, x -> p(x)), x -> f(x))` |
-| `any(x IN list WHERE p(x))` | `any_match(list, x -> p(x))` |
-| `all(x IN list WHERE p(x))` | `all_match(list, x -> p(x))` |
-| `none(x IN list WHERE p(x))` | `none_match(list, x -> p(x))` |
-| `single(x IN list WHERE p(x))` | `cardinality(filter(list, x -> p(x))) = 1` |
-| `reduce(acc = init, x IN list \| expr)` | `reduce(list, init, (acc, x) -> expr, acc -> acc)` |
-
-### Pattern Comprehension {: #pattern-comprehensions }
-
-| Sintassi | Mapping SQL |
-| -------- | ------------ |
-| `[(a)-[:R]->(b) \| b.prop]` | `ARRAY(SELECT b."prop" FROM ... WHERE a.fk = b.pk)` |
-| `[(a)-[]->(b:Label) \| b.prop]` | tipo inferito dal modello; stessa forma subquery ARRAY |
-
-### Subquery CALL correlate {: #correlated-call-subqueries }
-
-`CALL { WITH x MATCH (x)-[:R]->(n) RETURN n.prop AS alias }` si traduce in `CROSS JOIN LATERAL (SELECT n."prop" AS alias FROM ... WHERE x."pk" = n."fk")`. Regole:
-
-- La variabile di scope esterno (`x`) deve comparire in `WITH`
-- Sono supportate più variabili importate (`WITH a, b`)
-- La prima relazione nel MATCH interno la cui sorgente è una variabile lateral-bound determina il `FROM` interno e la condizione di join
-- I blocchi `CALL { ... }` top-level non correlati (senza `WITH`) sono gestiti da `cypher_calls_to_sql_list`
-
----
-
-## Scritture {: #writes }
-
-Cypher supporta tre pattern di scrittura tramite l'endpoint `/data/cypher`, eseguiti da `provisa/cypher/write_translator.py`.
-
-| Cypher | SQL |
+| Clausola | Note |
 |---|---|
-| `CREATE (n:Label {props})` | `INSERT INTO catalog.schema.table (cols) VALUES (vals)` |
-| `MATCH (n:Label) WHERE … DELETE n` | `DELETE FROM catalog.schema.table WHERE …` |
-| `MATCH (n:Label) WHERE … SET n.prop = val, …` | `UPDATE catalog.schema.table SET col = val, … WHERE …` |
+| `MATCH`, `OPTIONAL MATCH` | Pattern di nodi e relazioni con label, variabili e proprietà inline |
+| `WHERE` | Dopo `MATCH`, `OPTIONAL MATCH` o `WITH` |
+| `RETURN`, `RETURN DISTINCT` | `*`, proprietà, espressioni e alias |
+| `WITH` | Porta valori alla parte successiva della query, con i propri `WHERE`, `ORDER BY`, `SKIP` e `LIMIT` |
+| `ORDER BY`, `SKIP`, `LIMIT` | `ASC` o `DESC` |
+| `UNION`, `UNION ALL` | |
+| `UNWIND` | Trasforma un elenco in righe |
+| `CALL { … }` | Una subquery. Iniziatela con `WITH x` per usare una variabile della query esterna, e viene eseguita una volta per ogni riga |
+| `CALL db.labels()`, `db.relationshipTypes()`, `db.propertyKeys()` | Che cosa contiene il grafo del vostro ruolo |
 
-I nomi delle proprietà mappano a colonne tramite lo strip del prefisso di dominio e la risoluzione degli alias; i valori scalari Cypher vengono convertiti al tipo della colonna target. Il corpo della risposta porta un conteggio `affected_rows`.
+### Pattern {: #patterns }
 
-La proprietà di un nodo è il nome pubblicato della sua colonna: l'alias della colonna quando ne ha uno, altrimenti il nome secondo la convenzione di denominazione, il nome con cui la leggono GraphQL e SQL, in `MATCH`, `RETURN`, `CREATE`, `SET` e `MERGE` allo stesso modo.
+| Pattern | Corrisponde a |
+|---|---|
+| `(n)` | Ogni nodo che il vostro ruolo può vedere |
+| `(n:Label)`, `(n:Domain:Label)` | Le righe di una tabella. Aggiungete il dominio quando due domini condividono un nome di tabella |
+| `(n:Domain)` | Le righe di ogni tabella di un dominio |
+| `(n:A\|B)` | I nodi con l'una o l'altra label |
+| `(n:Label {prop: value})` | I nodi con quel valore di proprietà |
+| `(a)-[:TYPE]->(b)`, `(a)<-[:TYPE]-(b)` | Una relazione, nella direzione indicata dalla freccia |
+| `(a)-[r]->(b)`, `(a)-[r]-(b)` | Una relazione di qualsiasi tipo, in una direzione o in entrambe |
+| `(a)-[:TYPE*1..5]->(b)` | Un percorso da una a cinque relazioni |
+| `(a)-[:TYPE*]->(b)`, `[*2..]` | Un percorso senza limite superiore, fino alla profondità massima (vedere [Limiti](#limits)) |
+| `shortestPath(…)`, `allShortestPaths(…)` | Per ogni coppia di estremi, un percorso più breve, o tutti quelli di quella lunghezza (vedere [Limiti](#limits)). Entrambi gli estremi richiedono una label |
 
-Un nome che non è proprietà dell'etichetta è null ovunque venga letto (`WHERE`, `RETURN`, `ORDER BY`, qualsiasi espressione), come lo è una proprietà mancante in Neo4j. Una colonna che l'etichetta non pubblica (una colonna oggetto governata) o che il ruolo non può vedere si legge allo stesso modo, come null senza alcun segno che esista. Una scrittura non è mai silenziosa. `CREATE` o `SET` di un tale nome viene rifiutato con `<Label> has no property <name>`.
+Potete verificare una label in un'espressione con `n:Label` o `n IS :Label`.
 
-Ogni nodo ha una proprietà predefinita, `_id`, che è la sua chiave. È il valore della colonna chiave, oppure, per una chiave composta, l'identità del nodo, `Label|v1|v2` (ogni colonna chiave nell'ordine della chiave, con un `|` o `\` in un valore preceduto da un `\`). `_id` funziona in `WHERE`, `RETURN` e `ORDER BY`, e ogni nodo del modello restituito lo porta tra le sue proprietà. Un nodo creato da una sessione grafo non ha una chiave scritta da un'istruzione. Viene restituito con le proprietà che gli sono state date (`CREATE (:X {prop: 42})` restituisce `(:X {prop: 42})`), e il suo `_id` è l'handle proprio della sessione su di esso. Dove la colonna `_id` di una sorgente è la chiave, come lo è per una collection MongoDB, la proprietà predefinita legge lo stesso valore.
+### Espressioni {: #expressions }
 
-Regole:
+La grammatica delle espressioni è quella di openCypher. Potete usare parametri (`$name`, e il più vecchio `{name}`), aritmetica, confronti, `IN`, `STARTS WITH`, `ENDS WITH`, `CONTAINS`, `=~` per le espressioni regolari, `IS NULL`, `CASE`, e `AND`, `OR`, `XOR` e `NOT`. Elenchi e mappe si possono scrivere, indicizzare e suddividere in porzioni.
 
-- L'etichetta deve risolvere esattamente a una tabella registrata. Etichette ambigue o sconosciute sono errori bloccanti; nessun matching fuzzy. Non è possibile creare nuove etichette o tipi tramite Cypher.
-- Ogni scrittura è vincolata alle restrizioni di scrittura della tabella target: il ruolo ha bisogno del diritto `write` e di un'autorizzazione per l'operazione, e le colonne scritte devono essere nell'autorizzazione. Un ruolo che non le ha viene rifiutato a tempo di compilazione.
-- Il connettore dell'origine sottostante deve supportare DML. Le origini di sola lettura (federate via Trino, Iceberg senza connettore Delta) rifiutano le scritture a tempo di traduzione.
-- Una relazione basata su una chiave esterna o su colonne di una delle sue tabelle terminali è in sola lettura. Scriverne una viene rifiutato indicandola per nome.
-- Una relazione basata su una tabella di giunzione registrata è scrivibile come arco. `CREATE (a)-[:TYPE]->(b)` inserisce la riga di giunzione quando entrambe le estremità sono già associate nell'istruzione; `DELETE` di un tale arco elimina quella riga; `SET` delle sue proprietà la aggiorna. La scrittura è governata esattamente come qualsiasi altra scrittura sulla tabella di giunzione: si applicano restrizioni di scrittura, regole di riga, maschere e l'ammissione del ruolo. Un tipo di relazione che il modello non registra, o registrato tra etichette diverse dai due nodi che unisce, viene rifiutato per nome. Entrambi i nodi terminali devono essere associati nella stessa istruzione; la scrittura di una relazione non crea mai i suoi nodi terminali.
-- Le scritture passano attraverso l'intera pipeline di scrittura: iniezione RLS e hook post-mutation (invalidazione della cache di risposta, marcatura stale delle viste materializzate, eventi di modifica Kafka, ricarica hot-table).
-- `MERGE` viene riscritto in MATCH poi CREATE con le stesse regole di scrittura sopra. È una scrittura governata del modello quando l'etichetta del risultato nomina esattamente una tabella del modello, ed effimera altrimenti.
-- `DETACH DELETE` di un nodo del modello è governato quando la sua etichetta nomina esattamente una tabella del modello e ogni relazione che stacca è una riga di giunzione registrata. Una relazione a chiave esterna non può essere staccata e viene rifiutata per nome.
-- `REMOVE n:Label` toglie un'etichetta di sessione da un nodo. `REMOVE` delle proprietà di un nodo del modello viene rifiutato.
+| Forma | Esempio |
+|---|---|
+| Subquery | `EXISTS { MATCH … }`, `COUNT { MATCH … }`, `COLLECT { MATCH … RETURN x }` |
+| Proiezione di mappa | `n { .name, .* , extra: expr }` |
+| Comprensione di lista | `[x IN list WHERE x > 1 \| x * 2]` |
+| Comprensione di pattern | `[(a)-[:R]->(b) \| b.name]` |
+| Quantificatori | `any`, `all`, `none`, `single`, come in `any(x IN list WHERE x > 1)` |
+| Riduzione | `reduce(total = 0, x IN list \| total + x)` |
+
+Un `RETURN` o un `WITH` che contiene un aggregato raggruppa in base agli altri suoi elementi.
+
+### Funzioni {: #functions }
+
+| Genere | Funzioni |
+|---|---|
+| Aggregato | `count`, `sum`, `avg`, `min`, `max`, `collect`, `stDev`, `stDevP`, `percentileCont`, `percentileDisc` |
+| Grafo | `id`, `elementId`, `labels`, `type`, `keys`, `properties`, `nodes`, `relationships`, `startNode`, `endNode`, `length` |
+| Elenco | `size`, `head`, `last`, `tail`, `range`, `reverse`, `isEmpty`, `toStringList`, `toIntegerList`, `toFloatList`, `toBooleanList` |
+| Stringa | `toLower`, `toUpper`, `trim`, `ltrim`, `rtrim`, `btrim`, `left`, `right`, `substring`, `replace`, `reverse`, `split`, `size`, `normalize` |
+| Conversione | `toString`, `toInteger`, `toFloat`, `toBoolean`, ciascuna con una forma `OrNull`, e `valueType` |
+| Matematica | `abs`, `ceil`, `floor`, `round`, `sign`, `sqrt`, `exp`, `log`, `log10`, `log2`, `rand`, `isNaN`, `e`, `pi` e le funzioni trigonometriche |
+| Data e ora | `date`, `datetime`, `localdatetime`, `time`, `localtime`, `duration`, `timestamp`, `date.truncate` e le sue affini, `duration.between`, `duration.inMonths`, `duration.inDays`, `duration.inSeconds`, `datetime.fromEpoch`, `datetime.fromEpochMillis` |
+| Altre | `coalesce`, `nullIf`, `exists`, `point`, `randomUUID` |
+
+`log` è il logaritmo naturale. `substring` conta da 0. Una funzione che Cypher non ha viene rifiutata, anche quando il motore sottostante ne ha una con quel nome.
+
+### Nomi e chiavi {: #names-and-keys }
+
+La proprietà di un nodo è il nome pubblicato della sua colonna: l'alias quando la colonna ne ha uno, altrimenti il nome con cui la leggono GraphQL e SQL. Lo stesso nome funziona in ogni clausola.
+
+Leggere un nome che non è una proprietà della label dà null, come in Neo4j. Una colonna che il vostro ruolo non può vedere si legge allo stesso modo, senza alcun segno che esista. Scriverne una viene rifiutato con `<Label> has no property <name>`.
+
+Ogni nodo ha una proprietà integrata, `_id`, che è la sua chiave. Per una chiave composta è l'identità del nodo, `Label|v1|v2`, con ogni colonna della chiave nell'ordine della chiave e ogni `|` o `\` in un valore preceduto da un `\`. Potete usare `_id` in `WHERE`, `RETURN` e `ORDER BY`.
+
+`id(n)` è un'altra cosa: un intero permanente che nessun altro nodo condivide, qualunque sia la sua label. Bolt invia lo stesso numero, e un algoritmo per grafi lo risponde come `nodeId`. `elementId(n)` è quell'id come testo.
+
+Una colonna che contiene un oggetto è una mappa, quindi `RETURN n.address` vi dà una mappa. Un campo GraphQL che punta a un tipo registrato è una relazione, e lo si raggiunge seguendola.
+
+### Cercare nel testo {: #search-text }
+
+Si può cercare in una label per testo quando la sua tabella ha colonne taggate `natural_language` che il vostro ruolo legge non mascherate. `SHOW INDEXES` elenca ogni indice per nome. Un indice di nodi è la label con il suo dominio, uniti da `_`, poi `_fulltext`; le relazioni di una giunzione ne hanno uno chiamato `<TYPE>_rel_fulltext`.
+
+```cypher
+CALL db.index.fulltext.queryNodes('SalesAnalytics_Orders_fulltext', '+late delivery', {limit: 10})
+YIELD node, score
+RETURN node, score
+```
+
+La stringa di ricerca si scrive come la scrive Lucene: `+` richiede una parola e `-` ne esclude una. Le righe sono classificate per significato oltre che per parola chiave, le migliori per prime. `db.index.fulltext.queryRelationships` fa lo stesso per le relazioni e produce `relationship` e `score`. Entrambe accettano `skip` e `limit`.
 
 ---
 
-## Accesso al protocollo {: #protocol-access }
+## Scrivere {: #write }
 
-Cypher raggiunge la stessa pipeline governata su due trasporti:
+Una scrittura Cypher va in uno di due posti. Le modifiche alle righe del vostro modello vengono salvate nell'origine. Tutto il resto è tenuto nella vostra [sessione grafo](#graph-session), dove solo voi lo vedete.
 
-- **HTTP.** `POST /data/cypher` con un corpo JSON (`{"query": "...", "variables": {...}}`). Restituisce righe tipizzate, o `affected_rows` per le scritture. Le variabili grafo nella clausola `RETURN` vengono serializzate come JSON: i nodi portano `id`, `label`, `tableLabel`, e `properties`; gli archi portano `identity`, `start`, `end`, `type`, `properties`, `startNode`, e `endNode`; i path portano `nodes`, `edges`, e `length`/`hops`. I comandi registrati sono anche invocabili qui via `CALL fn(args) YIELD col1, col2`, e gli argomenti posizionali mappano ai nomi degli argomenti dichiarati del comando in ordine.
-- **Bolt.** Un server protocollo binario compatibile Neo4j (codec PackStream, framing chunked) che permette a Neo4j Browser, Bloom, e driver Bolt di eseguire Cypher sul grafo federato. Si avvia quando `PROVISA_BOLT_PORT` è impostato a un valore diverso da zero ed è disabilitato per default; imposta `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` per TLS. L'autenticazione Bolt mappa il principal a un utente e il database a un ruolo: `SHOW DATABASES` elenca una voce per ogni coppia (vista × ruolo), nominata `provisa_<role>` (domini business) o `provisa_ops_<role>` (con domini system/meta/ops); `:use` seleziona il ruolo e la vista attivi. Le relazioni ricevono ID interi durevoli tramite una tabella `rel_ids`, rispecchiando il design di `node_ids`. I comandi registrati sono invocabili con `CALL command(args)`, e gli argomenti posizionali mappano ai nomi degli argomenti dichiarati in ordine; le procedure `CALL dbms.*` / `CALL db.*` hanno la precedenza.
+| Scrivete | Dove va |
+|---|---|
+| `CREATE (n:Customer {name: 'Ada'})`, una label che nomina una tabella | Una nuova riga nell'origine |
+| `CREATE (n:Note {text: 'call back'})`, una label che il modello non ha | La vostra sessione |
+| `SET n.name = 'Ada'`, una colonna della tabella del nodo | L'origine |
+| `SET n.score = 7`, una proprietà che la tabella non ha | La vostra sessione, tenuta accanto al nodo |
+| `SET n:Vip` | La vostra sessione, come tag sul nodo |
+| `CREATE (a)-[:TYPE]->(b)`, un tipo memorizzato in una tabella di giunzione, tra due nodi del modello | Una nuova riga di giunzione |
+| `CREATE (a)-[:NOTED]->(b)`, un tipo che il modello non ha | La vostra sessione |
 
-### Graph Analytics {: #graph-analytics }
+Una stessa istruzione può fare entrambe le cose. In `CREATE (c:Customer {name: 'Ada'})-[:HAS_NOTE]->(:Note {text: 'new'})`, il cliente è una riga nell'origine e il resto rimane nella vostra sessione.
+
+### Scrivere nelle vostre tabelle {: #write-to-your-tables }
+
+```cypher
+CREATE (n:Customer {name: 'Ada', region: 'East'}) RETURN n
+
+MATCH (n:Customer) WHERE n.region = 'East' SET n.tier = 'gold'
+
+MATCH (n:Customer {name: 'Ada'}) DELETE n
+
+MATCH (c:Customer {name: 'Ada'}), (p:Product) WHERE p.sku IN ['A1', 'A2']
+CREATE (c)-[:FAVOURITE {since: 2026}]->(p)
+```
+
+Servono il diritto `write` e un'autorizzazione per l'operazione che copra le colonne che scrivete. Regole di riga e maschere si applicano come a qualsiasi altra scrittura, e l'origine deve accettare scritture: una di sola lettura le rifiuta.
+
+Relazioni ed eliminazioni hanno regole proprie:
+
+- Una relazione memorizzata in una tabella di giunzione può essere creata, modificata ed eliminata. La scrittura va alla riga di giunzione ed è governata come una scrittura in quella tabella.
+- Una relazione che viene da una chiave esterna può solo essere letta. Per modificarla, impostate la colonna chiave sul nodo che la contiene.
+- `DETACH DELETE` elimina la riga e le righe di giunzione che la collegano ad altre. Viene rifiutato quando il nodo ha una relazione che viene da una chiave esterna, così nessun'altra riga resta a puntare al nulla.
+- Il `REMOVE` di una colonna viene rifiutato. Usate `SET n.column = null`.
+
+Una scrittura svuota anche le risposte in cache che rende obsolete, aggiorna le repliche e le hot table che dipendono dalla riga, e invia gli eventi di modifica della tabella.
+
+### MERGE
+
+`MERGE` cerca il pattern e lo crea quando nulla corrisponde. `ON CREATE SET` e `ON MATCH SET` vengono eseguiti nel caso che ciascuno nomina.
+
+```cypher
+MERGE (c:Customer {email: 'ada@example.com'})
+ON CREATE SET c.name = 'Ada'
+ON MATCH SET c.tier = 'gold'
+```
+
+La ricerca e la creazione sono due passi. Se due persone eseguono lo stesso `MERGE` nello stesso momento, entrambe possono non trovare nulla ed entrambe possono creare una riga. Mettete un vincolo di unicità sulla colonna nell'origine quando questo conta.
+
+---
+
+## Sessione grafo {: #graph-session }
+
+Avete una sola sessione grafo, condivisa dalle vostre connessioni Bolt, dalle vostre richieste HTTP e dalle vostre chiamate MCP. Nodi, relazioni, label e proprietà che vi aggiungete sono visibili solo a voi. Li leggete accanto ai dati del vostro modello nella stessa query, e l'origine non li vede mai.
+
+### Creare nodi {: #create-nodes }
+
+Date a un nodo qualsiasi label che il modello non ha, più label o nessuna:
+
+```cypher
+CREATE (:Note {text: 'follow up tomorrow'})
+CREATE (:Note:Urgent {text: 'call today'})
+CREATE ({text: 'no label at all'})
+```
+
+Anche un nodo con due label del modello è solo vostro, perché nessuna riga può appartenere a due tabelle. Il nome di un dominio non può essere usato da solo come label. I domini sono chiusi, quindi nulla in una sessione può passare per dati governati.
+
+### Creare relazioni {: #create-relationships }
+
+Una relazione nella vostra sessione può avere qualsiasi tipo e può unire due nodi qualsiasi, vostri o del modello:
+
+```cypher
+MATCH (c:Customer {id: 42})
+CREATE (c)-[:HAS_NOTE]->(:Note {text: 'call back'})
+```
+
+Poi leggete attraverso entrambi:
+
+```cypher
+MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
+```
+
+Il cliente viene letto con le regole di riga e le maschere del vostro ruolo, come sempre.
+
+### Impostare label e proprietà {: #set-labels-and-properties }
+
+`SET n:Label` aggiunge una label a qualsiasi nodo. Su un nodo del modello è un tag nella vostra sessione, e `labels(n)` la elenca dopo quelle del modello. `REMOVE n:Label` la toglie.
+
+Una proprietà che la tabella non ha è tenuta nella vostra sessione accanto al nodo. Ogni istruzione successiva la legge. Sui vostri nodi e sulle vostre relazioni potete anche sostituire tutte le proprietà con `SET n = {…}` o aggiungerne diverse con `SET n += {…}`.
+
+### Eliminare {: #delete }
+
+`DELETE` rimuove i vostri nodi e le vostre relazioni. Un nodo che ha ancora relazioni viene rifiutato, come in Neo4j; `DETACH DELETE` le rimuove insieme al nodo. Potete eliminare più cose in una volta: `DETACH DELETE n, r`.
+
+Se un'istruzione fallisce, ciò che ha scritto nella vostra sessione viene annullato. Una riga che aveva già salvato in un'origine resta salvata, e l'errore lo dice.
+
+### Indicizzare ciò che aggiungete {: #index-what-you-add }
+
+Una sessione grande si legge più velocemente con un indice:
+
+```cypher
+CREATE INDEX note_day IF NOT EXISTS FOR (n:Note) ON (n.day)
+```
+
+`FOR ()-[r:HAS_NOTE]-() ON (r.day)` indicizza una proprietà di relazione. `SHOW INDEXES` elenca gli indici della sessione e `DROP INDEX note_day` ne rimuove uno. Questi indici sono per le vostre label e i vostri tipi. Una label del modello viene rifiutata, perché i suoi indici appartengono all'origine.
+
+### Conservarla, salvarla o svuotarla {: #keep-it-save-it-or-clear-it }
+
+La vostra sessione viene conservata per `temp_tables.graph_session_retention_days` dopo l'ultimo utilizzo. Termina prima se la svuotate o se i vostri diritti cambiano.
+
+Potete salvarla come script Cypher ed eseguirlo in seguito per ricostruirla. La pagina Cypher ha un pulsante per ciascuna operazione, accanto all'elenco di ciò che contiene la sessione. Su HTTP:
+
+| Richiesta | Che cosa fa |
+|---|---|
+| `GET /data/cypher/session` | Elenca le label e i tipi di relazione che avete, con i loro conteggi |
+| `GET /data/cypher/session/script` | Restituisce le istruzioni che hanno costruito la sessione, con i parametri compilati |
+| `DELETE /data/cypher/session` | La svuota |
+
+Un client MCP può svuotarla con uno strumento. Bolt non ha una procedura per farlo.
+
+Le tabelle temporanee SQL sono a parte: ciascuna appartiene alla propria connessione.
+
+---
+
+## Analisi dei grafi {: #graph-analytics }
 
 Gli algoritmi sui grafi si eseguono con le procedure della libreria Graph Data Science di Neo4j, chiamate con `CALL` via HTTP o Bolt con i loro nomi Neo4j. Proiettate un grafo con nome, eseguite un algoritmo su di esso e poi ricollegate la risposta ai vostri nodi.
 
 | Procedura | Cosa fa |
 | --- | --- |
 | [`gds.graph.project.cypher`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project-cypher-legacy/) | Proietta un grafo da due query Cypher: una restituisce l'`id` di ogni nodo, l'altra il `source` e il `target` di ogni relazione |
-| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Proietta tutti i nodi delle label indicate e le relazioni dei tipi indicati tra di essi. Scrivete la label con il suo dominio, come in `'PetStore:Pets'` |
+| [`gds.graph.project`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-creation/graph-project/) | Proietta tutti i nodi delle label indicate e le relazioni dei tipi indicati tra di essi. Scrivete una label del modello con il suo dominio, come in `'PetStore:Pets'`. Funzionano anche le label e i tipi della vostra sessione grafo, da soli o accanto a quelli del modello, e `'*'` prende tutto |
 | [`gds.graph.list`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-list/) | Elenca i vostri grafi proiettati |
 | [`gds.graph.drop`](https://neo4j.com/docs/graph-data-science/current/management-ops/graph-drop/) | Rimuove un grafo proiettato |
 | [`gds.pageRank`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Assegna a ogni nodo un punteggio in base alle relazioni che portano a esso |
@@ -243,12 +313,11 @@ Gli algoritmi sui grafi si eseguono con le procedure della libreria Graph Data S
 | [`apoc.path.spanningTree`](https://neo4j.com/docs/apoc/current/overview/apoc.path/apoc.path.spanningTree/) | Dà un percorso verso ogni nodo che un nodo iniziale raggiunge, scelto per tipo di relazione, etichetta e profondità |
 | [`apoc.algo.dijkstra`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.dijkstra/) | Trova il percorso meno costoso tra due nodi, in base a una proprietà di relazione indicata |
 | [`apoc.algo.allSimplePaths`](https://neo4j.com/docs/apoc/current/overview/apoc.algo/apoc.algo.allSimplePaths/) | Dà ogni percorso tra due nodi che non visita alcun nodo due volte, fino alla lunghezza indicata |
-| [`gds.pageRank.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/page-rank/) | Esegue `gds.pageRank` e imposta il punteggio di ogni nodo come proprietà del nodo, nella vostra sessione grafo |
-| [`gds.wcc.write`](https://neo4j.com/docs/graph-data-science/current/algorithms/wcc/) | Esegue `gds.wcc` e imposta la componente di ogni nodo come proprietà del nodo, nella vostra sessione grafo |
+| `gds.<algorithm>.write` | Esegue uno degli algoritmi da `gds.pageRank` a `gds.kcore` e imposta il risultato di ogni nodo come proprietà del nodo, nella vostra sessione grafo. `gds.pageRank.write` e `gds.louvain.write` sono due di essi |
 | `gds.util.asNode` | Restituisce il nodo a cui corrisponde un `nodeId` |
 | `gds.util.asNodes` | Restituisce i nodi a cui corrisponde una lista di valori `nodeId`, nell'ordine della lista |
 
-Ogni algoritmo ha queste tre modalità. `gds.pageRank.stream` restituisce una riga per nodo, `gds.pageRank.stats` restituisce un riepilogo dell'esecuzione e `gds.pageRank.mutate` imposta il risultato come proprietà nel grafo proiettato. `gds.pageRank` e `gds.wcc` ne hanno una quarta: `gds.pageRank.write` e `gds.wcc.write` impostano il risultato come proprietà sui nodi stessi, nella vostra [sessione grafo](#graph-session). `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` e `gds.spanningTree` funzionano solo su relazioni non orientate, come in Neo4j: proiettatele con `gds.graph.project` e `{orientation: 'UNDIRECTED'}`. Una procedura GDS che non è nella tabella viene rifiutata per nome.
+Ogni algoritmo ha queste tre modalità. `gds.pageRank.stream` restituisce una riga per nodo, `gds.pageRank.stats` restituisce un riepilogo dell'esecuzione e `gds.pageRank.mutate` imposta il risultato come proprietà nel grafo proiettato. Gli algoritmi da `gds.pageRank` a `gds.kcore`, che restituiscono un valore per ogni nodo, ne hanno una quarta: `write`, come in `gds.pageRank.write`, imposta il risultato come proprietà sui nodi stessi, nella vostra [sessione grafo](#graph-session). Restituisce le colonne di `mutate`, con `writeMillis` al posto di `mutateMillis`. `gds.leiden`, `gds.triangleCount`, `gds.localClusteringCoefficient`, `gds.kcore` e `gds.spanningTree` funzionano solo su relazioni non orientate, come in Neo4j: proiettatele con `gds.graph.project` e `{orientation: 'UNDIRECTED'}`. Una procedura GDS che non è nella tabella viene rifiutata.
 
 Le procedure di similarità e di percorso se ne discostano in quattro punti. `gds.shortestPath.dijkstra` e `gds.dfs` non hanno la modalità `stats`, e `gds.allShortestPaths` ha solo `stream`. Il loro `mutate` aggiunge relazioni al grafo proiettato, del tipo indicato da `mutateRelationshipType`. `gds.knn` confronta proprietà di nodo impostate da un `mutate` precedente, perché una proiezione non ne contiene altre. Ogni relazione conta come una distanza di 1. Le tre procedure `apoc` non hanno bisogno di una proiezione: seguono le relazioni che il vostro ruolo può vedere.
 
@@ -308,106 +377,26 @@ Una proiezione viene letta con il vostro ruolo, quindi contiene solo i nodi e le
 
 ---
 
-## Sessione grafo {: #graph-session }
+## Limiti {: #limits }
 
-Ogni principal ha una sessione grafo, condivisa dalle sue connessioni Bolt, dalle richieste Cypher HTTP e dalle chiamate MCP. All'interno di quella sessione potete creare nodi e relazioni che esistono solo nella sessione, visibili solo a quel principal, e leggerli accanto ai dati governati del modello nella stessa query.
+**Un percorso illimitato si ferma alla profondità massima.** Un pattern senza limite superiore (`[*]`, `[*2..]` o uno `shortestPath` illimitato) percorre fino a 1.000 relazioni per impostazione predefinita. Nessun percorso usa due volte la stessa relazione, quindi sulla maggior parte dei dati il cammino termina molto prima. Uno che raggiunge il massimo e potrebbe proseguire fallisce con `variable-length path exceeded the maximum depth 1000`; non ricevete mai una risposta tagliata in silenzio. Scrivete un limite superiore, come `[*..10]`, quando sapete quanto sono profondi i vostri dati.
 
-### Creare nodi effimeri {: #creating-ephemeral-nodes }
+Un operatore imposta il massimo con `server.limits.graph_depth_limit`, o con la variabile d'ambiente `PROVISA_GRAPH_DEPTH_LIMIT`. Ha effetto dalla query successiva, e i percorsi di proprietà SPARQL lo condividono.
 
-Un `CREATE` che nomina un'etichetta che il modello non registra produce un nodo effimero. Le etichette seguono la stessa convenzione `Domain:Table` dei nodi del modello, con un dominio riservato, `Session`:
-
-```cypher
-CREATE (:Session:Note {text: 'follow up tomorrow'})
-CREATE (:Note {text: 'draft'})           -- resolves to Session:Note
+```yaml
+server:
+  limits:
+    graph_depth_limit: 200
 ```
 
-La prima etichetta libera in un `CREATE` diventa la tabella di archiviazione del nodo nel dominio di sessione. Ogni ulteriore etichetta è un tag: va in una tabella di sessione `node_labels` così che `MATCH (n:Tag)` trovi il nodo e `labels(n)` ne elenchi tutte le etichette. Un `CREATE` che nomina un'etichetta di dominio viene rifiutato per nome; i nodi di sessione non entrano mai in un dominio governato.
+**Un percorso più breve è il più breve contenuto nei vostri dati.** Per ogni coppia di estremi, `shortestPath` dà un percorso con il minor numero di relazioni e `allShortestPaths` dà ogni percorso di quella lunghezza. Un limite inferiore (`[*2..5]`) o un `WHERE` sul percorso (`length(p) >= 2`) viene soddisfatto per primo, e la risposta è il percorso più breve che lo soddisfa. Tra due label viene esplorata ogni strada del vostro modello entro il limite di salti, quindi due coppie possono essere unite da tipi di relazione diversi. Due relazioni tra gli stessi nodi sono due percorsi: `allShortestPaths` restituisce una riga per ciascuna.
 
-Un `CREATE` che nomina esattamente una tabella del modello e nessuna etichetta libera è una scrittura governata del modello, come prima.
+**La ricerca di un percorso più breve ha un limite di dimensione.** Un'istruzione può contenere 180 letture, e una ricerca tra due label che ne richiede di più arriva solo fino ai salti che queste raggiungono. Se potesse ancora esistere un percorso più lungo, la query fallisce con `variable-length path exceeded the maximum depth N`, dove N è il numero di salti esplorati. Una query che non può segnalarlo, come una con `ORDER BY` o una ricerca dentro `CALL { }`, viene rifiutata prima dell'esecuzione. Scrivete un limite di salti (`[*..4]`) o nominate i tipi di relazione per cercare di meno.
 
-### Creare relazioni effimere {: #creating-ephemeral-relationships }
+**Un percorso più breve tra due label richiede chiavi non mascherate.** La ricerca unisce ogni salto al successivo tramite le chiavi primarie dei nodi. Un ruolo che legge mascherata una di quelle chiavi viene rifiutato con `V005`, tranne quando il modello ha una sola strada tra le due label e questa dà a ogni coppia al massimo un percorso.
 
-Una relazione effimera può portare qualsiasi nome di tipo. Quando il suo nome di tipo corrisponde a un tipo di giunzione registrato ed entrambi i nodi terminali sono nodi del modello associati, è una scrittura governata sulla giunzione (vedi §Scritture). Ogni altra relazione, con un'estremità effimera o un tipo che il modello non registra, ha ambito di sessione.
+**`shortestPath` va in `MATCH`.** Scrivete `MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person)) RETURN length(p)`. Non può essere chiamato dentro `RETURN` o `WHERE`.
 
-```cypher
-MATCH (c:Customer {id: 42})
-CREATE (n:Note {text: 'call back'})
-CREATE (c)-[:HAS_NOTE]->(n)
-```
+**Una relazione da chiave esterna non ha proprietà.** `r.since` su una di esse è null. Registrate una tabella di giunzione quando il collegamento stesso ha qualcosa da dire. Le sue altre colonne diventano le proprietà della relazione, e un `WHERE` su una di esse restringe le relazioni da seguire.
 
-La riga `Customer` è governata; `Note` e `HAS_NOTE` sono solo di sessione.
-
-### Leggere i dati di sessione accanto a quelli governati {: #reading-session-data-beside-governed-data }
-
-Un `MATCH` su un'etichetta con corrispondenze di sessione si espande per includerle accanto alle righe del modello, sotto la governance del ruolo. Le etichette senza corrispondenze di sessione vengono compilate esattamente come prima, e nulla cambia per una sessione che non contiene oggetti effimeri.
-
-```cypher
-MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
-```
-
-Se la sessione contiene nodi `Note`, questo restituisce i clienti del modello uniti alle loro note di sessione. Le righe governate `Customer` vengono lette sotto le regole di riga e le maschere del ruolo come sempre.
-
-`labels(n)` su un nodo del modello restituisce il suo `Domain:Table` più gli eventuali tag di sessione aggiunti con `SET n:Tag`. Su un nodo effimero restituisce le etichette che gli ha dato il `CREATE`.
-
-### Aggiungere e rimuovere etichette su nodi esistenti {: #adding-and-removing-labels-on-live-nodes }
-
-`SET n:Label` aggiunge un'etichetta a qualsiasi nodo della sessione. Su un nodo del modello registra un tag di sessione; il modello stesso non cambia. `REMOVE n:Label` rimuove un tag di sessione da un nodo del modello, o qualsiasi etichetta da un nodo effimero. Le scritture di etichette sui nodi del modello terminano con la sessione.
-
-### Ambito della sessione {: #session-scope }
-
-La sessione appartiene al principal su ogni superficie: Bolt, Cypher HTTP e MCP. Viene memorizzata per principal e conservata per `temp_tables.graph_session_retention_days` dopo l'ultimo uso. Termina quando il principal la cancella, quando i diritti del principal cambiano, o quando la conservazione scade.
-
-Una tabella temporanea SQL appartiene alla propria connessione e non fa parte della sessione grafo; solo la sessione grafo è condivisa tra le connessioni di un principal.
-
-### Cancellare la sessione {: #clearing-the-session }
-
-Cancellate la sessione dalla pagina Cypher (`DELETE /data/cypher/session`) o tramite lo strumento MCP. Bolt non ha una procedura per farlo.
-
----
-
-## Limitazioni {: #limitations }
-
-### Vincoli di design {: #design-constraints }
-
-1. **Clausole di scrittura supportate:**
-   - `CREATE`
-   - `MATCH … SET`
-   - `MATCH … DELETE`
-   - `MERGE`
-   - `DETACH DELETE`
-
-   Ciascuna viene eseguita come scrittura governata su tabella. `MERGE` esegue MATCH poi CREATE con le stesse regole di scrittura. `DETACH DELETE` è governato quando il nodo ha un target esatto nel modello e ogni relazione staccata è una giunzione registrata. `REMOVE n:Label` rimuove un'etichetta di sessione; `REMOVE` delle proprietà di un nodo del modello viene rifiutato. Le procedure APOC non sono supportate.
-
-2. **Le proprietà di relazione esistono solo sugli archi basati su una giunzione.** Un arco dichiarato su una coppia di colonne di chiave esterna esiste solo come metadato di join nel modello e non memorizza attributi, quindi `WHERE r.since > 2020` o `RETURN r.weight` non hanno senso su di esso. Un arco dichiarato su una tabella ponte invece li porta. Le colonne restanti della tabella associativa sono le proprietà della relazione, e `RETURN r` le restituisce. Un `WHERE` su una di esse viene compilato come predicato sull'alias della giunzione, quindi restringe l'attraversamento stesso invece di filtrare righe già assemblate. La tabella ponte viene tolta dal lato nodi dello schema del grafo, perché qui è un arco e ovunque altrove una tabella.
-
-3. **L'attraversamento bidirezionale** `(a)-[]-(b)` viene riscritto come UNION ALL in avanti e all'indietro di ogni relazione orientata corrispondente nel modello. Ogni relazione del modello ha una direzione, e la sintassi bidirezionale è zucchero che si espande in entrambe. I rami aggiuntivi vengono emessi al livello più esterno della query. Un pattern MATCH successivo nella stessa query non viene duplicato tra i rami, il che limita i pattern bidirezionali in una query con più clausole MATCH.
-
-4. **Un percorso senza limite si ferma alla profondità massima.** Un pattern a lunghezza variabile senza limite superiore (`[*]`, `[*2..]`, o uno `shortestPath` illimitato) percorre fino alla profondità massima, 1000 hop per impostazione predefinita. Un percorso non prende mai la stessa relazione due volte, quindi su un grafo finito termina da solo. Il limite è una rete di sicurezza. Un percorso che lo raggiunge e potrebbe proseguire fallisce con `variable-length path exceeded the maximum depth 1000`; non ottenete mai una risposta troncata in silenzio. Scrivete un limite superiore (`[*..10]`) quando sapete quanto è profondo il dato.
-
-   Il massimo è l'impostazione dell'operatore `server.limits.graph_depth_limit` (variabile d'ambiente `PROVISA_GRAPH_DEPTH_LIMIT`). Ha effetto dalla query successiva, e i property path di SPARQL la condividono.
-
-   ```yaml
-   server:
-     limits:
-       graph_depth_limit: 200
-   ```
-
-### Note sul comportamento {: #behaviour-notes }
-
-5. **`shortestPath` su path non self-referenziali usa un JOIN piatto senza ordinamento per hop.** Quando i tipi di partenza e di arrivo differiscono e lo schema non ha relazioni self-referenziali, il traduttore emette una catena di JOIN piatta lungo il path di schema più breve. Quel percorso di codice non traccia gli hop, quindi non emette `ORDER BY hops`. Il risultato è il path di schema strutturalmente più breve. Può differire dal path più breve attraverso i dati su più righe.
-
-6. **Path schema multipli producono `UNION ALL`.** Quando due path schema con lo stesso numero di hop collegano gli stessi tipi di inizio e fine (es. `Person -[WORKS_AT]-> Company` e `Person -[MANAGES]-> Company`), entrambi vengono emessi come rami `UNION ALL`. La deduplicazione delle righe che compaiono in entrambi i rami non viene eseguita.
-
-7. **Un `RelationshipMapping` per ogni combinazione coppia sorgente→target e rel\_type.** Se due campi GraphQL sullo stesso tipo sorgente producono la stessa stringa `rel_type` (dopo l'uppercasing) verso lo stesso tipo target, la seconda registrazione sovrascrive la prima in `CypherLabelMap.relationships`. La chiave di relazione include i nomi dei tipi sorgente e target, quindi coppie sorgente/target distinte con lo stesso nome di tipo ottengono ciascuna la propria voce e non ne sono influenzate.
-
-8. **Le CTE della clausola `WITH` sono nominate `_w0`, `_w1`, …** I nomi vengono assegnati posizionalmente all'interno di una singola chiamata di traduzione. Comporre più query tradotte (es. in un batch) può produrre nomi CTE in collisione se vengono concatenate in modo ingenuo.
-
-### Copertura di espressioni e pattern {: #expression-and-pattern-coverage }
-
-Le espressioni Cypher vengono analizzate in un AST e abbassate nodo-a-nodo a SQL (`provisa/cypher/expr_parser.py`, `provisa/gql/expr_visitor.py`). La grammatica segue la torre di precedenza `oC_Expression` di openCypher. Supportati: literal, parametri, accesso proprietà, `n.prop`, indice e slice, aritmetica (`+ - * / % ^`), confronto, `IN`, `STARTS WITH` / `ENDS WITH` / `CONTAINS` / `=~`, `IS [NOT] NULL`, booleani `AND` / `OR` / `XOR` / `NOT`, `CASE`, literal lista e map, list e pattern comprehension (incluso il binding di path `p = (…)`), proiezione map, `reduce`, i quantificatori `all` / `any` / `none` / `single`, subquery esistenziali, e chiamate a funzione.
-
-9. **Le etichette sono fisse; non è possibile creare tipi oggetto tramite Cypher.** Un'etichetta si risolve in un dominio noto, un tipo oggetto noto o un `domain:object_type` qualificato, l'insieme chiuso definito dallo schema registrato. Cypher non introduce mai una nuova etichetta o un nuovo tipo. Potete creare istanze solo di tipi già definiti in una sorgente dati scrivibile: `CREATE` scrive righe in una tale tabella (vedi §Writes) e non può definire una nuova etichetta o un nuovo tipo. Entrambe le forme di etichetta sono accettate e indicano lo stesso test, la postfissa `n:Label` e la estesa `n IS :Label` (con la negazione `n IS NOT :Label`). Un'etichetta qualificata si scrive `n:domain:object_type`.
-
-10. **`shortestPath` e `allShortestPaths` funzionano solo dentro `MATCH`.** In un pattern (`MATCH p = shortestPath((a:Person)-[:KNOWS*..5]->(b:Person))`) si traducono in una CTE `WITH RECURSIVE` e richiedono nodi sorgente e destinazione con etichetta. Non sono supportati in posizione di espressione, per esempio `RETURN shortestPath((a)-[*]->(b))` o `WHERE length(shortestPath((a)-[*]->(b))) < 5`. La riscrittura ricorsiva parte dalla clausola `MATCH`, e non c'è una sottoquery correlata che possa portarla.
-
-11. **List comprehension, `REDUCE`, e quantificatori operano su valori lista; le pattern comprehension attraversano.** `reduce(...)`, `all/any/none/single(...)` e la list comprehension `[x IN list | …]` lavorano su un'espressione lista e si riducono alle funzioni lista di ordine superiore del motore. Da sole non percorrono il grafo. La **pattern** comprehension `[(a)-[:R]->(b) WHERE p | e]` invece attraversa: il suo pattern di grafo viene trattato come sottoquery correlata, quindi la sua sorgente è un attraversamento. Per alimentare le forme lista con risultati di attraversamento, usate `nodes(p)` / `relationships(p)` / `collect(...)`, oppure direttamente una pattern comprehension.
+**Label e tipi non possono essere calcolati.** Un pattern come `(n:$label)` viene rifiutato; scrivete la label nella query.

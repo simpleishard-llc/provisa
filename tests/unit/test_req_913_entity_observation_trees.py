@@ -253,14 +253,14 @@ def _refresh(store: Any) -> None:
 #: alias list columns and the table's served name added where absent -- REQ-2281 amended 2026-12-08
 #: and 2026-12-28 --, delete, insert); the withdrawn domain's observations (create, the three
 #: columns, delete) and its rows of the veto,
-#: weights, blocks and aliases tables; its links go with the step that places the new ones; and, a
+#: weights, blocks, held (REQ-2375) and aliases tables; its links go with the step that places the new ones; and, a
 #: process's first refresh, each feeding domain's mentions under a key of an earlier release (its
 #: mentions, its edges and its links: REQ-2394). The resolution's statements follow.
 DOMAINS = 3
 
 
 def _refresh_statements(*, probed: bool) -> int:
-    return 1 + DOMAINS * (2 if probed else 1) + 2 * 6 + 5 + 4 + 2 * 3
+    return 1 + DOMAINS * (2 if probed else 1) + 2 * 6 + 5 + 5 + 2 * 3
 
 
 def _observation_path(sent: list[str], *, probed: bool) -> list[str]:

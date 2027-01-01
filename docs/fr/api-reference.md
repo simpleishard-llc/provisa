@@ -230,6 +230,55 @@ Les violations de gouvernance sur `POST /data/sql` renvoient un statut HTTP 403.
 
 ---
 
+### `POST /data/sql/search_text`
+
+Recherche dans les colonnes de texte que l'appelant peut lire, et donne les résultats de chaque base de données dès qu'elle a terminé. C'est le même appel que `SELECT * FROM provisa.search_text(...)` envoyé à `POST /data/sql`, avec les mêmes droits, masques, règles de lignes, approbation et enregistrement d'audit. Cette autre forme donne une seule réponse finale classée.
+
+**Corps de la requête :**
+
+```json
+{
+  "question": "late payment",
+  "k": 10,
+  "domains": "sales,support",
+  "tables": "",
+  "role": "org_admin"
+}
+```
+
+Seul `question` est obligatoire. `k` est le nombre de résultats demandés à chaque base de données (10 s'il est omis). `domains` et `tables` sont des noms séparés par des virgules qui restreignent la recherche. L'en-tête `X-Provisa-Role` choisit le rôle comme sur `POST /data/sql`.
+
+**Réponse.** `text/event-stream`, un message JSON sur chaque ligne `data:`. Le champ `type` dit de quel message il s'agit.
+
+| `type` | Quand | Autres champs |
+| --- | --- | --- |
+| `start` | En premier | `sources` : les bases de données parcourues. `rows` : les colonnes qui ne peuvent pas être parcourues, chacune avec sa raison |
+| `source` | Une fois par base de données, dans l'ordre où elles terminent | `source` : la base de données. `rows` : ses meilleurs résultats, puis ses colonnes non parcourues. `remaining` : les bases de données encore en cours de recherche |
+| `done` | En dernier, quand la recherche est complète | Aucun |
+| `error` | En dernier, quand la recherche échoue après avoir commencé | `detail`, `code` (`null` quand l'erreur n'en a pas) et `params` |
+
+```text
+data: {"type":"start","sources":["PostgreSQL 1","PostgreSQL 2",null],"rows":[]}
+
+data: {"type":"source","source":"PostgreSQL 2","rows":[{"domain":"sales","table":"notes","column":"body","row_key":"7","snippet":"Their late payment was waived","score":0.91,"ranked_by":"meaning+keyword","mentions":"[]","not_searched":null}],"remaining":["PostgreSQL 1",null]}
+
+data: {"type":"done"}
+```
+
+Une ligne a les colonnes que renvoie `provisa.search_text` ; `mentions` est un tableau JSON sous forme de texte. `not_searched` vaut `null` pour un résultat. Pour une colonne qui n'a pas été parcourue, il contient la raison, et seuls `domain`, `table` et `column` sont remplis à côté.
+
+- **Noms.** Une base de données est nommée par le libellé de son type ou de sa marque dans le sélecteur de sources, comme `PostgreSQL` ou `GitHub`. Quand une recherche en couvre deux semblables, elles sont numérotées, et un nom désigne la même base de données dans tous les messages de cette recherche. `Provisa` désigne les tables et vues propres à Provisa. `null` est la bibliothèque de référence, qui compte comme une base de données. Les identifiants de source ne sont jamais envoyés.
+- **Bases de données refusées.** Une base de données dont toutes les lectures sont refusées au rôle n'est pas listée, et la numérotation ne la révèle pas. Une base refusée après le début de la recherche ne reçoit aucun message `source` et disparaît du `remaining` suivant.
+- **Bases de données lentes ou en échec.** Ni les unes ni les autres ne font échouer la recherche. Une colonne dont la base de données a répondu par une erreur, ou n'a pas répondu à temps, figure dans les `rows` de cette base avec la raison. La recherche se termine par `error` quand aucune base de données n'a répondu.
+- **Mots-clés.** Chaque mot anglais de la question est aussi recherché sous toutes les formes que lui donne le dictionnaire : `deliveries` trouve `delivery`, `paid` trouve `paying`, `went` trouve `goes`. Une ligne est notée selon les mots entiers qu'elle contient et qui sont l'une de ces formes. Les mots ne sont pas réduits à une racine : un nom et un verbe qui sont des mots différents du dictionnaire ne se trouvent donc pas l'un l'autre par mot-clé : `deliveries` ne trouve pas `delivered`. Un mot que le dictionnaire ne liste pas, comme un nom propre, un code ou un mot d'une autre langue, est recherché tel que saisi.
+- **Classement.** Les résultats de chaque base de données sont classés entre eux. Ordonnez les résultats de plusieurs bases de données par `score`.
+- **Limite de temps.** La recherche s'exécute jusqu'à ce que le délai de sa requête soit presque atteint, puis nomme ce qui n'a pas terminé.
+- **Annulation.** Fermez la requête. Les instructions encore en cours sont annulées par leurs pilotes. [Trois pilotes n'ont pas d'annulation](engines.md#statements-that-cannot-be-cancelled).
+
+Un appel refusé avant le premier message est une erreur HTTP ordinaire. Le texte d'un message `error` est expurgé comme celui d'une erreur HTTP.
+
+---
+
 ### `POST /data/query`
 
 Un seul point de terminaison pour tous les langages de requête. Il accepte GraphQL, SQL ou Cypher et détecte lequel il a reçu.
@@ -365,7 +414,7 @@ Les réponses sont des objets ressource avec `type`/`id`/`attributes`. Aucune ta
 3. Une colonne nommée `id`.
 4. La position de la ressource dans la réponse.
 
-Une recherche de ressource unique (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) n'est proposée que lorsque l'id est un vrai identifiant (l'un des trois premiers), pas lorsqu'il s'agit d'une position. Une table identifiée seulement par position répond aux requêtes de liste et aux `include`, mais pas aux recherches de ressource unique.
+Une recherche de ressource unique (`GET /data/jsonapi/{domain_id}/{table_name}/{id}`) n'est proposée que lorsque l'id est un vrai identifiant (l'un des trois premiers). Une table identifiée seulement par position répond aux requêtes de liste et aux inclusions, mais pas aux recherches de ressource unique.
 
 Pour `include`, une ressource atteinte par une relation plusieurs-à-un est identifiée par la colonne vers laquelle cette relation pointe. Une ressource atteinte par une relation un-à-plusieurs est identifiée par sa clé primaire quand il y en a une déclarée, sinon par sa position parmi les ressources incluses de son parent. Chaque ligne enfant reste sa propre ressource.
 
@@ -430,15 +479,15 @@ Trois boucles de génération (Cypher, GraphQL, SQL) s'exécutent en parallèle,
 }
 ```
 
-`elapsed_ms` indique la durée d'exécution de la requête et `route` la manière dont elle a été traitée : `direct` (par sa source), `engine` (par le moteur de fédération) ou `cache`. Les deux valent `null` pour une branche sans requête ; `route` vaut aussi `null` pour une lecture de lignes JSON:API ou OpenAPI, à laquelle répond son propre endpoint.
+`elapsed_ms` est la durée d'exécution de la requête, et `route` la façon dont elle a reçu sa réponse : `direct` (par sa source), `engine` (par le moteur de fédération) ou `cache`. Les deux valent `null` pour une branche sans requête ; `route` vaut aussi `null` pour une lecture de ligne JSON:API ou OpenAPI, à laquelle répond son propre point de terminaison.
 
 Une branche qui épuise ses itérations renvoie `query: null`, `result: null` et une chaîne `error`. Chaque requête générée s'exécute avec les droits du consommateur et la gouvernance de l'étape 2 ; le service ne contourne jamais la gouvernance.
 
-#### La page Interrogez vos données {: #the-ask-your-data-page }
+#### La page Ask your data {: #the-ask-your-data-page }
 
-La page **Interrogez vos données**, sous Explore, soumet sa question ici, dans les domaines et le rôle choisis dans la zone de question. Le bouton d'envoi ou Cmd/Ctrl+Entrée l'envoie. La réponse vient en premier : le résultat SQL, ou le résultat Cypher quand SQL n'en a pas. C'est un graphique quand elle a une colonne de catégorie et une colonne numérique, un tableau sinon. En dessous, chaque langage a un onglet qui indique si sa requête est en cours de génération, prête ou non disponible. Le premier prêt s'ouvre, sauf si vous avez déjà choisi un langage.
+**Ask your data** est un [agent](define-an-agent.md) livré avec Provisa, sur la page Agents. Il travaille dans les domaines et avec le rôle choisis dans la zone de question. Entrée pose la question, et Maj+Entrée ajoute une ligne. La réponse s'ouvre sur un résumé et les lignes, tracées en graphique quand elles s'y prêtent et en tableau sinon. À côté, la page dit comment la question a reçu sa réponse, et en dessous elle montre la requête dans chaque langage. Vous pouvez poser une question complémentaire au bas de la page.
 
-#### Regroupement NL avec détails de dimension {: #nl-group-by-with-dimension-details }
+#### Group-By NL avec détails de dimension {: #nl-group-by-with-dimension-details }
 
 Prenez une requête NL avec regroupement qui projette aussi des colonnes d'une table de dimension jointe, comme « nombre de demandes par utilisateur avec nom d'utilisateur et e-mail ». L'exécuteur dérive des chemins pointés par champ (`dim_paths`) des colonnes de dimension du SELECT. Ces chemins remplissent le paramètre `includeNodes=` dans les URL générées pour les panneaux JSON:API et OpenAPI, si bien que ces panneaux demandent les mêmes champs de dimension jointe que ceux résolus par les branches SQL et GraphQL. Sans eux, `includeNodes=true` ne renverrait que les champs scalaires propres de la table d'agrégat de base.
 
@@ -565,10 +614,53 @@ Téléverse un YAML de configuration révisé. Le serveur écrit une sauvegarde 
 **Réponse :**
 
 ```json
-{"success": true, "message": "Config uploaded and applied"}
+{
+  "success": true,
+  "message": "Config uploaded and applied",
+  "text_proposals": [
+    {
+      "source_id": "pg",
+      "schema_name": "public",
+      "table_name": "tickets",
+      "proposal": {
+        "status": "sampled",
+        "error": null,
+        "columns": [
+          {"name": "notes", "prose": true, "ticked": true, "reason": "prose",
+           "values": 100, "words": 12.0, "different": 0.97, "found": null}
+        ],
+        "key": ["id"],
+        "suggested_key": null,
+        "updates_followed": false,
+        "suggested_timestamp": null
+      }
+    }
+  ]
+}
 ```
 
+`text_proposals` est décrit sous [Propositions de texte d'une application](#text-proposals-of-an-apply).
+
 En cas d'échec du rechargement : `{"success": false, "message": "<error>"}`.
+
+#### Propositions de texte d'une application {: #text-proposals-of-an-apply }
+
+`PUT /admin/config` et `POST /admin/import/hasura/apply` répondent `text_proposals` : une entrée pour chaque table que l'application a enregistrée pour la première fois, dans l'ordre où la configuration les déclare. Une table que l'organisation détenait déjà n'a pas d'entrée : appliquer à nouveau le même fichier répond donc une liste vide. Un essai à blanc n'enregistre rien et n'en répond aucune.
+
+Chaque entrée nomme la table (`source_id`, `schema_name`, `table_name`) et contient la `proposal` que le formulaire d'enregistrement montre pour elle, lue sur un échantillon des colonnes de texte de la table :
+
+| Champ | Signification |
+|---|---|
+| `status` | `sampled` ; `failed` (la table est enregistrée, l'échantillon n'a pas pu être lu, `error` dit pourquoi) ; `not_read` (rien n'échantillonne la source, ou la table est retirée) ; `source_declares` (une source applicative, dont le connecteur étiquette lui-même ses colonnes en langage naturel) |
+| `columns` | Une par colonne de texte évaluée : `ticked` est ce que le formulaire cocherait comme `natural_language`, `reason` la raison, avec `values`, `words` (médiane des mots) et `different` (part de valeurs distinctes) |
+| `key` | La clé primaire de la table. Vide : rien n'est coché, et `suggested_key` est la colonne que suggère l'échantillon |
+| `updates_followed` | Si la source fournit elle-même ses changements ; quand c'est faux, `suggested_timestamp` est la colonne que l'échantillon suggère comme date de dernière modification de la ligne |
+
+Une proposition n'étiquette rien. Ce sont les `tag_assignments` de la configuration qui disent ce qui est étiqueté.
+
+Les échantillons d'une application sont lus ensemble, au plus 8 tables à la fois : la réponse attend donc les échantillons les plus lents et non chacun à son tour. Un échantillon en échec figure à côté des autres dans la réponse, et l'application est maintenue.
+
+`provisa apply` affiche une ligne par proposition après les décomptes ; `--json` affiche la réponse telle quelle.
 
 #### `GET /admin/config/live`
 
@@ -712,8 +804,9 @@ Chaque entrée de `vector_models` peut indiquer comment les embeddings sont dema
 | `batch_texts` | Le nombre maximal de textes par requête | `null`, la limite propre au fournisseur |
 | `batch_tokens` | Le nombre maximal de tokens par requête | `null`, la limite propre au fournisseur |
 | `concurrent_requests` | Le nombre de requêtes exécutées à la fois | `4` |
+| `price_per_million_tokens` | Ce que facture le service, en USD par million de jetons en entrée. Le formulaire d'enregistrement s'en sert pour chiffrer la première exécution d'embeddings d'une table | `null`, aucun prix et aucun coût affiché |
 
-Une valeur qui n'est pas un nombre entier supérieur à zéro est refusée avec un `400`.
+Une valeur de lot ou de requête qui n'est pas un nombre entier supérieur à zéro est refusée avec un `400`, tout comme un prix inférieur à zéro ou qui n'est pas un nombre.
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -801,6 +894,10 @@ Renvoie jusqu'à N portées récentes complétées depuis le tampon de portées 
 
 **Réponse :** `{"traces": [...]}`
 
+#### `GET /admin/dashboard/usage`
+
+Les chiffres de requêtes derrière le [tableau de bord d'administration](admin.md#admin-dashboard), pour votre organisation. `period` vaut `24h`, `7d` ou `30d`. Demande le droit `observability`, et répond `409` quand le journal des requêtes est désactivé.
+
 #### `POST /admin/query-engine/reload-catalog`
 
 Recharge à chaud un catalogue nommé dans le coordinateur du moteur de fédération via son API REST. Reconnecte la connexion interne de Provisa et réexécute le DDL OTel.
@@ -857,6 +954,17 @@ L'appelant a besoin de la capacité `create_relationship`.
 ```
 
 Une exécution qui échoue répond `502` avec le code `discovery.run_failed`.
+
+#### Correspondances MDM {: #mdm-mappings }
+
+Une exécution terminée peut aussi proposer des vues qui traduisent le crosswalk d'un MDM externe vers celui de Provisa. [Résolution d'entités](entity-resolution.md) explique la revue. Chaque route demande `create_relationship`.
+
+| Méthode | Chemin | Ce qu'elle fait |
+| --- | --- | --- |
+| `GET` | `/admin/discover/runs/{run_id}/mdm-mappings` | Les tables qui ressemblent à un crosswalk, chacune avec la vue proposée, ce que donne la vue et les indices. Répond `409` tant que l'exécution est en cours |
+| `POST` | `/admin/discover/mdm-mappings/sql` | La vue pour les lectures que vous avez choisies, quand une colonne se lit de plusieurs façons |
+| `POST` | `/admin/discover/mdm-mappings/preview` | Ce que donne votre SQL modifié. Corps : `entity`, `sql` |
+| `POST` | `/admin/discover/mdm-mappings` | Créer la vue. Corps : `name`, `domain_id`, `sql`. Demande aussi `create_view` |
 
 #### `GET /admin/discover/candidates`
 
@@ -1017,7 +1125,7 @@ Charge une configuration précédemment prévisualisée dans l'organisation agis
 
 Un import est un amorçage explicite et unique du magasin du modèle de l'organisation agissante, la même application que `PUT /admin/config` : il ajoute et met à jour via le magasin du modèle ce que déclare la configuration importée, avec ses gardes et ses versions, et ne retire rien de ce qu'elle ne mentionne pas. Il n'y a pas de champ `replace`. Les catalogues moteur des sources qu'elle déclare, les pools de l'organisation et ses schémas sont reconstruits avant le retour de la réponse.
 
-**Réponse.** `{"summary": {...}}` — les décomptes de ce que déclare la configuration importée.
+**Réponse.** `{"summary": {...}, "text_proposals": [...]}`. `summary` contient les décomptes de ce que déclare la configuration importée. `text_proposals` est décrit sous [Propositions de texte d'une application](#text-proposals-of-an-apply) ; la page d'import les liste après une application.
 
 ---
 
@@ -1162,6 +1270,35 @@ Teste une action (fonction ou webhook) par nom.
 
 ---
 
+### Agents
+
+Les [agents](define-an-agent.md) ont deux ensembles de routes. Le premier est pour quiconque a droit à l'agent :
+
+| Méthode | Chemin | Ce qu'elle fait |
+|---|---|---|
+| `GET` | `/admin/agents` | Les agents que vous pouvez utiliser |
+| `GET` | `/admin/agents/{name}` | L'un d'eux |
+| `GET` | `/admin/agents/{name}/contract` | Ce que prend un appel et les résultats qu'il renvoie |
+| `GET` | `/admin/agents/{name}/page` | La mise en page de la page, et chaque réglage avec votre valeur |
+| `PUT` | `/admin/agents/{name}/settings` | Enregistrer vos propres réglages. Un réglage omis revient à sa valeur par défaut |
+| `POST` | `/admin/agents/{name}/widgets/{at}/rows` | Les lignes du bloc à cet emplacement de la page, pour les valeurs de page que vous envoyez |
+
+Le second demande `agent_rw` dans le domaine de l'agent :
+
+| Méthode | Chemin | Ce qu'elle fait |
+|---|---|---|
+| `GET` | `/admin/agent-definitions` | Les définitions complètes dans vos domaines |
+| `GET` | `/admin/agent-definitions/{name}` | Une définition |
+| `PUT` | `/admin/agent-definitions/{name}` | Créer ou remplacer un agent |
+| `DELETE` | `/admin/agent-definitions/{name}` | Le supprimer. Refusé tant qu'un autre agent l'utilise |
+| `POST` | `/admin/agent-definitions/{name}/page` | La page que tracerait une définition, sans l'enregistrer |
+| `POST` | `/admin/agent-definitions/{name}/pin` | Ajouter à la page une réponse de la conversation |
+| `POST` | `/admin/agent-definitions/{name}/plan` | Les étapes d'une conversation sous forme de plan fixe, à lire et à enregistrer |
+| `GET` | `/admin/agent-widgets` | Les blocs qu'une page peut contenir, avec leurs paramètres |
+| `GET` | `/admin/agent-models` | Les fournisseurs qu'une étape peut nommer. Ajoutez `/{provider}` pour ses modèles |
+
+Pour parler à un agent sur HTTP, voir [le format des requêtes et des événements](embedded-agents.md#the-request-and-event-format).
+
 ### Rôles {: #roles }
 
 Tous les points de terminaison sont sous le préfixe `/admin/roles`.
@@ -1191,6 +1328,10 @@ Tous les points de terminaison sont sous le préfixe `/admin/users`.
 | `POST` | `/admin/users/{user_id}/assignments` | Ajoute une affectation de rôle |
 | `DELETE` | `/admin/users/{user_id}/assignments/{assignment_id}` | Supprime une affectation de rôle |
 
+Chacun peut changer son propre mot de passe. Sinon, créer, modifier ou supprimer un compte demande `user_management` dans `prod`, quel que soit l'environnement qui sert la requête. Les affectations de rôles appartiennent à un seul environnement : elles demandent donc ce droit dans celui-ci.
+
+Sur un déploiement à plusieurs organisations, un administrateur ne voit que les comptes des membres de sa propre organisation. Tout autre compte répond `404`. Un compte qui appartient aussi à une autre organisation, ou qui détient un droit de plateforme que l'administrateur n'a pas, ne peut être modifié que par cette personne ou par un administrateur de plateforme. Toute tentative répond `403` avec le code `users.account_beyond_org`. L'administrateur peut tout de même retirer cette personne de son organisation.
+
 ---
 
 ### Organisations {: #organizations }
@@ -1206,6 +1347,8 @@ Tous les points de terminaison sont sous `/admin/orgs`.
 | `GET` | `/admin/orgs/{org_id}/members` | Liste les membres |
 | `POST` | `/admin/orgs/{org_id}/members` | Ajoute un membre |
 | `DELETE` | `/admin/orgs/{org_id}/members/{user_id}` | Supprime un membre |
+
+L'appartenance et les invitations demandent `user_management` dans le `prod` de l'organisation. Quand un déploiement a plusieurs organisations, l'administrateur d'une organisation ne peut nommer que des personnes déjà membres, et toute autre personne répond `403` avec le code `orgs.member_by_invitation`. Les nouvelles personnes rejoignent par [invitation](#invites). Un administrateur de plateforme peut ajouter n'importe qui.
 
 ---
 
@@ -1315,6 +1458,8 @@ La découverte du catalogue (`list_flights`, `get_flight_info`, `get_schema` et 
 ```json
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
+
+`variables` contient les variables d'une requête GraphQL, ou les paramètres d'une requête Cypher, nommés sans le `$`. Pour Cypher, voir [Exporter de grands résultats Cypher avec Arrow Flight](cypher-over-flight.md#a-raw-flight-ticket).
 
 **Utilisation (Python) :**
 
@@ -1467,7 +1612,7 @@ Tous les points de terminaison sont sous `/admin/glossary` et nécessitent une o
 | Méthode | Chemin | Description |
 | --- | --- | --- |
 | `GET` | `/admin/glossary/terms` | Liste les termes, chacun avec son `status`, son `grounding`, `agent_visible` et son nombre de `findings`. Paramètres de requête : `q` (recherche nom/définition), `include_deprecated` (par défaut `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | Obtient le détail du terme : définition, statut, ancrage, références physiques, arêtes typées, experts, étiquettes, et pour un terme `grounded_pending` les brouillons dont l'approbation l'ancre (`pending_on`) |
+| `GET` | `/admin/glossary/terms/{term_id}` | Obtient le détail du terme : définition, statut, ancrage, références physiques, arêtes typées, experts, étiquettes, et pour un terme `grounded_pending` les brouillons dont l'approbation l'ancre (`pending_on`). `table_relationships` liste les relations auxquelles participent ses tables, chacune avec son nom, ses deux extrémités et la table ou la jonction dont elle provient, pour les tables que l'appelant peut lire |
 | `POST` | `/admin/glossary/terms` | Crée un Concept, un terme sans colonnes ni tables |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | Renomme, définit la définition, définit les domaines d'un Concept, ou bascule l'exclusion d'export |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | Supprime un terme qui ne porte aucune colonne |
@@ -1479,7 +1624,7 @@ Tous les points de terminaison sont sous `/admin/glossary` et nécessitent une o
 | `GET` | `/admin/glossary/approvable` | Les brouillons définis et ancrés que vous pouvez approuver ensemble |
 | `POST` | `/admin/glossary/approve` | Approuve ensemble plusieurs de ces brouillons : `{"term_ids": [...]}`. Un terme qui n'est pas un tel brouillon fait refuser le lot |
 | `GET` | `/admin/glossary/terms/{term_id}/impact` | Ce que changerait `action` (`approve`, `retire` avec `successor`, ou `bind` avec `table_id` et `column_name` facultatif), sans rien changer |
-| `GET` | `/admin/glossary/stewardship` | Les termes que les agents peuvent voir, les termes `grounded_pending` qui attendent chacun une approbation, et les termes approuvés qui n'atteignent aucune donnée |
+| `GET` | `/admin/glossary/stewardship` | Les termes que l'IA peut voir, les termes `grounded_pending` qui attendent chacun une approbation, et les termes approuvés qui n'atteignent aucune donnée |
 | `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Déprécie un terme approuvé |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | Retire un terme, en déplaçant ses colonnes ou ses tables vers un successeur |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | Annule un retrait ou la dépréciation d'un curateur |
@@ -1617,7 +1762,7 @@ Réponse :
 search_terms(query, role=None, limit=25)
 ```
 
-Recherche les noms et définitions de termes avec une correspondance de sous-chaîne insensible à la casse, jusqu'à `limit` résultats, parmi les termes qu'un agent peut voir : les termes approuvés sur un chemin vers des données, et les brouillons définis sur un chemin qui contient un terme approuvé. Chaque résultat a `name`, `definition`, `status` (`approved` ou `draft`), `grounding` (`grounded` ou `grounded_pending`), des références physiques (avec `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` et `paths`. Chaque chemin va du terme jusqu'au premier terme qui détient un lien. Une étape est un terme nommé, `{term_id, name, status}`, ou un terme non défini sous la forme d'un `{hop}` anonyme, distinct par terme ; l'extrémité côté données liste aussi ses `bindings`.
+Recherche les noms et définitions de termes avec une correspondance de sous-chaîne insensible à la casse, jusqu'à `limit` résultats, parmi les termes que l'IA peut voir : les termes approuvés sur un chemin vers des données, et les brouillons définis sur un chemin qui contient un terme approuvé. Chaque résultat a `name`, `definition`, `status` (`approved` ou `draft`), `grounding` (`grounded` ou `grounded_pending`), des références physiques (avec `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` et `paths`. Chaque chemin va du terme jusqu'au premier terme qui détient un lien. Une étape est un terme nommé, `{term_id, name, status}`, ou un terme non défini sous la forme d'un `{hop}` anonyme, distinct par terme ; l'extrémité côté données liste aussi ses `bindings`.
 
 Utilisez `search_terms` avant d'écrire du SQL pour trouver chaque champ physique qui représente un concept par nom. Par exemple, rechercher `"order date"` renvoie le terme et toutes les colonnes `order_dt`, `orderDate`, `ORDER_DATE` à travers chaque table enregistrée.
 
@@ -1643,7 +1788,7 @@ Chaque outil prend un jeu de données défini par `sql` et l'exécute par le mê
 
 Le moteur calcule ce qu'il peut sur chaque ligne que lit le rôle : les comptages, comptages distincts, moyennes, écarts-types, minimums et maximums de `describe`, et le `n`, la moyenne et la variance de chaque groupe pour `compare`. Un modèle ajusté ainsi que les quantiles et valeurs les plus fréquentes de `describe` lisent au plus `mcp.stats_max_rows` lignes (Admin → Settings → Limits ; 100 000 par défaut). Chaque réponse qui lit des lignes donne `rows_read`, `row_cap` et `truncated`, et la limite de lignes propre à un rôle est signalée sous `warnings`, comme pour `run_sql`.
 
-Les outils statistiques ne renvoient que des résultats, donc les lignes derrière une analyse n'entrent jamais dans le contexte du modèle. C'est la minimisation des données par défaut. Le contrôle d'accès est ce qui limite ce qu'un agent peut apprendre. Pour garder les identités hors de portée d'un agent, n'accordez à son rôle que les colonnes qui n'identifient personne ; un rôle qui peut lire une colonne peut l'agréger, et des agrégats sur de petits groupes peuvent encore identifier des individus. Voir [Sécurité](security.md#statistics-over-mcp).
+Les outils statistiques ne renvoient que des résultats, donc les lignes derrière une analyse n'entrent jamais dans le contexte du modèle. C'est la minimisation des données par défaut. Le contrôle d'accès est ce qui limite ce que l'IA peut apprendre. Pour garder les identités hors de sa portée, n'accordez au rôle sous lequel elle agit que les colonnes qui n'identifient personne ; un rôle qui peut lire une colonne peut l'agréger, et des agrégats sur de petits groupes peuvent encore identifier des individus. Voir [Sécurité](security.md#statistics-over-mcp).
 
 ### Export de métadonnées {: #metadata-export }
 
@@ -1658,7 +1803,7 @@ L'export applique les mêmes filtres que le reste de l'instantané :
 - Un terme approuvé qu'un curateur a déprécié depuis est publié avec son `status`, son `status_reason` et son `retire_on`, pour que chaque catalogue l'associe à son propre marqueur de dépréciation.
 - Une arête entre deux termes ne publie que lorsque les deux termes aux extrémités publient.
 
-Chaque adaptateur de fournisseur publie le graphe des termes nativement, dans un conteneur de glossaire qui appartient à Provisa et qu'il crée de façon idempotente, jamais dans un glossaire de catalogue existant :
+Chaque adaptateur de fournisseur publie le graphe des termes nativement, dans un conteneur de glossaire qui appartient à Provisa et qu'il crée de façon idempotente. Un glossaire de catalogue existant est laissé tel quel :
 
 | Fournisseur | Conteneur | Termes | Relations | Dépréciation |
 | --- | --- | --- | --- | --- |

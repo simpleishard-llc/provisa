@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Clave fonética y primera palabra",
     "blockSizeLimitLabel": "Límite de tamaño de bloque",
     "blockSizeLimitHelp": "Un bloque con más filas que este límite nunca se compara; se lista en Context Health para que se pueda acotar su clave.",
+    "hubSizeLimitLabel": "Límite de tamaño de fusión",
+    "hubSizeLimitHelp": "Las filas que se fusionarían en un registro de más filas que este límite se mantienen separadas y se listan en Context Health, donde un steward las libera o las mantiene separadas.",
     "blockingKey": {
       "phonetic": "Clave fonética",
       "first_token": "Primera palabra",
@@ -258,12 +260,12 @@
     "pickNoTerm": "¿Ningún término encaja? Una entidad necesita primero un término.",
     "pickCreate": "Crear un término en el glosario",
     "pickCreateNamed": "Crear el término «{{name}}» en el glosario",
-    "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios.",
     "goldenRelationships": "Relaciones creadas con ella:",
     "definitionGenerated": "Generada",
     "textSource": "nombres encontrados en el texto",
     "textSourceOf": "Los nombres encontrados en el texto analizado son registros de esta entidad: {{type}}.",
-    "textHandling": "Cómo se tratan los nombres encontrados en el texto"
+    "textHandling": "Cómo se tratan los nombres encontrados en el texto",
+    "linkCount_many": "{{count}} de vínculos",
+    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios."
   }
 }

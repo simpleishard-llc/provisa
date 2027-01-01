@@ -79,6 +79,7 @@ CARRIED: frozenset[str] = frozenset(
         "glossary_term_value_refs",  # REQ-2385: a term bound to one value of a column
         "glossary_term_edges",
         "glossary_term_experts",
+        "glossary_term_commands",  # REQ-2178: the commands that carry a term out
         "glossary_term_statements",  # REQ-2237: what an imported ontology stated about a term
         "glossary_term_sources",  # REQ-2247: the catalogs a term was sourced from
         "glossary_term_domains",
@@ -200,6 +201,7 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "graph_sessions",  # REQ-2176: each principal's ephemeral graph session
         "graph_session_statements",  # REQ-2446: the write statements that built those sessions
         "graph_projections",  # REQ-2448: the graphs projected in those sessions
+        "paused_agent_answers",  # REQ-2469: agents' answers waiting for a person's browser
         "replica_build_log",  # the builds that ended, of those replicas
         # REQ-1923: where this environment's replicas of a mail source were read to.
         "mail_sync_state",
@@ -339,6 +341,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         # (exclusions, text edges and their log, the names the statistical model found) stay with
         # the environment whose data produced them.
         "entity_exclusions",
+        # REQ-2375: and what its stewards decided of its held hub rows, by its own hub keys.
+        "entity_held_decisions",
         "entity_edge_exclusions",
         # REQ-2394: its own hub rows' keys, which those name, and its linked rows'.
         "entity_hub_keys",

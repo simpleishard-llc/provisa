@@ -215,7 +215,11 @@ def _run_verify_engine(tmp_path: Path, *, answer: str, code: int) -> subprocess.
     curl.write_text('#!/bin/bash\ntouch "$CAPTURE/curl"\nexit 1\n')
     for f in (sudo, curl):
         f.chmod(f.stat().st_mode | stat.S_IXUSR)
-    script = f'set -euo pipefail\n. {_LIB}\nssh_node() {{ bash -c "$1"; }}\nverify_engine\n'
+    script = (
+        f"set -euo pipefail\n. {_LIB}\n"
+        'ssh_node() { bash -c "$1" <"$REMOTE_STDIN"; }\n'
+        "verify_engine\n"
+    )
     return subprocess.run(
         ["bash", "-c", script],
         capture_output=True,

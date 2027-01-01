@@ -211,11 +211,11 @@ async def _vault_value(state, reference: str) -> str:
     return await value_of(state.admin_db, ORG, name, owner_id=ORG_OWNER)
 
 
-def _code_config(source_id: str) -> tuple[Any, dict, str]:
+def _code_config(source_id: str, recorded: str) -> tuple[Any, dict, str]:
     from provisa.codesource import builtin
     from provisa.graphql_remote import discovered
 
-    directory = builtin.code_directory(ORG, source_id)
+    directory = builtin.code_directory(ORG, source_id, recorded)
     return (
         directory,
         discovered.load_config(directory),
@@ -268,7 +268,7 @@ async def test_a_branded_save_records_its_code_from_the_shipped_schema_with_a_va
     assert TOKEN not in json.dumps(row, default=str)
 
     # The code is the brand's shipped schema, and holds no credential, value or reference.
-    _, config, text = _code_config(source_id)
+    _, config, text = _code_config(source_id, mapping["content_hash"])
     assert config["schema"] == brand_schema(brand_id)
     assert config["url"] == brand.url
     assert TOKEN not in text and reference not in text
@@ -294,14 +294,15 @@ async def test_an_attached_read_of_a_branded_source_sends_the_token(
     with respx.mock:
         _remote(brand.url, brand.header, brand.sent, brand.answer, [])
         await _add_brand(brand_id, source_id)
-    declared = (await _row(org, source_id))["mapping"]["secrets"]
+    mapping = (await _row(org, source_id))["mapping"]
+    declared = mapping["secrets"]
     vault = {name: await _vault_value(org, ref) for name, ref in declared.items()}
     monkeypatch.setattr(services, "read_secret", lambda _grant, name: vault[name])
 
     def answer(_body: dict):
         return 200, {"data": brand.answer}, {}
 
-    _, config, _ = _code_config(source_id)
+    _, config, _ = _code_config(source_id, mapping["content_hash"])
     with remote_graphql(answer) as served_at:
         plan = discovered.plan({**config, "url": served_at.url})
         served = Served(tmp_path, plan, dict.fromkeys(declared, ""))
@@ -356,6 +357,6 @@ async def test_a_plain_authenticated_remote_introspects_with_its_credential_and_
     introspections = [r for r in called if "__schema" in json.loads(r.content)["query"]]
     assert len(introspections) == 2
     assert all(r.headers.get("x-api-key") == TOKEN for r in introspections)
-    _, config, text = _code_config("plain")
+    _, config, text = _code_config("plain", mapping["content_hash"])
     assert [t["name"] for t in config["schema"]["types"]] == ["Query", "User"]
     assert TOKEN not in text

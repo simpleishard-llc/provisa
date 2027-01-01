@@ -228,8 +228,10 @@ def _pgwire(boot: WorkerBoot) -> psycopg.Connection:
     )
 
 
-def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
-    """What each surface answers of ``table``."""
+def _answers(
+    boot: WorkerBoot, worker: Worker, table: str, over_bolt: tuple[int, ...] = (1, 2)
+) -> dict[str, Any]:
+    """What each surface answers of ``table``. ``over_bolt``: the ids Bolt is to answer."""
     resp, by_http = worker._post("/data/sql", {"sql": _sql(table)}, {"x-provisa-role": "org_admin"})
     assert resp.status == 200, by_http
     fields = " ".join(("id", *_TABLES[table]))
@@ -243,7 +245,7 @@ def _answers(boot: WorkerBoot, worker: Worker, table: str) -> dict[str, Any]:
         "graphql": sorted(by_graphql["data"][f"s__{table}"], key=lambda r: r["id"]),
         "pgwire": by_pgwire,
         "grpc": _over_grpc(boot, table),
-        "bolt": _over_bolt(boot, table),
+        "bolt": _over_bolt(boot, table, over_bolt),
         "sparql": _over_sparql(boot, table),
         "flight": _over_flight_sql(boot, table),
     }
@@ -312,7 +314,7 @@ def _vocabulary(boot: WorkerBoot, table: str) -> tuple[dict, dict[str, str]]:
     return edge, predicates
 
 
-def _over_bolt(boot: WorkerBoot, table: str) -> list[dict]:
+def _over_bolt(boot: WorkerBoot, table: str, ids: tuple[int, ...]) -> list[dict]:
     from neo4j import GraphDatabase
 
     edge, _predicates = _vocabulary(boot, table)
@@ -326,7 +328,8 @@ def _over_bolt(boot: WorkerBoot, table: str) -> list[dict]:
     with GraphDatabase.driver(address, auth=("org_admin", "")) as driver:
         with driver.session() as session:
             rows = [r.data() for r in session.run(asked)]  # pyright: ignore[reportArgumentType]
-    assert [(r["id"], r["name"]) for r in rows] == [(1, "one"), (2, "two")], rows
+    names = {1: "one", 2: "two"}
+    assert [(r["id"], r["name"]) for r in rows] == [(i, names[i]) for i in ids], rows
     return rows
 
 
@@ -468,12 +471,17 @@ def test_each_type_is_answered_the_same_held_hot_as_read_of_its_source(engine):
         for table in _TABLES:
             assert _answers(boot, worker, table) == of_the_source[table]
         # Changed at the source outside Provisa: what is still answered is the rows held, but over
-        # GraphQL, whose reads on the engine are of the sources' current rows (REQ-236, REQ-2404).
+        # GraphQL, and over Bolt on PostgreSQL, whose reads on the engine are of the sources'
+        # current rows (REQ-236, REQ-2404).
+        bolt_is_current = engine[0] == "pg"
         for table in _INLINED[engine[0]]:
             _at_the_source(boot, f"DELETE FROM public.{table} WHERE id = 1")
             current = [r for r in of_the_source[table]["graphql"] if r["id"] != 1]
             expected = {**of_the_source[table], "graphql": current}
-            assert _answers(boot, worker, table) == expected
+            if bolt_is_current:
+                expected["bolt"] = [r for r in of_the_source[table]["bolt"] if r["id"] != 1]
+            over_bolt = (2,) if bolt_is_current else (1, 2)
+            assert _answers(boot, worker, table, over_bolt) == expected
         worker.conn.close()
 
 

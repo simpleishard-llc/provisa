@@ -146,7 +146,7 @@ DROP TABLE busy;
 - **写入** —— `INSERT ... VALUES`、`INSERT ... SELECT`、`UPDATE` 和 `DELETE`，不带 `RETURNING`，也不带 `FROM`。写入临时表不是变更：它既不触达数据源，也不触达环境的数据，因此在环境的任何变更处理方式下都可用，也不需要写入权。
 - **读取** —— 按其名称，单独读取或与模型表联接。读取由引擎计算。
 - **生命周期。** 临时表不是模型对象，其他会话看不到它，它随会话结束。在 pgwire 中，会话就是连接。在没有自己连接的界面上（HTTP 上的 SQL、Flight、MCP），会话就是请求，因此临时表只在该请求中一起发送的语句之间存续。
-- **存储。** 行保存在引擎存储中会话自己的 schema 里，并在会话结束时移除。`INSERT`、`UPDATE` 或 `DELETE` 会通过引擎重写整张表，因此临时表适合工作数据，而不适合逐行写入的大表。未结束其会话就停止的进程会在存储中留下这些会话的 schema；它们会在环境停用时被移除。
+- **存储。** 行保存在引擎存储中会话自己的 schema 里，并在会话结束时移除。`INSERT`、`UPDATE` 或 `DELETE` 会通过引擎重写整张表，因此临时表适合工作数据。逐行写入的大表请避免使用它。未结束其会话就停止的进程会在存储中留下这些会话的 schema；它们会在环境停用时被移除。
 
 同样的语句在每个 SQL 界面上都可用：它们在所有界面共享的管道中处理。
 
@@ -162,7 +162,7 @@ DROP TABLE busy;
 
 `TRUNCATE` 同样是数据写入，按其自身运行，绝不会被改写为 `DELETE`。它需要 `write` 权利、覆盖该表所有行的 `delete` 授权，以及支持删除的数据源。它一次清空一张表，授权限制了行的角色（`rows` 谓词，或授权未声明时采用的角色行过滤器）会被拒绝，因为 `TRUNCATE` 无法应用该谓词：请改用能应用它的 `DELETE`。
 
-无法判定的内容会被点名拒绝，而不是在存疑时放行（`INSERT … SELECT`、既非字面量也非绑定参数的值、读取语句未提供的列的过滤）。
+无法判定的内容会被拒绝，而不是在存疑时放行（`INSERT … SELECT`、既非字面量也非绑定参数的值、读取语句未提供的列的过滤）。
 
 ### lastval() 和序列函数 {: #lastval-and-sequence-functions }
 
@@ -178,7 +178,7 @@ DROP TABLE busy;
 
 为生成列提供了自己的值的行不会生成任何值，会话保留它原有的值。在 PostgreSQL 上，`INSERT … ON CONFLICT` 不会被改写：数据源会为随后被跳过或更新的行取一个值，而它返回的内容中看不出这一点，因此会话保留它原有的值。
 
-`nextval`、`currval` 和 `setval` 在每个数据源上都会被按名拒绝（Provisa 不为数据源的序列建模）。
+`nextval`、`currval` 和 `setval` 在每个数据源上都会被拒绝（Provisa 不为数据源的序列建模）。
 
 ### COPY
 
@@ -198,6 +198,18 @@ COPY (SELECT col1, col2 FROM my_table WHERE ...) TO STDOUT WITH (FORMAT text)
 
 **COPY FROM STDIN** 是对现有已注册表的数据写入：它与相同行的 `INSERT` 经由同一个写入准入，另加一个条件：`insert` 授权不得带有预设（参见[数据写入](#data-writes-insert-update-delete-merge-copy-from-stdin)）。它读取 `text`（默认）和 `csv`。任何其他格式都会在发送任何数据之前以 SQLSTATE 0A000 被拒绝，并指明该格式。
 
+行以批量方式写入，绝不会每行一条语句：
+
+| 数据源 | 行的写入方式 | 加载失败时 |
+| --- | --- | --- |
+| PostgreSQL, CockroachDB, YugabyteDB, Greenplum | 数据源自己的 `COPY`，在一个事务中。视图、外部表、带有规则或行级安全的表，以及 `GENERATED ALWAYS` 标识列，会改用多行 `INSERT` 语句，因为对它们使用 `COPY` 与 `INSERT` 不同。早于 PostgreSQL 10 的服务器（Greenplum 6）上的每张表也是如此 | 不会留下任何行 |
+| MySQL, MariaDB, TiDB, SingleStore | 多行 `INSERT` 语句，在一个事务中 | 不会留下任何行。存储引擎没有事务的表（MyISAM）可能保留一些行，错误信息会说明这一点 |
+| SQL Server, Azure Synapse, Microsoft Fabric, Oracle, Redshift, SAP HANA, Snowflake, BigQuery, Exasol, DuckDB, SQLite | 多行批次，在一个事务中 | 不会留下任何行 |
+| 带有 `jdbc:` URL 的 JDBC 数据源 | JDBC 批次；驱动报告数据库有事务时在一个事务中进行 | 数据库有事务时不会留下任何行，否则可能留下一些行 |
+| Salesforce、SharePoint 以及通过自己的 pgwire 服务器写入的任何其他数据源；ClickHouse、Databricks、Hive、Athena、Spark、Trino、Qdrant；URL 指向任何其他数据库的 JDBC 数据源 | 多行 `INSERT` 语句，每条在运行时即提交 | **可能留下一些行** |
+
+在可能留下行的地方，错误会给出数据源自己的消息，后面跟着 `rows written before the failure may remain`。再次发送加载之前，请检查表中有什么，否则它保留的行会被写入两次。
+
 ### 事务与会话命令 {: #transactions-and-session-commands }
 
 SET、BEGIN、COMMIT、ROLLBACK、SAVEPOINT、RELEASE、DISCARD、RESET 和 DEALLOCATE 会被拦截，并返回空的成功响应。服务器不保存事务状态，所以没有事务隔离，也不支持回滚。
@@ -213,7 +225,7 @@ PostgreSQL 客户端期望得到 PostgreSQL 的答案，而 pgwire 背后的大�
 - **读 polyfill。** Provisa 如何在引擎上计算该功能的值和操作并返回它们。例如，DuckDB 上的 `array_length` 以 DuckDB 自己的列表函数运行。
 - **写 polyfill。** 该功能的值如何到达引擎：在字面量、参数、谓词中，以及在 `INSERT` 和 `UPDATE` 中。
 
-polyfill 可以有限制，每条限制都是与 PostgreSQL 之间一个明确陈述的差异。Provisa 无法在某个引擎上 polyfill 的功能会被按名拒绝，您的客户端会收到网格为它规定的 SQLSTATE 和消息。
+polyfill 可以有限制，每条限制都是与 PostgreSQL 之间一个明确陈述的差异。Provisa 无法在某个引擎上 polyfill 的功能会被拒绝，您的客户端会收到网格为它规定的 SQLSTATE 和消息。
 
 [polyfill 页面](conformance/polyfill/index.md)包含该网格，每个引擎一页。每页列出该引擎上每个有 polyfill 或限制的功能，以及它的读 polyfill、写 polyfill 及其限制。引擎原生支持且没有差异的功能会被省略，并计入页面顶部的数量。这些页面由翻译器所读取的同一份网格生成，因此它们所打印的就是实际运行的内容。
 
@@ -231,7 +243,7 @@ polyfill 可以有限制，每条限制都是与 PostgreSQL 之间一个明确�
 
 **pg_catalog：** `pg_namespace`、`pg_class`、`pg_attribute`、`pg_type`、`pg_attrdef`、`pg_description`、`pg_index`、`pg_constraint`、`pg_proc`、`pg_roles`、`pg_auth_members`、`pg_database`、`pg_settings`、`pg_tables`、`pg_stat_user_tables`、`pg_statio_user_tables`、`pg_am`、`pg_extension`、`pg_enum`、`pg_stat_activity`
 
-`pg_constraint` 会以从域模型的 `pk_columns` 和 `joins` 字段派生的真实主键及外键数据填充。检查外键关系的 BI 工具（Tableau、DBeaver 等）将看到 Provisa 所了解的连接图。 同一数据源/目标对之间的单列连接，若其目标列共同构成该目标的复合主键，会被合并为单行 FK 记录，并以多元素的 `conkey`/`confkey` 数组表示。
+`pg_constraint` 会以从域模型的 `pk_columns` 和 `joins` 字段派生的真实主键及外键数据填充。检查外键关系的 BI 工具（Tableau、DBeaver 等）将看到 Provisa 所了解的连接图。 由多列组成的关系是一行 FK 记录，其 `conkey`/`confkey` 数组含有多个元素，按关系的列顺序排列。同样两张表之间的单列联接，如果其目标列共同构成目标的复合主键，也会成为这样的一行。
 
 经由关联表的关系不会生成外键行。它是一条穿过关联表的边，而 `pg_constraint` 无法表达两跳，所以领域模型不会把它放进 `joins`，关联表以普通表的形式出现，带有指向两端的外键。SQL 客户端通过联接这张表来访问它；Cypher 客户端把它作为一个关系来遍历。
 

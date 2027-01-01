@@ -63,7 +63,7 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb_runtime)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb_runtime)
     # The org serves no view: an engine read answers each view it names first (REQ-135).
-    state = SimpleNamespace(view_sql_map={}, active_org_id="acme")
+    state = SimpleNamespace(view_sql_map={}, active_org_id="acme", source_types={})
     state.federation_engine = EngineRuntime(engine, state)
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     return state

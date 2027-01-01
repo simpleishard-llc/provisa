@@ -77,6 +77,7 @@ ENTITY: dict[str, Any] = {
     "name_frequency_threshold": 0.05,
     "blocking_keys": ["phonetic", "prefix:3"],
     "block_size_limit": 50,
+    "hub_size_limit": 60,
     "closed": True,
 }
 
@@ -349,6 +350,68 @@ async def test_a_views_computed_columns_are_grounded_as_declared_and_stay_so(
             }
 
 
+async def _made_unique(conn, table: str, column: str) -> None:
+    """The mark a boot, a relationship or a steward leaves on a column that is a key (REQ-2170)."""
+    from provisa.core.repositories import table as table_repo
+
+    table_id = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.table_name == table)
+        )
+    ).scalar_one()
+    await table_repo.update_column_values(conn, table_id, column, {"is_alternate_key": True})
+
+
+async def _term_of(conn, column: str) -> str:
+    return (
+        await conn.execute_core(
+            select(glossary_terms.c.name)
+            .join(glossary_term_refs, glossary_term_refs.c.term_id == glossary_terms.c.id)
+            .where(glossary_term_refs.c.column_name == column)
+        )
+    ).scalar_one()
+
+
+async def _a_key_on_its_class(conn, raw: dict[str, Any]) -> None:
+    """``raw`` without its entity, applied to a store where customers.email became a key: its ref
+    is on the customers' Class, where a resync puts a key no curated term holds."""
+    bare = {**raw, "glossary_terms": [raw["glossary_terms"][0], TERM]}
+    await _apply(conn, bare)
+    await _made_unique(conn, "customers", "email")
+    await _apply(conn, bare)
+    assert await _term_of(conn, "email") == "customer"
+
+
+async def test_a_key_feeds_its_entity_from_its_class_whatever_term_its_grounding_names(
+    control_plane, monkeypatch
+):
+    """REQ-2141: a key's ref follows its table's Class. The grounding names the entity's term, and
+    the Class is a kind of it: the key stays there and is the entity's identifier, each time."""
+    raw = _raw(ENTITY)
+    raw["tables"][0]["class_term"] = "customer"
+    async with _store(control_plane, monkeypatch) as conn:
+        await _a_key_on_its_class(conn, raw)
+        for _start in range(2):
+            await _apply(conn, raw)
+            assert await _term_of(conn, "email") == "customer"
+            assert ("customers", "email", "identifier", "email_address", None) in await _grounded(
+                conn
+            )
+
+
+async def test_a_key_of_a_class_outside_the_entity_is_refused_by_name(control_plane, monkeypatch):
+    """Its Class is no kind of the entity, so left there it would not feed it: refused, never
+    dropped."""
+    raw = _raw({**ENTITY, "groundings": [g for g in ENTITY["groundings"] if "term" not in g]})
+    raw["glossary_terms"][0] = {k: v for k, v in CUSTOMER.items() if k != "edges"}
+    raw["glossary_terms"][1]["entity"]["canonical"] = [{"table": "accounts", "column": "holder"}]
+    raw["tables"][0]["class_term"] = "customer"
+    async with _store(control_plane, monkeypatch) as conn:
+        await _a_key_on_its_class(conn, raw)
+        with pytest.raises(ValueError, match="entity 'party': column .*email is a key: it follows"):
+            await _apply(conn, raw)
+
+
 async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypatch):
     from provisa.core.store_config import store_model
 
@@ -356,7 +419,9 @@ async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypa
     async with _store(control_plane, monkeypatch) as conn:
         await _apply(conn, _raw(plain))
         # The design default limit is stored, and written back as the number it is.
-        assert _blocks(await store_model(conn)) == [{**plain, "block_size_limit": 1000}]
+        assert _blocks(await store_model(conn)) == [
+            {**plain, "block_size_limit": 1000, "hub_size_limit": 1000}
+        ]
 
 
 @pytest.mark.parametrize(
@@ -537,7 +602,7 @@ async def test_a_keyed_entity_is_declared_by_its_authoritative_key_alone(
         # The authoritative source is the keyed entity's one canonical source.
         assert entity["canonical"] == [{"table_id": inquiries, "column_name": "id"}]
         model = await store_model(conn)
-        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000}]
+        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000, "hub_size_limit": 1000}]
         await _apply(conn, with_store_model(raw, model))
         assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
 
@@ -709,7 +774,14 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
         await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         await _apply(conn, _raw(ENTITY))
     await entities_router.update_entity(
-        _request({"disclosure": "count", "fuzzy_threshold": None, "block_size_limit": 75}),  # type: ignore[arg-type]
+        _request(
+            {
+                "disclosure": "count",
+                "fuzzy_threshold": None,
+                "block_size_limit": 75,
+                "hub_size_limit": 80,
+            }
+        ),  # type: ignore[arg-type]
         "party",
     )
     await entities_router.add_alias(
@@ -721,6 +793,7 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
     expected = {k: v for k, v in ENTITY.items() if k != "fuzzy_threshold"}
     expected |= {
         "block_size_limit": 75,
+        "hub_size_limit": 80,
         # REQ-2281 (amended 2026-12-04): an alias is kept as written.
         "aliases": [{"alias": "Bob", "canonical": "Robert"}, *ENTITY["aliases"]],
     }

@@ -11,3 +11,15 @@ exclude:
     reason: reverted by 363148f03 before v0.1.0-alpha.479; a source kind declares no columns sensitive
   - sha: 363148f03
     reason: the revert of 0c81e2505, written without git's "This reverts commit" line
+  - sha: 5158d0d52
+    reason: its effect on users is in the release's upgrade notes
+  - sha: c604433c0
+    reason: its effect on users is in the release's upgrade notes
+  - sha: 2cc38461d
+    reason: its effect on users is in the release's upgrade notes
+  - sha: 08039154d
+    reason: its effect on users is in the release's upgrade notes
+  - sha: 5e180793b
+    reason: its effect on users is in the release's upgrade notes
+  - sha: 8b64938bb
+    reason: its effect on users is in the release's upgrade notes

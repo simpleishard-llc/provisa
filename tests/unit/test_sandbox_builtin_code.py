@@ -11,9 +11,10 @@
 """REQ-2267, REQ-2006: a demo template org, and a visitor sandbox cloned from it, prepare their
 built-in (remote GraphQL) source from code in their own folder.
 
-A built-in source's save writes its code under its org's folder (``code/builtin/<source id>``) and
-records the code's content hash in the source's mapping; ``builtin.prepare`` reads the code from
-the org's folder and refuses it by both hashes when it is not what the save recorded. On the
+A built-in source's save writes its code under its org's folder
+(``code/builtin/<source id>/<content hash>``) and records the code's content hash in the source's
+mapping; ``builtin.prepare`` reads the code from the org's folder and refuses it by both hashes
+when it is not what the save recorded. On the
 sandbox VM every template and sandbox process exited 3 at startup:
 
     BundleRefused: source graphql-demo: its built-in code is e3b0c442... (the hash of nothing),
@@ -319,8 +320,9 @@ async def test_a_template_booting_on_an_empty_builtin_folder_writes_its_code_afr
     from provisa.core.schema_org import metadata
 
     mapping = await _saved_mapping(tier.tmp, remote.url)
-    shutil.rmtree(builtin.code_directory(_TEMPLATE, _SOURCE))
-    builtin.code_directory(_TEMPLATE, _SOURCE)  # made again, empty
+    source = builtin.code_directory(_TEMPLATE, _SOURCE, mapping["content_hash"]).parent
+    shutil.rmtree(source)
+    source.mkdir()  # made again, empty
     code_source.forget(_SOURCE)
     stale = dict(mapping)
 
@@ -371,7 +373,7 @@ async def test_a_template_booting_on_changed_builtin_code_is_still_refused(
         return {**await saved_schema(url, auth), "description": "changed since the save"}
 
     mapping = await _saved_mapping(tier.tmp, remote.url)
-    directory = builtin.code_directory(_TEMPLATE, _SOURCE)
+    directory = builtin.code_directory(_TEMPLATE, _SOURCE, mapping["content_hash"])
     (directory / "edited.py").write_text("# not what the save wrote\n")
     code_source.forget(_SOURCE)
     stored = dict(mapping)

@@ -33,12 +33,20 @@ impl Inputs for Values<'_> {
 
     /// What the request binds, over the role's own (`request_context.session_vars_for`).
     fn session(&self, name: &str) -> Option<Box<str>> {
-        let bound = self.caller.session.iter().find(|(held, _)| **held == *name);
-        match bound {
-            Some((_, SessionValue::One(text))) => Some(text.clone()),
-            Some((_, SessionValue::Each(texts))) => Some(texts.join(",").into()),
-            None => self.constants.iter().find(|(held, _)| **held == *name).map(|(_, text)| text.clone()),
-        }
+        session_value(&self.caller.session, self.constants, name)
+    }
+}
+
+/// What a caller's `session` binds for the variable `name`, over the role's own in `constants`.
+pub(crate) fn session_value(
+    session: &[(Box<str>, SessionValue)],
+    constants: &[(Box<str>, Box<str>)],
+    name: &str,
+) -> Option<Box<str>> {
+    match session.iter().find(|(held, _)| **held == *name) {
+        Some((_, SessionValue::One(text))) => Some(text.clone()),
+        Some((_, SessionValue::Each(texts))) => Some(texts.join(",").into()),
+        None => constants.iter().find(|(held, _)| **held == *name).map(|(_, text)| text.clone()),
     }
 }
 

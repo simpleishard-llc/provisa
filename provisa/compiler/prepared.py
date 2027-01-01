@@ -361,6 +361,7 @@ async def prepare_front_end(
     localize_inline_commands: Callable[[Any, str, object], Awaitable[bool]],
     *,
     parsed: Callable[[], Any] | None = None,
+    judge_calls: Callable[[Any], Awaitable[None]] | None = None,
 ) -> PreparedFrontEnd:
     """Parse + localize-check + metric-expand `raw_sql` for `role_id`, using the cache when the
     same SQL SHAPE for the same role has already gone through this stage under the current schema
@@ -383,6 +384,11 @@ async def prepare_front_end(
     statement the pipeline keeps governed is never read: it answers the caller's own copy of the
     tree, taken in place of this call's parse, so the statement is parsed once; None where it holds
     no tree of `raw_sql`, which is parsed here. The caller hands it only with the text it reads.
+
+    ``judge_calls`` (REQ-870, REQ-1156): refuses a statement that calls a function its role may not
+    (``called_functions.refused_calls``). It is given the tree as its caller wrote it, on a cache
+    hit as on a miss, before a command runs or any of the model's own SQL is put in the tree. None
+    where the statement is the model's or the product's, whose calls are not a caller's.
     """
     generation = (
         getattr(state, "schema_boot_id", ""),
@@ -402,6 +408,8 @@ async def prepare_front_end(
     refuse_definition(parsed_input)
     # Nor does any other statement than a query or a data write pass (served_statements.py).
     refuse_unserved(parsed_input)
+    if judge_calls is not None:
+        await judge_calls(parsed_input)
     # REQ-2168: each SQL expression function the role may use is its template from here on, so
     # the shape cached, the statement governed and the SQL routed are the expanded one.
     from provisa.compiler.sql_expression_expand import expand

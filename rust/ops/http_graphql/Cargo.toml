@@ -15,11 +15,13 @@ name = "ops_http_graphql"
 crate-type = ["rlib"]
 
 [features]
-python = ["dep:pyo3", "dep:json_encoder", "ops_audit/python", "ops_bind/python", "ops_freshness/python", "ops_pgexec/python", "ops_plans/python", "ops_redis/python", "ops_sqliteexec/python", "ops_token/python"]
+python = ["dep:pyo3", "dep:json_encoder", "packstream_encoder/python", "ops_audit/python", "ops_bind/python", "ops_freshness/python", "ops_pgexec/python", "ops_plans/python", "ops_redis/python", "ops_sqliteexec/python", "ops_token/python"]
 
 [dependencies]
 pyo3 = { version = "0.25", optional = true }
+encoder_cells = { path = "../../encoders/cells" }
 json_encoder = { path = "../../encoders/json", optional = true }
+packstream_encoder = { path = "../../encoders/packstream" }
 ops_audit = { path = "../audit" }
 ops_bind = { path = "../bind" }
 ops_freshness = { path = "../freshness" }

@@ -3,18 +3,15 @@ one attached catalog run COPY on the transaction's connection at once): PR #676
 (https://github.com/duckdb/duckdb-postgres/pull/676), merged to main as
 a5b942295077e98653180b4a66e10ac0e88b531d on 2026-11-29.
 
-Backported to c0f5a3c0c4 (the commit DuckDB v2.0.0 pins; a5b94229 builds against DuckDB v2.0.1).
-postgres_transaction.hpp, postgres_transaction.cpp and the test are upstream's diff unchanged. The
-postgres_scanner.cpp hunk is upstream's, placed in c0f5a3c0c4's PostgresInitGlobalState, which
-predates upstream's connection pin-back refactor: the lock is taken in the same branch (no pinned
-connection), before the transaction's connection is fetched, and held until the function returns.
-Drop this patch when the pinned DuckDB release ships a duckdb-postgres commit that contains a5b94229.
+Upstream's diff unchanged; it applies to 8b9d0bbe8d (the commit DuckDB v2.0.1 pins, from before the
+merge). Drop this patch when the pinned DuckDB release ships a duckdb-postgres commit that contains
+a5b94229.
 
 diff --git a/src/include/storage/postgres_transaction.hpp b/src/include/storage/postgres_transaction.hpp
-index aef6aac..fb42aba 100644
+index f8f0c56..f51bd51 100644
 --- a/src/include/storage/postgres_transaction.hpp
 +++ b/src/include/storage/postgres_transaction.hpp
-@@ -51,8 +51,18 @@ public:
+@@ -53,8 +53,18 @@ public:
  	}
  	void StageStalenessSignature(PostgresCatalogSet &catalog_set, string signature);
  
@@ -34,29 +31,25 @@ index aef6aac..fb42aba 100644
  	AccessMode access_mode;
  	PostgresIsolationLevel isolation_level;
 diff --git a/src/postgres_scanner.cpp b/src/postgres_scanner.cpp
-index 071698a..5669464 100644
+index ba94ef0..e78b2d3 100644
 --- a/src/postgres_scanner.cpp
 +++ b/src/postgres_scanner.cpp
-@@ -325,6 +325,7 @@ static unique_ptr<GlobalTableFunctionState> PostgresInitGlobalState(ClientContex
+@@ -399,8 +399,13 @@ static unique_ptr<GlobalTableFunctionState> PostgresInitGlobalState(ClientContex
+ 	pg_catalog = &attached_catalog.Get<PostgresCatalog>();
  
- 	optional_ptr<PostgresConnection> con_ptr = nullptr;
  	PostgresPoolConnection pinned_connection;
 +	unique_lock<mutex> transaction_connection_lock;
- 
  	if (bind_data.pinned_connection_id > 0) {
  		pinned_connection = pg_catalog->GetConnectionPool().UnpinConnection(bind_data.pinned_connection_id);
-@@ -332,6 +333,9 @@ static unique_ptr<GlobalTableFunctionState> PostgresInitGlobalState(ClientContex
- 		con_ptr = &conn;
- 	} else {
- 		auto &transaction = Transaction::Get(context, *pg_catalog).Cast<PostgresTransaction>();
++	} else {
 +		// the scans of a statement share the connection of the transaction, and DuckDB can initialize them in
 +		// parallel (e.g. the scans in different recursive CTEs) - a materializing scan reads its whole COPY here
-+		transaction_connection_lock = transaction.LockConnection();
- 		if (bind_data.use_transaction) {
- 			con_ptr = &transaction.GetConnection();
- 		} else {
++		transaction_connection_lock = PostgresTransaction::Get(context, *pg_catalog).LockConnection();
+ 	}
+ 	result->SetConnectionSource(std::move(attached_catalog), bind_data.use_transaction, std::move(pinned_connection));
+ 	PostgresConnection &con = result->GetConnection(context);
 diff --git a/src/storage/postgres_transaction.cpp b/src/storage/postgres_transaction.cpp
-index 087c549..578d99f 100644
+index d6b58a3..1482604 100644
 --- a/src/storage/postgres_transaction.cpp
 +++ b/src/storage/postgres_transaction.cpp
 @@ -88,6 +88,7 @@ PostgresConnection &PostgresTransaction::GetConnectionWithoutTransaction() {
@@ -67,7 +60,7 @@ index 087c549..578d99f 100644
  	if (transaction_state == PostgresTransactionState::TRANSACTION_NOT_YET_STARTED) {
  		transaction_state = PostgresTransactionState::TRANSACTION_STARTED;
  		string query = GetBeginTransactionQuery();
-@@ -106,12 +107,14 @@ string PostgresTransaction::GetDSN() {
+@@ -110,12 +111,14 @@ string PostgresTransaction::GetDSN() {
  
  unique_ptr<PostgresResult> PostgresTransaction::Query(const string &query) {
  	auto &con = GetConnectionRaw();
@@ -82,7 +75,7 @@ index 087c549..578d99f 100644
  	return con.Query(GetContext(), query);
  }
  
-@@ -128,12 +131,14 @@ unique_ptr<PostgresResult> PostgresTransaction::QueryWithoutTransaction(const st
+@@ -132,12 +135,14 @@ unique_ptr<PostgresResult> PostgresTransaction::QueryWithoutTransaction(const st
  
  vector<unique_ptr<PostgresResult>> PostgresTransaction::ExecuteQueries(ClientContext &context, const string &queries) {
  	auto &con = GetConnectionRaw();

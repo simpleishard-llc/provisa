@@ -230,6 +230,55 @@ X-Provisa-Redirect-Threshold: 1000
 
 ---
 
+### `POST /data/sql/search_text`
+
+搜索调用方可以读取的文本列，每个数据库一完成就交付它的结果。它与发送到 `POST /data/sql` 的 `SELECT * FROM provisa.search_text(...)` 是同一个调用，具有相同的权限、脱敏、行规则、审批和审计记录。那种形式给出的则是一个最终的排序应答。
+
+**请求体：**
+
+```json
+{
+  "question": "late payment",
+  "k": 10,
+  "domains": "sales,support",
+  "tables": "",
+  "role": "org_admin"
+}
+```
+
+只有 `question` 是必需的。`k` 是向每个数据库请求多少条结果（省略时为 10）。`domains` 和 `tables` 是用逗号分隔的名称，用于缩小搜索范围。`X-Provisa-Role` 标头选择角色，与 `POST /data/sql` 相同。
+
+**应答。** `text/event-stream`，每个 `data:` 行一条 JSON 消息。`type` 字段说明是哪种消息。
+
+| `type` | 时机 | 其他字段 |
+| --- | --- | --- |
+| `start` | 最先 | `sources`：正在搜索的数据库。`rows`：无法搜索的列，各附原因 |
+| `source` | 每个数据库一次，按完成顺序 | `source`：数据库。`rows`：它的最佳结果，然后是它没有被搜索的列。`remaining`：仍在搜索的数据库 |
+| `done` | 最后，搜索完成时 | 无 |
+| `error` | 最后，搜索在开始之后失败时 | `detail`、`code`（错误没有代码时为 `null`）和 `params` |
+
+```text
+data: {"type":"start","sources":["PostgreSQL 1","PostgreSQL 2",null],"rows":[]}
+
+data: {"type":"source","source":"PostgreSQL 2","rows":[{"domain":"sales","table":"notes","column":"body","row_key":"7","snippet":"Their late payment was waived","score":0.91,"ranked_by":"meaning+keyword","mentions":"[]","not_searched":null}],"remaining":["PostgreSQL 1",null]}
+
+data: {"type":"done"}
+```
+
+行包含 `provisa.search_text` 返回的列；`mentions` 是以文本表示的 JSON 数组。对于结果，`not_searched` 为 `null`。对于没有被搜索的列，它保存原因，此时只有 `domain`、`table` 和 `column` 与它一同有值。
+
+- **名称。** 数据库以数据源选择器中其类型或品牌的标签命名，例如 `PostgreSQL` 或 `GitHub`。当搜索涵盖两个相同的数据库时，它们会被编号，一个名称在该次搜索的每条消息中都代表同一个数据库。`Provisa` 是 Provisa 自己的表和视图。`null` 是参考资料库，算作一个数据库。数据源 id 从不发送。
+- **被拒绝的数据库。** 如果某个数据库的每次读取对该角色都被拒绝，它不会列出，编号也不会透露它的存在。搜索开始之后才被拒绝的数据库不会收到 `source` 消息，并从下一个 `remaining` 中消失。
+- **缓慢或出现故障的数据库。** 两者都不会让搜索失败。如果某列的数据库以错误应答，或没有及时应答，该列会带着原因出现在该数据库的 `rows` 中。没有任何数据库应答时，搜索以 `error` 结束。
+- **关键词。** 问题中的每个英语单词，也会以词典给出的每种词形进行搜索：`deliveries` 能找到 `delivery`，`paid` 能找到 `paying`，`went` 能找到 `goes`。行的得分来自它所包含的、属于这些词形之一的完整单词。单词不会被截成词干，因此在词典中是不同单词的名词和动词不会通过关键词找到彼此：`deliveries` 找不到 `delivered`。不在词典中的单词，例如名称、代码或其他语言的单词，按输入的样子搜索。
+- **排名。** 每个数据库的结果在内部相互比较排名。请用 `score` 对多个数据库的结果排序。
+- **时间限制。** 搜索一直运行到其请求的超时时间之前不久，然后指出未完成的部分。
+- **取消。** 关闭请求即可。仍在运行的语句会通过它们的驱动取消。[有三个驱动不支持取消](engines.md#statements-that-cannot-be-cancelled)。
+
+在第一条消息之前被拒绝的调用是普通的 HTTP 错误。`error` 消息的文本与 HTTP 错误的文本一样经过涂黑。
+
+---
+
 ### `POST /data/query`
 
 所有查询语言共用一个端点。它接受 GraphQL、SQL 或 Cypher，并自动识别收到的是哪一种。
@@ -365,7 +414,7 @@ OpenAPI 浏览器页面（`/app/openapi`）在沙箱化的 iframe 中嵌入 Swag
 3. 名为 `id` 的列。
 4. 该资源在响应中的位置。
 
-只有当 id 是真正的标识符（前三项之一）而不是位置时，才提供单资源查找（`GET /data/jsonapi/{domain_id}/{table_name}/{id}`）。仅靠位置标识的表会应答列表请求和 include，但不应答单资源查找。
+只有当 id 是真正的标识符（前三项之一）时，才提供单资源查找（`GET /data/jsonapi/{domain_id}/{table_name}/{id}`）。仅靠位置标识的表会应答列表请求和 include，但不应答单资源查找。
 
 对于 `include`，通过多对一关系到达的资源由该关系所指向的列标识。通过一对多关系到达的资源在声明了主键时由其主键标识，否则由它在其父资源所包含资源中的位置标识。每个子行仍是各自独立的资源。
 
@@ -430,15 +479,15 @@ JSON:API 浏览器页面（`/app/jsonapi`）是这些端点之上的浏览器 UI
 }
 ```
 
-`elapsed_ms` 是查询运行所用的时间，`route` 是查询的应答方式：`direct`（由其数据源应答）、`engine`（由联邦引擎应答）或 `cache`。没有查询的分支两者均为 `null`；JSON:API 或 OpenAPI 的行读取由其自身端点应答，`route` 也为 `null`。
+`elapsed_ms` 是查询运行了多长时间，`route` 是它如何得到应答：`direct`（由其数据源）、`engine`（由联邦引擎）或 `cache`。对于没有查询的分支，两者都是 `null`；对于由自己的终结点应答的 JSON:API 或 OpenAPI 行读取，`route` 也是 `null`。
 
 耗尽迭代次数的分支返回 `query: null`、`result: null` 和一个 `error` 字符串。每个生成的查询都以使用者的权限运行，并应用第 2 阶段治理；服务从不绕过治理。
 
-#### “向您的数据提问”页面 {: #the-ask-your-data-page }
+#### Ask your data 页面 {: #the-ask-your-data-page }
 
-Explore 下的**向您的数据提问**页面在此提交问题，范围限定在问题框中选择的域和角色。点击发送按钮或按 Cmd/Ctrl+Enter 即可提问。首先显示答案：SQL 结果；SQL 没有结果时为 Cypher 结果。当答案有一个类别列和一个数值列时显示为图表，否则显示为表格。其下每种语言都有一个标签页，说明其查询是正在生成、就绪还是不可用。最先就绪的标签页会打开，除非您之前已选择过语言。
+**Ask your data** 是随 Provisa 提供的[智能体](define-an-agent.md)，位于 Agents 页面。它在问题框中选择的域内、以所选的角色工作。Enter 提问，Shift+Enter 换行。应答以摘要和行开头，适合时画成图表，否则显示为表格。页面在它们旁边说明问题是如何得到应答的，并在下方以每种语言显示查询。您可以在页面底部继续追问。
 
-#### 带维度详情的 NL 分组查询 {: #nl-group-by-with-dimension-details }
+#### 带维度详情的 NL Group-By {: #nl-group-by-with-dimension-details }
 
 以一个同时投影所联接维度表列的 NL 分组查询为例，例如“按用户统计咨询次数，并显示用户名和邮箱”。运行器会从 SELECT 中的维度列推导出每个字段的点路径（`dim_paths`）。这些路径会填入为 JSON:API 和 OpenAPI 面板生成的 URL 中的 `includeNodes=` 参数，让这些面板请求与 SQL、GraphQL 分支所解析的相同的维度字段。没有它们，`includeNodes=true` 只会返回基础聚合表自身的标量字段。
 
@@ -565,10 +614,53 @@ Explore 下的**向您的数据提问**页面在此提交问题，范围限定�
 **响应：**
 
 ```json
-{"success": true, "message": "Config uploaded and applied"}
+{
+  "success": true,
+  "message": "Config uploaded and applied",
+  "text_proposals": [
+    {
+      "source_id": "pg",
+      "schema_name": "public",
+      "table_name": "tickets",
+      "proposal": {
+        "status": "sampled",
+        "error": null,
+        "columns": [
+          {"name": "notes", "prose": true, "ticked": true, "reason": "prose",
+           "values": 100, "words": 12.0, "different": 0.97, "found": null}
+        ],
+        "key": ["id"],
+        "suggested_key": null,
+        "updates_followed": false,
+        "suggested_timestamp": null
+      }
+    }
+  ]
+}
 ```
 
+`text_proposals` 在[应用时的文本提议](#text-proposals-of-an-apply)中说明。
+
 重新加载失败时：`{"success": false, "message": "<error>"}`。
+
+#### 应用时的文本提议 {: #text-proposals-of-an-apply }
+
+`PUT /admin/config` 和 `POST /admin/import/hasura/apply` 返回 `text_proposals`：本次应用首次注册的每张表各一个条目，按配置声明它们的顺序排列。组织原本就有的表不会得到条目，因此再次应用同一个文件会返回空列表。试运行不注册任何内容，也不返回条目。
+
+每个条目指明表（`source_id`、`schema_name`、`table_name`），并包含注册表单为它显示的 `proposal`，该提议由表的文本列样本得出：
+
+| 字段 | 含义 |
+|---|---|
+| `status` | `sampled`；`failed`（表已注册，但无法读取样本，原因见 `error`）；`not_read`（没有任何东西对该数据源采样，或该表已停用）；`source_declares`（应用数据源，其连接器自己标记自然语言列） |
+| `columns` | 每个被判断的文本列各一项：`ticked` 是表单会勾选为 `natural_language` 的内容，`reason` 是原因，另有 `values`、`words`（单词数中位数）和 `different`（不同值所占比例） |
+| `key` | 表的主键。为空：不勾选任何内容，`suggested_key` 是样本建议的列 |
+| `updates_followed` | 数据源是否自己提供变更；如果不提供，`suggested_timestamp` 是样本建议作为行最后变更时间的列 |
+
+提议不会给任何东西加标签。哪些内容带标签由配置的 `tag_assignments` 决定。
+
+一次应用的样本会一起读取，每次最多 8 张表，因此应答等待的是最慢的样本，而不是依次等待每一个。读取失败的样本与其他样本一同返回，应用仍然有效。
+
+`provisa apply` 在计数之后为每个提议打印一行；`--json` 按原样打印应答。
 
 #### `GET /admin/config/live`
 
@@ -712,8 +804,9 @@ API 密钥从不回传。`api_keys_set` 只说明组织是否为每个供应商�
 | `batch_texts` | 一个请求最多包含的文本数 | `null`，即提供商自身的上限 |
 | `batch_tokens` | 一个请求最多包含的 token 数 | `null`，即提供商自身的上限 |
 | `concurrent_requests` | 同时运行的请求数 | `4` |
+| `price_per_million_tokens` | 服务的收费，以每百万输入令牌的美元数计。注册表单用它为表的首次嵌入运行估价 | `null`，不显示价格或费用 |
 
-不是大于零的整数的值会以 `400` 拒绝。
+不是大于零的整数的批次或请求值会被以 `400` 拒绝，低于零或不是数字的价格也是如此。
 
 #### `GET /admin/ai-models/vendors/{vendor}/models`
 
@@ -801,6 +894,10 @@ API 密钥从不回传。`api_keys_set` 只说明组织是否为每个供应商�
 
 **响应：** `{"traces": [...]}`
 
+#### `GET /admin/dashboard/usage`
+
+您组织的[管理仪表板](admin.md#admin-dashboard)背后的查询数据。`period` 为 `24h`、`7d` 或 `30d`。需要 `observability` 权限；查询日志关闭时应答 `409`。
+
 #### `POST /admin/query-engine/reload-catalog`
 
 通过联邦引擎协调器的 REST API 热重载一个指定目录。重新连接 Provisa 的内部连接并重新运行 OTel DDL。
@@ -857,6 +954,17 @@ API 密钥从不回传。`api_keys_set` 只说明组织是否为每个供应商�
 ```
 
 失败的运行应答 `502`，代码为 `discovery.run_failed`。
+
+#### MDM 映射 {: #mdm-mappings }
+
+已完成的运行还可以提议把外部 MDM 的对照表转换为 Provisa 对照表的视图。[实体解析](entity-resolution.md)说明了审阅过程。每个路由都需要 `create_relationship`。
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| `GET` | `/admin/discover/runs/{run_id}/mdm-mappings` | 看起来像对照表的表，各附提议的视图、该视图给出的内容以及证据。运行进行期间应答 `409` |
+| `POST` | `/admin/discover/mdm-mappings/sql` | 当某列有不止一种读法时，按您选择的读法得到的视图 |
+| `POST` | `/admin/discover/mdm-mappings/preview` | 您编辑后的 SQL 给出的内容。请求体：`entity`、`sql` |
+| `POST` | `/admin/discover/mdm-mappings` | 创建视图。请求体：`name`、`domain_id`、`sql`。还需要 `create_view` |
 
 #### `GET /admin/discover/candidates`
 
@@ -1017,7 +1125,7 @@ DSN 在被接受之前会先针对联邦引擎校验，所以不可用的 DSN �
 
 导入是对当前组织模型存储的显式一次性填充，与 `PUT /admin/config` 的应用方式相同：它通过模型存储（带防护和版本）添加并更新导入配置所声明的内容，不删除其中未提及的任何内容。没有 `replace` 字段。所声明数据源的引擎目录、组织的连接池及其 schema 会在响应返回之前重建。
 
-**响应:** `{"summary": {...}}` — 导入配置所声明内容的计数。
+**响应。** `{"summary": {...}, "text_proposals": [...]}`。`summary` 保存所导入配置声明的各项计数。`text_proposals` 在[应用时的文本提议](#text-proposals-of-an-apply)中说明；导入页面会在应用之后列出它们。
 
 ---
 
@@ -1162,6 +1270,35 @@ DSN 在被接受之前会先针对联邦引擎校验，所以不可用的 DSN �
 
 ---
 
+### 智能体 {: #agents }
+
+[智能体](define-an-agent.md)有两组路由。第一组面向对某个智能体拥有权限的任何人：
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| `GET` | `/admin/agents` | 您可以使用的智能体 |
+| `GET` | `/admin/agents/{name}` | 其中一个 |
+| `GET` | `/admin/agents/{name}/contract` | 调用接受什么，以及返回哪些结果 |
+| `GET` | `/admin/agents/{name}/page` | 页面布局，以及每个设置和您的值 |
+| `PUT` | `/admin/agents/{name}/settings` | 保存您自己的设置。省略的设置恢复为默认值 |
+| `POST` | `/admin/agents/{name}/widgets/{at}/rows` | 针对您发送的页面值，页面该位置上块的行 |
+
+第二组需要在智能体所在的域中拥有 `agent_rw`：
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| `GET` | `/admin/agent-definitions` | 您各域中的完整定义 |
+| `GET` | `/admin/agent-definitions/{name}` | 一个定义 |
+| `PUT` | `/admin/agent-definitions/{name}` | 创建或替换智能体 |
+| `DELETE` | `/admin/agent-definitions/{name}` | 删除它。有其他智能体使用它时会被拒绝 |
+| `POST` | `/admin/agent-definitions/{name}/page` | 某个定义会画出的页面，不保存该定义 |
+| `POST` | `/admin/agent-definitions/{name}/pin` | 把对话中的一个应答加到页面上 |
+| `POST` | `/admin/agent-definitions/{name}/plan` | 把一段对话的步骤作为固定计划，供您阅读和保存 |
+| `GET` | `/admin/agent-widgets` | 页面可以包含的块及其参数 |
+| `GET` | `/admin/agent-models` | 步骤可以指定的提供商。追加 `/{provider}` 可获取它的模型 |
+
+要通过 HTTP 与智能体对话，参见[请求和事件格式](embedded-agents.md#the-request-and-event-format)。
+
 ### 角色 {: #roles }
 
 所有端点都在 `/admin/roles` 前缀下。
@@ -1191,6 +1328,10 @@ DSN 在被接受之前会先针对联邦引擎校验，所以不可用的 DSN �
 | `POST` | `/admin/users/{user_id}/assignments` | 添加一个角色分配 |
 | `DELETE` | `/admin/users/{user_id}/assignments/{assignment_id}` | 移除一个角色分配 |
 
+任何人都可以更改自己的密码。除此之外，创建、更改或删除账户都需要在 `prod` 中拥有 `user_management`，无论请求由哪个环境提供服务。角色分配属于某一个环境，因此需要在该环境中拥有此权限。
+
+在有多个组织的部署中，管理员只能看到自己组织成员的账户。任何其他账户都应答 `404`。如果某个账户还属于另一个组织，或拥有该管理员没有的平台权限，则只有账户本人或平台管理员可以更改它。尝试更改会应答 `403`，代码为 `users.account_beyond_org`。管理员仍可以把该人移出自己的组织。
+
 ---
 
 ### 组织 {: #organizations }
@@ -1206,6 +1347,8 @@ DSN 在被接受之前会先针对联邦引擎校验，所以不可用的 DSN �
 | `GET` | `/admin/orgs/{org_id}/members` | 列出成员 |
 | `POST` | `/admin/orgs/{org_id}/members` | 添加一个成员 |
 | `DELETE` | `/admin/orgs/{org_id}/members/{user_id}` | 移除一个成员 |
+
+成员资格和邀请需要在组织的 `prod` 中拥有 `user_management`。部署中有多个组织时，组织管理员只能指定已经是成员的人，指定其他任何人都会应答 `403`，代码为 `orgs.member_by_invitation`。新成员通过[邀请](#invites)加入。平台管理员可以添加任何人。
 
 ---
 
@@ -1316,6 +1459,8 @@ mutation {
 {"query": "{ customers { name email } }", "role": "analyst", "variables": {}}
 ```
 
+`variables` 保存 GraphQL 查询的变量，或 Cypher 查询的参数（以不带 `$` 的名称为键）。关于 Cypher，参见[通过 Arrow Flight 导出大型 Cypher 结果](cypher-over-flight.md#a-raw-flight-ticket)。
+
 **用法（Python）：**
 
 ```python
@@ -1374,7 +1519,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' \
 当某张表设置了 `enable_aggregates` 时，生成的 proto 会在 `Query{TypeName}` 之外额外包含两个 RPC：
 
 - **`Query{TypeName}Aggregate`** —— 返回该表的聚合标量（`count`；每个数值列的 `sum`、`avg`、`stddev`、`variance`；每个可比较列的 `min`、`max`）
-- **`Query{TypeName}GroupBy`** —— 每个分组键返回一行，包含聚合子字段，以及可选的基表标量和已联接维度行
+- **`Query{TypeName}GroupBy`** —— 每个分组键返回一行，包含聚合子字段，以及可选的、位于 `nodes` 字段中的基表标量和已联接维度行
 
 两者都经过与 GraphQL 根字段 `{field}_aggregate`、`{field}_group_by` 相同的编译器聚合管道，所以没有单独的聚合实现。
 
@@ -1467,7 +1612,7 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/admin/glossary/terms` | 列出术语，每个术语带有其 `status`、`grounding`、`agent_visible` 和 `findings` 数量。查询参数：`q`（名称/定义搜索）、`include_deprecated`（默认 `true`） |
-| `GET` | `/admin/glossary/terms/{term_id}` | 获取术语详情：定义、状态、锚定、物理引用、类型化边、专家、标签，以及对 `grounded_pending` 术语，批准后会使其锚定的草稿（`pending_on`） |
+| `GET` | `/admin/glossary/terms/{term_id}` | 获取术语详情：定义、状态、锚定、物理引用、类型化边、专家、标签，以及对 `grounded_pending` 术语，批准后会使其锚定的草稿（`pending_on`）。`table_relationships` 针对调用方可以读取的表，列出该术语的表所参与的关系，每个关系都附有名称、两端以及它所来自的表或 junction 表 |
 | `POST` | `/admin/glossary/terms` | 创建一个概念，即没有列或表的术语 |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | 重命名、设置定义、设置概念的域，或切换导出排除状态 |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | 删除一个不持有任何列的术语 |
@@ -1479,7 +1624,7 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 | `GET` | `/admin/glossary/approvable` | 你可以一起批准的、已定义且已锚定的草稿 |
 | `POST` | `/admin/glossary/approve` | 一起批准多个这样的草稿：`{"term_ids": [...]}`。只要有一个不是这样的草稿，整批都会被拒绝 |
 | `GET` | `/admin/glossary/terms/{term_id}/impact` | `action`（`approve`、带 `successor` 的 `retire`，或带 `table_id` 和可选 `column_name` 的 `bind`）会改变什么，不做任何更改 |
-| `GET` | `/admin/glossary/stewardship` | 智能体能看到的术语、各自等待一次批准的 `grounded_pending` 术语，以及到达不了数据的已批准术语 |
+| `GET` | `/admin/glossary/stewardship` | AI 能看到的术语、各自等待一次批准的 `grounded_pending` 术语，以及到达不了数据的已批准术语 |
 | `POST` | `/admin/glossary/terms/{term_id}/deprecate` | 弃用一个已批准的术语 |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | 停用一个术语，把它的列或表移到继任术语上 |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | 撤销停用或整理人所作的弃用 |
@@ -1617,7 +1762,7 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 search_terms(query, role=None, limit=25)
 ```
 
-以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果，范围是智能体可以看到的术语：位于通往数据的路径上的已批准术语，以及位于通往已批准术语的路径上的已定义草稿。每条结果都有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每条路径从该术语向下到第一个持有绑定的术语。一个步骤要么是有名称的术语 `{term_id, name, status}`，要么是以匿名 `{hop}` 表示的未定义术语，每个术语各不相同；数据端还会列出它的 `bindings`。
+以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果，范围是 AI 可以看到的术语：位于通往数据的路径上的已批准术语，以及位于通往已批准术语的路径上的已定义草稿。每条结果都有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每条路径从该术语向下到第一个持有绑定的术语。一个步骤要么是有名称的术语 `{term_id, name, status}`，要么是以匿名 `{hop}` 表示的未定义术语，每个术语各不相同；数据端还会列出它的 `bindings`。
 
 在编写 SQL 之前使用 `search_terms`，按名称查找代表某个概念的每一个物理字段。例如，搜索 `"order date"` 会返回该术语以及所有已注册表中的 `order_dt`、`orderDate`、`ORDER_DATE` 等列。
 
@@ -1643,7 +1788,7 @@ forecast(sql, time, value, horizon, seasonal_periods=None, role=None)
 
 引擎在角色读取的每一行上计算它能计算的内容：`describe` 的计数、去重计数、均值、标准差、最小值和最大值，以及 `compare` 所需的每组 `n`、均值和方差。拟合的模型以及 `describe` 的分位数和最常见值最多读取 `mcp.stats_max_rows` 行（Admin → Settings → Limits；默认 100,000）。每个读取行的答案都会给出 `rows_read`、`row_cap` 和 `truncated`，角色自身的行数上限会像 `run_sql` 一样在 `warnings` 中报告。
 
-统计工具只返回结果，因此分析背后的行永远不会进入模型的上下文：默认即数据最小化。限制智能体所能获知内容的是访问控制。要让身份信息不在智能体可及范围内，只向其角色授予不识别任何人的列；能读取某列的角色就能对其聚合，而对小分组的聚合仍可能识别出个人。参见[安全](security.md#statistics-over-mcp)。
+统计工具只返回结果，因此分析背后的行永远不会进入模型的上下文：默认即数据最小化。限制 AI 所能获知内容的是访问控制。要让身份信息不在它可及的范围内，只向它所使用的角色授予不识别任何人的列；能读取某列的角色就能对其聚合，而对小分组的聚合仍可能识别出个人。参见[安全](security.md#statistics-over-mcp)。
 
 ### 元数据导出 {: #metadata-export }
 
@@ -1658,7 +1803,7 @@ forecast(sql, time, value, horizon, seasonal_periods=None, role=None)
 - 整理人此后弃用的已批准术语发布时会带上它的 `status`、`status_reason` 和 `retire_on`，以便每个目录把它对应到自己的弃用标记上。
 - 两个术语之间的边只有在两端术语都发布时才会发布。
 
-每个供应商适配器都以原生方式发布术语图，写入一个归 Provisa 所有、以幂等方式创建的术语表容器，从不写入已有的目录术语表：
+每个供应商适配器都以原生方式发布术语图，写入一个归 Provisa 所有、以幂等方式创建的术语表容器。已有的目录术语表不会被改动：
 
 | 提供程序 | 容器 | 术语 | 关系 | 弃用 |
 | --- | --- | --- | --- | --- |

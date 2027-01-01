@@ -3,6 +3,14 @@
     "title": "Convert to API",
     "converting": "Converting the statement…",
     "open": "Open in {{surface}}",
-    "noEquivalent": "No {{surface}} equivalent. This part of the statement has none:"
+    "noEquivalent": "No {{surface}} equivalent. This part of the statement has none:",
+    "none": "No {{surface}} equivalent.",
+    "firstPage": "This request reads the first {{rows}} rows. Follow links.next in each answer for the rest.",
+    "firstPageOfLimit": "This request reads the first {{rows}} rows. Follow links.next in each answer for the rest, and stop at {{limit}} rows, the statement's LIMIT.",
+    "firstGroups": "This request reads the first {{rows}} rows. Raise page[number] by one for each next page.",
+    "firstGroupsOfLimit": "This request reads the first {{rows}} rows. Raise page[number] by one for each next page, and stop at {{limit}} rows, the statement's LIMIT.",
+    "createRelationship_one": "Create relationship",
+    "createRelationship_other": "Create {{count}} relationships",
+    "createStep": "Relationship {{step}} of {{total}}"
   }
 }
