@@ -344,6 +344,17 @@ async def test_one_naming_none_acts_as_all_it_holds_though_mapped_to_another_rol
     assert await sign_in(owned.state, identity, named) == (owns, "viewer")
 
 
+async def test_a_session_keeps_what_its_sign_in_settled(owned, signing_in):
+    """A role given while a pgwire session is open is not one its sign-in chose to leave out."""
+    from provisa.auth.derived_roles import principal_scope
+
+    owned.held, identity = ["viewer"], _owner()
+    assert await _pgwire(owned.state, identity, None) == (True, "viewer")
+    owned.held = ["analyst", "viewer"]
+    with principal_scope(owned.state, identity, "viewer"):
+        assert await _owns(owned.state, identity, "viewer")
+
+
 async def test_a_token_naming_none_acts_as_one_scope(owned, signing_in, monkeypatch):
     from provisa.auth.held_assignments import settle_acting
 
