@@ -97,6 +97,12 @@ function pickFile(name = "metadata.yaml") {
   fireEvent.change(input);
 }
 
+/** Choose what is being migrated from, which the tab asks before the file. */
+async function chooseType(name: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: "Migration type" }));
+  fireEvent.click(await screen.findByRole("option", { name }));
+}
+
 describe("ImportTab", () => {
   beforeEach(() => {
     mockPreview.mockReset();
@@ -105,10 +111,42 @@ describe("ImportTab", () => {
     mockApply.mockResolvedValue({ summary: preview().summary, text_proposals: [] });
   });
 
+  // REQ-1483: a migration is from one product, chosen first; the tab lists the ones it converts.
+  it("lists the migration types and takes no file until one is chosen", async () => {
+    render(<ImportTab />);
+    const choose = screen.getByRole("button", { name: "Choose file" });
+    expect(choose).toBeDisabled();
+    const picker = screen.getByRole("combobox", { name: "Migration type" });
+    expect(picker).toHaveValue("");
+    // The type comes before the file in reading order.
+    expect(picker.compareDocumentPosition(choose)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    fireEvent.click(picker);
+    const options = await screen.findAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual(["Hasura v2", "Hasura DDN"]);
+    fireEvent.click(options[1]);
+    expect(screen.getByRole("button", { name: "Choose file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Convert and preview" })).toBeDisabled();
+  });
+
+  it.each([
+    ["Hasura v2", "hasura_v2"],
+    ["Hasura DDN", "ddn"],
+  ])("converts the upload as the chosen type: %s", async (name, flavor) => {
+    render(<ImportTab />);
+    await chooseType(name);
+    pickFile();
+    fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
+    await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(1));
+    expect(mockPreview.mock.calls[0][0].flavor).toBe(flavor);
+    expect(await screen.findByText("What this migration produces")).toBeInTheDocument();
+  });
+
   // REQ-1483: the conversion is a guess in places, so what it produced is shown before anything
   // is written — counts, warnings and the config itself.
   it("shows the summary and warnings after converting", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
 
@@ -132,6 +170,7 @@ describe("ImportTab", () => {
       }),
     );
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
 
@@ -149,6 +188,7 @@ describe("ImportTab", () => {
   // The apply step is the approval: nothing reaches the org from the preview call itself.
   it("does not apply until the administrator applies", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
@@ -158,6 +198,7 @@ describe("ImportTab", () => {
   // What is applied is what was reviewed — including edits made in the preview textarea.
   it("applies the edited YAML, not the server's original", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
@@ -173,6 +214,7 @@ describe("ImportTab", () => {
   // REQ-1919: an import is always a merge; there is nothing to opt into that removes.
   it("offers no way to replace what the organization already has", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
@@ -187,6 +229,7 @@ describe("ImportTab", () => {
   // conversion result and re-runs the conversion — the first pass sends no mapping at all.
   it("maps a discovered name and converts again", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
@@ -202,6 +245,7 @@ describe("ImportTab", () => {
   // A name left as it arrived is not a rename, so it is not sent as one.
   it("sends no mapping for an unchanged name", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
@@ -214,6 +258,7 @@ describe("ImportTab", () => {
   it("reports a conversion failure instead of showing a summary", async () => {
     mockPreview.mockRejectedValue(new Error("Import preview failed (400)"));
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
 
@@ -246,6 +291,7 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
 
   it("seeds a connection row per discovered source and sends what was changed", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() =>
@@ -275,6 +321,7 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
 
   it("lists remote schemas in the domain map and flags a name that is not an existing domain", async () => {
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() => expect(screen.getByTestId("import-domain-countries")).toBeInTheDocument());
@@ -313,6 +360,7 @@ describe("ImportTab — connections and domain picker (REQ-1687)", () => {
       ],
     });
     render(<ImportTab />);
+    await chooseType("Hasura v2");
     pickFile();
     fireEvent.click(screen.getByRole("button", { name: "Convert and preview" }));
     await waitFor(() => expect(screen.getByText("Tables")).toBeInTheDocument());
