@@ -50,6 +50,7 @@ const COMPANY = {
   name_frequency_threshold: 0.02,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org

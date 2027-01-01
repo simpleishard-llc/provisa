@@ -15,6 +15,10 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "../../test-utils/render";
 import { Fragment } from "react";
 
+vi.mock("../../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/favorites")>()),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] })),
+}));
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
   useSearchParams: () => [new URLSearchParams(), vi.fn()],

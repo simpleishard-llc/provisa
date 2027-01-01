@@ -89,8 +89,14 @@ def _serving(
     *,
     rules: tuple[dict[str, str], ...] = (),
     seen_by: Collection[str] = (),
+    pool_max: int = 1,
+    setup: Collection[str] = (),
+    also: Collection[dict[str, Any]] = (),
     **more: Any,
 ) -> Iterator[WorkerBoot]:
+    """``pool_max``: the source's connections. With one, a read that kept it would leave the next
+    without. ``setup`` and ``also``: what is made in the source beside the tables here, and the
+    tables registered of it."""
     env = {"PROVISA_ENGINE": "duckdb"}
     if on == "engine":
         env = {
@@ -106,6 +112,7 @@ def _serving(
         _table("fares-pg", "boxes", {"id": "integer", "tags": "text[]", "seen": "timestamptz[]"}),
         _table("fares-pg", "spans", {"id": "integer", "ends": "double[]"}),
         _table("fares-pg", "vast", {"id": "integer", "held": "decimal(25,0)"}),
+        *also,
     ]
     for table in tables:
         for column in table["columns"]:
@@ -116,7 +123,7 @@ def _serving(
         postgres,
         database,
         env=env,
-        setup=";".join([_SETUP, graph.SETUP, _SPANS]),
+        setup=";".join([_SETUP, graph.SETUP, _SPANS, *setup]),
         columns=({"name": "paid", "data_type": "money"},),
         tables=tuple(tables),
         app="tests.bolt_answer_main:app",
@@ -132,7 +139,6 @@ def _serving(
             },
             *rules,
         ],
-        # One connection: a read that kept it would leave the next without.
         sources=[
             sales,
             {
@@ -140,7 +146,7 @@ def _serving(
                 "id": "fares-pg",
                 "gql_naming_convention": "hasura-default",
                 "pool_min": 1,
-                "pool_max": 1,
+                "pool_max": pool_max,
             },
         ],
         **more,

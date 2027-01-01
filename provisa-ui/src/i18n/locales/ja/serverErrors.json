@@ -1173,7 +1173,10 @@
       "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。",
       "unknown_text_type": "{{type}} はテキストから検出される名前のタイプではありません。",
       "text_type_keyed": "エンティティ {{entity}} にはキーがあります。行を追加できるのは信頼できるソースだけです。",
-      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。"
+      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。",
+      "bad_hub_size_limit": "マージサイズの上限は 2 行以上の整数です。{{limit}} は指定できません。",
+      "bad_held_decision": "保留中のマージは解放するか分離を維持します。{{decision}} は指定できません。",
+      "held_not_found": "{{entity}} には、あなたが決定できる保留中のマージ {{key}} がありません。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",
@@ -1216,12 +1219,12 @@
     "agents": {
       "database_unavailable": "コントロールプレーンに接続できません",
       "not_found": "{{name}} という名前のエージェントはありません",
+      "no_chat_page": "エージェント {{name}} にはチャットページがありません",
+      "name_taken": "保存されませんでした: {{reason}}",
       "invalid": "エージェントが無効です: {{reason}}",
       "unknown_reference": "エージェントが存在しない項目 ({{kind}}) を指定しています: {{names}}",
       "change_not_permitted": "この操作はエージェント {{name}} を変更します: {{domains}} で {{right}} が必要です",
       "setting_refused": "設定 {{setting}} は保存されませんでした: {{reason}}",
-      "no_chat_page": "エージェント {{name}} にはチャットページがありません",
-      "name_taken": "保存されませんでした: {{reason}}",
       "no_widget": "{{name}} のページにブロック {{at}} はありません",
       "no_source": "{{name}} のページのブロック {{at}} は独自のソースから行を読み込みません",
       "value_refused": "ページの値が拒否されました: {{reason}}",

@@ -1173,7 +1173,10 @@
       "mdm_mapping_withdrawn": "{{table}} is gemarkeerd als MDM-koppeling en is ingetrokken. Herstel de tabel of verwijder de markering.",
       "unknown_text_type": "{{type}} is geen type naam dat in tekst wordt gevonden.",
       "text_type_keyed": "Entiteit {{entity}} heeft een sleutel: alleen de gezaghebbende bron voegt er rijen aan toe.",
-      "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}."
+      "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}.",
+      "bad_hub_size_limit": "Een limiet voor samenvoegen is een geheel getal van minstens 2 rijen, niet {{limit}}.",
+      "bad_held_decision": "Een vastgehouden samenvoeging wordt vrijgegeven of gescheiden gehouden, niet {{decision}}.",
+      "held_not_found": "{{entity}} heeft geen vastgehouden samenvoeging {{key}} waarover u mag beslissen."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
@@ -1216,12 +1219,12 @@
     "agents": {
       "database_unavailable": "Het control plane is niet bereikbaar",
       "not_found": "Geen agent met de naam {{name}}",
+      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
+      "name_taken": "Niet opgeslagen: {{reason}}",
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_chat_page": "De agent {{name}} heeft geen chatpagina",
-      "name_taken": "Niet opgeslagen: {{reason}}",
       "no_widget": "De pagina van {{name}} heeft geen blok {{at}}",
       "no_source": "Blok {{at}} van de pagina van {{name}} leest geen rijen uit een eigen bron",
       "value_refused": "Een paginawaarde is geweigerd: {{reason}}",

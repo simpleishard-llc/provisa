@@ -352,7 +352,7 @@ def test_rest_request_text(model):
             "SUM(amount), MAX(created_at)",
             "every column",
         ),
-        ("select id as k from sales.orders", "AS k", "as served"),
+        ("select id as k from sales.orders", "k", "as served"),
         (
             "select region, count(*) from sales.orders group by region having count(*) > 1",
             "HAVING COUNT(*) > 1",
@@ -381,9 +381,10 @@ def test_jsonapi_request(model):
 @pytest.mark.parametrize(
     ("sql", "clause"),
     [
-        ("select id from sales.orders", "LIMIT"),
+        ("select id from sales.orders limit 0", "LIMIT 0"),
         ("select id from sales.orders limit 10 offset 5", "OFFSET 5"),
-        ("select id from sales.orders limit 5000", "LIMIT 5000"),
+        ("select id from sales.orders offset 5", "OFFSET 5"),
+        ("select id from sales.orders limit 5000 offset 10", "OFFSET 10"),
         ("select sum(amount) from sales.orders", "SUM(amount)"),
     ],
 )
@@ -391,6 +392,63 @@ def test_jsonapi_refusals_name_the_clause(model, sql, clause):
     with pytest.raises(NoEquivalent) as caught:
         jsonapi_request(_read(model, sql), model.schema, model.ctx)
     assert caught.value.clause == clause
+
+
+@pytest.mark.parametrize(
+    ("tail", "page", "first"),
+    [
+        ("", "page[size]=1000", (1000, None, True)),
+        (" offset 2000", "page[size]=1000&page[number]=3", (1000, None, True)),
+        (" limit 1001", "page[size]=1000", (1000, 1001, True)),
+        (" limit 5000 offset 1000", "page[size]=1000&page[number]=2", (1000, 5000, True)),
+        (" limit 1000", "page[size]=1000", None),
+        (" limit 10 offset 20", "page[size]=10&page[number]=3", None),
+    ],
+)
+def test_jsonapi_reads_the_first_page_of_more_rows_than_it_holds(model, tail, page, first):
+    """REQ-2377 (amended 2026-12-31): no LIMIT, or one over a page, is its first page."""
+    from provisa.compiler.sql_to_api import jsonapi_first_page
+
+    read = _read(model, f"select id from sales.orders{tail}")
+    request = jsonapi_request(read, model.schema, model.ctx)
+    assert request == f"/data/jsonapi/sales/orders?fields[orders]=id&{page}"
+    held = jsonapi_first_page(read)
+    assert (held and (held.rows, held.limit, held.linked)) == first
+
+
+@pytest.mark.parametrize(
+    ("sql", "clause"),
+    [
+        ("select 1", None),
+        ("delete from sales.orders", None),
+        ("select id from sales.orders; select id from sales.orders", None),
+        ("select from where", None),
+        ("select id from sales.orders intersect select id from sales.notes", "INTERSECT"),
+        ("select id, count(*) from sales.orders group by region", "id"),
+        ("select *, count(*) from sales.orders group by region", "*"),
+        ("select count(*) from sales.orders group by region", "region"),
+        ("select region, count(*) from sales.orders group by region having region = 'US'", None),
+    ],
+)
+def test_a_refusal_quotes_only_what_the_statement_says(model, sql, clause):
+    """REQ-2377 (amended 2026-12-31): what the statement lacks is said in words."""
+    refused = _refused(model, sql)
+    if clause is not None:
+        assert refused.clause == clause
+    if refused.clause is None:
+        assert refused.reason[0].isupper()
+    else:
+        assert refused.clause.lower() in sql.lower()
+
+
+def test_jsonapi_groups_past_the_first_page_have_no_link(model):
+    from provisa.compiler.sql_to_api import FirstPage, jsonapi_first_page
+
+    read = _read(model, "select region, count(*) from sales.orders group by region")
+    assert jsonapi_request(read, model.schema, model.ctx) == (
+        "/data/jsonapi/sales/orders?aggregate=count&groupBy=region&page[size]=1000&page[number]=1"
+    )
+    assert jsonapi_first_page(read) == FirstPage(1000, None, False)
 
 
 def test_jsonapi_counts_per_group(model):
@@ -1606,6 +1664,22 @@ async def test_endpoint_answers_every_surface(convert):
     assert "SELECT" in body["sparql"]["query"]
 
 
+async def test_endpoint_says_a_jsonapi_request_is_the_first_page(convert):
+    body = await _convert(convert, "select id from sales.orders")
+    assert body["jsonapi"] == {
+        "query": "/data/jsonapi/sales/orders?fields[orders]=id&page[size]=1000",
+        "clause": None,
+        "reason": None,
+        "first_page": {"rows": 1000, "limit": None, "linked": True},
+    }
+    body = await _convert(convert, "select id from sales.orders limit 5000")
+    assert body["jsonapi"]["first_page"] == {"rows": 1000, "limit": 5000, "linked": True}
+    body = await _convert(convert, "select id from sales.orders limit 5")
+    assert body["jsonapi"]["first_page"] is None
+    body = await _convert(convert, "select sum(amount), max(created_at) from sales.orders")
+    assert body["jsonapi"]["first_page"] is None
+
+
 async def test_endpoint_names_the_clause_with_no_equivalent(convert):
     body = await _convert(convert, "select distinct region from sales.orders")
     assert body["graphql"] == {
@@ -1633,7 +1707,7 @@ async def test_endpoint_converts_a_metric_read(convert):
 
 async def test_endpoint_unknown_metric_is_named(convert):
     body = await _convert(convert, "SELECT value FROM metrics.nope")
-    assert body["graphql"]["clause"] == "FROM metrics"
+    assert body["graphql"]["clause"] is None
     assert "nope" in body["graphql"]["reason"]
 
 
@@ -1760,7 +1834,8 @@ async def test_endpoint_answers_every_surface_for_the_graphql_pages_sql(monkeypa
     assert "-[:IS_BREED]->" in body["cypher"]["query"]
     if not flat:
         # The shaped answer nests the breed as an object, which a SPARQL row cannot hold.
-        assert body["sparql"]["clause"] == "A nested object (a map) has no SPARQL form here"
+        assert body["sparql"]["clause"] is None
+        assert "A nested object (a map) has no SPARQL form here" in body["sparql"]["reason"]
 
 
 def test_an_edited_statement_is_read_as_written(shelter):
