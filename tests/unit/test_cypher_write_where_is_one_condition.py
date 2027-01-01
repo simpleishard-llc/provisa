@@ -124,3 +124,35 @@ def test_a_writes_where_answers_everything_the_lowering_asks():
     asked = {name for name in vars(ExprContext) if not name.startswith("_")}
     assert asked
     assert sorted(name for name in asked if not hasattr(_MatchedRowWhere, name)) == []
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "n.contact.phone = '555'",
+        "{c: CASE WHEN n.contact IS NULL THEN null ELSE {phone: n.contact.phone} END} IS NOT NULL",
+    ],
+)
+@pytest.mark.parametrize("tail", ["DELETE n", "SET n.name = 'x'"])
+def test_a_key_of_an_object_column_in_a_where_is_refused_by_name(where, tail):
+    """A write's WHERE reads its matched row's own columns: a key inside an object column
+    (REQ-1991) is refused by name, alone or as a map's value (REQ-1929)."""
+    person = NodeMapping(
+        label="Person",
+        type_name="Person",
+        domain_label=None,
+        table_label="Person",
+        table_id=1,
+        source_id="test-pg",
+        id_column="id",
+        pk_columns=[],
+        catalog_name="mycat",
+        schema_name="public",
+        table_name="persons",
+        properties={"id": "id", "name": "name", "contact": "contact"},
+        physical_properties={},
+        map_properties=frozenset({"contact"}),
+    )
+    translator = WriteTranslator(CypherLabelMap(nodes={"Person": person}, relationships={}))
+    with pytest.raises(CypherWriteParseError, match='a property of "contact" is not supported'):
+        translator.translate(parse_cypher_write(f"MATCH (n:Person) WHERE {where} {tail}"))
