@@ -30,6 +30,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.naming import apply_convention, prefixed_field_name, source_to_catalog
 from provisa.federation.colocation import colocation_key
 from provisa.compiler.schema_gen import SchemaInput, generate_schema, role_tables
+from provisa.security.inheritance import granted_whole
 from provisa.security.meta_role import is_meta_role_id, rebuild_meta_roles, with_meta_masks
 from provisa.security.mutation_authz import command_reachable
 from provisa.security.rights import (
@@ -2513,8 +2514,7 @@ def whole_model_context(
     }
     # REQ-2154: every column and metric granted to this one role, by name -- the whole model.
     model_tables = [
-        {**t, "columns": [{**c, "visible_to": [model_role["id"]]} for c in t["columns"]]}
-        for t in tables
+        {**t, "columns": [granted_whole(c, model_role["id"]) for c in t["columns"]]} for t in tables
     ]
     model_input = schema_input_for(
         state,
@@ -2690,8 +2690,7 @@ def _build_and_register_schemas(  # REQ-016, REQ-021, REQ-038, REQ-041, REQ-221,
         "capabilities": sorted({c for r in roles for c in (r.get("capabilities") or [])}),
     }
     _wire_tables = [
-        {**t, "columns": [{**c, "visible_to": [_wire_role["id"]]} for c in t["columns"]]}
-        for t in tables
+        {**t, "columns": [granted_whole(c, _wire_role["id"]) for c in t["columns"]]} for t in tables
     ]
     _wire_metrics = [{**m, "visible_to": [_wire_role["id"]]} for m in metrics]
     # REQ-1903: authoritative=True — this is the only call in the build that sees every column of

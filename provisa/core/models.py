@@ -3615,7 +3615,9 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     # Per-kind transport+location. Never a fallback: dispatch fails loud when a hosted kind
     # is registered without the binding keys its transport requires (REQ-885).
     #   script: {"argv": [...]}   http: {"url", "method"?}   grpc: {"target", "method"}
-    #   python: {"callable": "module:attr"}   source_procedure: {} (uses source_id/function_name)
+    #   python: {"callable": "module:attr"}   source_procedure: {} (uses source_id/function_name),
+    #   or for a stored procedure, not a function, {"procedure": [{"name", "mode", "type"}]}: its
+    #   parameters (REQ-205, core/procedure)
     binding: dict = Field(default_factory=dict)
     # REQ-885 identity model: True ⇒ admin/DEFINER, output-governed; False ⇒ user/INVOKER,
     # input-governed. Selects the identity context stamped into the invocation trace (REQ-886).
@@ -3686,6 +3688,14 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
             from provisa.core.builtin_commands import check
 
             check(self.name, self.binding)
+        return self
+
+    @model_validator(mode="after")
+    def _procedure_is_a_mutation(self) -> "Function":  # REQ-205
+        if self.impl_kind == "source_procedure":
+            from provisa.core.procedure import check
+
+            check(self.name, self.binding, self.kind, [a.name for a in self.arguments])
         return self
 
     @model_validator(mode="after")

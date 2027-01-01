@@ -37,8 +37,8 @@ def _setup(tmp_path: Path, *, stage_exit: int) -> dict[str, Path]:
     """A DMG payload ``runtime`` beside the .app whose python3 records its arguments and exits
     ``stage_exit`` for the stage command, and stub xattr/codesign."""
     paths = {
-        "bundle": tmp_path / "dmg/Provisa.app/Contents",
-        "runtime": tmp_path / "dmg/Provisa.app/runtime",
+        "bundle": tmp_path / "dmg/Provisa.app",
+        "runtime": tmp_path / "dmg/runtime",
         "home": tmp_path / "home/.provisa",
         "bin": tmp_path / "bin",
     }
@@ -61,7 +61,7 @@ def _setup(tmp_path: Path, *, stage_exit: int) -> dict[str, Path]:
 
 
 def _launch(paths: dict[str, Path]) -> subprocess.CompletedProcess:
-    # BUNDLE_DIR is Contents; _find_payload looks first in its parent, where the runtime is placed.
+    # BUNDLE_DIR is Provisa.app; _find_payload looks first beside it, where the runtime is placed.
     program = (
         "set -euo pipefail\n"
         'info() { echo "INFO $*"; }; ok() { echo "OK $*"; }; err() { echo "$*" >&2; }\n'

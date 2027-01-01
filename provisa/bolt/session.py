@@ -145,6 +145,11 @@ def _bookmark() -> str:
     return f"provisa:{uuid.uuid4().hex}"
 
 
+def _is_home(db: Any) -> bool:
+    """Whether a RUN's ``db`` is the home database, which names no role (REQ-807)."""
+    return not db or db in ("system", "provisa", "neo4j")
+
+
 def _selectable(app_state: Any, holds: "SignIn") -> "SignIn | None":
     """``holds`` with the roles that exist as compiled contexts alone; None when none does."""
     named = [r for r in holds.may_name if r in app_state.contexts]
@@ -243,6 +248,9 @@ class _SignIn:
     lost: frozenset[str] = frozenset()
     # All role_ids the authenticated user holds; each surfaces as a "provisa_<role>" database.
     roles: list[str] = field(default_factory=list)
+    # Every role held, one that is no database too: what acting as all of them is counted over
+    # (REQ-1528).
+    held: tuple[str, ...] = ()
     # REQ-1235, REQ-802: signed in to a multi-tenant deployment, whose roles are held org by
     # org: they are read once the session's org is known (_read_org_roles), by its first RUN.
     roles_unread: bool = False
@@ -603,6 +611,7 @@ class BoltSession:
                 return None
             roles = holds.may_name
             self._sign_in.default_role = default_request(app_state, identity, roles[0], roles)
+            self._sign_in.held = holds.held
         self._sign_in.credential_org = identity.active_org_id
         self._sign_in.identity = identity
         self._sign_in.standing = began
@@ -676,6 +685,7 @@ class BoltSession:
         finally:
             reset_serving(token)
         self._sign_in.roles = roles
+        self._sign_in.held = holds.held
         self._sign_in.role_id = roles[0]
         self._sign_in.roles_unread = False
 
@@ -856,6 +866,7 @@ class BoltSession:
                 self._end_open_results()
             signed_in.lost = (signed_in.lost | set(signed_in.roles)) - set(roles)
             signed_in.roles = roles
+            signed_in.held = holds.held
             signed_in.role_id = roles[0]
             signed_in.default_role = default
         signed_in.identity = now.identity
@@ -931,16 +942,22 @@ class BoltSession:
         finally:
             reset_serving(token)
 
-    def _principal_scope(self, app_state: Any, role_id: str) -> Any:
+    def _principal_scope(self, app_state: Any, role_id: str, named: str | None) -> Any:
         """REQ-1682/REQ-1382: what a row filter reads for the session's principal during a RUN, as
-        on every transport. An unsecured session has no principal: nothing is bound."""
+        on every transport. An unsecured session has no principal: nothing is bound. ``named``: the
+        roles the RUN's database names, None for the home database, which names none (REQ-1528)."""
         import contextlib
+        import copy
 
         if self._sign_in.identity is None:
             return contextlib.nullcontext()
         from provisa.auth.derived_roles import principal_scope
+        from provisa.auth.held_assignments import settle_acting
 
-        return principal_scope(app_state, self._sign_in.identity, role_id)
+        # A session's RUNs may each name another role: each is settled on its own copy.
+        running = copy.copy(self._sign_in.identity)
+        settle_acting(app_state, running, role_id, named, self._sign_in.held)
+        return principal_scope(app_state, running, role_id)
 
     async def _probed(self, refused: Any, database_org: Any) -> None:  # REQ-2076
         """A role named that the session's principal does not hold: a security event. The session
@@ -1012,7 +1029,7 @@ class BoltSession:
 
         if not self._sign_in.roles:
             return None
-        if not db or db in ("system", "provisa", "neo4j"):
+        if _is_home(db):
             if self._sign_in.default_role is None:
                 raise RuntimeError("bolt session holds roles but no home role was resolved")
             return self._sign_in.default_role, False
@@ -1512,6 +1529,7 @@ class BoltSession:
                     self.send_failure(_UNAVAILABLE, str(exc))
                     return
             derived_held = self._derived_held(_app_state)
+        home = _is_home(db)
         try:
             resolved = self._resolve_db(db, derived_held) if self._sign_in.roles else None
         except RoleNotHeld as refused:
@@ -1528,7 +1546,7 @@ class BoltSession:
             # A database the principal created names its home database (provisa.bolt.databases),
             # until it is dropped: no kept read is found by its name.
             ran.message = None
-            resolved = self._resolve_db("provisa", derived_held)
+            resolved, home = self._resolve_db("provisa", derived_held), True
 
         log.debug(
             "[BOLT] RUN cypher=%r db=%r resolved=%r state=%s",
@@ -1554,6 +1572,7 @@ class BoltSession:
             return
 
         role_id, include_ops = resolved
+        named = None if home else role_id
 
         # REQ-1266: resolve this session's org (once) and bind it around execution so every
         # state.X read below routes to the org's runtime. Ambiguous membership fails the RUN.
@@ -1641,7 +1660,7 @@ class BoltSession:
                 # themselves is sent as notifications with the RUN's SUCCESS.
                 with (
                     _audit_scope,
-                    self._principal_scope(_app_state, role_id),
+                    self._principal_scope(_app_state, role_id, named),
                     request_deadline.bound(deadline),
                     collecting() as run_warnings,
                     counting() as counted,
@@ -2156,6 +2175,7 @@ def _bolt_label_map(
             ctx,
             domain_access=domain_access,
             all_tables=model.registry.get("tables"),
+            masked=model.masked(),
         )
 
     # REQ-1877: a pure function of the registry — built once per schema generation and kept.

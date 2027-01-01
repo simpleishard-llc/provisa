@@ -20,7 +20,10 @@
       "system_command_not_found": "'{{name}}' no es un comando del sistema",
       "agent_exists": "Un agente, que también es un comando, se llama '{{name}}'",
       "template_column_not_returned": "Comando {{name}}: su plantilla {{template}} necesita la columna {{column}}, que el comando no devuelve",
-      "freshness_contract_unkept": "{{reason}}"
+      "freshness_contract_unkept": "{{reason}}",
+      "definition_refused": "No se puede guardar el comando '{{name}}': {{reason}}",
+      "procedure_ambiguous": "Comando '{{name}}': el origen tiene más de una rutina llamada '{{function}}'. Indique los nombres de los argumentos de la que llama.",
+      "procedure_not_listed": "Comando '{{name}}': la fuente '{{source}}' no incluye ningún procedimiento almacenado '{{function}}' al que un comando pueda llamar."
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requiere id, provider y dimensions",
@@ -271,7 +274,8 @@
       "no_plain_list": "Ninguna operación del origen '{{source_id}}' sin un parámetro obligatorio devuelve las filas de '{{operation}}', así que su tabla sigue activada",
       "plain_list_unregistered": "'{{operation}}' del origen '{{source_id}}' devuelve las filas de su lista {{lists}}; registre primero esa lista como tabla",
       "table_has_dependents": "Otros objetos aún hacen referencia a la tabla '{{table}}' de la función '{{name}}'; elimine primero esas referencias",
-      "statement_failed": "El comando '{{name}}' falló: {{error}}"
+      "statement_failed": "El comando '{{name}}' falló: {{error}}",
+      "procedure_not_committed": "El comando '{{name}}' no se confirmó: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Error en la introspección: {{error}}",
@@ -778,7 +782,8 @@
       "relationship_unread": "No se pudo leer una relación, así que sus aristas no se muestran: {{statement}}: {{reason}}",
       "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho.",
       "nested_too_deep": "La consulta está anidada a demasiada profundidad para que este motor la planifique. Cada salto de una ruta añade un nivel: dé a la ruta un límite de saltos, o uno menor.",
-      "too_many_stages": "La consulta tiene más etapas de las que este motor ejecuta en una consulta. Cada salto de una ruta añade etapas: dé a la ruta un límite de saltos menor o indique menos tipos de relación."
+      "too_many_stages": "La consulta tiene más etapas de las que este motor ejecuta en una consulta. Cada salto de una ruta añade etapas: dé a la ruta un límite de saltos menor o indique menos tipos de relación.",
+      "relationship_kept_in_session": "La relación {{type}} se conservó solo en la sesión: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Su derecho a aprobar relaciones no alcanza ningún dominio que toque esta solicitud ({{domains}})",

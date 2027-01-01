@@ -19377,14 +19377,14 @@
   priority: SHOULD
   type: infrastructure
   description: Provisa ships as three distinct artifact packages per platform (Core, Obs, Demo) to stay
-    within the GitHub Actions 2 GB artifact limit. CI builds all three in parallel, each uploaded as a
-    separate artifact. The package split maps directly to the three docker-compose layers.
+    within the GitHub Actions 2 GB artifact limit. CI builds all three in parallel, each uploaded as a separate
+    artifact. The package split maps directly to the three docker-compose layers. (Amended 2026-12-31, with
+    REQ-227's amendment of 2026-11-25:) the three-package split is Windows' and Linux's. macOS ships one
+    DMG, and its first launch downloads observability, demo, Trino and the compose tree from the release.
   use_case: Three-package split keeps each CI artifact under the 2 GB GitHub Actions limit while preserving
     logical separation between core, observability, and demo service sets.
   code:
   - packaging/macos/build-dmg.sh
-  - packaging/macos/build-dmg-obs.sh
-  - packaging/macos/build-dmg-demo.sh
   - packaging/windows/build-sfx.ps1
   - packaging/windows/build-installer-obs.ps1
   - packaging/windows/build-installer-demo.ps1
@@ -19416,13 +19416,13 @@
   priority: MUST
   type: constraint
   description: 'Package dependency chain: Core must be installed before Obs; Obs must be installed before
-    Demo. The Demo installer checks for the presence of `~/.provisa/extensions/observability/` before
-    proceeding. Dependency is enforced at install time by the installer scripts, not enforced by CI job
-    ordering.'
+    Demo. The Demo installer checks for the presence of `~/.provisa/extensions/observability/` before proceeding.
+    Dependency is enforced at install time by the installer scripts, not enforced by CI job ordering. (Amended
+    2026-12-31:) the dependency chain of packages is that of the Windows installers; on macOS there are
+    no Obs or Demo packages to order.'
   use_case: Explicit install-time dependency checks prevent Demo from being installed without Obs, which
     would leave demo services unable to emit observability data.
   code:
-  - packaging/macos/build-dmg-demo.sh
   - packaging/windows/build-installer-demo.ps1
   tests:
   - tests/e2e/test_installer.py
@@ -19484,21 +19484,22 @@
   feature: installation-desktop
   priority: SHOULD
   type: infrastructure
-  description: 'macOS and Windows use an extension model: the container/compute tier is the only tier
-    that requires an external container runtime. On macOS, it uses the user''s Docker (Docker Desktop
-    or colima); on Windows, it provisions WSL2 + containerd, never VirtualBox. App images (provisa, provisa-ui,
-    zaychik) are built at DMG-build time, shipped in core-images.tar, docker load-ed at first launch,
-    and resolved via docker-compose.airgap.yml. Obs and Demo are extension packages that load images into
-    the existing runtime and write a compose file into `~/.provisa/extensions/<name>/`. The launcher enumerates
-    `extensions/*/docker-compose.*.yml` at startup and appends each found file to the compose file list,
-    composing the service set dynamically. `PROVISA_REDIRECT_ENABLED`, MinIO, and OTel env vars are set
-    only when the obs extension is present. The native base tier (REQ-979) has no runtime VM at all.'
+  description: 'macOS and Windows use an extension model: the container/compute tier is the only tier that
+    requires an external container runtime. On macOS, it uses the user''s Docker (Docker Desktop or colima);
+    on Windows, it provisions WSL2 + containerd, never VirtualBox. App images (provisa, provisa-ui, zaychik)
+    are built at DMG-build time, shipped in core-images.tar, docker load-ed at first launch, and resolved
+    via docker-compose.airgap.yml. Obs and Demo are extension packages that load images into the existing
+    runtime and write a compose file into `~/.provisa/extensions/<name>/`. The launcher enumerates `extensions/*/docker-compose.*.yml`
+    at startup and appends each found file to the compose file list, composing the service set dynamically.
+    `PROVISA_REDIRECT_ENABLED`, MinIO, and OTel env vars are set only when the obs extension is present.
+    The native base tier (REQ-979) has no runtime VM at all. (Amended 2026-12-31:) on macOS the Obs and
+    Demo extensions are written by first launch, from files beside the installer or from the release''s
+    assets, not by packages of their own.'
   use_case: Extension model lets users install observability and demo services incrementally without reinstalling
     Core, and lets the launcher automatically discover installed extensions without hard-coded feature
     flags.
   code:
-  - packaging/macos/build-dmg-obs.sh
-  - packaging/macos/build-dmg-demo.sh
+  - packaging/macos/first-launch.sh
   - packaging/macos/ProvisaLauncher/Sources/ProvisaLauncher/Services/ScriptRunner.swift
   - packaging/windows/build-container.ps1
   - packaging/windows/install-container.ps1
@@ -74904,7 +74905,173 @@
   priority: SHOULD
   type: structural
   target: 2026-Q4
-  description: 'Regions: separate clusters on one shared model. A deployment may run more than one Provisa cluster off a single model store (REQ-1919). The model -- every source, table, relationship, role, rule, view, freshness setting and limit -- is declared once and is the same for every cluster, so definitions cannot diverge between regions. Everything else belongs to a cluster. Each cluster is in one region and has its own nodes (REQ-1916), its own engine, its own storage for replicas and materialized views, its own cache, its own state store (REQ-1920), its own record, and its own address. A node is started for one cluster and region. Clients connect to a region by its address. What a reader may see is decided by the model''s rules on the reader''s attributes, the same in every region; where the work is done and where anything is kept is decided by the cluster the reader connected to. A reader in a country who connects to that country''s address is served by nodes, an engine, storage and a cache that are all in the country; a reader elsewhere is served by another cluster and receives what the rules allow. Reach is not what separates regions. Every source of every region, and every region''s stores, are declared in the one model, so any node can reach any of them; the rules say what it may do with them. The row and column rules decide what a reader gets, and a table''s region decides where whole-table copies of it are built (REQ-1921). So a table that names a region is served to readers in other regions from that region''s replica, read in place under the reader''s rules. What is per cluster is the work and what it leaves: each cluster builds and refreshes only its own replicas and views, writes only its own cache, state store and record, which stay in its region, and applies the limits on background work (REQ-1915) to itself. A change to the model reaches every cluster by the same stamp (REQ-1914); each cluster then converges on its own. [SUPERSEDED by REQ-1922 amendment, 2026-10-03 -- the platform declares the physical regions; each org''s model selects the regions it uses and declares its own stores in each. Kept here for history; do not implement against it.] The model declares the regions and, for each, its engine, storage, cache and address, and may declare for a source or table which region is its home (REQ-1921). [END SUPERSEDED BLOCK] A cluster that cannot reach the model store keeps serving the model it last loaded and reports that it is behind. A deployment with one cluster is the ordinary case and needs none of this declared. (Amended 2026-10-02, REGION FLAG) A node is launched in a region by a command line flag, beside its mode (REQ-1916). A node started with no region belongs to the deployment''s single cluster. The additions to the model are few: the list of regions with each one''s engine, storage, cache, state store, record and address, and an optional region on a source or table that says where whole-table copies of it are allowed (REQ-1921). (Amended 2026-10-02, HOW LITTLE CHANGES) A node does what it does today. It is launched in a region and reads from the one model which engine, replica and view storage, cache, state store and record belong to that region; from then on it addresses them exactly as a node in a deployment with a single cluster does, and no address gains a region. The changes are these and no others. To the model: the list of regions, each with its stores and its address, and an optional region on a source or table. To the run time: two rules. One, an identity processing within a node carries the node''s region as its region attribute, so a build such as a materialized view''s is governed for the region it is built in (REQ-1921). Two, a table that names a region is replicated only by that region''s nodes, and a node of another region reads that replica in the named region''s storage, which it finds from the model. (Amended 2026-10-03, A NODE MUST NAME ITS REGION, AND STATE IS PER REGION FROM THE FIRST VERSION:) A node started without `--region` while the model declares regions refuses to start and prints the regions available. The per-region split of the state store and the record is part of the first version: in a region the model store holds the connection to the shared model database and `tenant_db` is the region''s own database, and model reads that bypass the model store move into it. (Amended 2026-10-03, AN ORG IS A COLLECTION OF REGIONS:) The platform declares the physical regions its nodes run in (for example eu and us), and a node is started with `--region` naming one of them. [SUPERSEDED by REQ-1922, 2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees them read-only. Kept here for history; do not implement against it.] Each org''s model selects which platform regions the org uses and declares the org''s own stores in each: engine, replica and view storage, cache, state store, record and address. [END SUPERSEDED BLOCK] A node started in a region serves that region of every org that uses it. An org that does not use the region is not served by that node, and a request for it there is refused with an error naming the org and the region. Each org has one model store, shared by all its regions; its state store and its record are per org and region. The rule that a node started without `--region` refuses to start and prints the regions available applies when the platform declares regions, and the regions printed are the platform''s. The region of a table or a source must be one of its org''s selected regions; any other is refused when the object is saved and when a configuration is loaded, with an error naming the org''s regions. (Amended 2026-10-03, WITH NO REGIONS DECLARED THERE IS ONE IMPLICIT REGION, AND NO USER SEES IT:) When the platform declares no regions there is one implicit region, held as an internal default value, as a single-tenant install has one implicit org. Region is then not a concept anywhere a user sees: the admin UI shows no region field, column, badge or setting; a node needs no `--region` flag; a source or table carries no region, and a configuration that sets one is refused with an error saying the platform declares no regions; and the record''s visible columns carry no region. Every per-region store is simply the org''s store. The UI shows regions only when the platform declares them. This implicit region is a default this requirement mandates, not a fallback. (Amended 2026-10-04, THE ADMIN LISTS ARE FILTERED BY REGION:) Every admin list of objects that can name a region -- sources, tables, materialized views, replica status and hot tables -- has one region selector, the same on every page. It starts at the region the operator is connected to, which shows the objects homed in that region together with the objects that name no region, since both are built or served there; the other choices are all regions, no region, and each other region of the org by name. The list says how many objects the selection hides, so nothing appears to be missing, and a search by name finds an object in any region and labels it with its region. Each row shows the object''s region. The selection is remembered for the viewer. Like every region control, the selector is absent when the platform declares no regions. (Amended 2026-10-04, REGIONS MAY SHARE A DATABASE INSTANCE:) Every object a region keeps in a store carries the region in its name -- the schemas of its state, record, replicas and materialized views, and the key prefix of its cache -- so the stores of two or more regions may be one database instance, one Redis or one object-store bucket without colliding, as readily as separate ones. Which instance a region''s store is remains the org''s declaration; nothing about the names depends on it. The one implicit region keeps the names it has today. (Amended 2026-10-14, EVERY VIEW BUILD IS GOVERNED, REGIONS OR NOT:) The build of a materialized view -- SQL-defined or a join pattern -- is governed as the organisation''s administrator through the one query pipeline whether or not the platform declares regions; with none declared the administrator''s region attribute is the one implicit region. The view''s definition is read as a direct statement reads it, so every table it reads is read the same way -- a search table under its arguments among them -- and no build runs the view''s precompiled physical SQL straight on the engine. A materialized view keeps its reference through governance, its stored rows put in after, only while its build is fresh and the reader sees it whole; otherwise it is expanded into the statement as its own SQL and governed with it. (Amended 2026-11-05, REGIONS ARE EDITED IN THE UI:) Regions have two UI surfaces. The platform''s regions [SUPERSEDED by REQ-1922, 2026-11-05 -- a platform region no longer has an address. Kept here for history; do not implement against it.] (each an id and its node''s address) [END SUPERSEDED BLOCK] are edited by the platform admin on a Platform page and take effect on restart, since a node reads them before it opens any store. [SUPERSEDED by REQ-1922, 2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees them read-only. Kept here for history; do not implement against it.] An org''s stores and regions (each region''s engine, replicas, views, cache, state and record stores) are edited by the org admin on Admin > Regions, validated as the config is (validate_regions), a refusal naming the field. [END SUPERSEDED BLOCK] (Amended 2026-11-05, THE PLATFORM PAGE IS READ-ONLY IN A SANDBOX:) In a demo sandbox the visitor can open the Platform page''s regions read-only, with a note that it is shown to explain regions and cannot be changed there; nothing on it can be edited or saved from a sandbox. (Amended 2026-11-05, A PLATFORM REGION IS AN ID AND ITS DATA ADDRESSES:) A platform region is declared logically by its id, with the data addresses (REQ-1916) the UI sends that region''s data calls to when a load balancer, a pool or a single node is in front; with none declared the UI is offered the region''s registered nodes. A platform region has no other address: the address field is removed, and a refusal that lists the platform''s regions lists their ids. (Amended 2026-11-05, THE FEDERATION PAGE HAS A TAB PER REGION:) When the org uses regions, Admin > Federation shows one tab per region, each the same engine form editing that region''s engine store (the store Admin > Regions names as the region''s engine). With no regions the page has no tabs and edits the one engine as before. (Amended 2026-11-05, THE PLATFORM GRANTS REGIONS AND ASSIGNS STORES:) Which regions an org uses is the platform''s decision: the platform admin grants regions to an org and assigns the org''s stores in each granted region (engine, replicas, views, cache, state, record), on the Platform page, validated as the config is (validate_regions), a refusal naming the field. The platform declares a default grant that every new organization receives, so a self-serve org starts with a working region. The org admin sees its regions and their stores read-only on Admin > Regions, and within its granted regions decides where its tables and sources live, the residency grants on its roles, and the default region for new objects. A platform region carries a description and one or more purposes: residency (data must stay in a jurisdiction), workload (separates a workload), latency (placed near users or sources), resilience (a failover or recovery location), and dedicated (infrastructure reserved for one organization, for its own sovereignty over it); both are shown wherever the region is listed. (Amended 2026-11-05, PURPOSES EXPLAIN, THEY DO NOT ACT:) A region''s purposes are explanatory: they change no routing, policy or validation. They teach why regions exist and help an organization think about how to use the regions it is granted. Each purpose shows a one-line explanation wherever regions are listed (the Platform page and Admin > Regions), and the GDPR demo''s tour (REQ-2035) points at its EU region''s residency purpose before the residency queries. (Amended 2026-11-05, A REGION''S FEDERATION TAB IS ITS ENGINE STORE:) Each region''s tab on Admin > Federation shows and edits that region''s engine store as the platform assigned it to the organization: its engine kind and its URL exactly as entered, saved through the platform''s per-organization grant, by the platform admin. No per-kind engine form maps fields into a URL. (Amended 2026-12-27, maintainer: a materialized view is judged only as itself.) A materialized view is governed by its own domain, column visibility, masks and row rules; the rights on its sources do not apply to its readers, so a reader without a source''s domain reads the view when the view''s own rules allow it. When the view is created, each column starts with the masks and the role restrictions (hidden columns) of the source column it comes from, saved as the view''s own: the owner may change them, and later changes at a source do not follow. A column fed by several sources is masked for a role if any of them is, completely where their masks differ. Only role restrictions are copied: not the reach of a source''s domain, and not row rules. The domain filter (REQ-2253) judges the view, not its sources. The view is always read from its stored rows: an old build is served as it is, and one never built follows the existing option for views not yet built (an empty result when that option is set, otherwise refused, saying so). Plain views are unchanged, and views that already exist are not converted. This supersedes, for materialized views, the earlier rule here that a view the reader does not see whole, or whose build is not fresh, is expanded and governed by its inputs. (Amended 2026-12-28, maintainer: existing materialized views keep the old rules.) A materialized view that existed before it could have rules of its own stays judged by its sources until it is re-created; nothing is copied onto it and no migration converts it. A view declared in a config file is created when the config is loaded. (Amended 2026-12-29, maintainer: AN MV IS SEVERED FROM ITS CONTRIBUTORS'' RULES.) "an mv is severed from its contributors rules; we copy some over as a convenience". A materialized view has its own rules and only those. The copy made when it is created is a convenience to its owner, a starting point to edit, and no guarantee: nothing works out what the view''s query, its rows or its row count could give away, nothing is closed when the query changes, nothing is copied again onto a column whose sources did not change, and no later change at a source is followed. A mask the view states itself stands over the copied one. A materialized view is joined along its own relationships, not those of the tables its columns come from, as REQ-603 says of a registered view. (Amended 2026-12-29, maintainer in the bugs session, A COLUMN THAT GAINS A SOURCE: "if you modify it the contributing rules are unioned with the surviving original rules", limited to columns whose sources changed.) When a materialized view''s definition changes so that an existing column is also fed by another source column, that source''s masks and role restrictions are added once to the column''s own, combined as at creation. The owner may change them afterwards, later changes at the source do not follow, and a column whose sources did not change is left as its owner made it. (Amended 2026-12-30, maintainer: "yes") EMBEDDED CLICKHOUSE COUNTS THE ORGANIZATION''S OWN REGIONS: an organization on an embedded ClickHouse engine is refused when it selects a second region itself, and no longer because the platform declares one. The region a move of the materialized store goes to (REQ-2524) is not counted while the move runs. This holds for every organization at all times. (Amended 2026-12-31, lead:) A materialized view that a configuration file places in a region keeps the readers the file names for its columns: the role restrictions of its sources are not taken from them. The sources'' masks are still copied at its creation, and a source key that cannot be masked stays hidden from the roles that may not read it. A view saved in the admin starts with its sources'' role restrictions as before, since its region may only be the one its author is connected to. (Amended 2026-12-31, maintainer: A COPY MADE FOR SPEED KEEPS FOLLOWING ITS SOURCES'' RULES.) The copies kept only to make reads faster (REQ-199), and those made because a relationship is materialized, have no rules of their own: every read of one is judged by the rules its sources have at that time, a later change at a source included. Nobody chose to release that data, so none of what is said above of a materialized view being severed from its sources applies to them, and making one asks for no materialize_view right.'
+  description: 'Regions: separate clusters on one shared model. A deployment may run more than one Provisa
+    cluster off a single model store (REQ-1919). The model -- every source, table, relationship, role, rule,
+    view, freshness setting and limit -- is declared once and is the same for every cluster, so definitions
+    cannot diverge between regions. Everything else belongs to a cluster. Each cluster is in one region
+    and has its own nodes (REQ-1916), its own engine, its own storage for replicas and materialized views,
+    its own cache, its own state store (REQ-1920), its own record, and its own address. A node is started
+    for one cluster and region. Clients connect to a region by its address. What a reader may see is decided
+    by the model''s rules on the reader''s attributes, the same in every region; where the work is done
+    and where anything is kept is decided by the cluster the reader connected to. A reader in a country
+    who connects to that country''s address is served by nodes, an engine, storage and a cache that are
+    all in the country; a reader elsewhere is served by another cluster and receives what the rules allow.
+    Reach is not what separates regions. Every source of every region, and every region''s stores, are declared
+    in the one model, so any node can reach any of them; the rules say what it may do with them. The row
+    and column rules decide what a reader gets, and a table''s region decides where whole-table copies of
+    it are built (REQ-1921). So a table that names a region is served to readers in other regions from that
+    region''s replica, read in place under the reader''s rules. What is per cluster is the work and what
+    it leaves: each cluster builds and refreshes only its own replicas and views, writes only its own cache,
+    state store and record, which stay in its region, and applies the limits on background work (REQ-1915)
+    to itself. A change to the model reaches every cluster by the same stamp (REQ-1914); each cluster then
+    converges on its own. [SUPERSEDED by REQ-1922 amendment, 2026-10-03 -- the platform declares the physical
+    regions; each org''s model selects the regions it uses and declares its own stores in each. Kept here
+    for history; do not implement against it.] The model declares the regions and, for each, its engine,
+    storage, cache and address, and may declare for a source or table which region is its home (REQ-1921).
+    [END SUPERSEDED BLOCK] A cluster that cannot reach the model store keeps serving the model it last loaded
+    and reports that it is behind. A deployment with one cluster is the ordinary case and needs none of
+    this declared. (Amended 2026-10-02, REGION FLAG) A node is launched in a region by a command line flag,
+    beside its mode (REQ-1916). A node started with no region belongs to the deployment''s single cluster.
+    The additions to the model are few: the list of regions with each one''s engine, storage, cache, state
+    store, record and address, and an optional region on a source or table that says where whole-table copies
+    of it are allowed (REQ-1921). (Amended 2026-10-02, HOW LITTLE CHANGES) A node does what it does today.
+    It is launched in a region and reads from the one model which engine, replica and view storage, cache,
+    state store and record belong to that region; from then on it addresses them exactly as a node in a
+    deployment with a single cluster does, and no address gains a region. The changes are these and no others.
+    To the model: the list of regions, each with its stores and its address, and an optional region on a
+    source or table. To the run time: two rules. One, an identity processing within a node carries the node''s
+    region as its region attribute, so a build such as a materialized view''s is governed for the region
+    it is built in (REQ-1921). Two, a table that names a region is replicated only by that region''s nodes,
+    and a node of another region reads that replica in the named region''s storage, which it finds from
+    the model. (Amended 2026-10-03, A NODE MUST NAME ITS REGION, AND STATE IS PER REGION FROM THE FIRST
+    VERSION:) A node started without `--region` while the model declares regions refuses to start and prints
+    the regions available. The per-region split of the state store and the record is part of the first version:
+    in a region the model store holds the connection to the shared model database and `tenant_db` is the
+    region''s own database, and model reads that bypass the model store move into it. (Amended 2026-10-03,
+    AN ORG IS A COLLECTION OF REGIONS:) The platform declares the physical regions its nodes run in (for
+    example eu and us), and a node is started with `--region` naming one of them. [SUPERSEDED by REQ-1922,
+    2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees
+    them read-only. Kept here for history; do not implement against it.] Each org''s model selects which
+    platform regions the org uses and declares the org''s own stores in each: engine, replica and view storage,
+    cache, state store, record and address. [END SUPERSEDED BLOCK] A node started in a region serves that
+    region of every org that uses it. An org that does not use the region is not served by that node, and
+    a request for it there is refused with an error naming the org and the region. Each org has one model
+    store, shared by all its regions; its state store and its record are per org and region. The rule that
+    a node started without `--region` refuses to start and prints the regions available applies when the
+    platform declares regions, and the regions printed are the platform''s. The region of a table or a source
+    must be one of its org''s selected regions; any other is refused when the object is saved and when a
+    configuration is loaded, with an error naming the org''s regions. (Amended 2026-10-03, WITH NO REGIONS
+    DECLARED THERE IS ONE IMPLICIT REGION, AND NO USER SEES IT:) When the platform declares no regions there
+    is one implicit region, held as an internal default value, as a single-tenant install has one implicit
+    org. Region is then not a concept anywhere a user sees: the admin UI shows no region field, column,
+    badge or setting; a node needs no `--region` flag; a source or table carries no region, and a configuration
+    that sets one is refused with an error saying the platform declares no regions; and the record''s visible
+    columns carry no region. Every per-region store is simply the org''s store. The UI shows regions only
+    when the platform declares them. This implicit region is a default this requirement mandates, not a
+    fallback. (Amended 2026-10-04, THE ADMIN LISTS ARE FILTERED BY REGION:) Every admin list of objects
+    that can name a region -- sources, tables, materialized views, replica status and hot tables -- has
+    one region selector, the same on every page. It starts at the region the operator is connected to, which
+    shows the objects homed in that region together with the objects that name no region, since both are
+    built or served there; the other choices are all regions, no region, and each other region of the org
+    by name. The list says how many objects the selection hides, so nothing appears to be missing, and a
+    search by name finds an object in any region and labels it with its region. Each row shows the object''s
+    region. The selection is remembered for the viewer. Like every region control, the selector is absent
+    when the platform declares no regions. (Amended 2026-10-04, REGIONS MAY SHARE A DATABASE INSTANCE:)
+    Every object a region keeps in a store carries the region in its name -- the schemas of its state, record,
+    replicas and materialized views, and the key prefix of its cache -- so the stores of two or more regions
+    may be one database instance, one Redis or one object-store bucket without colliding, as readily as
+    separate ones. Which instance a region''s store is remains the org''s declaration; nothing about the
+    names depends on it. The one implicit region keeps the names it has today. (Amended 2026-10-14, EVERY
+    VIEW BUILD IS GOVERNED, REGIONS OR NOT:) The build of a materialized view -- SQL-defined or a join pattern
+    -- is governed as the organisation''s administrator through the one query pipeline whether or not the
+    platform declares regions; with none declared the administrator''s region attribute is the one implicit
+    region. The view''s definition is read as a direct statement reads it, so every table it reads is read
+    the same way -- a search table under its arguments among them -- and no build runs the view''s precompiled
+    physical SQL straight on the engine. A materialized view keeps its reference through governance, its
+    stored rows put in after, only while its build is fresh and the reader sees it whole; otherwise it is
+    expanded into the statement as its own SQL and governed with it. (Amended 2026-11-05, REGIONS ARE EDITED
+    IN THE UI:) Regions have two UI surfaces. The platform''s regions [SUPERSEDED by REQ-1922, 2026-11-05
+    -- a platform region no longer has an address. Kept here for history; do not implement against it.]
+    (each an id and its node''s address) [END SUPERSEDED BLOCK] are edited by the platform admin on a Platform
+    page and take effect on restart, since a node reads them before it opens any store. [SUPERSEDED by REQ-1922,
+    2026-11-05 -- the platform admin grants regions to an org and assigns its stores; the org admin sees
+    them read-only. Kept here for history; do not implement against it.] An org''s stores and regions (each
+    region''s engine, replicas, views, cache, state and record stores) are edited by the org admin on Admin
+    > Regions, validated as the config is (validate_regions), a refusal naming the field. [END SUPERSEDED
+    BLOCK] (Amended 2026-11-05, THE PLATFORM PAGE IS READ-ONLY IN A SANDBOX:) In a demo sandbox the visitor
+    can open the Platform page''s regions read-only, with a note that it is shown to explain regions and
+    cannot be changed there; nothing on it can be edited or saved from a sandbox. (Amended 2026-11-05, A
+    PLATFORM REGION IS AN ID AND ITS DATA ADDRESSES:) A platform region is declared logically by its id,
+    with the data addresses (REQ-1916) the UI sends that region''s data calls to when a load balancer, a
+    pool or a single node is in front; with none declared the UI is offered the region''s registered nodes.
+    A platform region has no other address: the address field is removed, and a refusal that lists the platform''s
+    regions lists their ids. (Amended 2026-11-05, THE FEDERATION PAGE HAS A TAB PER REGION:) When the org
+    uses regions, Admin > Federation shows one tab per region, each the same engine form editing that region''s
+    engine store (the store Admin > Regions names as the region''s engine). With no regions the page has
+    no tabs and edits the one engine as before. (Amended 2026-11-05, THE PLATFORM GRANTS REGIONS AND ASSIGNS
+    STORES:) Which regions an org uses is the platform''s decision: the platform admin grants regions to
+    an org and assigns the org''s stores in each granted region (engine, replicas, views, cache, state,
+    record), on the Platform page, validated as the config is (validate_regions), a refusal naming the field.
+    The platform declares a default grant that every new organization receives, so a self-serve org starts
+    with a working region. The org admin sees its regions and their stores read-only on Admin > Regions,
+    and within its granted regions decides where its tables and sources live, the residency grants on its
+    roles, and the default region for new objects. A platform region carries a description and one or more
+    purposes: residency (data must stay in a jurisdiction), workload (separates a workload), latency (placed
+    near users or sources), resilience (a failover or recovery location), and dedicated (infrastructure
+    reserved for one organization, for its own sovereignty over it); both are shown wherever the region
+    is listed. (Amended 2026-11-05, PURPOSES EXPLAIN, THEY DO NOT ACT:) A region''s purposes are explanatory:
+    they change no routing, policy or validation. They teach why regions exist and help an organization
+    think about how to use the regions it is granted. Each purpose shows a one-line explanation wherever
+    regions are listed (the Platform page and Admin > Regions), and the GDPR demo''s tour (REQ-2035) points
+    at its EU region''s residency purpose before the residency queries. (Amended 2026-11-05, A REGION''S
+    FEDERATION TAB IS ITS ENGINE STORE:) Each region''s tab on Admin > Federation shows and edits that region''s
+    engine store as the platform assigned it to the organization: its engine kind and its URL exactly as
+    entered, saved through the platform''s per-organization grant, by the platform admin. No per-kind engine
+    form maps fields into a URL. (Amended 2026-12-27, maintainer: a materialized view is judged only as
+    itself.) A materialized view is governed by its own domain, column visibility, masks and row rules;
+    the rights on its sources do not apply to its readers, so a reader without a source''s domain reads
+    the view when the view''s own rules allow it. When the view is created, each column starts with the
+    masks and the role restrictions (hidden columns) of the source column it comes from, saved as the view''s
+    own: the owner may change them, and later changes at a source do not follow. A column fed by several
+    sources is masked for a role if any of them is, completely where their masks differ. Only role restrictions
+    are copied: not the reach of a source''s domain, and not row rules. The domain filter (REQ-2253) judges
+    the view, not its sources. The view is always read from its stored rows: an old build is served as it
+    is, and one never built follows the existing option for views not yet built (an empty result when that
+    option is set, otherwise refused, saying so). Plain views are unchanged, and views that already exist
+    are not converted. This supersedes, for materialized views, the earlier rule here that a view the reader
+    does not see whole, or whose build is not fresh, is expanded and governed by its inputs. (Amended 2026-12-28,
+    maintainer: existing materialized views keep the old rules.) A materialized view that existed before
+    it could have rules of its own stays judged by its sources until it is re-created; nothing is copied
+    onto it and no migration converts it. A view declared in a config file is created when the config is
+    loaded. (Amended 2026-12-29, maintainer: AN MV IS SEVERED FROM ITS CONTRIBUTORS'' RULES.) "an mv is
+    severed from its contributors rules; we copy some over as a convenience". A materialized view has its
+    own rules and only those. The copy made when it is created is a convenience to its owner, a starting
+    point to edit, and no guarantee: nothing works out what the view''s query, its rows or its row count
+    could give away, nothing is closed when the query changes, nothing is copied again onto a column whose
+    sources did not change, and no later change at a source is followed. A mask the view states itself stands
+    over the copied one. A materialized view is joined along its own relationships, not those of the tables
+    its columns come from, as REQ-603 says of a registered view. (Amended 2026-12-29, maintainer in the
+    bugs session, A COLUMN THAT GAINS A SOURCE: "if you modify it the contributing rules are unioned with
+    the surviving original rules", limited to columns whose sources changed.) When a materialized view''s
+    definition changes so that an existing column is also fed by another source column, that source''s masks
+    and role restrictions are added once to the column''s own, combined as at creation. The owner may change
+    them afterwards, later changes at the source do not follow, and a column whose sources did not change
+    is left as its owner made it. (Amended 2026-12-30, maintainer: "yes") EMBEDDED CLICKHOUSE COUNTS THE
+    ORGANIZATION''S OWN REGIONS: an organization on an embedded ClickHouse engine is refused when it selects
+    a second region itself, and no longer because the platform declares one. The region a move of the materialized
+    store goes to (REQ-2524) is not counted while the move runs. This holds for every organization at all
+    times. (Amended 2026-12-31, lead:) A materialized view that a configuration file places in a region
+    keeps the readers the file names for its columns: the role restrictions of its sources are not taken
+    from them. The sources'' masks are still copied at its creation, and a source key that cannot be masked
+    stays hidden from the roles that may not read it. A view saved in the admin starts with its sources''
+    role restrictions as before, since its region may only be the one its author is connected to. (Amended
+    2026-12-31, maintainer: A COPY MADE FOR SPEED KEEPS FOLLOWING ITS SOURCES'' RULES.) The copies kept
+    only to make reads faster (REQ-199), and those made because a relationship is materialized, have no
+    rules of their own: every read of one is judged by the rules its sources have at that time, a later
+    change at a source included. Nobody chose to release that data, so none of what is said above of a materialized
+    view being severed from its sources applies to them, and making one asks for no materialize_view right.
+    (Amended 2027-01-01, lead:) That a view never built is refused has one exception: a read of an entity
+    view waits for a first build that is under way, as REQ-2281 says.'
   use_case: A regulated enterprise needs some data processed and kept inside a country, with the rest of the estate readable from anywhere, under one set of definitions. Two independent deployments would each need their own definitions, which could diverge. Two clusters on one shared model give each region its own engine, storage and cache while the governance is declared once.
   related_reqs:
   - REQ-1919
@@ -98187,7 +98354,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     differs. A plan makes its writes and rolls them back, so it refuses what the load would refuse. A view
     written again takes the rules of what it now reads in that transaction, so a column masked at its source
     is masked in it. A rename that a view still reads by the old name is refused, unless the load writes
-    that view again.'
+    that view again. (Amended 2027-01-01, lead: A FIRST BUILD IS WAITED FOR.) A request that reads an entity
+    view before its first build has ended waits for it, within the view''s read wait or the request''s deadline.
+    It is refused as before when the build failed, when none is coming, or when the wait runs out.'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches both sources through the hub with no registered relationship, a role that can read only the first domain sees one reference and a count of one more, and a link a steward excluded is shown to nobody after the next refresh. (Amended 2026-12-07, maintainer, ANY TERM KIND:) Any term may be made an entity, whatever OWL role it derives: a Class, a Property or an abstract Concept. A Property grounded across many Classes (the name of a person, carried by customers, employees and contacts) is still an entity, its instances being the values its grounded columns hold. Make an entity is never restricted to Class terms. (Amended 2026-12-07, maintainer, ATTRIBUTES FROM THE TERM:) An entity need not have attributes. Its attributes are never declared on the entity; they come from its term. An entity whose term is a Property or a Concept has none. An entity whose term is a Class has that Class''s attributes: the columns of the Class''s definition tables other than its keys and identifiers, each named by the Property term grounded in it where there is one. An entity that spans Properties and Classes has the union of the attributes of its Classes. Survivorship stays per attribute (most complete by default, a steward may change it). The attribute role on an entity grounding stated earlier in this requirement is superseded. (Amended 2026-12-07, maintainer accepted the recommended option, LOCATOR SOURCES:) A table an identity relationship joins to an entity''s source tables is also a source of the entity, with role locator, when its joining column holds a reference to a term in the entity''s kind-of closure: its rows are located through that relationship and linked by that column, and it observes no value of its own. Billing''s accounts.customer_id stays linked to the customer this way, through IS_CUSTOMER.
 
 
@@ -104213,7 +104382,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-2468
   - REQ-2473
 - id: REQ-2515
-  status: accepted
+  status: in-progress
   target: 2027-Q1
   group: 5. Query Languages, Compilation & Operations
   category: Cypher Query Frontend (Phase AU)
@@ -104221,7 +104390,50 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: behavioral
   value: Ask a graph question in standard SQL, from any SQL client or BI tool, and join its answer to your tables.
-  description: 'Maintainer 2026-12-29 (relates to REQ-347, REQ-348, REQ-351, REQ-1586, REQ-2135). SQL/PGQ, THE SQL STANDARD''S GRAPH QUERIES (ISO/IEC 9075-16), IS SERVED WHEREVER SQL IS. A GRAPH_TABLE (graph MATCH pattern COLUMNS (...)) in the FROM of a statement is a table of that statement: it can be joined, filtered, grouped and nested like any other, on every surface that takes SQL. (Claude, the detail the maintainer accepted:) (1) ONE BACK END: a front end parses the pattern into the graph IR of REQ-2135 that Cypher and SPARQL are lowered from, and the back end they share writes the SQL; there is no second translator. (2) THE MODEL IS THE GRAPH: the graph is offered ready made from the registered model by the mapping of REQ-351, a table a label, a registered relationship an edge, so nobody declares it; CREATE PROPERTY GRAPH is refused by name, saying so. (3) THE STANDARD''S OWN RULES: what a pattern matches, whether a path may use a relationship twice among it, follows SQL/PGQ and not Cypher; where PostgreSQL has the feature its names, types, errors and catalog are followed. (4) GOVERNED AS ANY READ: a label, relationship or property the role may not see is refused or left out as it is in SQL, and the statement is governed whole. (5) IT ONLY READS: writes and the graph session''s own objects stay with Cypher. (6) IN PARTS: fixed-length patterns first; then variable-length and shortest paths; what is not yet served is refused by name. (Amended 2026-12-29, maintainer: IT IS A POLYFILL.) "we don''t need to support 19 right now. We need a polyfill for this." PostgreSQL 19 was released without SQL/PGQ, so there is no PostgreSQL behaviour to follow, and no engine is asked to have the feature. Provisa writes GRAPH_TABLE out as ordinary joins before the statement reaches an engine, so it answers the same on every engine and source Provisa serves. The SQL/PGQ standard alone decides what a pattern matches; this replaces, in point (3), following PostgreSQL''s names, types, errors and catalog. No engine''s own graph feature is used. (Amended 2026-12-29, maintainer: LABELS ARE THOSE CYPHER FINDS.) A label in GRAPH_TABLE is a registered table, a domain, for every table of it, or an ontology Class, for the rows that belong to it; a row answers to its table''s label and to each Class it is in. As no graph is declared in SQL, a new label is made by defining a Class, never in a statement. (Amended 2026-12-29, maintainer: THE STANDARD FIRST, EXTENSIONS BESIDE IT.) "its fine if we add extensions - but it ought to support the PGQ standard." A statement written to SQL/PGQ means here what the standard says it means, and what the standard has is served, CREATE PROPERTY GRAPH, its labels and properties, and DROP PROPERTY GRAPH included; this replaces the refusal of CREATE PROPERTY GRAPH in point (2). What Provisa adds is named an extension in the docs and never changes what a standard statement means: the graph ready made from the model, a domain or an ontology Class as a label, and a path with no upper limit and no path mode, which stops at the operator''s depth limit. (Claude, the detail:) a declared graph is an object of the model in a domain, authored with the right that authors a view, and holds no data; reading it is judged by the rules of the tables beneath it, as a plain view is. Its labels are those its declaration gives, beside the extensions'' of the ready-made graph alone. A part of the standard not served yet is refused by name and listed in the docs.'
+  description: 'Maintainer 2026-12-29 (relates to REQ-347, REQ-348, REQ-351, REQ-1586, REQ-2135). SQL/PGQ,
+    THE SQL STANDARD''S GRAPH QUERIES (ISO/IEC 9075-16), IS SERVED WHEREVER SQL IS. A GRAPH_TABLE (graph
+    MATCH pattern COLUMNS (...)) in the FROM of a statement is a table of that statement: it can be joined,
+    filtered, grouped and nested like any other, on every surface that takes SQL. (Claude, the detail the
+    maintainer accepted:) (1) ONE BACK END: a front end parses the pattern into the graph IR of REQ-2135
+    that Cypher and SPARQL are lowered from, and the back end they share writes the SQL; there is no second
+    translator. (2) THE MODEL IS THE GRAPH: the graph is offered ready made from the registered model by
+    the mapping of REQ-351, a table a label, a registered relationship an edge, so nobody declares it; CREATE
+    PROPERTY GRAPH is refused by name, saying so. (3) THE STANDARD''S OWN RULES: what a pattern matches,
+    whether a path may use a relationship twice among it, follows SQL/PGQ and not Cypher; where PostgreSQL
+    has the feature its names, types, errors and catalog are followed. (4) GOVERNED AS ANY READ: a label,
+    relationship or property the role may not see is refused or left out as it is in SQL, and the statement
+    is governed whole. (5) IT ONLY READS: writes and the graph session''s own objects stay with Cypher.
+    (6) IN PARTS: fixed-length patterns first; then variable-length and shortest paths; what is not yet
+    served is refused by name. (Amended 2026-12-29, maintainer: IT IS A POLYFILL.) "we don''t need to support
+    19 right now. We need a polyfill for this." PostgreSQL 19 was released without SQL/PGQ, so there is
+    no PostgreSQL behaviour to follow, and no engine is asked to have the feature. Provisa writes GRAPH_TABLE
+    out as ordinary joins before the statement reaches an engine, so it answers the same on every engine
+    and source Provisa serves. The SQL/PGQ standard alone decides what a pattern matches; this replaces,
+    in point (3), following PostgreSQL''s names, types, errors and catalog. No engine''s own graph feature
+    is used. (Amended 2026-12-29, maintainer: LABELS ARE THOSE CYPHER FINDS.) A label in GRAPH_TABLE is
+    a registered table, a domain, for every table of it, or an ontology Class, for the rows that belong
+    to it; a row answers to its table''s label and to each Class it is in. As no graph is declared in SQL,
+    a new label is made by defining a Class, never in a statement. (Amended 2026-12-29, maintainer: THE
+    STANDARD FIRST, EXTENSIONS BESIDE IT.) "its fine if we add extensions - but it ought to support the
+    PGQ standard." A statement written to SQL/PGQ means here what the standard says it means, and what the
+    standard has is served, CREATE PROPERTY GRAPH, its labels and properties, and DROP PROPERTY GRAPH included;
+    this replaces the refusal of CREATE PROPERTY GRAPH in point (2). What Provisa adds is named an extension
+    in the docs and never changes what a standard statement means: the graph ready made from the model,
+    a domain or an ontology Class as a label, and a path with no upper limit and no path mode, which stops
+    at the operator''s depth limit. (Claude, the detail:) a declared graph is an object of the model in
+    a domain, authored with the right that authors a view, and holds no data; reading it is judged by the
+    rules of the tables beneath it, as a plain view is. Its labels are those its declaration gives, beside
+    the extensions'' of the ready-made graph alone. A part of the standard not served yet is refused by
+    name and listed in the docs. (Amended 2027-01-01, lead: FIXED-LENGTH PATTERNS AS BUILT.) The first part,
+    patterns of a fixed length, is served. A Class at an edge''s end answers the rows of the edge''s table
+    that are in the Class, under both the table''s and the Class''s rules. graph.union_limit bounds the
+    search for matches itself, partial ways included; past it the pattern is refused by name. A refused
+    graph read that names a withheld table, column or relationship is recorded as a denial, as reading it
+    by hand is. A saved view does not accept a Class at an edge''s end, for a Class''s rules differ per
+    reader and the saved joins name only the table. An either-way hop within one table whose primary key
+    is masked for the reader is refused unless a registered relationship joins on that key, as the same
+    condition written by hand is. Saving a view whose GRAPH_TABLE names a column that could mean either
+    of two, a name registered for one column and stored for another, is refused, naming the column.'
   scenario: 'Given customers, products and a registered relationship purchased between them
 
 

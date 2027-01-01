@@ -792,8 +792,10 @@ async def _session_write(
     from provisa.api import graph_session
     from provisa.api.rest import cypher_session
     from provisa.compiler import temp_tables
+    from provisa.cypher.counters import counting, standing
     from provisa.cypher.parser import CypherParseError
     from provisa.ephemeral import seam
+    from provisa.ephemeral.judge import judging
 
     temp = temp_tables.current()
     if temp is None:
@@ -826,7 +828,8 @@ async def _session_write(
 
     async def run_read(statement: str, values: dict) -> list[dict]:
         content = await run(statement, values)
-        reads.append(content)
+        if not judging():  # a read only judged answers nothing
+            reads.append(content)
         return [
             dict(zip(content["columns"], r)) if not isinstance(r, dict) else r
             for r in content["rows"]
@@ -837,10 +840,9 @@ async def _session_write(
 
     async def run_write(statement: str, values: dict) -> None:
         nonlocal model_written
+        before = standing()
         await run(statement, values)
-        model_written = True
-
-    from provisa.cypher.counters import counting
+        model_written = model_written or (not judging() and standing() != before)
 
     model_map = _build_label_map(surface.context, role_id, state, body.query)
     try:
@@ -1747,9 +1749,11 @@ async def graph_counts(  # REQ-392, REQ-2376
     ``domains`` (repeated): the navbar domain filter's selection. The sweep is a listing, a
     wildcard, so it counts only those domains' labels and the system domains' (REQ-2376); a
     request sending none is narrowed by nothing."""
+    from provisa.federation.query_residency import first_builds_not_awaited
     from provisa.security.selected_domains import wildcards_within
 
-    with wildcards_within(None if domains is None else frozenset(domains)):
+    within = wildcards_within(None if domains is None else frozenset(domains))
+    with within, first_builds_not_awaited():
         return await _graph_counts(request)
 
 

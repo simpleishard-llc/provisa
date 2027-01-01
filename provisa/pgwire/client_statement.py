@@ -72,13 +72,16 @@ class ClientStatement:
     def _parsed(self) -> None:
         from provisa.compiler.sql_validator import READ, as_postgres
 
-        self._read = True
         try:
             # REQ-913: client-statement -- the client's statement, read once where it enters
             read = sqlglot.parse(self.text, read=READ)
         except SqlglotError as exc:
             self._error = exc
+            self._read = True
             return
+        # A part refused by its name where it is read (NotAvailableHere, as a GRAPH_TABLE's) leaves
+        # the statement unread: each step that asks is given that refusal, never "no statement".
+        self._read = True
         # As sqlglot.parse_one reads it: several statements are one Block; none is no tree.
         written = exp.Block(expressions=read) if len(read) > 1 else read[0]
         if written is None:

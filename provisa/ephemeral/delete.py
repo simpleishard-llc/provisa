@@ -21,7 +21,9 @@ surface's own governed read over the session's overlay, then:
   session tags going with it, and one with session relationships is refused; a DETACH DELETE of
   one is the governed DETACH DELETE of its row (its junction rows detached, a foreign-key
   relationship refused by name), its session tags and relationships going with it;
-- a DELETE of a model relationship is the governed path's whole statement.
+- a model relationship is the governed path's: its junction row deleted, or the key giving it
+  emptied (REQ-665, amended 2026-12-29); a DELETE of nothing of the session's is its whole
+  statement.
 
 Every refusal is decided before any write, so a refused statement writes nothing; the governed
 deletes then run, and the session's parts are removed last. The two paths are not one
@@ -29,19 +31,22 @@ transaction (REQ-883). With no ephemeral objects in the session, a DELETE is the
 path's, unchanged.
 """
 
-# Requirements: REQ-2176, REQ-883
+# Requirements: REQ-2176, REQ-883, REQ-665
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import store
-from provisa.ephemeral.write import Read, Write, _identity, _model_identity
+from provisa.ephemeral.write import Read, Write, _identity, _model_identity, bound_as, matched_ends
+
+if TYPE_CHECKING:
+    from provisa.ephemeral.judge import Judge
 
 
 def _never_deleted() -> tuple[type, ...]:
@@ -173,11 +178,13 @@ async def delete_bound(
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
     whole: str | None = None,
+    judge: Judge | None = None,
 ) -> tuple[Deleted, list[dict[str, Any]]] | None:
     """:func:`delete`, and with ``keep`` (the variables a read after it names) each row's
     bindings of them (then.Bound): a variable it deleted is null after it. ``whole``: the
     statement ``statement`` heads (then.py), whose form decides whether the governed path takes
-    it while the session holds nothing; ``statement`` itself when None."""
+    it while the session holds nothing; ``statement`` itself when None. ``judge``: what
+    judges the clauses after it before its first write."""
     from provisa.ephemeral.then import bound_value
 
     d = delete_of(statement)
@@ -190,12 +197,13 @@ async def delete_bound(
     targets = [f"{t} AS _d{i}" for i, t in enumerate(d.targets)]
     held = list(dict.fromkeys([*keep, *d.variables]))
     rows = await read(
-        f"{d.prefix} RETURN {', '.join([*targets, *(f'{v} AS _v_{v}' for v in held)])}".strip(),
+        f"{d.prefix} RETURN {', '.join([*targets, *(f'{v} AS {bound_as(v)}' for v in held)])}".strip(),
         params,
     )
     session_nodes: set[str] = set()
     session_rels: set[str] = set()
     model_nodes: dict[str, tuple[Any, dict[str, Any]]] = {}  # identity -> (mapping, properties)
+    model_rels: dict[str, Any] = {}  # identity -> the relationship as read
     for row in rows:
         for i, text in enumerate(d.targets):
             for kind, held in _deleted(row[f"_d{i}"], text, label_map, graph):
@@ -207,19 +215,22 @@ async def delete_bound(
                     identity, mapping, props = held
                     model_nodes[identity] = (mapping, props)
                 else:
-                    return None  # a model relationship: the governed path's whole statement
+                    model_rels[held[0]] = held[1]
+    if model_rels and not session_rels and not session_nodes:
+        return None  # nothing of the session's own: the governed path's whole statement
     if graph.empty and model_nodes:
         return None  # no ephemeral involvement: the governed path's, unchanged
+    unrelated = [_governed_unrelate(rel, label_map) for _, rel in sorted(model_rels.items())]
     if whole is not None and whole.startswith(statement):
         _refuse_deleted_access(
             whole[len(statement) :],
-            [v for v in d.variables if any(row[f"_v_{v}"] is not None for row in rows)],
+            [v for v in d.variables if any(row[bound_as(v)] is not None for row in rows)],
         )
     bound_rows = [
         {
-            var: _gone(row[f"_v_{var}"])
+            var: _gone(row[bound_as(var)])
             if var in d.variables
-            else bound_value(row[f"_v_{var}"], label_map, graph)
+            else bound_value(row[bound_as(var)], label_map, graph)
             for var in keep
         }
         for row in rows
@@ -246,7 +257,11 @@ async def delete_bound(
                 translator.detached(nm)
             except CypherWriteParseError as exc:
                 raise CypherParseError(str(exc)) from exc
+    if judge is not None and (unrelated or model_nodes):
+        await judge.rest(bound_rows)
     # Every refusal is decided: the governed deletes first, then the session's parts.
+    for text, values in unrelated:
+        await governed_write(text, values)
     for identity, (nm, props) in sorted(model_nodes.items()):
         key = nm.property_of(nm.id_column)
         if _model_identity(nm, props) != identity:
@@ -269,6 +284,29 @@ async def delete_bound(
     # The session's parts; each model row was counted as the governed path deleted it.
     counters.count(nodes_deleted=len(session_nodes), relationships_deleted=len(rels))
     return Deleted(len(session_nodes) + len(model_nodes), len(rels)), bound_rows
+
+
+def _governed_unrelate(value: Any, label_map: Any) -> tuple[str, dict[str, Any]]:
+    """The governed DELETE of one model relationship, between its two rows matched by their keys,
+    and its values; refused by name, before anything is written, where it is not deleted."""
+    from provisa.cypher.key_relationships import cleared
+    from provisa.cypher.write_translator import CypherWriteParseError, WriteTranslator
+    from provisa.gql.assembler import to_serializable
+
+    rel = to_serializable(value, keep_values=True)
+    by_label = {nm.label: nm for nm in label_map.nodes.values()}
+    ends = [
+        (by_label[rel[end]["label"]], dict(rel[end]["properties"]))
+        for end in ("startNode", "endNode")
+    ]
+    try:
+        plan = WriteTranslator(label_map).key_plan(rel["type"], *(nm.label for nm, _ in ends))
+        if plan is not None:
+            cleared(plan)
+    except CypherWriteParseError as exc:
+        raise CypherParseError(str(exc)) from exc
+    (a, b), values = matched_ends(rel["type"], *ends)
+    return f"MATCH {a}-[r:{rel['type']}]->{b} DELETE r", values
 
 
 def _refuse_deleted_access(rest: str, deleted: list[str]) -> None:
@@ -308,7 +346,7 @@ def _governed_form(statement: str) -> bool:
 def _deleted(value: Any, text: str, label_map: Any, graph: store.Graph) -> list[tuple[str, Any]]:
     """What deleting ``value`` (the value of ``text``, a DELETE's expression) removes: each
     ("node", id) of the session's, ("model", (identity, mapping, properties)) of the model's,
-    ("rel", rel_id) of the session's, or ("model_rel", id) of the model's. A path is its nodes
+    ("rel", rel_id) of the session's, or ("model_rel", (id, value)) of the model's. A path is its nodes
     and relationships; a list holds what each element is; null deletes nothing. Anything else is
     refused by name, as Neo4j refuses it."""
     from provisa.gql.assembler import Path
@@ -341,7 +379,9 @@ def _deleted(value: Any, text: str, label_map: Any, graph: store.Graph) -> list[
             return _deleted(decoded, text, label_map, graph)
     if _is_edge(value):
         edge_id = _edge_id(value)
-        return [("rel", edge_id)] if edge_id in graph.rel_ends else [("model_rel", edge_id)]
+        return (
+            [("rel", edge_id)] if edge_id in graph.rel_ends else [("model_rel", (edge_id, value))]
+        )
     session_id = _session_node(value, graph)
     if session_id is not None:
         return [("node", session_id)]

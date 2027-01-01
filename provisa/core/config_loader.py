@@ -1318,10 +1318,33 @@ def _expand_view_metrics(config: ProvisaConfig) -> None:  # REQ-1318
             )
         elif tbl.view_sql is not None:
             tbl.view_sql, _ = expand_metric_calls_in_sql(tbl.view_sql, metric_registry)
+            _refuse_graph_table(tbl.table_name, tbl.view_sql)
             if pivot.mentions(tbl.view_sql):  # REQ-2474
                 tbl.view_sql = pivot.plain_definition(
                     tbl.view_sql, [_registry_row(t) for t in config.tables]
                 )
+
+
+def _refuse_graph_table(view: str, sql: str) -> None:  # REQ-2515
+    """A GRAPH_TABLE is read over the graph of the whole model, which is not built when a config is
+    read: a view declared here holds its joins, and one saved in the admin has them written out."""
+    from sqlglot.errors import SqlglotError
+
+    from provisa.compiler.view_expand import parsed_view
+    from provisa.transpiler.graph_table import GraphTableRefused
+    from provisa.transpiler.sqlglot_nodes import GraphTable
+
+    if "graph_table" not in sql.lower():
+        return
+    try:
+        held = parsed_view(sql).find(GraphTable)
+    except SqlglotError:
+        return  # a definition not read is answered where it is, as it was
+    if held is not None:
+        raise GraphTableRefused(
+            f"the view {view!r} declared in a config holds one; write its joins there, or save "
+            "the view in the admin, which writes them"
+        )
 
 
 def _registry_row(table: Table) -> dict[str, Any]:

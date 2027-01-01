@@ -445,6 +445,24 @@ def rebuild_stale(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
     return [mv_id for _, mv_id in asked]
 
 
+def first_build_coming(state: Any, mv: "MVDefinition") -> bool:
+    """Whether a build of the entity view ``mv``, never built, is running in this process or asked
+    for. The entity views' first builds run one after another (``entities.views.first_builds``): one
+    whose turn has not come is coming too, and one that failed in that run is not. Another worker's
+    build of it is waited for by this process's own run."""
+    from provisa.entities.views import first_builds_running  # noqa: PLC0415
+    from provisa.mv.models import MVStatus  # noqa: PLC0415
+    from provisa.mv.refresh import MODEL_BEHIND, refresh_failure  # noqa: PLC0415
+
+    key = (id(state.mv_registry), mv.id)
+    with _RUNNING_LOCK:
+        if key in _ASKED or key in _RUNNING:
+            return True
+    if mv.status == MVStatus.REFRESHING:
+        return True
+    return first_builds_running(state) and refresh_failure(mv) in (None, MODEL_BEHIND)
+
+
 async def build_first(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
     """Start the first build of each of ``mvs`` never built, which a read was refused or answered
     empty for, and before it those of the views it reads that were never built either: one worker

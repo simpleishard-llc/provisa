@@ -96,6 +96,7 @@ import {
   EMPTY_FORM,
   OPERATION_SCHEMA,
   CODE_SCHEMA,
+  declaredOutput,
   deriveReturnSchema,
   columnsFromReturnSchema,
   CODE_ENTERED,
@@ -580,7 +581,7 @@ export function CommandsPage() {
             kind: isStatement ? undefined : isTemplate ? "query" : form.kind,
             returnSchema:
               isDataset && !isStatement && !isTemplate ? deriveReturnSchema(outputColumns) : null,
-            outputColumns: isStatement || isTemplate ? null : outputColumns, // REQ-1159
+            outputColumns: isStatement || isTemplate ? null : declaredOutput(form), // REQ-1159
             implKind: form.implKind,
             binding: form.binding,
             materialize: form.materialize,
