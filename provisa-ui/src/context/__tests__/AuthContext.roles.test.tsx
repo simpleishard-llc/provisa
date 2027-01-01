@@ -86,6 +86,19 @@ const ORG_ROLE_CATALOG = {
   },
 };
 
+// The roles as the server answers them: each with the rights it holds, inherited ones included.
+const HELD_ROLES = [
+  ["analyst", "usage"],
+  ["org_admin", "user_management"],
+  ["platform_admin", "cross_org"],
+].map(([id, right]) => ({
+  id,
+  capabilities: [right],
+  effectiveCapabilities: [right],
+  demonstrated: [],
+  domainAccess: ["*"],
+}));
+
 describe("AuthProvider role resolution (REQ-1295)", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -161,7 +174,6 @@ describe("AuthProvider role resolution (REQ-1295)", () => {
 
   it("adds what owning the environment confers only while acting as every held role", async () => {
     // REQ-1528 (amended 2026-11-14): one picked role shows exactly that role, as the server allows.
-    // platform_admin is no data-plane role, so it is not one that has to be acted as.
     fetchMe.mockResolvedValue({
       ...ORG_ADMIN_IDENTITY,
       assignments: [
@@ -170,7 +182,7 @@ describe("AuthProvider role resolution (REQ-1295)", () => {
       ],
       env_capabilities: ["create_view"],
     });
-    refetchRoles.mockResolvedValue(ORG_ROLE_CATALOG);
+    refetchRoles.mockResolvedValue({ data: { roles: HELD_ROLES } });
 
     renderAuth(true);
 
@@ -182,6 +194,7 @@ describe("AuthProvider role resolution (REQ-1295)", () => {
   });
 
   it("keeps the owner's rights for a member who picks the one data role they hold", async () => {
+    // platform_admin is no data-plane role, so it is not one that has to be acted as.
     fetchMe.mockResolvedValue({
       ...ORG_ADMIN_IDENTITY,
       assignments: [
@@ -190,14 +203,7 @@ describe("AuthProvider role resolution (REQ-1295)", () => {
       ],
       env_capabilities: ["create_view"],
     });
-    refetchRoles.mockResolvedValue({
-      data: {
-        roles: [
-          ...ORG_ROLE_CATALOG.data.roles,
-          { id: "platform_admin", capabilities: ["cross_org"], demonstrated: [], domainAccess: [] },
-        ],
-      },
-    });
+    refetchRoles.mockResolvedValue({ data: { roles: HELD_ROLES } });
 
     renderAuth(true);
 

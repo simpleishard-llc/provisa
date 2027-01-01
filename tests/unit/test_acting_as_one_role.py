@@ -42,7 +42,7 @@ def _state(meta: bool = True) -> Any:
     from provisa.core.builtin_commands import declared
 
     (refresh,) = (f for f in declared() if f["name"] == "provisa.refresh_mv")
-    refresh["visible_to"] = ["analyst", "viewer"]
+    refresh["visible_to"] = ["analyst", "viewer", _ALL]
     # A system command is reached by its grant and the meta domain (REQ-1008).
     reads = {"capabilities": ["catalog_read"], "domain_access": ["meta", "sales"]}
     roles = {r: {"id": r, "description": r, **reads} for r in ("analyst", "viewer")}

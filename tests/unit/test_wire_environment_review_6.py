@@ -32,6 +32,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -109,6 +110,7 @@ def _owner_of_dev(monkeypatch) -> None:
         return [RoleAssignment(_SCOPE, "*")]
 
     monkeypatch.setattr("provisa.auth.held_assignments.read_held", _read_held)
+    monkeypatch.setattr("provisa.auth.held_assignments.org_roles", AsyncMock(return_value=_ROLES))
     monkeypatch.setattr(env_authority, "capabilities_within", _within)
     monkeypatch.setattr(middleware, "_org_roles", _org_roles)
     monkeypatch.setattr(derived_roles, "declared_derived_roles", lambda _state: [])

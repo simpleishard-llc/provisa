@@ -299,7 +299,7 @@ def test_an_owner_acting_as_fewer_roles_than_held_has_those_roles_rights(served,
     served.caller.acts_as_all = False
     resp = _call(served, method, path)
     assert resp.status_code == 403, resp.text
-    assert resp.json()["code"] == "environments.capability_required_in_org"
+    assert resp.json()["code"] == "environments.capability_required"
     # A picked role that carries the right itself keeps it.
     served.caller.role = "org_admin"
     assert _call(served, method, path).status_code == 299

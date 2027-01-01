@@ -390,6 +390,7 @@ async def test_a_tool_call_acts_there_as_the_role_it_acts_as(deployment, role, m
         user_id="lee", email=None, display_name=None, roles=["analyst"], raw_claims={}
     )
     named = server._request_identity.set(identity)
+    may_name = server._request_may_name.set(["analyst", "org_admin"])
     org = server._request_org_id.set(ORG)
     try:
         with serving(ORG, "prod"):
@@ -399,6 +400,7 @@ async def test_a_tool_call_acts_there_as_the_role_it_acts_as(deployment, role, m
             ) is manages
     finally:
         server._request_org_id.reset(org)
+        server._request_may_name.reset(may_name)
         server._request_identity.reset(named)
 
 
