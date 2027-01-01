@@ -298,6 +298,7 @@ def built(request, tmp_path_factory):
     from provisa.api import catalog_commands
     from provisa.api.mcp import column_state as column_state_mod
     from provisa.api.mcp import tools
+    from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
     from provisa.pgwire import _pipeline
@@ -423,7 +424,11 @@ def built(request, tmp_path_factory):
     mp.setattr(name_vocabulary, "names_for", no_names)
     try:
         _seed(engine)
-        counts = asyncio.run(text_runtime.refresh_all(state))
+        org = set_current_org("search_text_on_stores")  # a refresh is an org's job
+        try:
+            counts = asyncio.run(text_runtime.refresh_all(state))
+        finally:
+            reset_current_org(org)
         yield SimpleNamespace(engine=engine, runtime=runtime, state=state, counts=counts)
     finally:
         mp.undo()

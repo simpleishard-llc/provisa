@@ -134,6 +134,7 @@ COMPANION_TEXT = [
     *_started(2, "m"),
     *_hashes("'k1', 'gone'"),
     _made("m", "'old', 'h'"),
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1', 'gone')",
     f"{INTO_EMBEDDING}('k1', 0, 0, 5, {VECTOR}, 'old', 'm', {AT}), "
     f"('gone', 0, 0, 1, {VECTOR}, 'h', 'm', {AT})",
     f"DELETE FROM {FOLLOWING} WHERE {MATCH}",
@@ -142,7 +143,7 @@ COMPANION_TEXT = [
     # A full check over held rows: one changed, one new.
     *_hashes("'k1', 'k''2'"),
     _made("m", "'h1', 'h2'"),
-    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1')",
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1', 'k''2')",
     f"{INTO_EMBEDDING}('k1', 0, 0, 4, {VECTOR}, 'h1', 'm', {AT}), "
     f"('k''2', 0, 0, 1, {VECTOR}, 'h2', 'm', {AT})",
     # The cleanup of the one gone.
@@ -160,6 +161,7 @@ COMPANION_TEXT = [
     *_started(1, "newer"),
     *_hashes("'k1'"),
     _made("newer", "'h1'"),
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k1')",
     f"{INTO_EMBEDDING}('k1', 0, 0, 4, {VECTOR}, 'h1', 'newer', {AT})",
     _ended(1, "newer"),
     # One over a row a change event named, and a new one found by its key.
@@ -169,6 +171,7 @@ COMPANION_TEXT = [
     _started(2, "newer")[0],
     *_hashes("'k''2'"),
     _made("newer", "'h2'"),
+    f"DELETE FROM {EMBEDDING} WHERE row_key IN ('k''2')",
     f"{INTO_EMBEDDING}('k''2', 0, 0, 1, {VECTOR}, 'h2', 'newer', {AT})",
     f"DELETE FROM {CHANGED} WHERE ({MATCH}) AND noted IN ('b1')",
     _ended(2, "newer"),

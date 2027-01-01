@@ -677,8 +677,8 @@ async def write(  # REQ-2282
     replaced = dict.fromkeys(held)
     if not store.takes_arrow:
         # A row of several chunks may be written by several statements: what a write cut short
-        # left of one is no row held, and goes before the row is written again.
-        replaced |= dict.fromkeys(k for k, _, chunks in made if len(chunks) > 1)
+        # left of one is no row held, and goes whatever the row's text has come to since.
+        replaced |= dict.fromkeys(k for k, _, _ in (*made, *refused))
     await remove(store, companion, held=list(replaced), held_refused=held_refused)
     if made and store.takes_arrow:
         rows_made = await asyncio.to_thread(_batch, made, model_id, now)

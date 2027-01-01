@@ -270,8 +270,14 @@ class TestCompanion:
         refused = store.db.execute("SELECT row_key FROM embeddings.refused").fetchall()
         assert refused == [("1",)]
 
-    async def test_a_write_cut_short_is_made_again_whole(self, monkeypatch):
-        """A row's chunks may be written by several statements, the last of which may not run."""
+    @pytest.mark.parametrize(
+        ("text", "lines"),
+        [(LONG, len(chunks(LONG))), ("now short", 1), ("unreadable", 0)],
+        ids=["same", "shorter", "refused"],
+    )
+    async def test_a_write_cut_short_leaves_nothing_beside_the_next(self, monkeypatch, text, lines):
+        """A row's chunks may be written by several statements, the last of which may not run; its
+        text may be another by the next refresh."""
         monkeypatch.setattr(text_embedding, "_INSERT_BATCH", 2)
         store = DuckStore()
         await declare(store, NOTES)
@@ -290,9 +296,12 @@ class TestCompanion:
             await _bring_up(store, {"1": LONG}, Model())
         assert len(_lines(store)) == 2 and await stored(store, NOTES) == {}
         monkeypatch.setattr(store, "run", run)
-        out = await _bring_up(store, {"1": LONG}, Model())
-        assert out.embedded == 1
-        assert [line[1] for line in _lines(store)] == list(range(len(chunks(LONG))))
+        out = await _bring_up(store, {"1": text, "2": "other"}, Model())
+        assert out.embedded + out.refused == 2
+        of_row = [line for line in _lines(store) if line[0] == "1"]
+        assert [(line[1], line[4]) for line in of_row] == [
+            (n, _keyed({"1": text})[0].text_hash) for n in range(lines)
+        ]
 
     async def test_what_a_write_cut_short_left_of_a_row_now_gone_is_cleaned_up(self):
         store = await _held({"1": LONG, "2": "short"})

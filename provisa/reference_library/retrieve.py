@@ -230,6 +230,13 @@ class Library:
             self._vectors = held
         return self._vectors
 
+    async def nearness(self, query: Sequence[float], keys: Iterable[str]) -> dict[str, float]:
+        """How similar to ``query`` each section of ``keys`` that has embeddings is, by key: as
+        its best chunk is (REQ-427)."""
+        held = await self.vectors()
+        asked = [_unit(query)]
+        return {key: _alike(asked, held[key]) for key in keys if key in held}
+
     async def nearest(
         self, question: str, query: Sequence[float], k: int
     ) -> list[tuple[str, float]]:
@@ -480,7 +487,7 @@ async def _graph_candidates(
     reached = graph.walk(seeds, await term_edges(conn), readable)
 
     offered = {key for r in reached for key in cited.get(r.term_id, ()) if key in held}
-    scores = {key: _alike([_unit(query)], held[key]) for key in offered}
+    scores = await library.nearness(query, offered)
     sections = await library.sections(offered)
     documents = await _documents(conn, sections.values())
     names = {t: readable[t].name for t in readable}
