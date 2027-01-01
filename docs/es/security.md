@@ -675,7 +675,7 @@ Cada superficie identifica a quien llama mediante el mismo proveedor, así que u
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | mediante un proxy de terminación |
 | pgwire | campo de contraseña (texto plano o SCRAM) | campo de contraseña, despliegues OIDC | campo de contraseña | sí |
 | Bolt | esquema `basic` | esquema `bearer` | esquema `bearer` | sí |
-| Arrow Flight | — | `token` en el handshake o en el payload del ticket; cabecera de llamada `authorization: Bearer` en `list_flights`, `get_flight_info` y `get_schema` | igual | sí |
+| Arrow Flight | — | `token` en el payload del ticket; cabecera de llamada `authorization: Bearer` en `list_flights`, `get_flight_info`, `get_schema` y todas las llamadas de Flight SQL; el handshake no acepta ninguna credencial | igual | sí |
 | gRPC | — | metadatos `authorization` | metadatos `authorization` | sí |
 | Airport (extensión `airport` de DuckDB, opcional) | — | `authorization: Bearer` (el `auth_token` del secreto) | igual | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | mediante un proxy de terminación |

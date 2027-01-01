@@ -373,13 +373,13 @@ Provisa ships client libraries for the places where a standard driver is not eno
 
 ### Arrow Flight
 
-Provisa runs an Arrow Flight server for high-throughput consumers. Results stream batch by batch, so the full result never sits in memory, and every governance rule applies. Engines that cannot produce Arrow natively are adapted by a generic row-to-Arrow converter.
+Provisa runs an Arrow Flight server for high-throughput consumers. Every governance rule applies. Most results stream batch by batch, so a large one does not have to fit in the server's memory. A few, such as a GraphQL query answered straight from one source, are read whole first. Engines that cannot produce Arrow natively are adapted by a generic row-to-Arrow converter.
 { #arrow-flight-server }
 
 The same server speaks Arrow Flight SQL, so a standard Flight SQL client such as the ADBC Flight SQL driver connects without a Provisa-specific client. It serves statements, prepared statements with bound parameters, updates, bulk ingest into the model's tables, catalog metadata (catalogs, schemas, tables, table types and keys), transactions (acknowledged, holding nothing) and sessions, whose current schema a client sets and whose temporary tables an ingest may create. Each statement runs as the caller's role through the same governed SQL pipeline as every other transport, and the catalog lists what pgwire lists to that role. Results against the ADBC driver validation suite are on the Arrow Flight SQL conformance page.
 { #arrow-flight-sql }
 
-When Trino is the engine, the Flight route goes through a Flight SQL proxy. If the proxy is unavailable the request fails, and Provisa does not quietly fall back to another route.
+When Trino is the engine, its query results reach Provisa through a Flight SQL proxy. If the proxy can't be reached, Provisa retries for a limited time and then the request fails. It does not fall back to another route.
 { #arrow-flight-trino-route }
 
 ADBC clients connect to the Flight server, on a default port that can be changed. This gives Python and other ADBC users columnar results without converting from rows.

@@ -64,6 +64,7 @@ export function ErdPanel({
   savedLayout = null,
   onArrange,
   placesRef,
+  onPlaces,
   layoutMenu,
   overlay,
   withdrawn,
@@ -303,7 +304,8 @@ export function ErdPanel({
       const read = graphPlacesRef.current?.() ?? null;
       return read === null ? null : erdPlaces(read, options, collapsedDomains);
     };
-  }, [placesRef, options, collapsedDomains]);
+    onPlaces?.();
+  }, [placesRef, onPlaces, options, collapsedDomains]);
 
   // REQ-524: the diagram as data -- built by the same function the ERD draws from, with the
   // panel's current collapse/hide/detail state, so it describes exactly what is drawn.
@@ -348,6 +350,7 @@ export function ErdPanel({
         filter={filter}
         places={places}
         placesRef={graphPlacesRef}
+        onPlaces={onPlaces}
         onArrange={arrange}
         overlay={
           choices.length > 1 ? (
