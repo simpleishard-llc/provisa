@@ -103618,9 +103618,11 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
 
     Then the Redis rows are read live, with no copy made
 
-    Given a MongoDB source on the DuckDB engine
+    Given a MongoDB source on the DuckDB engine, and no mongo extension for the DuckDB in use
 
-    Then it is still read by DuckDB''s mongo extension'
+    When a role joins a MongoDB table with a PostgreSQL table and filters it on a field that is not its key
+
+    Then the MongoDB rows are read live through the code source, and the filter reaches MongoDB'
   related_reqs:
   - REQ-2486
   - REQ-2487
