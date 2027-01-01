@@ -720,6 +720,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._cursors_lock = threading.RLock()
         self._closed = False
         self._driver_lock = threading.Lock()  # one drive_kept_reads at a time
+        # REQ-2404: the names defines() found; what defined one is never taken off the instance.
+        self._defined: set[str] = set()
 
     # -- source exposure -------------------------------------------------------
 
@@ -1184,6 +1186,25 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         )
         with self._ch_lock:
             self._ch_relations[key] = relation
+
+    def defines(self, name: str) -> bool:
+        """REQ-2404: whether the function ``name`` is DuckDB's own, an extension's it has loaded, or
+        one Provisa registered with it: all DuckDB calls internal. A macro, which an attached
+        database may hold, is not."""
+        folded = name.lower()
+        if folded in self._defined:
+            return True
+        cur = open_cursor(self._con)
+        try:
+            found = cur.execute(
+                "SELECT 1 FROM duckdb_functions() WHERE internal AND lower(function_name) = ? LIMIT 1",
+                [folded],
+            ).fetchone()
+        finally:
+            close_cursor(cur)
+        if found is not None:
+            self._defined.add(folded)
+        return found is not None
 
     def _open_cursor(self, *, live_http: bool, sql: str = "") -> Any:
         """A private cursor; for a statement reading ClickHouse over HTTP it downloads each result
@@ -2169,11 +2190,16 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
     def sample(self, source: Any, read: Callable[[exp.Table], exp.Select]) -> list[tuple]:
         """REQ-2282: the rows ``read`` takes of the source's table, attached for the read."""
+        from provisa.federation.pgwire_replica import refuse_read_of
+
         self.attach_source(source)
         with self._catalog_gate.read():
             cur = self._open_cursor(live_http=False)
             try:
-                return cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+                refuse_read_of(source)  # REQ-788: this read passes no terminal, which would ask
+                rows = cur.execute(_duck_sql(read(self._phys_table(source)))).fetchall()
+                refuse_read_of(source)
+                return rows
             finally:
                 self._close_cursor(cur)
 

@@ -48,10 +48,11 @@
     "itemAuthentication": "驗證",
     "itemAiModels": "AI 模型",
     "itemPackageRegistries": "套件登錄庫",
-    "itemImport": "匯入",
+    "itemMigrations": "遷移",
     "itemTags": "標籤",
     "itemClassificationKinds": "分類",
     "itemDataProducts": "產品",
+    "itemAgents": "代理",
     "itemReports": "報表",
     "itemGlossary": "詞彙表",
     "itemObservability": "可觀測性",
@@ -85,8 +86,8 @@
     "itemContextHealth": "上下文健康狀況",
     "itemDocuments": "文件",
     "itemContextSync": "上下文同步",
-    "itemEntities": "實體",
     "itemSearch": "搜尋",
+    "itemEntities": "實體",
     "listNarrow": "收窄清單",
     "listWiden": "展開清單",
     "clusterLanguages": "查詢語言",
@@ -109,7 +110,6 @@
     "shortContainerRegistries": "容器",
     "shortObservability": "遙測",
     "shortPlatformObservability": "平台遙測",
-    "shortRequests": "要求",
-    "itemAgents": "代理"
+    "shortRequests": "要求"
   }
 }

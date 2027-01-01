@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import psycopg2
@@ -25,6 +25,7 @@ from provisa.core.read_refusal import ReadRefused
 from provisa.executor.session import PsycopgSession
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
+from provisa.transpiler.server_functions import postgres_defines
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -117,6 +118,16 @@ class PgBackend(NativeEngineBackend):
         """REQ-2404: whether ``statement`` is read on a connection the engine's read pool lends,
         as a direct PostgreSQL read is (``PgFederationRuntime.lends``)."""
         return self._runtime_for(state).lends(statement, streamed=streamed)
+
+    def names_its_databases(self, state: Any, statement: BoundStatement) -> bool:
+        """REQ-2404: ``PgFederationRuntime.names_its_databases``."""
+        return self._runtime_for(state).names_its_databases(statement)
+
+    def defines(self, state: Any, tree: exp.Expr) -> bool:
+        """REQ-2404: whether PostgreSQL, Provisa or an extension it creates defines all ``tree``
+        calls."""
+        del state
+        return postgres_defines(tree)
 
     def lent_read(self, state: Any, statement: BoundStatement) -> Any:
         """REQ-2404: ``statement`` (one :meth:`lends`) read as a direct PostgreSQL read is, each
@@ -217,6 +228,13 @@ class PgBackend(NativeEngineBackend):
         from provisa.federation.placed_rows import commit_in_store
 
         await asyncio.to_thread(commit_in_store, self._runtime_for(state)._engine_dsn, placed)
+
+    def store_commit(self, state: Any) -> Callable[[Sequence[exp.Expr]], None]:
+        """One transaction in this engine's own database."""
+        from provisa.federation.placed_rows import commit_in_store
+
+        dsn = self._runtime_for(state)._engine_dsn
+        return lambda statements: commit_in_store(dsn, (), statements)
 
     def replica_indexer(self, state: Any, *, address: Any) -> Any:
         """REQ-2015: a replica in this engine's own database is indexed there, and read through

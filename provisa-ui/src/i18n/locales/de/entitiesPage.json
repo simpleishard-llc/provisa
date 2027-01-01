@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Phonetischer Schlüssel und erstes Wort",
     "blockSizeLimitLabel": "Blockgrößengrenze",
     "blockSizeLimitHelp": "Ein Block mit mehr Zeilen als diesen wird nie verglichen; er wird unter Context Health aufgeführt, damit sein Schlüssel eingegrenzt werden kann.",
+    "hubSizeLimitLabel": "Grenze für Zusammenführungen",
+    "hubSizeLimitHelp": "Zeilen, die zu einem Datensatz mit mehr Zeilen als diesen zusammengeführt würden, bleiben getrennt und werden unter Context Health aufgeführt, wo ein Steward sie freigibt oder getrennt hält.",
     "blockingKey": {
       "phonetic": "Phonetischer Schlüssel",
       "first_token": "Erstes Wort",

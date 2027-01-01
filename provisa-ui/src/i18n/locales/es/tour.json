@@ -83,9 +83,9 @@
       },
       "step3": {
         "title_one": "{{count}} tipo de fuente, {{categories}} categorías",
-        "title_many": "{{count}} de tipos de fuente, {{categories}} categorías",
         "title_other": "{{count}} tipos de fuente, {{categories}} categorías",
-        "description": "Un selector enumera cada tipo, agrupado por categoría: <strong>Suscripciones, RDBMS, Almacén de datos en la nube, Analítica, Data lake, NoSQL, Resolvers de código, Grafos, Archivos, API, Streaming, Empresa, Calidad de datos, Otros</strong>. Busque por nombre o alias, o acote con los chips de categoría. Cada tipo muestra su logotipo y un icono de alcance: ⚡ lectura en vivo en el origen, o un icono de copia donde Provisa lee una réplica actualizada.<p>Elija uno, rellene la conexión y guarde.</p>"
+        "description": "Un selector enumera cada tipo, agrupado por categoría: <strong>Suscripciones, RDBMS, Almacén de datos en la nube, Analítica, Data lake, NoSQL, Resolvers de código, Grafos, Archivos, API, Streaming, Empresa, Calidad de datos, Otros</strong>. Busque por nombre o alias, o acote con los chips de categoría. Cada tipo muestra su logotipo y un icono de alcance: ⚡ lectura en vivo en el origen, o un icono de copia donde Provisa lee una réplica actualizada.<p>Elija uno, rellene la conexión y guarde.</p>",
+        "title_many": "{{count}} de tipos de fuente, {{categories}} categorías"
       },
       "stepBuildSource": {
         "title": "Un origen, rellenado",
@@ -1191,8 +1191,8 @@
         "description": "La tienda en línea y el servicio de atención de una empresa de equipamiento funcionaban sobre Hasura v2 encima de esta base de datos PostgreSQL: clientes, el catálogo, pedidos y sus líneas, con roles para clientes, personal de soporte y analistas. El equipo traslada la aplicación a Provisa y gana las cuentas de Salesforce del equipo de ventas junto a los pedidos, con las mismas reglas."
       },
       "hasuramigrationImport": {
-        "title": "Una importación, y funciona",
-        "description": "Admin › Import leyó la exportación de metadatos de Hasura de la aplicación y mostró en qué se convirtió antes de aplicar nada. <strong>Se mantiene tal cual</strong>: las tablas, sus nombres personalizados, cada relación, los permisos de select, insert, update y delete como reglas de fila, restricciones de columna y escrituras. <strong>Se asigna a una función mejor de Provisa</strong>, cada una con su motivo: el rol heredado, la acción como comando, el event trigger como trigger sobre los cambios de la tabla, la variable de sesión y el claim que la proporciona. <strong>A rehacer a mano</strong>, cada una con lo que hay que hacer: el campo calculado y los reintentos del trigger."
+        "title": "Una migración, y funciona",
+        "description": "Admin › Migraciones leyó la exportación de metadatos de Hasura de la aplicación y mostró en qué se convirtió antes de aplicar nada. <strong>Se mantiene tal cual</strong>: las tablas, sus nombres personalizados, cada relación, los permisos de select, insert, update y delete como reglas de fila, restricciones de columna y escrituras. <strong>Se asigna a una función mejor de Provisa</strong>, cada una con su motivo: el rol heredado, la acción como comando, el event trigger como trigger sobre los cambios de la tabla, la variable de sesión y el claim que la proporciona. <strong>A rehacer a mano</strong>, cada una con lo que hay que hacer: el campo calculado y los reintentos del trigger."
       },
       "hasuramigrationTables": {
         "title": "Las tablas, como las conocía la aplicación",
@@ -1200,11 +1200,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "El historial de pedidos, sin cambios",
-        "description": "Ana es clienta. Su token llevaba <strong>x-hasura-user-id: 1</strong>, y Provisa lee ese claim como el valor de sesión <strong>hasura_user_id</strong>, con el que comparan las reglas de filas importadas. El selector de roles está ahora en <strong>ana</strong>. La consulta de historial de pedidos de la tienda se ejecuta tal como la aplicación la enviaba a Hasura: el campo raíz <strong>orders</strong>, los nombres de columna de Hasura, su order_by y las relaciones <strong>items</strong> y <strong>product</strong>. Ejecutada como Ana, responde con sus cuatro pedidos y los de nadie más."
+        "description": "Ana es clienta. Su token llevaba <strong>x-hasura-user-id: 1</strong>, y Provisa lee ese claim como el valor de sesión <strong>hasura_user_id</strong>, con el que comparan las reglas de filas migradas. El selector de roles está ahora en <strong>ana</strong>. La consulta de historial de pedidos de la tienda se ejecuta tal como la aplicación la enviaba a Hasura: el campo raíz <strong>orders</strong>, los nombres de columna de Hasura, su order_by y las relaciones <strong>items</strong> y <strong>product</strong>. Ejecutada como Ana, responde con sus cuatro pedidos y los de nadie más."
       },
       "hasuramigrationProfile": {
         "title": "Una lectura por clave",
-        "description": "<strong>customers_by_pk</strong> de Hasura se ejecuta como antes, con los nombres personalizados <strong>givenName</strong> y <strong>familyName</strong>. Solo falta el campo calculado <strong>full_name</strong>: son los dos nombres que junta la pantalla, y la importación lo listó como uno que rehacer a mano. La regla de fila sigue limitando a Ana a su propia fila."
+        "description": "<strong>customers_by_pk</strong> de Hasura se ejecuta como antes, con los nombres personalizados <strong>givenName</strong> y <strong>familyName</strong>. Solo falta el campo calculado <strong>full_name</strong>: son los dos nombres que junta la pantalla, y la migración lo listó como uno que rehacer a mano. La regla de fila sigue limitando a Ana a su propia fila."
       },
       "hasuramigrationSalesforce": {
         "title": "Unir Salesforce",
@@ -1212,7 +1212,7 @@
       },
       "hasuramigrationAccount": {
         "title": "Una relación más",
-        "description": "<strong>BUYS_FOR</strong> une un cliente con su cuenta de Salesforce, aprobada como las relaciones que trajo la importación. A partir de aquí la cuenta está a un campo de cada cliente, en cada interfaz, bajo las reglas de cada rol."
+        "description": "<strong>BUYS_FOR</strong> une un cliente con su cuenta de Salesforce, aprobada como las relaciones que trajo la migración. A partir de aquí la cuenta está a un campo de cada cliente, en cada interfaz, bajo las reglas de cada rol."
       },
       "hasuramigrationSupportScreen": {
         "title": "Pedidos con sus cuentas",
@@ -1220,11 +1220,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "Ingresos por sector",
-        "description": "Los analistas pueden leer totales de pedidos y vínculos de cuentas, pero no nombres ni correos, y nunca pedidos cancelados. Esa es la regla de filas y las listas de columnas que trajo la importación. El explorador SQL se ejecuta ahora como <strong>analyst</strong>. Una sentencia SQL sobre la tienda y Salesforce: ingresos por el sector de la cuenta detrás de cada pedido. Las reglas del analista se aplican igual que en GraphQL: los pedidos cancelados quedan fuera y no se lee ningún nombre ni correo."
+        "description": "Los analistas pueden leer totales de pedidos y vínculos de cuentas, pero no nombres ni correos, y nunca pedidos cancelados. Esa es la regla de filas y las listas de columnas que trajo la migración. El explorador SQL se ejecuta ahora como <strong>analyst</strong>. Una sentencia SQL sobre la tienda y Salesforce: ingresos por el sector de la cuenta detrás de cada pedido. Las reglas del analista se aplican igual que en GraphQL: los pedidos cancelados quedan fuera y no se lee ningún nombre ni correo."
       },
       "hasuramigrationRecap": {
         "title": "Lo que viste",
-        "description": "La aplicación de Hasura se importó en un paso y funcionó al instante, con sus tablas, nombres, relaciones, roles, reglas de fila, permisos de escritura, la acción y los disparadores. Sus consultas se ejecutaron sin cambios, y sus reglas también. Una relación después, la aplicación lee sus cuentas de Salesforce junto a sus pedidos, sin nada que mantener sincronizado."
+        "description": "La aplicación de Hasura se migró en un paso y funcionó al instante, con sus tablas, nombres, relaciones, roles, reglas de fila, permisos de escritura, la acción y los disparadores. Sus consultas se ejecutaron sin cambios, y sus reglas también. Una relación después, la aplicación lee sus cuentas de Salesforce junto a sus pedidos, sin nada que mantener sincronizado."
       },
       "reproduceScenario": {
         "title": "De qué trata esta demo",
@@ -2298,7 +2298,7 @@
       },
       "hasuramigration": {
         "title": "Trasladar una aplicación de Hasura",
-        "summary": "Una tienda Hasura v2 importada en un paso, sus consultas ejecutadas sin cambios y luego unida a las cuentas de Salesforce del equipo de ventas bajo las mismas reglas."
+        "summary": "Una tienda Hasura v2 migrada en un paso, sus consultas ejecutadas sin cambios y luego unida a las cuentas de Salesforce del equipo de ventas bajo las mismas reglas."
       },
       "reproduce": {
         "title": "Reproducir un informe",

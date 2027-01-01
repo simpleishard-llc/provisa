@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import sqlglot
 
 from provisa.federation.execution_auth import GovernedPlanAuth
 from provisa.federation.native_backend import NativeEngineBackend
@@ -64,6 +65,7 @@ def test_engine_passthrough_does_not_apply_to_a_sqlalchemy_runtime(sqlalchemy_ru
             "SELECT 1",
             None,
             [0],
+            tree=sqlglot.parse_one("SELECT 1", read="postgres"),
             described_oids=None,
             authorization=GovernedPlanAuth(_mint_stamp()),
         )

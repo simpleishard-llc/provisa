@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 import sqlglot.expressions as exp
 
 from provisa.compiler.naming import model_table_name
+from provisa.compiler.object_columns import ServedObject
 from provisa.core.ir_types import to_ir
 
 if TYPE_CHECKING:
@@ -374,6 +375,9 @@ class CompilationContext:
     postgraphile_tables: frozenset[int] = frozenset()
     # table_id → user-designated PK column names (informational; empty = heuristic only)
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
+    # REQ-2377: the tables with a PK column the role is not served, so their pk_columns is part of
+    # the key and says nothing of what is unique.
+    partial_keys: set[int] = field(default_factory=set)
     # REQ-1093: table_id → declared UNIQUE constraints [(name, [col, ...]), ...] (source-introspected)
     unique_constraints: dict[int, list[tuple[str, list[str]]]] = field(default_factory=dict)
     # (table_id, gql_field_name) → physical_column_name (only when they differ)
@@ -421,6 +425,8 @@ class CompilationContext:
     column_types: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, col_name) pairs where the column is a GQL OBJECT stored as JSON
     gql_json_columns: set[tuple[int, str]] = field(default_factory=set)
+    # REQ-1929: what the role is served of each of them it may read, by the same pair
+    served_objects: dict[tuple[int, str], ServedObject] = field(default_factory=dict)
     # (table_id, col_name) pairs where the GQL OBJECT type is itself a governed (registered) table —
     # these columns are excluded from HOT materialization and must not appear in domain UNION branches
     gql_governed_object_cols: set[tuple[int, str]] = field(default_factory=set)

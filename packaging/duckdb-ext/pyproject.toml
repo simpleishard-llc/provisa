@@ -1,10 +1,9 @@
 # provisa-duckdb-ext — the DuckDB extension blobs the embedded tier needs, delivered via PyPI.
 #
-# Why this package exists: the extensions the embedded DuckDB engine loads (crypto and the community
-# extensions here, airport Query.Farm's; for DuckDB 2.0 the core ones come, temporarily, from third-party per-extension
-# wheels -- REQ-1142 amendment) are NOT statically linked into the `duckdb` PyPI wheel — DuckDB fetches
-# them from extensions.duckdb.org at runtime. Behind an enterprise firewall where only PyPI/Maven/npm/
-# NuGet are proxied (Artifactory), that host is unreachable and the embedded tier breaks. This package
+# Why this package exists: the extensions the embedded DuckDB engine loads (DuckDB's own core ones,
+# crypto, airport and the community ones) are NOT statically linked into the `duckdb` PyPI wheel —
+# DuckDB fetches them from extensions.duckdb.org at runtime. Behind an enterprise firewall where only
+# PyPI/Maven/npm/NuGet are proxied (Artifactory), that host is unreachable and the embedded tier breaks. This package
 # embeds the pinned, per-platform `.duckdb_extension` binaries as ordinary wheel data so acquisition
 # flows through PyPI instead. One project, split across version parts <release>.<part> (REQ-294), one
 # wheel per platform of each part (py3-none-<platform tag>), every one under PyPI's 100 MB per-file
@@ -17,13 +16,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "provisa-duckdb-ext"
-version = "0.4.0"  # the release; a build sets <release>.<part> for each version part (collect.py)
+version = "0.5.0"  # the release; a build sets <release>.<part> for each version part (collect.py)
 description = "Pinned, per-platform DuckDB extension binaries for the Provisa embedded tier (PyPI-delivered, offline)."
 readme = "README.md"
 requires-python = ">=3.10"
 # Extensions are locked to the exact DuckDB build they were mirrored from — pin it hard so an
 # incompatible duckdb can never silently load a mismatched extension.
-dependencies = ["duckdb==2.0.0"]
+dependencies = ["duckdb==2.0.1"]
 
 [tool.setuptools]
 packages = ["provisa_duckdb_ext"]

@@ -196,16 +196,19 @@ def _with_objects(
     )
 
 
-def _node_object(walk: SessionWalk, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def _node_object(walk: SessionWalk, nm: NodeMapping, keyed: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A row of ``nm``'s relation as an answer gives the node: its identity, label and
-    properties, each of its own type."""
-    from provisa.gql.select_builder import node_identity
+    properties, each of its own type. ``keyed``: its ``_id`` among them, which the statement
+    reads."""
+    from provisa.gql.select_builder import NODE_KEY_PROPERTY, node_identity, node_key
 
     props: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     for prop in sorted(nm.properties):
         # As a node union's arm reads it (translator_union): its column, null with none.
         held = nm.physical_properties.get(prop)
         props += [exp.Literal.string(prop), _col(nm.properties[prop]) if held else exp.null()]
+    if keyed:
+        props += [exp.Literal.string(NODE_KEY_PROPERTY), node_key(None, nm)]
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
@@ -433,6 +436,7 @@ class SessionWalkMixin:  # REQ-348
             for label in (r.source_label, r.target_label)
         }
         arms: list[exp.Select] = []
+        keyed = self._keys_are_read()  # type: ignore[attr-defined]
         for label in union_labels(self._lm, "__all__"):
             nm = self._lm.nodes.get(label)
             if nm is None or not self._lm.end_reads(label):
@@ -454,7 +458,7 @@ class SessionWalkMixin:  # REQ-348
                     exp.alias_(exp.Literal.string(nm.label), "__label"),
                     exp.alias_(node_identity(None, nm), "__id"),
                     exp.alias_(graph_identity(walk, nm, None), GRAPH_ID),
-                    exp.alias_(_node_object(walk, nm), _NODE_OBJECT),
+                    exp.alias_(_node_object(walk, nm, keyed), _NODE_OBJECT),
                     exp.alias_(_labels_of(nm), LABELS_COLUMN),
                 ).from_(exp.alias_(table, f"_{nm.type_name.lower()}", table=True))
             )
@@ -742,6 +746,9 @@ class SessionWalkMixin:  # REQ-348
         for wanted, col, end in ((src_keys, src_col, ns), (tgt_keys, tgt_col, nt)):
             if wanted:
                 select = select.select(exp.alias_(_col(GRAPH_ID, end), f"{col}__key0"))
+        if self._keys_are_read():  # type: ignore[attr-defined]
+            for col in (src_col, tgt_col):
+                self._keyed_ends.setdefault(col, set()).add(None)  # type: ignore[attr-defined]
         # What a property read of each end or of the edge takes its one type from.
         self._all_rels_ends.setdefault(src_col, []).extend(
             self._session_hop_ends(src_type, src_domain)

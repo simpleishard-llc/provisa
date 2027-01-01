@@ -688,18 +688,24 @@ def test_sql_written_as_the_computed_relationship_is_registered_passes_and_any_o
     assert said("SELECT c.name FROM customers c JOIN regions r ON TRUE")
 
 
-def test_a_pattern_whose_type_does_not_connect_its_labels_is_refused_saying_so():
-    """A registered relationship type named between two labels it does not connect lowers to a
-    join that is never true; the refusal says no relationship of that type connects them."""
+def test_a_pattern_whose_type_does_not_connect_its_labels_answers_none():
+    """A registered relationship type named between two labels it does not connect matches no
+    node, as in Cypher: its far end is read where no row comes out, which relates nothing. SQL
+    that joins the two tables on a condition never true is refused, by name."""
+    import sqlglot
+
     from provisa.cypher.parser import parse_cypher
     from provisa.gql.translator import cypher_to_sql
 
     ctx, gov, label_map = _computed_model()
     cypher = "MATCH (o:Orders)-[:HOME]->(r:Regions) RETURN o.id, r.name"
     sql_tree, _, _ = cypher_to_sql(parse_cypher(cypher), label_map, {})
-    assert _guard(sql_tree, ctx, gov) == [
+    assert _guard(sql_tree, ctx, gov) == [], sql_tree.sql(dialect="postgres")
+    assert "WHERE FALSE" in sql_tree.sql(dialect="postgres")
+    joined = "SELECT o.id, r.id FROM orders o JOIN regions r ON FALSE"
+    assert _guard(sqlglot.parse_one(joined, read="postgres"), ctx, gov) == [
         "Invalid JOIN: no approved relationship of the type named connects orders and regions"
-    ], sql_tree.sql(dialect="postgres")
+    ]
 
 
 def test_a_lowering_that_is_not_the_relationships_own_condition_is_refused():

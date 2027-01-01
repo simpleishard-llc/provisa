@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from provisa.api.jsonapi.naming import physical_rel_name
 from provisa.api.role_surface import role_surface
 from provisa.compiler.naming import model_table_name
+from provisa.compiler.object_columns import is_object_column
 from provisa.cypher.named_references import named_or_refused
 from provisa.grpc.proto_gen import _to_proto_type_name
 from provisa.nl.answered import (
@@ -189,6 +190,9 @@ class AggregationPlan(NamedTuple):
     a column by its physical (proto) name and a relationship by its relation field (its GraphQL
     relationship field, proto-cased); ``row_fields_api`` is JSON:API's sparse fieldset of the base
     resource (physical) and ``row_include_api`` its ``include`` (physical relationship paths).
+
+    An object column is selected as a column: gRPC and REST name the fields read inside it as
+    further segments (``contact.phone``), JSON:API the column alone, an attribute of its resource.
     """
 
     meta: Any
@@ -231,6 +235,22 @@ def _aggregation_plan_from_graphql(ctx: Any, graphql_query: str) -> AggregationP
                 continue
             return _plan_for_root_field(ctx, meta, selection)
     return None
+
+
+def _object_paths(node: Any) -> list[str]:
+    """The dotted paths selected inside an object column's ``node``, by GraphQL name."""
+    from graphql import FieldNode
+
+    paths: list[str] = []
+    for sel in node.selection_set.selections:
+        if not isinstance(sel, FieldNode) or sel.name.value.startswith("__"):
+            continue
+        name = sel.name.value
+        if sel.selection_set is None:
+            paths.append(name)
+        else:
+            paths.extend(f"{name}.{below}" for below in _object_paths(sel))
+    return paths
 
 
 def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPlan:
@@ -279,8 +299,8 @@ def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPla
                 schema_path: list[str],
                 api_path: list[str],
             ) -> None:
-                # A sub-selection under nodes is a relationship field; the query is
-                # schema-validated, so ctx.joins always carries its JoinMeta. Recurse
+                # A sub-selection under nodes is an object column or a relationship field; the
+                # query is schema-validated, so ctx.joins carries the relationship's JoinMeta. Recurse
                 # through nested relation fields (e.g. assignment.employee.firstName)
                 # instead of only handling one hop (REQ-1405/REQ-1408, mirroring
                 # _insert_include_path in provisa/grpc/query_ir.py).
@@ -293,6 +313,14 @@ def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPla
                         dim_paths_api.append(".".join([*api_path, phys_col]))
                         continue
                     nested_rel = rel_sel.name.value
+                    if is_object_column(ctx, cur_type_name, cur_table_id, nested_rel):
+                        phys_col = _physical(cur_table_id, nested_rel)
+                        dim_paths.extend(
+                            ".".join([*schema_path, phys_col, below])
+                            for below in _object_paths(rel_sel)
+                        )
+                        dim_paths_api.append(".".join([*api_path, phys_col]))
+                        continue
                     nested_target = ctx.joins[(cur_type_name, nested_rel)].target
                     _walk_relation(
                         rel_sel,
@@ -309,6 +337,10 @@ def _plan_for_root_field(ctx: Any, meta: Any, field_node: Any) -> AggregationPla
                     node_scalars.append(_physical(meta.table_id, node_sel.name.value))
                     continue
                 rel = node_sel.name.value
+                if is_object_column(ctx, meta.type_name, meta.table_id, rel):
+                    phys_col = _physical(meta.table_id, rel)
+                    node_scalars.extend(f"{phys_col}.{below}" for below in _object_paths(node_sel))
+                    continue
                 target = ctx.joins[(meta.type_name, rel)].target
                 _walk_relation(
                     node_sel, target.type_name, target.table_id, [rel], [physical_rel_name(rel)]
@@ -367,8 +399,16 @@ class _RowSelection:
                 if not api_path:
                     self.fields_api.append(physical)
                 continue
-            # The query is schema-validated, so a field with a selection is a relationship the
-            # compiler registered a join for.
+            if is_object_column(ctx, meta.type_name, meta.table_id, name):
+                physical = ctx.exposed_to_physical.get((meta.table_id, name), name)
+                for below in _object_paths(sel):
+                    self.paths.append(".".join([*gql_path, name, below]))
+                    self.paths_grpc.append(".".join([*grpc_path, physical, below]))
+                if not api_path:
+                    self.fields_api.append(physical)
+                continue
+            # The query is schema-validated, so any other field with a selection is a relationship
+            # the compiler registered a join for.
             # REQ-1929: the {Type} message's relation field is the relationship's own name.
             join = ctx.joins[(meta.type_name, name)]
             proto = proto_relation_field_name(name)
@@ -1305,7 +1345,7 @@ async def run_nl_job(  # REQ-355, REQ-357, REQ-358, REQ-359
             return None
         key = (source, query if source == target else strict_graphql[0])
         account = accounts[key]
-        return None if account is None else account.to_dict(sent[source], key[1])
+        return None if account is None else account.to_dict(sent[source], key[1], nl_query)
 
     async def _governed(target: NlTarget, query: str, own: Any = None) -> str | None:
         """``own``: the SQL tree Provisa wrote ``query`` from (strict's compiled GraphQL), run as

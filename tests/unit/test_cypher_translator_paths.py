@@ -595,14 +595,15 @@ def test_varlen_rel_var_flat_join_projects_json_array():
     assert "c" in graph_vars
 
 
-def test_varlen_rel_var_recursive_projects_null():
-    """[c*..5] on a recursive CTE path — c should project NULL (intermediate edges not in CTE)."""
+def test_varlen_rel_var_recursive_projects_the_relationships_taken():
+    """[c*..3] over a recursion: c is the list of the relationships it took, as over fixed hops."""
     lm = _make_label_map()
     ast = parse_cypher("MATCH r = (a:Person)-[c*..3]->(b:Person) RETURN a, b, c")
     sql_ast, _, graph_vars = cypher_to_sql(ast, lm, {})
     sql = sql_ast.sql(dialect="trino")
-    # recursive CTE path: c → NULL
-    assert "NULL" in sql.upper()
+    assert sql.startswith("WITH RECURSIVE")
+    (taken,) = [item for item in sql_ast.selects if item.alias_or_name == "c"]
+    assert taken.sql(dialect="trino") == '_t."rels" AS c'
     assert "c" in graph_vars
 
 
