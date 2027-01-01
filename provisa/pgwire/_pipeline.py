@@ -2961,16 +2961,20 @@ def _bind_command_params(
     """``sql`` with the bound values its command calls take given to them
     (:func:`provisa.executor.command_localize.bind_call_arguments`), the values left and the
     reading of the tree governance takes, as :func:`_bind_travel_params` answers them. All are
-    unchanged when no command the role may call takes a bound value."""
+    unchanged when no command the role may call takes a bound value. A source operation's function
+    runs nothing here: it is its table, its values bound as any read's (REQ-1986)."""
     import sqlglot
     from sqlglot.errors import SqlglotError
 
     from provisa.api.app import state
     from provisa.api.data.action_exec import usable_commands
+    from provisa.compiler.operation_function import is_operation_function
+    from provisa.compiler.params import line_comments
     from provisa.compiler.sql_validator import READ
     from provisa.executor.command_localize import bind_call_arguments
 
-    commands = frozenset(usable_commands(state, role_id, webhooks=False))
+    usable = usable_commands(state, role_id, webhooks=False)
+    commands = frozenset(name for name, c in usable.items() if not is_operation_function(c))
     text = sql.lower()
     # REQ-913: walk-test, decides only whether the statement's tree is read
     if not any(name.lower() in text for name in commands):
@@ -2985,7 +2989,9 @@ def _bind_command_params(
     rest = bind_call_arguments(tree, commands, params)
     if rest is params:
         return sql, params, tree.copy
-    return tree.sql(dialect="postgres", normalize_functions=False), rest, tree.copy
+    # The statement's directives are its line comments, which a rendered tree holds as block ones.
+    written = [*line_comments(sql), tree.sql(dialect="postgres", normalize_functions=False)]
+    return "\n".join(written), rest, tree.copy
 
 
 class _KeptResultShape:
@@ -5521,14 +5527,14 @@ async def route_governed(
     _raw_cacheable = not _is_mutation and explain is None and deliver is None
     # REQ-544 (amended 2026-09-30): the response cache is per-request opt-in — a `-- @provisa
     # cache=true` / `cache_ttl=N` comment on the statement; without one no read and no write.
-    from provisa.compiler.directives import cache_hint_for, extract_directives_from_sql_comments
+    from provisa.compiler.directives import cache_hint_for, sql_statement_directives
 
     _cache_hint = cache_hint_for("sql", sql)
     # REQ-030: the statement's own `-- @provisa route=...` comment, read from the text its cache
     # comment is read from; a caller's route_hint (a view's build asks for the engine) applies
     # in its place.
     if route_hint is None:
-        route_hint = extract_directives_from_sql_comments(sql).steward_hint
+        route_hint = sql_statement_directives(sql).steward_hint
     # REQ-1910: resolved per EXECUTION, not only when the statement was governed — a prepared
     # statement is governed once and executed many times, across windows opening and closing.
     await resolve_trace_scope(state, role_id, hint=_cache_hint.debug_trace)

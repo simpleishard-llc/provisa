@@ -150,6 +150,19 @@ def _inside_a_token(pos: int, spans: list[tuple[int, int]] | None) -> bool:
     return any(s <= pos <= e for s, e in spans)
 
 
+_LINE_COMMENT_RE = _re.compile(r"--[^\n]*")
+
+
+def line_comments(sql: str) -> list[str]:
+    """The ``--`` comments of ``sql``, in order: what its directives are written in. A text like one
+    inside a string literal is that literal's."""
+    spans = _token_char_spans(sql)
+    # REQ-913: client-statement -- the client's own comments, which no tree holds as written.
+    return [
+        m.group() for m in _LINE_COMMENT_RE.finditer(sql) if not _inside_a_token(m.start(), spans)
+    ]
+
+
 def embed_params_comment(sql: str, params: list) -> str:
     """Prepend a provisa-params comment so the SQL is self-contained and executable."""
     if not params:

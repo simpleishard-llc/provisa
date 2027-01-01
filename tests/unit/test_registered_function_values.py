@@ -222,3 +222,37 @@ def test_a_value_inside_a_relation_arguments_query_stays_a_value():
     (held,) = [n for n in tree.find_all(sqlglot.exp.Literal) if n.is_string]
     assert held.this == _HOSTILE
     assert sqlglot.parse_one(tree.sql(dialect="postgres"), read=READ) == tree
+
+
+@pytest.mark.parametrize("value", ["O'Brien", "a\\b\nc", "x\n-- @provisa route=direct cache=true"])
+def test_the_statements_directives_are_kept_and_a_value_writes_none(monkeypatch, value):
+    """A directive is the statement's own comment: giving a call its value loses none, and a
+    value that reads like one is a value."""
+    from provisa.compiler.directives import cache_hint_for, sql_statement_directives
+    from provisa.compiler.params import extract_params_comment, extract_relationship_guard_comment
+
+    monkeypatch.setattr("provisa.api.app.state", _state("text"))
+    sql, params = _bind_parameters(
+        f"--relationship-guard=false\n-- @provisa route=federated\n{_JOINED}",
+        {"v": value, "after": 3},
+    )
+    text, rest, parsed = _pipeline._bind_command_params(sql, params, None, "reader")
+    assert rest == [3] and parsed is not None
+    assert sql_statement_directives(text).route == "FEDERATED"
+    assert cache_hint_for("sql", text).opt_in is False
+    left, opted_out = extract_relationship_guard_comment(extract_params_comment(text)[0])
+    assert opted_out
+    # Governance reads the statement again from its text where it holds such a directive.
+    for tree in (parsed(), sqlglot.parse_one(left, read=READ)):
+        (given,) = [n.this for n in tree.find_all(sqlglot.exp.Literal) if n.is_string]
+        assert given == value
+
+
+def test_a_source_operations_function_keeps_its_values_bound(monkeypatch):
+    """REQ-1986: it is its table, each argument assigned by equality; no command runs."""
+    state = _state("text")
+    state.tracked_functions["greet"].update(impl_kind="source_operation", returns="public.people")
+    monkeypatch.setattr("provisa.api.app.state", state)
+    sql, params = _bind_parameters(_JOINED.replace(":v", "upper(:v)"), {"v": "a", "after": 3})
+    text, rest, _ = _pipeline._bind_command_params(sql, params, None, "reader")
+    assert text == sql and rest is params
