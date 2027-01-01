@@ -1073,7 +1073,11 @@
       "unknown_kind": "{{kind}} 不是差異類型。",
       "unknown_choice": "{{choice}} 不是固定選擇。",
       "import_cron_not_importing": "{{entry}} 不匯入，因此沒有匯入排程。",
-      "import_cron_invalid": "{{cron}} 不是 Cron 表達式，例如 0 3 * * *。"
+      "import_cron_invalid": "{{cron}} 不是 Cron 表達式，例如 0 3 * * *。",
+      "new_term_not_exported": "Provisa 中沒有可傳送的詞彙 {{term}}。",
+      "term_name_taken": "名為 {{term}} 的詞彙已存在，因此無法建立同名草稿。請改為合併到該詞彙。",
+      "merge_not_a_term": "{{difference}} 不是新詞彙，因此無法合併。",
+      "merge_not_proposed": "{{term}} 只能合併到為其建議的詞彙。請重新讀取清單。"
     },
     "wikidata": {
       "no_credential": "Wikidata 查詢服務毋須憑證",

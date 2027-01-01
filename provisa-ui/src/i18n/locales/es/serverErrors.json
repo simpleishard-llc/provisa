@@ -1073,7 +1073,11 @@
       "unknown_kind": "{{kind}} no es un tipo de diferencia.",
       "unknown_choice": "{{choice}} no es una elección fija.",
       "import_cron_not_importing": "{{entry}} no importa, así que no tiene programación de importación.",
-      "import_cron_invalid": "{{cron}} no es una expresión cron, como 0 3 * * *."
+      "import_cron_invalid": "{{cron}} no es una expresión cron, como 0 3 * * *.",
+      "new_term_not_exported": "Provisa no tiene ningún término {{term}} que enviar.",
+      "term_name_taken": "Ya existe un término llamado {{term}}, por lo que no se puede crear un borrador con ese nombre. Fusiónelo con él.",
+      "merge_not_a_term": "{{difference}} no es un término nuevo, por lo que no se puede fusionar.",
+      "merge_not_proposed": "{{term}} solo se puede fusionar con un término propuesto para él. Vuelva a leer la lista."
     },
     "wikidata": {
       "no_credential": "El servicio de consultas de Wikidata no requiere credencial",
