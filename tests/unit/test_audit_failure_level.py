@@ -1211,6 +1211,7 @@ async def test_a_grpc_read_that_fails_before_its_first_row_has_its_outcome(monke
         read_mask=SimpleNamespace(paths=[]),
         limit=0,
         offset=0,
+        order_by=[],
     )
 
     class Aborted(Exception):

@@ -236,6 +236,7 @@ async def test_servicer_fills_each_relationship_with_its_own_row():
     request = SimpleNamespace(
         limit=10,
         offset=0,
+        order_by=[],
         batch_rows=0,
         read_mask=SimpleNamespace(paths=_PATHS),
         HasField=lambda _name: False,

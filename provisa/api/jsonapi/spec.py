@@ -245,7 +245,7 @@ def generate_jsonapi_openapi_spec(
             {
                 "name": "filter",
                 "in": "query",
-                "content": {"application/json": {"schema": {"type": "object"}}},
+                "content": {"application/json": {"schema": {"type": "object", "default": {}}}},
                 "description": (
                     "The whole condition, in place of filter[...]: a JSON object shaped as the "
                     "GraphQL where is, its names this API's. It takes _and, _or, _not, every "
@@ -255,7 +255,7 @@ def generate_jsonapi_openapi_spec(
             {
                 "name": "fieldArgs",
                 "in": "query",
-                "content": {"application/json": {"schema": {"type": "object"}}},
+                "content": {"application/json": {"schema": {"type": "object", "default": {}}}},
                 "description": (
                     "The arguments of the fields read, by the field's dot-path: which related "
                     'rows, in what order, how many, e.g. `{"<relationship>": {"where": {...}, '
