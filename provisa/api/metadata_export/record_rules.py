@@ -13,10 +13,10 @@
 A catalog holds no record: it holds the materialized view a domain adopted an entity's golden
 records as. That view is sent with the rules its records' source rows belong by, counted for each
 source column. Each count is a governed read of the link tables as the role the catalog is
-published as (REQ-2152), of the columns that role is served, and names only tables and columns
-this catalog is sent."""
+published as (REQ-2152), of the columns that role is served. A table or a column this catalog is
+not sent is not named: the rule is told without its place."""
 
-# Requirements: REQ-2375, REQ-2152, REQ-1385
+# Requirements: REQ-2375, REQ-2152, REQ-1385, REQ-392
 
 from __future__ import annotations
 
@@ -58,6 +58,7 @@ async def entry_record_rules(
 ) -> list[RecordRules]:
     """The rules of each published view holding an entity's golden records, as ``role`` reads
     them; none for an entity whose link tables that role is served none of."""
+    from provisa.api.engine_error_names import client_text
     from provisa.api.flight.catalog import role_visibility
     from provisa.entities import groundings
 
@@ -81,9 +82,15 @@ async def entry_record_rules(
     sent = {ids[tuple(t.ref.parts)]: t for t in snapshot.tables}
     out = []
     for view, entity in views:
-        told = await _entity_rules(state, role, entity, sources[entity], served, sent)
-        if told is not None:
-            out.append(RecordRules(view=view.ref, entity=entity, rules=told[0], complete=told[1]))
+        try:
+            rules = await _entity_rules(state, role, entity, sources[entity], served, sent)
+        except PermissionError as exc:
+            # REQ-392: a read the catalog's role is refused is this view's outcome, as a checker's
+            # results table's is (dq_outcomes), not the publish's.
+            out.append(RecordRules(view.ref, entity, unreadable=client_text(str(exc))))
+            continue
+        if rules is not None:
+            out.append(RecordRules(view.ref, entity, rules))
     return out
 
 
@@ -94,9 +101,9 @@ async def _entity_rules(
     sources: list[dict],
     served: dict[int, set[str]],
     sent: dict[int, "TableAsset"],
-) -> tuple[tuple[MatchRule, ...], bool] | None:
-    """``entity``'s rules and whether they are all ``role`` reads, over the domains whose link
-    table it is served; None for none."""
+) -> tuple[MatchRule, ...] | None:
+    """``entity``'s rules as ``role`` reads them, over the domains whose link table it is served;
+    None for none."""
     from provisa.api.mcp.entity_tools import _built, _domain_table, _governed, _values
     from provisa.entities import record_rules
     from provisa.entities.served import LINKS, VALUES, link_table, served_ids
@@ -112,7 +119,6 @@ async def _entity_rules(
         return None
     values = _values(entity) if views.get((VALUES, entity)) in served else None
     rules: list[MatchRule] = []
-    complete = True
     for domain_id in sorted(domains):
         columns: dict[str, set[str]] = {}
         placed: dict[str, set[int]] = {}
@@ -123,34 +129,30 @@ async def _entity_rules(
         if not columns:
             continue
         sql = record_rules.rules_sql(_domain_table(link_table(domain_id)), values, entity, columns)
-        for row in await _governed(sql, role):
-            rule = _match_rule(dict(zip(record_rules.RULES_READ, row, strict=True)), placed, sent)
-            if rule is None:
-                complete = False
-            else:
-                rules.append(rule)
-    return tuple(rules), complete
+        rules += [
+            _match_rule(dict(zip(record_rules.RULES_READ, row, strict=True)), placed, sent)
+            for row in await _governed(sql, role)
+        ]
+    return tuple(rules)
 
 
 def _match_rule(
     row: dict[str, Any], placed: dict[str, set[int]], sent: dict[int, "TableAsset"]
-) -> MatchRule | None:
-    """A counted rule as a catalog is sent it; None where the catalog is not sent its table or its
-    column, or two tables of the name could be it, as a link names no schema."""
+) -> MatchRule:
+    """A counted rule as a catalog is sent it, without its place where the catalog is not sent the
+    table or the column, or two tables of the name could be it, as a link names no schema."""
     from provisa.entities.build import RUNG_IDENTIFIER, RUNGS
     from provisa.entities.record_view import rule_of
 
     ids = placed[row["source_table"]]
     table = sent.get(next(iter(ids))) if len(ids) == 1 else None
-    if table is None:
-        return None
     column = None
-    if row["decided_by"] is not None:
+    if table is not None and row["decided_by"] is not None:
         column = next((c.ref for c in table.columns if c.name == row["decided_by"]), None)
         if column is None:
-            return None
+            table = None
     return MatchRule(
-        table=table.ref,
+        table=table.ref if table is not None else None,
         column=column,
         rule=rule_of(row["rung"], aliased=bool(row["aliased"])),
         # Any other rule's space names a table or a column, which this catalog may not be sent.

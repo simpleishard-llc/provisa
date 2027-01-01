@@ -311,16 +311,19 @@ def _served_tables(ids: dict[str, int]) -> list[dict]:
     return rows
 
 
-def _governance(tables: list[dict], entity: dict, declared: list[dict]) -> dict[str, Any]:
+def _governance(
+    tables: list[dict], entity: dict, declared: list[dict], own: dict | None = None
+) -> dict[str, Any]:
     """Each role's governance of ``tables``: its columns, and the rules and masks the schema build
-    derives on the entity's own tables."""
+    derives on the entity's own tables from ``own``, the masks of its sources."""
     ids = served_ids(tables)
     links = link_inputs(declared, {k: i for (kind, k), i in ids.items() if kind == LINKS}, {})
     held = held_inputs([entity], declared, ids, tables, {})
     roles = list(ROLES.values())
     rules = with_link_rules([], tables, links, roles)
-    rules = with_held_rules(rules, tables, held, roles, {})
-    masks = with_held_masks([], tables, held, roles, {})
+    linked = with_link_masks(own or {}, links)
+    rules = with_held_rules(rules, tables, held, roles, linked)
+    masks = with_held_masks([], tables, held, roles, linked)
     out = {}
     for role in ROLES:
         gov = GovernanceContext(role_id=role)
@@ -511,6 +514,8 @@ async def _opened(monkeypatch, control_plane, more=None, contacts=()) -> Any:
         tables=tables,
         governance=governance,
         declared=declared,
+        entity=entity,
+        masks={},
     )
 
 
@@ -811,17 +816,13 @@ def _why(record: dict) -> dict[str, tuple]:
 
 
 def _mask(customer, role: str, table: str, column: str) -> None:
-    """``role`` reads ``column`` masked, in its table and in the links drawn from it, as the schema
-    build derives it."""
-    ids = served_ids(customer.tables)
-    links = link_inputs(
-        customer.declared, {k: i for (kind, k), i in ids.items() if kind == LINKS}, {}
-    )
+    """``role`` reads ``column`` masked, in its table and, as the schema build derives it, in every
+    table of the entity's that holds its values."""
     rule = MaskingRule(mask_type=MaskType.constant, value="***")
-    masks = with_link_masks({(customer.ids[table], role): {column: (rule, "varchar")}}, links)
-    for (table_id, _reader), columns in masks.items():
-        for name, held in columns.items():
-            customer.governance[role].masking_rules[(table_id, name)] = held
+    customer.masks.setdefault((customer.ids[table], role), {})[column] = (rule, "varchar")
+    customer.governance.update(
+        _governance(customer.tables, customer.entity, customer.declared, customer.masks)
+    )
 
 
 async def test_each_row_says_the_rule_the_evidence_and_the_score_it_belongs_by(joined):
@@ -867,7 +868,7 @@ async def test_a_masked_value_is_told_masked_and_never_said_to_equal_another(joi
     _mask(joined, "steward", "contacts", "mail")
     shown = await _record(joined, "steward")
     assert _why(shown)["C-4"] == ("identifier", [("crm.contacts.mail ***", [])])
-    assert "bob@x.com" not in json.dumps(shown["sources"]).lower()
+    assert "bob@x.com" not in _told(shown)
 
 
 async def test_a_row_alone_in_its_record_says_so(customer):

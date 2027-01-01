@@ -81,13 +81,12 @@ def _explained() -> MetadataSnapshot:
     )
     email = next(c.ref for c in users.columns if c.name == "email")
     rule = MatchRule(users.ref, email, "identifier", "email", 12, 0.9, 1.0)
-    told = RecordRules(view=golden.ref, entity="customer", rules=(rule,), complete=False)
+    told = RecordRules(view=golden.ref, entity="customer", rules=(rule,))
     return dataclasses.replace(snapshot, record_rules=[told])
 
 
 DOCUMENT = {
     "entity": "customer",
-    "complete": False,
     "rules": [
         {
             "rule": "identifier",
@@ -169,15 +168,17 @@ ROW = {
         ({}, {"users": {2, 3}}),  # a name two tables have
     ],
 )
-def test_what_the_catalog_is_not_sent_is_named_to_it_nowhere(row, placed):
+def test_a_place_the_catalog_is_not_sent_is_withheld_and_its_rule_told(row, placed):
     sent = {2: next(t for t in _snapshot().tables if t.ref.parts[-1] == "users")}
-    assert record_rules._match_rule({**ROW, **row}, placed, sent) is None
+    told = record_rules._match_rule({**ROW, **row}, placed, sent)
+    assert (told.table, told.column) == (None, None)
+    assert (told.rule, told.key_space, told.rows) == ("identifier", "email", 3)
 
 
 def test_a_rule_names_its_column_and_an_identifiers_kind_alone():
     sent = {2: next(t for t in _snapshot().tables if t.ref.parts[-1] == "users")}
     told = record_rules._match_rule(ROW, {"users": {2}}, sent)
-    assert told is not None and told.column is not None
+    assert told.column is not None
     assert (told.rule, told.column.fqn(), told.key_space) == (
         "identifier",
         "wh.public.users.email",
@@ -185,7 +186,6 @@ def test_a_rule_names_its_column_and_an_identifiers_kind_alone():
     )
     joined = {**ROW, "rung": "locator", "decided_by": None, "rung_key_space": "secret.user_ref"}
     told = record_rules._match_rule(joined, {"users": {2}}, sent)
-    assert told is not None
     assert (told.rule, told.column, told.key_space) == ("identity_relationship", None, None)
 
 
@@ -219,7 +219,12 @@ class _Db:
 
 
 async def _entry(
-    monkeypatch, served: dict[int, set[str]], adopted: dict | None = ADOPTED
+    monkeypatch,
+    served: dict[int, set[str]],
+    adopted: dict | None = ADOPTED,
+    *,
+    refused: str | None = None,
+    sent: tuple[str, ...] = ("golden_customer", "users"),
 ) -> tuple[list[RecordRules], list]:
     """The rules told a catalog whose role is served ``served``, and the reads made as it."""
     import types
@@ -248,6 +253,8 @@ async def _entry(
 
     async def _governed(sql, role):
         reads.append((sql, role))
+        if refused is not None:
+            raise PermissionError(refused)
         return [tuple(ROW.values())]
 
     async def _built(_state, _kind):
@@ -259,7 +266,9 @@ async def _entry(
     monkeypatch.setattr(catalog, "role_visibility", lambda _s, _r: served)
     views = {(entity_served.LINKS, "sales"): 50, (entity_served.VALUES, "customer"): 51}
     monkeypatch.setattr(entity_served, "served_ids", lambda _tables: views)
-    return await record_rules.entry_record_rules(state, _snapshot(), "analyst"), reads
+    snapshot = _snapshot()
+    snapshot.tables = [t for t in snapshot.tables if t.ref.parts[-1] in sent]
+    return await record_rules.entry_record_rules(state, snapshot, "analyst"), reads
 
 
 @pytest.mark.asyncio
@@ -268,8 +277,8 @@ async def test_the_rules_are_read_as_the_role_the_catalog_is_published_as(monkey
     [(sql, role)] = reads
     assert role == "analyst"
     assert "'email'" in sql and "'id'" not in sql  # only the columns it is served
-    assert [(r.entity, r.view.parts[-1], r.complete) for r in told] == [
-        ("customer", "golden_customer", True)
+    assert [(r.entity, r.view.parts[-1], r.unreadable) for r in told] == [
+        ("customer", "golden_customer", None)
     ]
     assert [(r.rule, r.rows) for r in told[0].rules] == [("identifier", 3)]
 
@@ -282,3 +291,30 @@ async def test_a_role_served_no_link_table_is_told_nothing_and_reads_nothing(mon
 @pytest.mark.asyncio
 async def test_a_catalog_sent_no_golden_record_makes_no_read(monkeypatch):
     assert await _entry(monkeypatch, {2: {"email"}, 50: set()}, adopted=None) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_a_golden_record_published_without_its_sources_still_says_its_rules(monkeypatch):
+    served = {2: {"email"}, 50: set(), 51: set()}
+    [told], _reads = await _entry(monkeypatch, served, sent=("golden_customer",))
+    assert told.as_document() == {
+        "entity": "customer",
+        "rules": [
+            {
+                "rule": "identifier",
+                "table": None,
+                "column": None,
+                "keySpace": "email",
+                "rows": 3,
+                "minScore": 1.0,
+                "maxScore": 1.0,
+            }
+        ],
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_refused_read_is_the_views_outcome_and_not_the_publishs(monkeypatch):
+    served = {2: {"email"}, 50: set(), 51: set()}
+    [told], _reads = await _entry(monkeypatch, served, refused="not approved")
+    assert told.as_document() == {"entity": "customer", "unreadable": "not approved", "rules": []}

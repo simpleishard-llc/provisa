@@ -115,7 +115,8 @@ def rules_sql(
     is told no alias.
 
     A row is matched by an alias when its record was, by one its column holds, and the row's own
-    name is not the one an alias stands for."""
+    name is not the one an alias stands for. So a row whose column matched its record both by an
+    alias and by another plain name is counted as the alias's: a link does not say which."""
     picked = ("hub_key", "row_key", "source_ref", "norm_value", "source_table", "rung")
     linked = (
         exp.select(

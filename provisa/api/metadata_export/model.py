@@ -662,11 +662,12 @@ class TableProfile:  # REQ-1953
 
 @dataclass(frozen=True)
 class MatchRule:  # REQ-2375
-    """How many source rows belong to an entity's records by one rule, and the least and greatest
-    score they were matched with. ``column`` is the source column whose values the rule compared,
-    None for a rule that compares no one column; ``key_space`` the kind of identifier."""
+    """How many source rows one source column brought into an entity's records by one rule, and the
+    least and greatest score they were matched with. ``table`` is None where this catalog is not
+    sent the place: the rule is told and the place withheld. ``column`` is None there and for a rule
+    that compares no one column; ``key_space`` is an identifier's kind."""
 
-    table: AssetRef
+    table: AssetRef | None
     column: AssetRef | None
     rule: str
     key_space: str | None
@@ -679,23 +680,23 @@ class MatchRule:  # REQ-2375
 class RecordRules:  # REQ-2375
     """Why the source rows of the records an adopted view holds belong to them, as the role a
     catalog is published as reads it. It holds no row's value, key or name: a catalog is sent
-    facts of a model (REQ-1385), and the rows themselves are for the record view. ``complete`` is
-    False when rows that role reads came from a table this catalog is not sent."""
+    facts of a model (REQ-1385), and the rows themselves are for the record view. ``unreadable``
+    says why that role was refused the read (REQ-392), with no rule told."""
 
     view: AssetRef
     entity: str
-    rules: tuple[MatchRule, ...]
-    complete: bool
+    rules: tuple[MatchRule, ...] = ()
+    unreadable: str | None = None
 
     def as_document(self) -> dict[str, Any]:
         """The one wire shape every carrier of a Provisa-authored document sends."""
         return {
             "entity": self.entity,
-            "complete": self.complete,
+            **({"unreadable": self.unreadable} if self.unreadable is not None else {}),
             "rules": [
                 {
                     "rule": r.rule,
-                    "table": r.table.fqn(),
+                    "table": r.table.fqn() if r.table is not None else None,
                     "column": r.column.fqn() if r.column is not None else None,
                     "keySpace": r.key_space,
                     "rows": r.rows,
