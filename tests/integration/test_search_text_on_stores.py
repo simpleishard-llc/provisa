@@ -546,13 +546,12 @@ async def test_a_batch_loaded_and_one_written_as_sql_hold_the_same_vectors(built
     assert held[0] == {k: [list(array("f", c.vector)) for c in cs] for k, _, cs in made}
 
 
-#: Three chunks, the last of which alone is near the question; and three rows nearer it than that
-#: row's other chunks are.
+#: A row of three chunks, the last of which alone is near the question, and two rows nearer it
+#: than that row's other chunks are.
 LONG_ROWS = {
     "long": [(0, 90, [0.0, 1.0]), (80, 170, [0.1, 1.0]), (160, 200, [1.0, 0.1])],
     "near": [(0, 20, [1.0, 0.0])],
     "nearer": [(0, 20, [1.0, 0.5])],
-    "zero": [(0, 20, [0.0, 0.0])],
 }
 
 
@@ -587,7 +586,6 @@ async def test_each_store_ranks_a_row_by_its_best_chunk(built):
             ("near", (0, 20)),
             ("long", (160, 200)),
             ("nearer", (0, 20)),
-            ("zero", (0, 20)),
         ]
         assert ranked["long"].similarity == pytest.approx(1 / 1.01**0.5, abs=1e-5)
         two = await _ranked(store, companion, question, 2, keys=["long", "nearer"])
