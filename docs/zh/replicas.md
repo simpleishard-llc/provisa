@@ -119,6 +119,29 @@ PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/repl
 
 没有可比较内容的探测（没有水位线、哨兵值或探测查询）会退化为 TTL。
 
+### 新鲜度命令 {: #a-freshness-command }
+
+当其他系统知道某张表的数据已变更时（例如 dbt 运行、文件清单或存储过程），已注册的[命令](commands.md)可以代这张表作答。Provisa 以表名 `source_id.schema.table` 调用该命令，并把它返回的唯一一个值与表的副本一起保存。这个值是一个版本：时间戳、运行 ID 或哈希均可。当之后的调用返回不同的值时，副本即已过期。
+
+该命令必须是只读的，接受一个文本参数，并返回一行一个值。在它的表单上勾选**回答表是否为最新**，并填写三项设置。在配置文件中，它们是该命令的 `freshness_contract`：
+
+```yaml
+    freshness_contract:
+      min_interval: 60      # seconds between two calls about one table
+      time_limit: 5         # seconds one call may take
+      role: data_steward    # the role it is called as, whoever's query needs the answer
+```
+
+然后在表上选择该命令，并将变更信号设为 `probe` 或 `ttl_probe`：
+
+```yaml
+    change_signal: probe
+    probe_type: command
+    freshness_command: orders_version
+```
+
+在 `min_interval` 过去之前，以上次的回答为准。调用失败或超过 `time_limit` 时，表的新鲜度为未知。此时表的页面会显示该错误，等待该表新鲜度的查询也会以该错误被拒绝。视图跟随其输入，不能指定新鲜度命令。
+
 ### 来自变更流的近实时 {: #near-real-time-from-a-change-feed }
 
 当数据源无法承受实时查询负载，却已经发布其变更时，变更流可以在查询时不触碰数据源的情况下提供近实时数据。查询读取本地副本，既快又不给数据源带来负载，而事件循环在变更到达时应用它们。数据只滞后于变更流，通常为几秒。
