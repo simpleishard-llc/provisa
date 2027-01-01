@@ -667,7 +667,8 @@ def _source(s: Session) -> dict[str, list[Any]]:
 def _refused_whole(s: Session, statement: str, match: str = "Invalid JOIN", **params: Any) -> None:
     """``statement`` is refused with no row written and nothing sent."""
     before = _source(s)
-    with pytest.raises((PermissionError, CypherParseError), match=match):
+    refusals = (PermissionError, CypherParseError, CypherWriteParseError)
+    with pytest.raises(refusals, match=match):
         Run(s, statement, **params)
     assert s.sent == []
     assert _source(s) == before
@@ -695,7 +696,8 @@ _BULK = "UNWIND [{p: 2, o: 2}, {p: 20, o: 1}] AS x "
         "MATCH (p:Pet {id: 2}), (o:Person {id: 2}) CREATE (c:Crate {id: 90}), (n:Note {k: 1}), "
         "(p)-[:OWNED_BY]->(o) RETURN p.name AS p, c.id AS c, n.k AS n",
         # A DELETE of the relationship two rows were read by.
-        "MATCH (p:Pet {id: 1})-[r:OWNED_BY]->(o:Person) MERGE (c:Crate {id: 61}) DELETE r",
+        "MATCH (p:Pet {id: 1})-[r:OWNED_BY]->(o:Person) MERGE (c:Crate {id: 61}) DELETE r "
+        "RETURN p.name AS p, c.id AS c",
     ],
 )
 def test_a_join_a_later_clause_makes_is_refused_before_a_write(s, statement):
@@ -799,7 +801,7 @@ def test_a_bulk_upsert_of_both_rows_and_it(s, merges, rows):
     ],
 )
 def test_a_merge_by_a_value_of_a_column_is_still_a_join(s, carried):
-    _refused_whole(s, carried + " RETURN a.id AS a, b.id AS b")
+    _refused_whole(s, carried + " MERGE (a)-[:LIKES]->(b) RETURN a.id AS a, b.id AS b")
 
 
 def test_a_clients_own_parameter_is_never_the_rows_a_write_gave(s):

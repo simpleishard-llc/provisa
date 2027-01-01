@@ -625,7 +625,9 @@ def test_a_bulk_upsert_of_both_rows_and_it(source, merges, rows):
 
 def test_a_merge_by_a_value_of_a_column_is_still_a_join(source):
     source.refused_whole(
-        "MATCH (p:Pet) WITH p.id AS x MERGE (a:Pet {id: 5}) MERGE (t:Toy {id: x})", _GUARD
+        "MATCH (p:Pet) WITH p.id AS x MERGE (a:Pet {id: 5}) MERGE (t:Toy {id: x}) "
+        "MERGE (a)-[:LIKES]->(t)",
+        _GUARD,
     )
 
 
