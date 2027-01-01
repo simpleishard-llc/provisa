@@ -804,12 +804,27 @@ def _held(v: dict) -> str:
     return f"{v['domain_id']}.{v['table_name']}.{v['column_name']} {v['value']}"
 
 
+def _equals(spellings: list[dict], own: list[int], i: int) -> list[str]:
+    """Where a row belonging by the spellings ``own`` is told the equals of its ``i``-th are: every
+    spelling of the same number that another row holds, as the record view reads the answer."""
+    number = spellings[i]["equals"]
+    return [
+        _held(s)
+        for n, s in enumerate(spellings)
+        if number is not None and s["equals"] == number and s["rows"] > (n in own)
+    ]
+
+
 def _why(record: dict) -> dict[str, tuple]:
     """Each row's rule, and the values it belongs by with where else each is held, by its key."""
+    spelled = record["spellings"]
     return {
         (r["key"] or [{"value": "?"}])[0]["value"]: (
             r["evidence"]["rule"],
-            [(_held(v), [_held(a) for a in v["also"]]) for v in r["evidence"]["values"]],
+            [
+                (_held(spelled[i]), _equals(spelled, r["evidence"]["values"], i))
+                for i in r["evidence"]["values"]
+            ],
         )
         for r in record["sources"]
     }
@@ -850,12 +865,12 @@ async def test_evidence_in_a_table_the_role_cannot_read_is_not_told(joined):
     for withheld in ("contacts", "roberto", "bobby", "user_ref"):
         assert withheld not in _told(shown), withheld
     # A reader of crm who is not served the users' key is told the contact's own value alone.
-    hidden = {
-        r["values"][0]["value"]: r["evidence"] for r in (await _record(joined, "no_key"))["sources"]
-    }
+    shown = await _record(joined, "no_key")
+    hidden = {r["values"][0]["value"]: r["evidence"] for r in shown["sources"]}
     # The space is its own column, which it is served; the users' key it joins is not told.
     assert hidden["Roberto"]["key_space"] == "contacts.user_ref"
-    assert [(_held(v), v["also"]) for v in hidden["Roberto"]["values"]] == [
+    spelled, own = shown["spellings"], hidden["Roberto"]["values"]
+    assert [(_held(spelled[i]), _equals(spelled, own, i)) for i in own] == [
         ("crm.contacts.user_ref 7", [])
     ]
 
@@ -886,17 +901,56 @@ def test_every_rung_that_makes_a_row_a_member_has_a_rule():
     assert record_view.rule_of("identifier", aliased=True) == "identifier"
 
 
+def _at(row: str, value: str, column: str = "mail", **given) -> record_view.Evidence:
+    held = {"compared_as": ("identifier", "email", "a@x"), "decides": True, **given}
+    return record_view.Evidence(row, 1, column, value, **held)
+
+
 def test_a_value_many_rows_hold_is_told_once_for_each_column():
-    def at(row: str, value: str) -> record_view.Evidence:
-        return record_view.Evidence(row, 1, "mail", value, ("identifier", "email", "a@x"), True)
+    rows = [_at(f"r{i}", "a@x") for i in range(1000)]
+    listed, by_row = record_view.spellings([*rows, _at("other", "A@x")])
+    assert [(s.column, s.value, s.rows, s.equals) for s in listed] == [
+        ("mail", "A@x", 1, 0),
+        ("mail", "a@x", 1000, 0),
+    ]
+    assert (by_row["r0"], by_row["other"]) == ([1], [0])
 
-    rows = [at(f"r{i}", "a@x") for i in range(1000)]
-    also = record_view.also_held([*rows, at("other", "A@x")])
-    assert also[rows[0]] == [(1, "mail", "A@x"), (1, "mail", "a@x")]
-    assert record_view.also_held([rows[0]]) == {rows[0]: []}
+
+def test_rows_all_spelled_differently_are_told_once_each():
+    """What a record's evidence holds grows with its rows, not with their square."""
+    listed, by_row = record_view.spellings([_at(f"r{i}", f"a{i}@x") for i in range(1000)])
+    assert len(listed) == 1000 and {s.equals for s in listed} == {0}
+    assert sum(len(held) for held in by_row.values()) == 1000
 
 
-async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
+def test_what_one_row_holds_twice_and_what_is_masked_are_told_as_held():
+    listed, by_row = record_view.spellings(
+        [
+            _at("r1", "a@x"),
+            _at("r1", "a@x", "other_mail"),
+            _at("r2", "***", compared_as=None),
+            # A value no row belongs by, and none that does equals, is not listed.
+            _at("r2", "555", "phone", compared_as=("attribute", "phone", "555"), decides=False),
+        ]
+    )
+    # Each is held by its one row, so the row is told no equal of either.
+    assert [(s.column, s.rows, s.equals) for s in listed] == [
+        ("mail", 1, 0),
+        ("other_mail", 1, 0),
+        ("mail", 1, None),
+    ]
+    assert by_row == {"r1": [0, 1], "r2": [2]}
+
+
+def test_rows_linked_by_one_column_are_asked_for_by_one_list():
+    table = record_view.SourceTable('"crm"."contacts"', {"mail": "mail"}, frozenset({"mail"}))
+    rows = [[_link(source_column="mail", raw_value=f"{i}@x")] for i in (1, 2, 2)]
+    sql = record_view.source_rows_sql(table, rows, ["mail"])
+    assert sql is not None and sql.endswith("WHERE \"mail\" IN ('1@x', '2@x')")
+
+
+async def _references(customer, monkeypatch, role: str) -> dict:
+    """What the MCP tool answers ``role`` of the record."""
     from provisa.api.mcp import entity_tools
 
     async def none_hidden(*_asked):
@@ -905,9 +959,113 @@ async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
     monkeypatch.setattr(entity_tools, "_hidden_links", none_hidden)
     # The role's compiled schema is the fixture's governance here.
     monkeypatch.setattr(entity_tools, "require_role", lambda role, _state: role)
-    told = await entity_tools.entity_references(
-        appmod.state, "steward", _request("steward"), "customer", joined.key
+    return await entity_tools.entity_references(
+        appmod.state, role, _request(role), "customer", customer.key
     )
+
+
+@pytest.mark.parametrize("unread", ["crm.contacts", "entities.customer__values"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PermissionError("[V005] Column 'cname' is masked and may not appear in a WHERE clause"),
+        RuntimeError('relation "public.contacts" does not exist'),
+        TimeoutError("statement deadline"),
+    ],
+)
+async def test_the_mcp_tool_answers_a_record_whose_reasons_cannot_be_read(
+    joined, monkeypatch, unread, failure
+):
+    from provisa.api.mcp import entity_tools
+
+    whole = await _references(joined, monkeypatch, "steward")
+    read = entity_tools._governed
+
+    async def failing(sql: str, role: str) -> list[tuple]:
+        if unread in sql.replace('"', ""):
+            raise failure
+        return await read(sql, role)
+
+    monkeypatch.setattr(entity_tools, "_governed", failing)
+    told = await _references(joined, monkeypatch, "steward")
+    answered = ("entity", "hub_key", "references", "mentions", "hidden_count")
+    assert {k: told[k] for k in answered} == {k: whole[k] for k in answered}
+    assert told["references"]["crm"]["contacts"]["cname"]
+    # The reasons are said to be unread, in words that name nothing.
+    assert (told["rows"], told["spellings"]) == (None, None)
+    assert told["rows_unread"] == "Why the source rows belong could not be read."
+    assert whole["rows_unread"] is None and str(failure) not in json.dumps(told)
+
+
+async def test_a_records_answer_grows_with_its_rows_however_they_are_spelled(
+    monkeypatch, control_plane
+):
+    """120 contacts hold the user's email, each spelled its own way: why they belong costs the
+    record view less than the rows themselves, and the MCP tool less than nine times as much."""
+    word = "bob@xcom.com"
+    at = [i for i, c in enumerate(word) if c.isalpha()][:7]
+    spelled = [
+        "".join(c.upper() if i in at and n >> at.index(i) & 1 else c for i, c in enumerate(word))
+        for n in range(120)
+    ]
+    rows = tuple((f"M-{n}", f"Other {n}", mail, None) for n, mail in enumerate(spelled))
+    more = {"mail": ("varchar", _ALL), "user_ref": ("varchar", _ALL)}
+    users = {**_TABLES["users"][1], "email": ("varchar", _ALL)}
+    monkeypatch.setitem(_TABLES, "users", ("sales", users))
+    monkeypatch.setitem(_TABLES, "contacts", ("crm", {**_TABLES["contacts"][1], **more}))
+    opened = await _opened(monkeypatch, control_plane, _join, rows)
+    [(opened.key,)] = opened.con.execute(
+        "SELECT DISTINCT hub_key FROM links_crm WHERE raw_value = ?", [word]
+    ).fetchall()
+
+    shown = await _record(opened, "steward")
+    assert len(shown["sources"]) == 120
+    whole = len(json.dumps(shown))
+    shown.pop("spellings", None)
+    for r in shown["sources"]:
+        del r["evidence"]["values"]
+    assert whole < 2 * len(json.dumps(shown))
+
+    told = await _references(opened, monkeypatch, "steward")
+    assert len(told["rows"]) == 120
+    whole = len(json.dumps(told))
+    for why in ("rows", "spellings", "rows_unread"):
+        told.pop(why, None)
+    assert whole < 10 * len(json.dumps(told))
+
+
+async def test_the_mcp_tool_names_a_space_to_a_reader_served_it_alone(referenced, monkeypatch):
+    def spaces(told: dict) -> set[tuple]:
+        return {
+            (lk["raw_value"], lk["rung"], lk["rung_key_space"])
+            for tables in told["references"].values()
+            for columns in tables.values()
+            for links in columns.values()
+            for lk in links
+        }
+
+    steward = await _references(referenced, monkeypatch, "steward")
+    assert ("R. M. Holdings", "locator", "crosswalk:crm.xref") in spaces(steward)
+    [row] = [r for r in steward["rows"] if r["key"] == {"code": "C-3"}]
+    assert (row["key_space"], row["master_id"]) == ("crosswalk:crm.xref", "G9")
+    # The crosswalk table's columns are not served to this role: nothing tells it of the table.
+    hidden = await _references(referenced, monkeypatch, "no_key")
+    assert ("R. M. Holdings", "locator", None) in spaces(hidden)
+    assert "xref" not in json.dumps(hidden)
+
+
+async def test_the_mcp_tool_names_an_identity_relationships_column_to_its_reader(
+    joined, monkeypatch
+):
+    told = await _references(joined, monkeypatch, "steward")
+    [link] = [
+        lk for lk in told["references"]["crm"]["contacts"]["cname"] if lk["raw_value"] == "Roberto"
+    ]
+    assert (link["rung"], link["rung_key_space"]) == ("locator", "contacts.user_ref")
+
+
+async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
+    told = await _references(joined, monkeypatch, "steward")
     by_key = {next(iter(r["key"].values())): r for r in told["rows"]}
     assert set(by_key) == {"7", "C-1", "C-4", "C-5"}
     place = {"domain_id": "crm", "table_name": "contacts", "column_name": "mail"}
@@ -918,28 +1076,18 @@ async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
         "rule": "identifier",
         "key_space": "email",
         "score": 1.0,
-        "evidence": [
-            {
-                **place,
-                "value": "bob@X.com",
-                "also": [
-                    {
-                        "domain_id": "sales",
-                        "table_name": "users",
-                        "column_name": "email",
-                        "value": "Bob@x.com",
-                    }
-                ],
-            }
-        ],
+        "evidence": by_key["C-4"]["evidence"],
         "alias_of": None,
         "master_id": None,
     }
+    [own] = by_key["C-4"]["evidence"]
+    spelled = told["spellings"]
+    number = spelled[own]["equals"]
+    assert spelled[own] == {**place, "value": "bob@X.com", "rows": 1, "equals": number}
+    assert _equals(spelled, [own], own) == ["sales.users.email Bob@x.com"]
     assert (by_key["C-1"]["rule"], by_key["C-1"]["alias_of"]) == ("alias", "bob martinez")
     # A role that cannot read crm is told of no row of it.
-    told = await entity_tools.entity_references(
-        appmod.state, "no_crm", _request("no_crm"), "customer", joined.key
-    )
+    told = await _references(joined, monkeypatch, "no_crm")
     assert [r["table_name"] for r in told["rows"]] == ["users"]
     assert "roberto" not in json.dumps(told).lower()
 
@@ -1109,10 +1257,9 @@ async def test_a_match_space_naming_an_unserved_column_is_not_told(customer):
     for reader in (steward, no_crm):
         for s in reader.sources:
             s["locators"] = (("code", "contacts.code"),) if s["table_name"] == "contacts" else ()
-    link = _link(rung="locator", rung_key_space="contacts.code")
-    assert steward.space(link) == "contacts.code"
-    assert no_crm.space(link) is None
-    assert no_crm.space(_link(rung="identifier", rung_key_space="lei")) == "lei"
+    assert steward.space("locator", "contacts.code") == "contacts.code"
+    assert no_crm.space("locator", "contacts.code") is None
+    assert no_crm.space("identifier", "lei") == "lei"
 
 
 def test_a_row_key_hashes_as_the_build_does():

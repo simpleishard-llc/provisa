@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from provisa.api.metadata_export import record_rules
+from provisa.api.metadata_export import publishing, record_rules
 from provisa.api.metadata_export.atlas import GOVERNANCE_ATTRIBUTE, to_native_entities
 from provisa.api.metadata_export.builder import build_snapshot
 from provisa.api.metadata_export.collibra import RECORD_RULES_ATTRIBUTE, to_rows
@@ -223,10 +223,12 @@ async def _entry(
     served: dict[int, set[str]],
     adopted: dict | None = ADOPTED,
     *,
-    refused: str | None = None,
+    refused: Exception | None = None,
+    domains: tuple[str, ...] = ("sales",),
     sent: tuple[str, ...] = ("golden_customer", "users"),
 ) -> tuple[list[RecordRules], list]:
-    """The rules told a catalog whose role is served ``served``, and the reads made as it."""
+    """The rules told a catalog serving ``domains`` whose role is served ``served``, and the reads
+    made as it."""
     import types
 
     from provisa.api.flight import catalog
@@ -249,16 +251,21 @@ async def _entry(
     async def _sources(_conn, entity):
         assert entity == "customer"
         place = {"domain_id": "sales", "table_id": 2, "table_name": "users"}
-        return [{**place, "column_name": c} for c in ("id", "email")]
+        bill = {"domain_id": "billing", "table_id": 3, "table_name": "accounts"}
+        return [
+            *({**place, "column_name": c} for c in ("id", "email")),
+            {**bill, "column_name": "mail"},
+        ]
 
     async def _governed(sql, role):
         reads.append((sql, role))
         if refused is not None:
-            raise PermissionError(refused)
-        return [tuple(ROW.values())]
+            raise refused
+        name = "accounts" if "billing" in sql else "users"
+        return [tuple({**ROW, "source_table": name}.values())]
 
     async def _built(_state, _kind):
-        return {"sales"}
+        return {"sales", "billing"}
 
     monkeypatch.setattr(groundings, "entity_sources", _sources)
     monkeypatch.setattr(entity_tools, "_governed", _governed)
@@ -266,13 +273,25 @@ async def _entry(
     monkeypatch.setattr(catalog, "role_visibility", lambda _s, _r: served)
     views = {
         (entity_served.LINKS, "sales"): 50,
+        (entity_served.LINKS, "billing"): 53,
         (entity_served.VALUES, "customer"): 51,
         (entity_served.HUB, "customer"): 52,
     }
     monkeypatch.setattr(entity_served, "served_ids", lambda _tables: views)
     snapshot = _snapshot()
     snapshot.tables = [t for t in snapshot.tables if t.ref.parts[-1] in sent]
-    return await record_rules.entry_record_rules(state, snapshot, "analyst"), reads
+
+    async def _reads_everything(_state, _role):
+        return lambda _table: None
+
+    async def _no_profiles(_state, _snapshot, _role):
+        return []
+
+    monkeypatch.setattr(publishing, "role_reader", _reads_everything)
+    monkeypatch.setattr(publishing, "role_reach", lambda _state, _role: lambda _domain: True)
+    monkeypatch.setattr(publishing, "entry_profiles", _no_profiles)
+    entry = await publishing.for_entry(state, snapshot, list(domains), "analyst")
+    return entry.record_rules, reads
 
 
 @pytest.mark.asyncio
@@ -322,8 +341,36 @@ async def test_a_golden_record_published_without_its_sources_still_says_its_rule
 @pytest.mark.asyncio
 async def test_a_refused_read_is_the_views_outcome_and_not_the_publishs(monkeypatch):
     served = {2: {"email"}, 50: set(), 51: set(), 52: set()}
-    [told], _reads = await _entry(monkeypatch, served, refused="not approved")
+    [told], _reads = await _entry(monkeypatch, served, refused=PermissionError("not approved"))
     assert told.as_document() == {"entity": "customer", "unreadable": "not approved", "rules": []}
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_is_told_no_rule_of_a_domain_it_does_not_serve(monkeypatch):
+    """REQ-2122: the role reads billing's links and its column, and the entry serves sales alone."""
+    served = {2: {"email"}, 3: {"mail"}, 50: set(), 51: set(), 52: set(), 53: set()}
+    _told, reads = await _entry(monkeypatch, served)
+    assert ["billing" in sql for sql, _role in reads] == [False]
+    _told, reads = await _entry(monkeypatch, served, domains=("billing", "sales"))
+    assert ["billing" in sql for sql, _role in reads] == [True, False]
+    assert await _entry(monkeypatch, served, domains=("hr",)) == ([], [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [RuntimeError('relation "public.customers" does not exist'), TimeoutError("deadline")],
+)
+async def test_a_failed_read_is_kept_for_the_publish_to_report(monkeypatch, failure):
+    served = {2: {"email"}, 50: set(), 51: set(), 52: set()}
+    [told], _reads = await _entry(monkeypatch, served, refused=failure)
+    assert told.failure == str(failure)
+    # The catalog is told its rules are unread, and not what the source said.
+    assert told.as_document() == {
+        "entity": "customer",
+        "unreadable": "the rules could not be read",
+        "rules": [],
+    }
 
 
 @pytest.mark.parametrize(("related", "refused"), [(True, []), (False, ["V002", "V002"])])
