@@ -675,7 +675,7 @@ roles:
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | דרך proxy מסיים |
 | pgwire | שדה הסיסמה (טקסט גלוי או SCRAM) | שדה הסיסמה, פריסות OIDC | שדה הסיסמה | כן |
 | Bolt | סכמת `basic` | סכמת `bearer` | סכמת `bearer` | כן |
-| Arrow Flight | — | `token` בלחיצת היד או במטען הכרטיס; כותרת הקריאה `authorization: Bearer` עבור `list_flights`, `get_flight_info` ו-`get_schema` | אותו דבר | כן |
+| Arrow Flight | — | `token` במטען הכרטיס; כותרת הקריאה `authorization: Bearer` עבור `list_flights`, `get_flight_info`, `get_schema` וכל קריאת Flight SQL; לחיצת היד אינה מקבלת שום אישור | אותו דבר | כן |
 | gRPC | — | מטא-דאטה `authorization` | מטא-דאטה `authorization` | כן |
 | Airport (הרחבת DuckDB `airport`, לבחירה) | — | `authorization: Bearer` (`auth_token` של הסוד) | אותו דבר | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | דרך proxy מסיים |

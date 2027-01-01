@@ -54,6 +54,8 @@
     "confirm": "Bestätigen",
     "confirmed": "Bestätigt. Fahren Sie fort.",
     "cancelled": "Abgebrochen.",
+    "refused": "Abgelehnt: {{reason}}",
+    "refusedBefore": "Beim letzten Mal abgelehnt: {{reason}}",
     "chooseFile": "Zu sendende Datei",
     "graphCaption": "Knoten: {{nodes}} · Beziehungen: {{relationships}}",
     "downloadPng": "PNG herunterladen",
