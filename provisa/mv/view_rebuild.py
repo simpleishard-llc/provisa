@@ -450,13 +450,11 @@ async def build_first(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
     empty for, and before it those of the views it reads that were never built either: one worker
     builds them in turn. The ids of those started, as :func:`rebuild_stale` starts them."""
     from provisa.core.connection_loop import spawn_background  # noqa: PLC0415
-    from provisa.mv.view_read import views_below  # noqa: PLC0415
 
     first = {mv.id: mv for mv in mvs if _never_built(mv)}
     if not first:
         return []
-    below = set().union(*views_below(list(first.values()), state).values())
-    unsettled = [mv for mv in _awaiting(state) if mv.view in below and mv.id not in first]
+    unsettled = [mv for mv in _awaiting_below(state, first.values()) if mv.id not in first]
     first |= {mv.id: mv for mv in await settle(state, unsettled) if _never_built(mv)}
     asked = _asked_now(state, _inputs_first(list(first.values()), state))
     if not asked:
@@ -473,6 +471,45 @@ async def build_first(state: Any, mvs: Iterable["MVDefinition"]) -> list[str]:
 
     spawn_background(in_turn(), name=f"first: build of {', '.join(started)}")
     return started
+
+
+def _awaiting_below(state: Any, mvs: Iterable["MVDefinition"]) -> list["MVDefinition"]:
+    """The views each of ``mvs`` reads, directly or through another, that are read from their stored
+    rows alone and whose rows are not known to be their own."""
+    from provisa.mv.view_read import views_below  # noqa: PLC0415
+
+    awaiting = _awaiting(state)
+    if not awaiting:
+        return []
+    below = set().union(*views_below(list(mvs), state).values())
+    return [mv for mv in awaiting if mv.view in below]
+
+
+async def build_inputs(state: Any, mvs: Iterable["MVDefinition"], *, retry: bool) -> list[str]:
+    """Build each view that ``mvs`` read, directly or through another, and that was never built,
+    each after those it reads, and wait for it: a build of ``mvs`` reads its stored rows alone
+    (REQ-1922), and there are none yet. One whose build failed is built again where ``retry`` says
+    so. Not a view another region builds, one switched off, nor one whose builds are versions on a
+    schedule of their own (:func:`_out_of_date`). A build that fails is recorded on its view. The
+    ids of those built or tried."""
+    from provisa.federation.replica_converge import builds_here  # noqa: PLC0415
+
+    here = [
+        mv
+        for mv in _awaiting_below(state, mvs)
+        if mv.enabled and mv.calendar is None and mv.bitemporal is None and builds_here(mv.region)
+    ]
+    unbuilt = [
+        mv
+        for mv in await settle(state, here)
+        if _never_built(mv) and (retry or mv.last_error is None)
+    ]
+    if not unbuilt:
+        return []
+    ids = [mv.id for mv in _inputs_first(unbuilt, state)]
+    for mv_id in ids:
+        await rebuild(state, mv_id)
+    return ids
 
 
 def _asked_now(state: Any, mvs: Iterable["MVDefinition"]) -> list[tuple[int, str]]:
