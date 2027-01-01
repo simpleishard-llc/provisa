@@ -10,9 +10,9 @@
 
 """macOS notarization is its own job, rerunnable alone.
 
-On v0.1.0-alpha.508 (run 42951512721) the Obs DMG build hit its 45-minute limit while notarytool
-waited 44 minutes on Apple's notary queue, and rerunning it rebuilt the DMG. The DMG build jobs
-build and sign; the notarize job notarizes and staples every DMG under its own limit; and the
+On v0.1.0-alpha.508 (run 42951512721) a DMG build hit its 45-minute limit while notarytool waited 44
+minutes on Apple's notary queue, and rerunning it rebuilt the DMG. The build job builds and signs the
+one macOS installer (REQ-227); the notarize job notarizes and staples it under its own limit; and the
 notarize workflow can be dispatched on its own for a version.
 """
 
@@ -26,17 +26,10 @@ import yaml
 
 _REPO = Path(__file__).resolve().parents[2]
 _WORKFLOWS = _REPO / ".github/workflows"
-_BUILD_SCRIPTS = (
-    "packaging/macos/build-dmg.sh",
-    "packaging/macos/build-dmg-obs.sh",
-    "packaging/macos/build-dmg-demo.sh",
-)
-_BUILD_JOBS = {
-    "build-macos-core": "macos-core",
-    "build-macos-container": "macos-container",
-    "build-macos-obs": "macos-obs",
-    "build-macos-demo": "macos-demo",
-}
+_BUILD_SCRIPT = "packaging/macos/build-dmg.sh"
+_BUILD_JOBS = {"build-macos-core": "macos-core"}
+#: What the notarize job names the installer: its release name.
+_DMG = "dmg/${{ needs.metadata.outputs.dmg_name }}"
 _SECRETS = ("APPLE_NOTARYTOOL_APPLE_ID", "APPLE_NOTARYTOOL_PASSWORD", "APPLE_NOTARYTOOL_TEAM_ID")
 # Apple's queue took 44 minutes for the Obs DMG of alpha.508; the build limit was 45.
 _BUILD_LIMIT = 45
@@ -53,12 +46,21 @@ def _is_upload(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/upload-artifact")
 
 
-@pytest.mark.parametrize("script", _BUILD_SCRIPTS)
-def test_a_dmg_build_script_does_not_notarize(script):
-    lines = (_REPO / script).read_text().splitlines()
+def test_the_release_builds_one_macos_dmg():
+    """REQ-227: Provisa.dmg alone; first launch downloads the rest."""
+    jobs = _load("release-macos.yml")["jobs"]
+    assert {job for job in jobs if job.startswith("build-macos")} == set(_BUILD_JOBS)
+    scripts = {p.name for p in (_REPO / "packaging/macos").glob("build-*.sh")}
+    assert scripts == {"build-dmg.sh", "build-compose-asset.sh"}
+    outputs = yaml.safe_load((_REPO / ".github/actions/release-metadata/action.yml").read_text())
+    assert [name for name in outputs["outputs"] if name.startswith("dmg")] == ["dmg_name"]
+
+
+def test_the_dmg_build_script_does_not_notarize():
+    lines = (_REPO / _BUILD_SCRIPT).read_text().splitlines()
     code = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
     for word in ("notarytool", "stapler", "staple_retry", "notary-lib", "notarize"):
-        assert word not in code, f"{script} still uses {word}"
+        assert word not in code, f"{_BUILD_SCRIPT} still uses {word}"
 
 
 @pytest.mark.parametrize("job_id", _BUILD_JOBS)
@@ -93,45 +95,29 @@ def test_the_release_macos_leg_runs_the_notarize_workflow_after_every_dmg_build(
         assert job["secrets"][secret] == f"${{{{ secrets.{secret} }}}}"
 
 
-def test_the_notarize_job_notarizes_and_staples_every_dmg_under_its_own_limit():
+def test_the_notarize_job_notarizes_and_staples_the_dmg_under_its_own_limit():
     job = _load("notarize-macos.yml")["jobs"]["notarize"]
     assert job["runs-on"].startswith("macos")
     # Longer than the build jobs' limit that cancelled the notarization.
     assert job["timeout-minutes"] > _BUILD_LIMIT
-    # Every DMG: one matrix leg per artifact the build jobs hand on.
-    legs = job["strategy"]["matrix"]["include"]
-    assert {leg["artifact"] for leg in legs} == set(_BUILD_JOBS.values())
-    assert {leg["dmg"] for leg in legs} == {
-        "${{ needs.metadata.outputs.dmg_name }}",
-        "${{ needs.metadata.outputs.dmg_container_name }}",
-        "${{ needs.metadata.outputs.dmg_obs_name }}",
-        "${{ needs.metadata.outputs.dmg_demo_name }}",
-    }
-    assert job["strategy"]["fail-fast"] is False
+    assert "strategy" not in job
     steps = {s["name"]: s for s in job["steps"]}
-    download = steps["Download the unnotarized DMG"]["with"]
-    assert download["name"] == "${{ matrix.artifact }}-unnotarized"
+    download = steps["Download the unnotarized app"]["with"]
+    assert download["name"] == "macos-core-unnotarized"
     notarize = steps["Notarize and staple"]
     assert "packaging/macos/notarize-dmg.sh" in notarize["run"]
-    assert '"dmg/${{ matrix.dmg }}"' in notarize["run"]
+    assert f'"{_DMG}"' in notarize["run"]
     assert set(notarize["env"]) == set(_SECRETS)
     for secret in _SECRETS:
         assert notarize["env"][secret] == f"${{{{ secrets.{secret} }}}}"
     # What the release attaches: the *-dist artifact, now the notarized DMG.
     upload = steps["Upload notarized DMG artifact"]["with"]
-    assert upload["name"] == "${{ matrix.artifact }}-dist"
-    assert upload["path"] == "dmg/${{ matrix.dmg }}"
+    assert upload["name"] == "macos-core-dist"
+    assert upload["path"] == _DMG
 
 
-def test_core_and_container_notarize_the_app_then_build_the_dmg_from_it_then_notarize_the_dmg():
+def test_the_app_is_notarized_then_the_dmg_is_built_from_it_then_notarized():
     job = _load("notarize-macos.yml")["jobs"]["notarize"]
-    legs = {leg["artifact"]: leg for leg in job["strategy"]["matrix"]["include"]}
-    assert legs["macos-core"]["app_edition"] == "core"
-    assert legs["macos-container"]["app_edition"] == "container"
-    assert legs["macos-obs"]["app_edition"] == ""
-    assert legs["macos-demo"]["app_edition"] == ""
-    assert legs["macos-core"]["built_dmg"] == "Provisa.dmg"
-    assert legs["macos-container"]["built_dmg"] == "Provisa-Container.dmg"
     names = [s["name"] for s in job["steps"]]
     assert names.index("Notarize and staple the app") < names.index(
         "Build the DMG from the stapled app"
@@ -139,46 +125,41 @@ def test_core_and_container_notarize_the_app_then_build_the_dmg_from_it_then_not
     assert names.index("Build the DMG from the stapled app") < names.index("Notarize and staple")
     steps = {s["name"]: s for s in job["steps"]}
     app = steps["Notarize and staple the app"]
-    assert app["if"] == "${{ matrix.app_edition != '' }}"
+    assert "if" not in app
     assert "notarize-dmg.sh --app packaging/macos/Provisa.app" in app["run"]
-    assert 'tar -xf "dmg/stage-${{ matrix.app_edition }}.tar"' in app["run"]
-    # The handoff is verified right after the untar and before anything is submitted: the .app and,
-    # for Core, the native runtime the DMG carries beside it (verify_signed in build-dmg.sh).
+    assert 'tar -xf "dmg/stage-core.tar"' in app["run"]
+    # The handoff is verified right after the untar and before anything is submitted: the .app and
+    # the native runtime the DMG carries beside it (verify_signed in build-dmg.sh).
     run = app["run"]
-    verify = 'PROVISA_EDITION="${{ matrix.app_edition }}" packaging/macos/build-dmg.sh verify'
+    verify = "packaging/macos/build-dmg.sh verify"
     assert run.index("tar -xf") < run.index(verify) < run.index("notarize-dmg.sh --app")
     assert "does not verify after the handoff" in run
     assert set(app["env"]) == set(_SECRETS)
     build = steps["Build the DMG from the stapled app"]
-    assert build["if"] == app["if"]
+    assert "if" not in build
     assert "build-dmg.sh dmg" in build["run"]
-    assert build["env"] == {"PROVISA_EDITION": "${{ matrix.app_edition }}"}
-    assert (
-        'mv "packaging/macos/dist/${{ matrix.built_dmg }}" "dmg/${{ matrix.dmg }}"' in build["run"]
-    )
+    assert "env" not in build
+    assert f'mv "packaging/macos/dist/Provisa.dmg" "{_DMG}"' in build["run"]
     # The step that creates the DMG holds no notarization secret.
     assert not any(secret in str(build) for secret in _SECRETS)
 
 
-@pytest.mark.parametrize(
-    ("job_id", "edition"), [("build-macos-core", "core"), ("build-macos-container", "container")]
-)
-def test_the_core_and_container_build_jobs_hand_on_the_signed_app_not_a_dmg(job_id, edition):
-    job = _load("release-macos.yml")["jobs"][job_id]
+def test_the_build_job_hands_on_the_signed_app_not_a_dmg():
+    job = _load("release-macos.yml")["jobs"]["build-macos-core"]
     runs = [s["run"] for s in job["steps"] if "run" in s]
     assert any("packaging/macos/build-dmg.sh stage" in r for r in runs)
     assert not any(".dmg" in r for r in runs)
     (upload,) = [
         s for s in job["steps"] if _is_upload(s) and s["with"]["name"].endswith("-unnotarized")
     ]
-    assert upload["with"]["path"] == f"packaging/macos/dist/stage-{edition}.tar"
+    assert upload["with"]["path"] == "packaging/macos/dist/stage-core.tar"
     assert job["timeout-minutes"] == _BUILD_LIMIT
 
 
 def test_build_dmg_stages_the_app_and_the_native_payload_and_makes_the_dmg_in_a_later_step():
     source = (_REPO / "packaging/macos/build-dmg.sh").read_text()
-    assert 'STAGE_TAR="${OUT_DIR}/stage-${EDITION}.tar"' in source
-    assert "members+=(native-payload/runtime)" in source
+    assert 'STAGE_TAR="${OUT_DIR}/stage-core.tar"' in source
+    assert 'tar -cf "$STAGE_TAR" -C "$SCRIPT_DIR" Provisa.app native-payload/runtime' in source
     assert "stage|dmg|all) ;;" in source
     main = source.split("main() {")[1]
     # `stage` stops before the DMG; `dmg` skips the build and signing.
@@ -264,7 +245,7 @@ def _build_dmg(macos: Path, bin_dir: Path, program: str) -> subprocess.Completed
         ["bash", "-c", f'set -euo pipefail\nsource "{lib}"\n{program}'],
         capture_output=True,
         text=True,
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "PROVISA_EDITION": "core"},
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
     )
 
 
@@ -388,7 +369,7 @@ def test_the_notarize_workflow_can_be_dispatched_on_its_own_for_a_version():
 
 def test_a_manual_run_reads_the_dmgs_of_the_run_that_built_them():
     steps = {s["name"]: s for s in _load("notarize-macos.yml")["jobs"]["notarize"]["steps"]}
-    download = steps["Download the unnotarized DMG"]["with"]
+    download = steps["Download the unnotarized app"]["with"]
     assert download["run-id"] == "${{ inputs.run_id || github.run_id }}"
     assert download["github-token"] == "${{ github.token }}"
     attach = steps["Attach the notarized DMG to the release"]
@@ -550,7 +531,7 @@ def test_the_notarize_job_attaches_each_notarized_dmg_to_the_draft_on_a_release_
     )
     assert attach["if"] == "${{ inputs.publish }}"
     assert attach["with"]["tag"] == "${{ inputs.version }}"
-    assert attach["with"]["files"] == "dmg/${{ matrix.dmg }}"
+    assert attach["with"]["files"] == _DMG
     kept = next(s for s in job["steps"] if _is_upload(s) and s["with"]["name"].endswith("-dist"))
     assert kept["if"] == "${{ !inputs.publish }}"
     assert kept["with"]["if-no-files-found"] == "error"
@@ -565,9 +546,7 @@ def _installs_uv(step: dict) -> bool:
 
 
 def _runs_build_dmg_needing_uv(step: dict) -> bool:
-    # The container edition carries no native payload, so build-dmg.sh does not check for uv.
-    edition = str((step.get("env") or {}).get("PROVISA_EDITION", ""))
-    return "build-dmg.sh" in str(step.get("run", "")) and edition != "container"
+    return "build-dmg.sh" in str(step.get("run", ""))
 
 
 def _jobs_running_build_dmg() -> list[tuple[str, str, list[dict]]]:
@@ -581,7 +560,7 @@ def _jobs_running_build_dmg() -> list[tuple[str, str, list[dict]]]:
 
 
 def test_every_job_that_runs_build_dmg_installs_uv_before_it():
-    # build-dmg.sh exits "Required tool not found: uv" for every non-container edition
+    # build-dmg.sh exits "Required tool not found: uv"
     # (REQ-294: uv.lock's pins are the native runtime's pip constraints). release 512's notarize
     # job ran it without uv.
     jobs = _jobs_running_build_dmg()
