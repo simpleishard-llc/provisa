@@ -24,13 +24,17 @@
     "key": "Ключ",
     "keyUnavailable": "Ключ вам недоступен",
     "matchedBy": "Сопоставлено по",
-    "rung": {
-      "locator": "Локатор строки",
+    "rule": {
+      "identity_relationship": "Связь идентичности",
       "identifier": "Идентификатор",
       "key": "Авторитетный ключ",
       "name": "Совпадение имён",
-      "probabilistic": "Вероятностное совпадение"
+      "alias": "Совпадение по псевдониму",
+      "surrogate": "Суррогатный ключ"
     },
+    "heldIn": "«{{value}}» в",
+    "equalTo": "равно «{{value}}» в",
+    "equalsMore": "и ещё {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, оценка {{score}}",
     "stewardsAlias": "«{{alias}}» — псевдоним «{{canonical}}», заданный стюардом",

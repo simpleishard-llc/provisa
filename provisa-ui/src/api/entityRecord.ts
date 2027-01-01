@@ -40,9 +40,27 @@ export interface AdoptedView extends Omit<GoldenRecordView, "relationships"> {
   columns: { name: string; lineage: string }[];
 }
 
-/** What matched a source row to the record. */
+/** REQ-2375: the rule a source row belongs to its record by. A surrogate: no rule matched the row
+ * to another, so the record is its own, under a key made for it. */
+export type MatchRule =
+  | "identity_relationship"
+  | "identifier"
+  | "key"
+  | "name"
+  | "alias"
+  | "surrogate";
+
+/** A value of a source row that its rule compared, as the reader reads it, and where the record's
+ * other rows hold its equal. */
+export interface MatchedValue extends ColumnPlace {
+  value: string;
+  also: (ColumnPlace & { value: string })[];
+}
+
+/** Why a source row belongs to the record. */
 export interface MatchEvidence {
-  rung: "locator" | "identifier" | "key" | "name" | "probabilistic";
+  rule: MatchRule;
+  values: MatchedValue[];
   /** The identifier's kind, the key's table or the locator's column; null where the match has none
    * or the reader is not served it. */
   key_space: string | null;

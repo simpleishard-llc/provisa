@@ -167,7 +167,14 @@ const RECORD = {
           key_space: null,
         },
       ],
-      evidence: { rung: "key", key_space: "accounts", score: 1, alias: null, reference: null },
+      evidence: {
+        rule: "key",
+        values: [{ ...place("crm", 1, "accounts", "id"), value: "1007", also: [] }],
+        key_space: "accounts",
+        score: 1,
+        alias: null,
+        reference: null,
+      },
     },
     {
       ...VENDOR_NAME,
@@ -184,7 +191,14 @@ const RECORD = {
         },
       ],
       evidence: {
-        rung: "name",
+        rule: "alias",
+        values: [
+          {
+            ...VENDOR_NAME,
+            value: "Acme Mfg",
+            also: [{ ...ACCOUNT_NAME, value: "Acme Manufacturing Holdings" }],
+          },
+        ],
         key_space: null,
         score: 0.9,
         alias: {
@@ -314,6 +328,11 @@ const shooter = (page: Page, testInfo: TestInfo, width: number) => async (name: 
 async function readsTopDown(page: Page, shot: (name: string) => Promise<void>, where: string) {
   await expect(page.getByTestId("entity-record-golden-city")).toContainText("Austin");
   await expect(page.getByTestId("entity-record-source-r2")).toContainText("Acme Mfg");
+  // REQ-2375: why the row belongs: the rule, the score, and the values it was matched by.
+  await expect(page.getByTestId("entity-record-source-r2")).toContainText("Alias match, score 0.9");
+  await expect(
+    page.getByTestId("entity-record-source-r2").getByTestId("entity-record-evidence"),
+  ).toContainText("equals “Acme Manufacturing Holdings” in crm.accounts.name");
   await expect(page.getByTestId("entity-record-details")).toHaveCount(0);
   await expect(page.getByTestId("entity-instances-graph")).toBeVisible();
   await expect(page.getByTestId("entity-instances-reading")).toHaveCount(0);

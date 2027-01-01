@@ -24,13 +24,17 @@
     "key": "键",
     "keyUnavailable": "键对您不可用",
     "matchedBy": "匹配依据",
-    "rung": {
-      "locator": "行定位符",
+    "rule": {
+      "identity_relationship": "同一性关系",
       "identifier": "标识符",
       "key": "权威键",
       "name": "名称匹配",
-      "probabilistic": "概率匹配"
+      "alias": "别名匹配",
+      "surrogate": "代理键"
     },
+    "heldIn": "“{{value}}”，所在列",
+    "equalTo": "等于“{{value}}”，所在列",
+    "equalsMore": "另有 {{n}} 个",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}，得分 {{score}}",
     "stewardsAlias": "“{{alias}}”是数据管家为“{{canonical}}”设定的别名",

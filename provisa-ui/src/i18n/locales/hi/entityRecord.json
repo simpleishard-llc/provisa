@@ -24,13 +24,17 @@
     "key": "कुंजी",
     "keyUnavailable": "कुंजी आपके लिए उपलब्ध नहीं है",
     "matchedBy": "मिलान का आधार",
-    "rung": {
-      "locator": "पंक्ति लोकेटर",
+    "rule": {
+      "identity_relationship": "पहचान संबंध",
       "identifier": "पहचानकर्ता",
       "key": "प्रामाणिक कुंजी",
       "name": "नाम मिलान",
-      "probabilistic": "संभाव्य मिलान"
+      "alias": "उपनाम मिलान",
+      "surrogate": "सरोगेट कुंजी"
     },
+    "heldIn": "“{{value}}”, स्थान:",
+    "equalTo": "“{{value}}” के बराबर, स्थान:",
+    "equalsMore": "और {{n}} अन्य",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, स्कोर {{score}}",
     "stewardsAlias": "“{{alias}}” स्टीवर्ड द्वारा तय किया गया “{{canonical}}” का उपनाम है",

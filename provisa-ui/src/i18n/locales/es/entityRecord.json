@@ -24,13 +24,17 @@
     "key": "Clave",
     "keyUnavailable": "Clave no disponible para usted",
     "matchedBy": "Asociado por",
-    "rung": {
-      "locator": "Localizador de fila",
+    "rule": {
+      "identity_relationship": "Relación de identidad",
       "identifier": "Identificador",
       "key": "Clave autoritativa",
       "name": "Coincidencia de nombre",
-      "probabilistic": "Coincidencia probabilística"
+      "alias": "Coincidencia de alias",
+      "surrogate": "Clave sustituta"
     },
+    "heldIn": "«{{value}}» en",
+    "equalTo": "igual a «{{value}}» en",
+    "equalsMore": "y {{n}} más",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, puntuación {{score}}",
     "stewardsAlias": "«{{alias}}» es un alias de «{{canonical}}» definido por un steward",

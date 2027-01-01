@@ -661,6 +661,53 @@ class TableProfile:  # REQ-1953
 
 
 @dataclass(frozen=True)
+class MatchRule:  # REQ-2375
+    """How many source rows belong to an entity's records by one rule, and the least and greatest
+    score they were matched with. ``column`` is the source column whose values the rule compared,
+    None for a rule that compares no one column; ``key_space`` the kind of identifier."""
+
+    table: AssetRef
+    column: AssetRef | None
+    rule: str
+    key_space: str | None
+    rows: int
+    least_score: float
+    greatest_score: float
+
+
+@dataclass(frozen=True)
+class RecordRules:  # REQ-2375
+    """Why the source rows of the records an adopted view holds belong to them, as the role a
+    catalog is published as reads it. It holds no row's value, key or name: a catalog is sent
+    facts of a model (REQ-1385), and the rows themselves are for the record view. ``complete`` is
+    False when rows that role reads came from a table this catalog is not sent."""
+
+    view: AssetRef
+    entity: str
+    rules: tuple[MatchRule, ...]
+    complete: bool
+
+    def as_document(self) -> dict[str, Any]:
+        """The one wire shape every carrier of a Provisa-authored document sends."""
+        return {
+            "entity": self.entity,
+            "complete": self.complete,
+            "rules": [
+                {
+                    "rule": r.rule,
+                    "table": r.table.fqn(),
+                    "column": r.column.fqn() if r.column is not None else None,
+                    "keySpace": r.key_space,
+                    "rows": r.rows,
+                    "minScore": r.least_score,
+                    "maxScore": r.greatest_score,
+                }
+                for r in self.rules
+            ],
+        }
+
+
+@dataclass(frozen=True)
 class EnvironmentStage:  # REQ-2261
     """An environment's name and the stage it declares (production | preprod | test |
     development) when a snapshot was read."""
@@ -717,6 +764,14 @@ class MetadataSnapshot:  # REQ-1070
     # published as reads it. Set by the publish path per catalog entry (publishing.for_entry);
     # empty on a snapshot built outside one.
     profiles: list[TableProfile] = field(default_factory=list)
+    # REQ-2375: for each published view holding an entity's golden records, the rules its source
+    # rows belong by, as the same role reads them; set and empty as ``profiles`` is.
+    record_rules: list[RecordRules] = field(default_factory=list)
+
+    def rules_of(self, table: TableAsset) -> RecordRules | None:
+        """The rules the rows of the records ``table`` holds belong by; None for a table that
+        holds no entity's."""
+        return next((r for r in self.record_rules if r.view == table.ref), None)
 
     @property
     def uri_org_id(self) -> str | None:  # REQ-697, REQ-1649

@@ -24,7 +24,8 @@ column visibility of those tables apply as to any query of the role's.
   from the weights of the domains the caller reaches.
 * :func:`entity_references` -- a hub key's links and its text mentions (REQ-2282), each grouped by
   domain, table and column; those in domains the caller cannot read are a count, unless the
-  entity's disclosure hides it.
+  entity's disclosure hides it. Beside them, each source row of the hub key with why it belongs
+  (REQ-2375): the rule, the score and the values it was matched by, as the record view tells it.
 * :func:`entity_neighbors` -- a walk of the entity graph from a hub key. A path's confidence is
   the product of the edge scores along it; an edge in a domain the caller cannot read stops the
   walk there and is counted, never named, unless the entity's disclosure hides the count.
@@ -511,12 +512,37 @@ def _grouped(found: "dict[str, dict[str, dict[str, list]]]", row) -> dict:
     }
 
 
+def _why_row(row: dict) -> dict:
+    """A source row of a record as the tool tells it: where it is, its key, and why it belongs."""
+
+    def told(held: dict) -> dict:
+        place = {k: held[k] for k in ("domain_id", "table_name", "column_name")}
+        return {**place, "value": held["value"]}
+
+    why = row["evidence"]
+    alias, reference = why["alias"], why["reference"]
+    return {
+        "domain_id": row["domain_id"],
+        "table_name": row["table_name"],
+        "key": None if row["key"] is None else {k["column_name"]: k["value"] for k in row["key"]},
+        "rule": why["rule"],
+        "key_space": why["key_space"],
+        "score": why["score"],
+        "evidence": [{**told(v), "also": [told(a) for a in v["also"]]} for v in why["values"]],
+        "alias_of": None if alias is None else alias["canonical"],
+        "master_id": None if reference is None else reference["master_id"],
+    }
+
+
 async def entity_references(state: Any, role: str, request: Any, entity: str, hub_key: str) -> dict:
     """Hub key ``hub_key``'s references the caller may see, and its text mentions (REQ-2282),
     each grouped by domain, table and column: a link with its raw value and score, a mention with
     its text, the words that matched and its score. Those in domains it cannot read are a count
-    (``hidden_count``), None when the entity's disclosure hides even that."""
+    (``hidden_count``), None when the entity's disclosure hides even that. ``rows``: each source
+    row of the hub key the caller may read, with the rule, evidence and score it belongs by
+    (REQ-2375)."""
     require_role(role, state)
+    from provisa.api.admin import entity_record_router
     from provisa.api.admin.capabilities import allowed_domains_request
     from provisa.api.admin.entities_router import _input_judge, _require_reader
     from provisa.api.errors import ApiError
@@ -564,9 +590,14 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
                 "raw_value": lk.raw_value,
                 "score": lk.score,
                 "rung": lk.rung,
-                "rung_key_space": lk.rung_key_space,
+                # Another rung's space names a table or a column the caller may not be served; the
+                # row's own ``key_space`` in ``rows`` tells it where they are (REQ-2375).
+                "rung_key_space": lk.rung_key_space if lk.rung == "identifier" else None,
             },
         ),
+        "rows": [
+            _why_row(r) for r in await entity_record_router.why_rows(request, role, entity, hub_key)
+        ],
         "mentions": mentions,
         "hidden_count": hidden,
     }

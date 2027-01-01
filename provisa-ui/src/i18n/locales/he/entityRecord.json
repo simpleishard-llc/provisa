@@ -24,13 +24,17 @@
     "key": "מפתח",
     "keyUnavailable": "המפתח אינו זמין לכם",
     "matchedBy": "הותאמה לפי",
-    "rung": {
-      "locator": "מאתר שורה",
+    "rule": {
+      "identity_relationship": "קשר זהות",
       "identifier": "מזהה",
       "key": "מפתח סמכותי",
       "name": "התאמת שם",
-      "probabilistic": "התאמה הסתברותית"
+      "alias": "התאמת כינוי",
+      "surrogate": "מפתח חלופי"
     },
+    "heldIn": "\"{{value}}\" ב-",
+    "equalTo": "שווה ל-\"{{value}}\" ב-",
+    "equalsMore": "ועוד {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, ציון {{score}}",
     "stewardsAlias": "\"{{alias}}\" הוא כינוי של \"{{canonical}}\" שקבע Steward",

@@ -26,7 +26,7 @@ parent of B2, A1 parent of Z9).
 
 Lands on the TEST instance only: one real server over a database the harness creates."""
 
-# Requirements: REQ-2281
+# Requirements: REQ-2281, REQ-2375
 
 from __future__ import annotations
 
@@ -124,7 +124,16 @@ def test_entity_references_names_values_to_a_domain_reader_and_counts_them_other
     places = _places(seen["references"])
     assert {("level1", "lei", "A1"), ("level1", "legal_name", "Alpha Ltd")} <= places
     assert seen["mentions"] == {} and seen["hidden_count"] == 0
+    # REQ-2375: each source row says the rule, the evidence and the score it belongs by.
+    told = [
+        (r["table_name"], r["rule"], r["key_space"], e["column_name"], e["value"])
+        for r in seen["rows"]
+        for e in r["evidence"]
+    ]
+    assert ("level1", "identifier", "lei", "lei", "A1") in told, seen["rows"]
+    assert all(0 < r["score"] <= 1 for r in seen["rows"])
     counted = _ok(graph, "entity_references", {**args, "role": "hub_reader"})
+    assert counted["rows"] == []
     assert counted["references"] == {} and counted["mentions"] == {}
     assert counted["hidden_count"] == len(places)
     assert "level1" not in json.dumps(counted)

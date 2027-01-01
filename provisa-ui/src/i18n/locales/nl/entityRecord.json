@@ -24,13 +24,17 @@
     "key": "Sleutel",
     "keyUnavailable": "Sleutel niet beschikbaar voor u",
     "matchedBy": "Gekoppeld op",
-    "rung": {
-      "locator": "Rijlocator",
+    "rule": {
+      "identity_relationship": "Identiteitsrelatie",
       "identifier": "Identificator",
       "key": "Gezaghebbende sleutel",
       "name": "Naamovereenkomst",
-      "probabilistic": "Probabilistische overeenkomst"
+      "alias": "Aliasovereenkomst",
+      "surrogate": "Surrogaatsleutel"
     },
+    "heldIn": "“{{value}}” in",
+    "equalTo": "gelijk aan “{{value}}” in",
+    "equalsMore": "en nog {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, score {{score}}",
     "stewardsAlias": "“{{alias}}” is een door een steward vastgelegde alias van “{{canonical}}”",

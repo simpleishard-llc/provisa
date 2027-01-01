@@ -413,6 +413,9 @@ async def joined(monkeypatch, control_plane):
 
 async def _join(conn, ids: dict[str, int]) -> None:
     [entity] = await store.list_entities(conn)
+    await store.update_entity(
+        conn, entity["name"], normalization={"identifier": {"email": ["lowercase", "trim"]}}
+    )
     for table, column in (("users", "email"), ("contacts", "mail")):
         await conn.execute_core(
             insert(glossary_term_refs).values(
@@ -849,7 +852,8 @@ async def test_evidence_in_a_table_the_role_cannot_read_is_not_told(joined):
     hidden = {
         r["values"][0]["value"]: r["evidence"] for r in (await _record(joined, "no_key"))["sources"]
     }
-    assert hidden["Roberto"]["key_space"] is None
+    # The space is its own column, which it is served; the users' key it joins is not told.
+    assert hidden["Roberto"]["key_space"] == "contacts.user_ref"
     assert [(_held(v), v["also"]) for v in hidden["Roberto"]["values"]] == [
         ("crm.contacts.user_ref 7", [])
     ]
@@ -863,7 +867,7 @@ async def test_a_masked_value_is_told_masked_and_never_said_to_equal_another(joi
     _mask(joined, "steward", "contacts", "mail")
     shown = await _record(joined, "steward")
     assert _why(shown)["C-4"] == ("identifier", [("crm.contacts.mail ***", [])])
-    assert "bob@x.com" not in _told(shown)
+    assert "bob@x.com" not in json.dumps(shown["sources"]).lower()
 
 
 async def test_a_row_alone_in_its_record_says_so(customer):
@@ -881,7 +885,7 @@ def test_every_rung_that_makes_a_row_a_member_has_a_rule():
     assert record_view.rule_of("identifier", aliased=True) == "identifier"
 
 
-async def test_a_value_many_rows_hold_is_told_once_for_each_column():
+def test_a_value_many_rows_hold_is_told_once_for_each_column():
     def at(row: str, value: str) -> record_view.Evidence:
         return record_view.Evidence(row, 1, "mail", value, ("identifier", "email", "a@x"), True)
 
@@ -898,6 +902,8 @@ async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
         return 0
 
     monkeypatch.setattr(entity_tools, "_hidden_links", none_hidden)
+    # The role's compiled schema is the fixture's governance here.
+    monkeypatch.setattr(entity_tools, "require_role", lambda role, _state: role)
     told = await entity_tools.entity_references(
         appmod.state, "steward", _request("steward"), "customer", joined.key
     )
@@ -939,7 +945,7 @@ async def test_the_mcp_tool_tells_each_row_why_it_belongs(joined, monkeypatch):
 
 async def _rules(joined, role: str, columns: dict, domain: str, *, values: bool = True) -> dict:
     """What a catalog published as ``role`` is told of ``domain``'s rows, by rule and column."""
-    from provisa.api.mcp.entity_tools import _domain_table, _values
+    from provisa.api.mcp.entity_tools import _domain_table, _governed, _values
     from provisa.entities import record_rules
     from provisa.entities.served import link_table
 
@@ -949,9 +955,7 @@ async def _rules(joined, role: str, columns: dict, domain: str, *, values: bool 
         "customer",
         columns,
     )
-    rows = [
-        dict(zip(record_rules.RULES_READ, r, strict=True)) for r in await joined.read(sql, role)
-    ]
+    rows = [dict(zip(record_rules.RULES_READ, r, strict=True)) for r in await _governed(sql, role)]
     return {
         (record_view.rule_of(r["rung"], aliased=r["aliased"]), r["decided_by"]): (
             r["matched_rows"],

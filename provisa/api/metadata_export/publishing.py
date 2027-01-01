@@ -52,6 +52,7 @@ from provisa.api.metadata_export.previous_uris import (
     with_previous_uris,
 )
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
+from provisa.api.metadata_export.record_rules import entry_record_rules
 from provisa.api.metadata_export.registry import metadata_export
 from provisa.api.metadata_export.scope import for_domains, for_role
 from provisa.api.metadata_export.sync_values import provisa_values
@@ -697,12 +698,17 @@ async def for_entry(
 ) -> "MetadataSnapshot":
     """What an entry is published, and what its catalog is read back for: its domains' tables and
     data products alone (REQ-2122), and only what the role it is published as reads (REQ-2152),
-    with the latest profile of each product member it keeps, as that role reads it (REQ-1953)."""
+    with the latest profile of each product member it keeps, as that role reads it (REQ-1953), and
+    the rules the rows of each entity's records it keeps belong by (REQ-2375)."""
     published = for_role(
         for_domains(snapshot, domains), await role_reader(state, role), role_reach(state, role)
     )
     published = definitions_withheld(state, published, role)
-    return dataclasses.replace(published, profiles=await entry_profiles(state, published, role))
+    return dataclasses.replace(
+        published,
+        profiles=await entry_profiles(state, published, role),
+        record_rules=await entry_record_rules(state, published, role, await _registered_ids(state)),
+    )
 
 
 def definitions_withheld(state: Any, snapshot: "MetadataSnapshot", role: str) -> "MetadataSnapshot":

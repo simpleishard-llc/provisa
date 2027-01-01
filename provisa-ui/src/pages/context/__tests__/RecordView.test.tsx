@@ -141,7 +141,14 @@ const BOB: EntityRecord = {
       key: [{ ...place("crm", 2, "contacts", "code"), value: "C-1" }],
       values: [{ ...CONTACT_NAME, value: "Bobby", role: "name", key_space: null }],
       evidence: {
-        rung: "name",
+        rule: "alias",
+        values: [
+          {
+            ...CONTACT_NAME,
+            value: "Bobby",
+            also: [{ ...USER_NAME, value: "Bob Martinez" }],
+          },
+        ],
         key_space: null,
         score: 0.9,
         alias: { alias: "Bobby", canonical: "bob martinez", stewards: true, sources: [] },
@@ -157,7 +164,14 @@ const BOB: EntityRecord = {
         { ...USER_ID, value: "7", role: "key", key_space: null },
         { ...USER_NAME, value: "Bob Martinez", role: "name", key_space: null },
       ],
-      evidence: { rung: "key", key_space: "users", score: 1, alias: null, reference: null },
+      evidence: {
+        rule: "key",
+        values: [{ ...USER_ID, value: "7", also: [] }],
+        key_space: "users",
+        score: 1,
+        alias: null,
+        reference: null,
+      },
     },
   ],
 };
@@ -438,7 +452,11 @@ describe("the source records", () => {
     expect(contact).toHaveTextContent("salesforce");
     expect(contact).toHaveTextContent("crm.contacts");
     expect(within(contact).getByTestId("entity-record-source-key")).toHaveTextContent("code C-1");
-    expect(contact).toHaveTextContent("Name match, score 0.9");
+    expect(contact).toHaveTextContent("Alias match, score 0.9");
+    // REQ-2375: the value it was matched by, and where the record's other rows hold its equal.
+    expect(within(contact).getByTestId("entity-record-evidence")).toHaveTextContent(
+      "“Bobby” in crm.contacts.cnameequals “Bob Martinez” in sales.users.name",
+    );
     expect(within(contact).getByTestId("entity-record-alias")).toHaveTextContent(
       "“Bobby” is a steward's alias of “bob martinez”",
     );
@@ -462,7 +480,7 @@ describe("the source records", () => {
       "pg",
       "sales.users",
       "id 7",
-      "Authoritative key users, score 1",
+      "Authoritative key users, score 1“7” in sales.users.id",
     ]);
     expect(screen.queryByTestId("entity-record-source-values-r1")).toBeNull();
     // The line opens it, and so does its chevron, which says what it opens.
@@ -475,6 +493,33 @@ describe("the source records", () => {
     expect(toggle).toHaveAccessibleName("Values of sales.users, id 7");
     await userEvent.click(toggle);
     expect(screen.queryByTestId("entity-record-source-values-r1")).toBeNull();
+  });
+
+  it.each([
+    ["identifier", "email", "Identifier email, score 1"],
+    ["identity_relationship", "contacts.user_ref", "Identity relationship contacts.user_ref"],
+    ["name", null, "Name match, score 1"],
+    ["surrogate", null, "Surrogate key, score 1"],
+  ] as const)("names the rule %s", async (rule, key_space, said) => {
+    const [contact] = BOB.sources;
+    const evidence = { rule, key_space, score: 1, values: [], alias: null, reference: null };
+    await opened({ ...BOB, sources: [{ ...contact, evidence }] });
+    expect(screen.getByTestId("entity-record-source-match")).toHaveTextContent(said);
+    expect(screen.queryByTestId("entity-record-evidence")).toBeNull();
+  });
+
+  it("tells a value's equals in 5 places and counts the rest", async () => {
+    const [contact] = BOB.sources;
+    const also = Array.from({ length: 12 }, (_, i) => ({ ...USER_NAME, value: `Bob ${i}` }));
+    const values = [{ ...CONTACT_NAME, value: "Bobby", also }];
+    await opened({
+      ...BOB,
+      sources: [{ ...contact, evidence: { ...contact.evidence, values } }],
+    });
+    const told = screen.getByTestId("entity-record-evidence");
+    expect(told).toHaveTextContent("equals “Bob 4” in sales.users.name");
+    expect(told).not.toHaveTextContent("Bob 5");
+    expect(told).toHaveTextContent("and 7 more");
   });
 
   it("draws 50 of 1,000", async () => {
@@ -515,7 +560,7 @@ describe("the source records", () => {
         {
           ...contact,
           key: null,
-          evidence: { ...contact.evidence, rung: "locator", alias: null, reference },
+          evidence: { ...contact.evidence, rule: "identity_relationship", alias: null, reference },
         },
       ],
     });
@@ -533,7 +578,7 @@ describe("the lineage", () => {
     await opened();
     const { graph } = lineage();
     expect(graph.edges.map((e) => [e.source, e.label, e.target])).toEqual([
-      ["row|r2", "Name match, score 0.9", "hub"],
+      ["row|r2", "Alias match, score 0.9", "hub"],
       ["row|r1", "Authoritative key users, score 1", "hub"],
       ["hub", undefined, "column|sales.golden_customer.display_name"],
     ]);

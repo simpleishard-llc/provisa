@@ -25,6 +25,7 @@ import type {
   ColumnPlace,
   EntityRecord,
   GoldenValue,
+  MatchedValue,
   MatchEvidence,
   SourceRow,
 } from "../../api/entityRecord";
@@ -207,12 +208,38 @@ function GoldenRecord({
 }
 
 /** What matched a source row, on one line: the match rule, what it matched in, and the score. */
-function matchText(t: TFunction, { rung, key_space, score }: MatchEvidence): string {
-  const rule = t(`entityRecord.rung.${rung}`);
+function matchText(t: TFunction, { rule, key_space, score }: MatchEvidence): string {
+  const named = t(`entityRecord.rule.${rule}`);
   return t("entityRecord.match", {
-    rule: key_space === null ? rule : t("entityRecord.ruleIn", { rule, space: key_space }),
+    rule: key_space === null ? named : t("entityRecord.ruleIn", { rule: named, space: key_space }),
     score: Number(score.toFixed(3)),
   });
+}
+
+/** The most places a matched value's equals are told in; the rest are counted. */
+const EQUALS_SHOWN = 5;
+
+/** REQ-2375: a value a source row was matched by, and the other columns holding its equal. */
+function Matched({ matched }: { matched: MatchedValue }) {
+  const { t } = useTranslation();
+  const more = matched.also.length - EQUALS_SHOWN;
+  return (
+    <Text fz="xs" c="dimmed" component="div" data-testid="entity-record-evidence">
+      <span style={{ overflowWrap: "anywhere" }}>
+        {t("entityRecord.heldIn", { value: matched.value })}
+      </span>{" "}
+      <Places places={[matched]} />
+      {matched.also.slice(0, EQUALS_SHOWN).map((a) => (
+        <div key={`${a.table_id}.${a.column_name}.${a.value}`}>
+          <span style={{ overflowWrap: "anywhere" }}>
+            {t("entityRecord.equalTo", { value: a.value })}
+          </span>{" "}
+          <Places places={[a]} />
+        </div>
+      ))}
+      {more > 0 && <div>{t("entityRecord.equalsMore", { n: more })}</div>}
+    </Text>
+  );
 }
 
 function Evidence({ evidence }: { evidence: MatchEvidence }) {
@@ -221,6 +248,9 @@ function Evidence({ evidence }: { evidence: MatchEvidence }) {
   return (
     <>
       {matchText(t, evidence)}
+      {evidence.values.map((v) => (
+        <Matched key={`${v.table_id}.${v.column_name}.${v.value}`} matched={v} />
+      ))}
       {alias !== null && (
         <Text fz="xs" c="dimmed" data-testid="entity-record-alias">
           {t(alias.stewards ? "entityRecord.stewardsAlias" : "entityRecord.alias", {

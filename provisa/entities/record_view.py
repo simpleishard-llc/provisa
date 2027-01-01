@@ -19,7 +19,7 @@ holding the links' own values, and :func:`row_key` makes each one's locator, by 
 looks up its key (``hub_keys.of_rows``) to tell which of them the links name. No source is asked to
 hash, and a locator is a digest of values, so it is in no answer."""
 
-# Requirements: REQ-2450, REQ-2281, REQ-2394
+# Requirements: REQ-2450, REQ-2281, REQ-2375, REQ-2394
 
 from __future__ import annotations
 
@@ -31,7 +31,16 @@ from typing import Any
 
 from sqlglot import exp
 
-from provisa.entities.build import HUB_COLUMNS, alias_side
+from provisa.entities.build import (
+    HUB_COLUMNS,
+    RUNG_IDENTIFIER,
+    RUNG_KEY,
+    RUNG_LOCATOR,
+    RUNG_NAME,
+    RUNG_UNRESOLVED,
+    RUNGS,
+    alias_side,
+)
 from provisa.entities.model import KEY_ROLE, SOURCE_ROLE
 
 #: How a link that made its row part of the record matched. A candidate, a fuzzy and an unmatched
@@ -292,6 +301,68 @@ def own_side(source_ref: str) -> str:
     alias."""
     by = alias_side(source_ref)
     return source_ref if by is None else source_ref[: -len(f" matched by {by}")]
+
+
+#: REQ-2375: the rule a row belongs to its record by, for each rung that makes one a member. A
+#: crosswalk is an identity relationship (``build.RUNG_LOCATOR``). A row no rung resolved is the
+#: one row of its record, which its key, a surrogate, was made for.
+RULES: dict[str, str] = {
+    RUNGS[RUNG_LOCATOR]: "identity_relationship",
+    RUNGS[RUNG_IDENTIFIER]: "identifier",
+    RUNGS[RUNG_KEY]: "key",
+    RUNGS[RUNG_NAME]: "name",
+    RUNG_UNRESOLVED: "surrogate",
+}
+#: The rule of a row matched by a name its own stands for.
+ALIAS_RULE = "alias"
+
+
+def rule_of(rung: str, *, aliased: bool) -> str:
+    """The rule (:data:`RULES`) a row resolved by ``rung`` belongs to its record by."""
+    return ALIAS_RULE if aliased and rung == RUNGS[RUNG_NAME] else RULES[rung]
+
+
+def decides(link: RowLink) -> bool:
+    """Whether ``link`` holds a value of the rung that resolved its row: an identifier of the kind,
+    a name or its authoritative key. None does for a row locator, whose values no link holds, or
+    for a row no rung resolved."""
+    if link.rung == RUNGS[RUNG_IDENTIFIER]:
+        return link.role == "identifier" and link.key_space == link.rung_key_space
+    return (link.rung, link.role) in ((RUNGS[RUNG_NAME], "name"), (RUNGS[RUNG_KEY], KEY_ROLE))
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """REQ-2375: a value a source row holds that rows are matched by: the row's key, the column
+    holding it (by table id and name), the value as its reader reads it, what it is compared as
+    (its role, its key space and its normalized value) and whether the row belongs to its record
+    by it. ``compared_as`` is None for a value the reader reads masked: two masked values read
+    alike, so it is never said to equal another's."""
+
+    row: str
+    table_id: int
+    column: str
+    value: str
+    compared_as: tuple[str, str | None, str] | None
+    decides: bool
+
+
+def also_held(held: Sequence[Evidence]) -> dict[Evidence, list[tuple[int, str, str]]]:
+    """For each value of ``held``, a record's, that its row belongs by, where another row holds its
+    equal: the column (by table id and name) and the value there, each once however many rows
+    hold it."""
+    places: dict[tuple, dict[tuple[int, str, str], set[str]]] = {}
+    for e in held:
+        if e.compared_as is not None:
+            at = places.setdefault(e.compared_as, {})
+            at.setdefault((e.table_id, e.column, e.value), set()).add(e.row)
+    return {
+        e: sorted(at for at, rows in places.get(e.compared_as, {}).items() if rows - {e.row})
+        if e.compared_as is not None
+        else []
+        for e in held
+        if e.decides
+    }
 
 
 def golden_values(hub: Mapping[str, Any], values: Iterable[Mapping[str, Any]]) -> list[dict]:
