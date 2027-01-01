@@ -187,6 +187,11 @@ _OPTIONAL = "MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(q)"
         "WHERE x = q RETURN p.name AS n } RETURN n, q.name",
         "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[:LIKES]->(q) "
         "OPTIONAL MATCH (q)<-[:LIKES]-(p) RETURN p.name AS n } RETURN n, q.name",
+        # In a count, and the row around it read by no condition.
+        "MATCH (q:Pet) RETURN q.name, COLLECT { MATCH (p:Person) WHERE COUNT { MATCH (p) "
+        "OPTIONAL MATCH (p)-[:LIKES]->(q) RETURN 1 } >= 0 RETURN p.name } AS n",
+        "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[:KNOWS]->(o:Person) "
+        "RETURN p.name AS n } RETURN n, q.name",
         # Related in the optional match's own filter alone, and a table between the two.
         "MATCH (q:Pet) CALL { WITH q MATCH (p:Person) OPTIONAL MATCH (p)-[:KNOWS]->(o:Person) "
         "WHERE (p)-[:LIKES]->(q) RETURN p.name AS n } RETURN n, q.name",

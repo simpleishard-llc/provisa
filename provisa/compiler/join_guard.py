@@ -758,6 +758,9 @@ class _Resolver:
                     per_source[name] = self.one(frozenset({base.instance}) if base else frozenset())
                 elif isinstance(source, Scope):
                     alts = self.choices(self._rows_of(source))
+                    if self._session and isinstance(source.expression, exp.Lateral):
+                        # REQ-665: the rows it is joined to are combined with what its query reads.
+                        alts = self.all_of([self.choices(s) for s in source.subquery_scopes])
                     if id(source) in self._view_sources:
                         # Read as the view: its own instance beside what its SQL reads. Only
                         # here, where it is read -- inside, its SQL is checked as written.
@@ -775,6 +778,14 @@ class _Resolver:
         self.choices(scope)
         held = self._sources[id(scope)]
         return self.all_of([held[name] for name in _names_in(item) if name in held])
+
+    def around(self, scope: Scope, inside: set[int]) -> _Choice:
+        """The sets of instances ``scope`` combines but for those of the sources ``inside``, by
+        the id() of each's scope."""
+        self.choices(scope)
+        held = self._sources[id(scope)]
+        reads = scope.selected_sources.items()
+        return self.all_of([held[n] for n, (_, source) in reads if id(source) not in inside])
 
     def alternatives(self, scope: Scope) -> list[frozenset[int]]:
         """Each set of instances ``scope`` combines, listed (:meth:`choices`, expanded)."""
@@ -1465,14 +1476,24 @@ def _unrelated_in(
             found.append(resolver.all_of(kept))
         return found
 
-    def beside_outer_joins(scope: Scope, instance: int, outer: _Choice) -> None:  # REQ-665
-        """Combine ``outer``, rows around ``scope`` that it reads ``instance`` of, with what it, and
-        each query between, gives where an outer join matches nothing: those rows come out for
-        every row around them, whatever the join's own condition relates."""
+    def beside_outer_joins(scope: Scope, instance: int) -> None:  # REQ-665
+        """Combine the rows around ``scope`` that it reads ``instance`` of with what it gives where
+        an outer join matches nothing, and with each query between: those come out for every row
+        around them, whatever the join's own condition relates."""
+        inside: list[Scope] = []
         at: Scope | None = scope
         while at is not None and instance not in resolver.choices(at).reach:
-            groups.extend(resolver.all_of([kept, outer]) for kept in unmatched(at))
+            inside.append(at)
             at = at.parent
+        if at is None:
+            return  # read beside it, not around it: judged with it alone
+        around = resolver.around(at, {id(s) for s in inside})
+        for between in inside:
+            if isinstance(between.expression, exp.Select):
+                given = unmatched(between)
+                if between is not scope:
+                    given.append(resolver.choices(between))
+                groups.extend(resolver.all_of([g, around]) for g in given)
 
     for scope in scopes:
         own = resolver.choices(scope)
@@ -1668,7 +1689,7 @@ def _unrelated_in(
                     outer = frozenset({instance} | (through_views - reach))
                     groups.append(resolver.all_of([own, resolver.one(outer)]))
                     if session:
-                        beside_outer_joins(scope, instance, resolver.one(outer))
+                        beside_outer_joins(scope, instance)
 
     # A view is combined with the instances its own SQL reads (that SQL is checked as written).
     edges |= resolver.view_edges
