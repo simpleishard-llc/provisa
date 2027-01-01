@@ -27,9 +27,12 @@ flight and, where keys are compared, the keys held.
 
 * A service that asks for a slower rate (``EmbeddingBusy``) is given it: no batch is sent until
   the time it named, then the same texts are.
-* A batch the service refuses (``EmbeddingRefused``) is halved until the texts it refuses are
-  found; each is recorded with the reason and the rest are embedded. A service that refuses any
-  text at all fails the refresh.
+* A text is sent as its chunks (REQ-427, :mod:`provisa.vector.chunks`), which are what a batch's
+  limits count, and is stored with every one of them or not at all. One of more chunks than a
+  batch holds is a batch of its own, sent in several requests.
+* A batch the service refuses (``EmbeddingRefused``) is halved until the chunks it refuses are
+  found; each text with one is recorded with the reason and the rest are embedded. A service that
+  refuses any text at all fails the refresh.
 * A refresh told to stop (``halted``) asks for no further batch, stores those in flight and ends
   with :class:`RefreshHalted`. It is asked before each batch and between reads, so one that finds
   nothing to embed is asked too; a cleanup is asked between its reads and removals.
@@ -56,14 +59,16 @@ from provisa.federation.key_compare import (
     remove_gone,
 )
 from provisa.vector import text_embedding as companions
+from provisa.vector.chunks import Span, chunks
 from provisa.vector.providers import (
     BatchLimits,
     EmbeddingBusy,
     EmbeddingRefused,
+    batches,
     token_bound,
 )
 from provisa.vector.scheduled_refresh import RefreshMode, plan_refresh
-from provisa.vector.text_embedding import Companion, Embedded, Following, KeyedText, Store
+from provisa.vector.text_embedding import Chunk, Companion, Embedded, Following, KeyedText, Store
 
 Embed = Callable[[list[str]], Awaitable[list[list[float]]]]
 Pages = AsyncIterator[list[KeyedText]]
@@ -174,36 +179,57 @@ class RefreshOutcome:
     reason: str = ""
 
 
+@dataclass(frozen=True)
+class _Cut:
+    """A text, its hash and where it is cut (REQ-427)."""
+
+    text: str
+    text_hash: str
+    spans: list[Span]
+
+    @property
+    def chunks(self) -> list[str]:
+        return [self.text[s.start : s.stop] for s in self.spans]
+
+
 @dataclass
 class _Batch:
-    """Rows to embed: each distinct text by its hash, and the rows of it."""
+    """Rows to embed: each distinct text as it is cut, and the rows of them. ``chunks`` and
+    ``tokens`` are how many its texts hold. Two texts of one hash are two: a library section's
+    leaves its whitespace out, and where a chunk is does not."""
 
-    texts: dict[str, str] = field(default_factory=dict)
+    texts: dict[str, _Cut] = field(default_factory=dict)
     rows: list[KeyedText] = field(default_factory=list)
     held: list[str] = field(default_factory=list)  # of the rows, those with a vector to replace
     held_refused: list[str] = field(default_factory=list)  # and those recorded as refused
+    chunks: int = 0
     tokens: int = 0
 
-    def takes(self, row: KeyedText, limits: BatchLimits) -> bool:
+    def takes(self, row: KeyedText, cut: _Cut, limits: BatchLimits) -> bool:
         if not self.rows:
             return True
         if len(self.rows) >= _ROWS_PER_BATCH:
             return False
-        if row.text_hash in self.texts:
+        if row.text in self.texts:
             return True
-        return len(self.texts) < limits.texts and (
-            limits.tokens is None or self.tokens + token_bound(row.text) <= limits.tokens
+        return self.chunks + len(cut.spans) <= limits.texts and (
+            limits.tokens is None or self.tokens + _tokens(cut) <= limits.tokens
         )
 
-    def add(self, row: KeyedText, *, held: bool, held_refused: bool) -> None:
-        if row.text_hash not in self.texts:
-            self.texts[row.text_hash] = row.text
-            self.tokens += token_bound(row.text)
+    def add(self, row: KeyedText, cut: _Cut, *, held: bool, held_refused: bool) -> None:
+        if row.text not in self.texts:
+            self.texts[row.text] = cut
+            self.chunks += len(cut.spans)
+            self.tokens += _tokens(cut)
         self.rows.append(row)
         if held:
             self.held.append(row.row_key)
         if held_refused:
             self.held_refused.append(row.row_key)
+
+
+def _tokens(cut: _Cut) -> int:
+    return sum(token_bound(chunk) for chunk in cut.chunks)
 
 
 async def _wait(seconds: float) -> None:
@@ -218,28 +244,37 @@ class _Service:
         self._resume_at = 0.0
         self._answered = False
 
-    async def vectors(self, texts: dict[str, str]) -> tuple[dict[str, list[float]], dict[str, str]]:
-        """The vector of each of ``texts`` (by hash), and why each one refused was."""
-        hashes = list(texts)
+    async def vectors(self, texts: list[str]) -> tuple[dict[str, list[float]], dict[str, str]]:
+        """The vector of each of ``texts``, each given once, and why each one refused was, by the
+        text; asked for in requests no larger than the service accepts."""
+        vectors: dict[str, list[float]] = {}
+        refused: dict[str, str] = {}
+        for request in batches(texts, self._asking.limits):
+            more, less = await self._answered_of(request)
+            vectors |= more
+            refused |= less
+        return vectors, refused
+
+    async def _answered_of(self, texts: list[str]) -> tuple[dict[str, list[float]], dict[str, str]]:
         try:
-            made = await self._send([texts[h] for h in hashes])
+            made = await self._send(texts)
         except EmbeddingRefused as refusal:
             if not self._answered:
                 try:
                     await self._send([_PROBE])
                 except EmbeddingRefused:
                     raise refusal from None
-            if len(hashes) == 1:
-                return {}, {hashes[0]: str(refusal)}
-            middle = len(hashes) // 2
+            if len(texts) == 1:
+                return {}, {texts[0]: str(refusal)}
+            middle = len(texts) // 2
             vectors: dict[str, list[float]] = {}
             refused: dict[str, str] = {}
-            for half in (hashes[:middle], hashes[middle:]):
-                more, less = await self.vectors({h: texts[h] for h in half})
+            for half in (texts[:middle], texts[middle:]):
+                more, less = await self._answered_of(half)
                 vectors |= more
                 refused |= less
             return vectors, refused
-        return dict(zip(hashes, made, strict=True)), {}
+        return dict(zip(texts, made, strict=True)), {}
 
     async def _send(self, texts: list[str]) -> list[list[float]]:
         """The vectors of ``texts``, asked for again for as long as the service says to wait."""
@@ -326,9 +361,12 @@ class _Refresh:
             if row.text_hash in (held.get(key), refused.get(key)):
                 continue
             new += key not in held and key not in refused
-            if not self._filling.takes(row, self._asking.limits):
+            cut = self._filling.texts.get(row.text)
+            if cut is None:
+                cut = _Cut(row.text, row.text_hash, chunks(row.text))
+            if not self._filling.takes(row, cut, self._asking.limits):
                 await self._dispatch()
-            self._filling.add(row, held=key in held, held_refused=key in refused)
+            self._filling.add(row, cut, held=key in held, held_refused=key in refused)
             self._unstored.add(key)
         return new
 
@@ -385,30 +423,41 @@ class _Refresh:
             self._slots.release()
 
     async def _store_batch(self, batch: _Batch) -> None:
-        vectors: dict[str, list[float]] = {}
+        made: dict[str, list[Chunk]] = {}
         unmade = dict(batch.texts)
         for holder in self._holders:
             if not unmade:
                 break
             found = await companions.vectors_by_hash(
-                self._store, holder, self._asking.model_id, list(unmade)
+                self._store,
+                holder,
+                self._asking.model_id,
+                list(dict.fromkeys(cut.text_hash for cut in unmade.values())),
             )
-            vectors |= found
-            unmade = {h: t for h, t in unmade.items() if h not in found}
+            for text, cut in list(unmade.items()):
+                held = found.get(cut.text_hash, {})
+                if all(s in held for s in cut.spans):
+                    made[text] = [Chunk(s.start, s.stop, held[s]) for s in cut.spans]
+                    del unmade[text]
         refused: dict[str, str] = {}
         if unmade:
-            made, refused = await self._service.vectors(unmade)
-            vectors |= made
+            sent = list(dict.fromkeys(c for cut in unmade.values() for c in cut.chunks))
+            vectors, unsent = await self._service.vectors(sent)
+            for text, cut in unmade.items():
+                reason = next((unsent[c] for c in cut.chunks if c in unsent), None)
+                if reason is not None:
+                    refused[text] = reason
+                    continue
+                made[text] = [
+                    Chunk(s.start, s.stop, vectors[c])
+                    for s, c in zip(cut.spans, cut.chunks, strict=True)
+                ]
         answer = Embedded(
             made=[
-                (r.row_key, r.text_hash, vectors[r.text_hash])
-                for r in batch.rows
-                if r.text_hash not in refused
+                (r.row_key, r.text_hash, made[r.text]) for r in batch.rows if r.text not in refused
             ],
             refused=[
-                (r.row_key, r.text_hash, refused[r.text_hash])
-                for r in batch.rows
-                if r.text_hash in refused
+                (r.row_key, r.text_hash, refused[r.text]) for r in batch.rows if r.text in refused
             ],
         )
         async with self._writing:
@@ -676,6 +725,7 @@ async def clean_up(  # REQ-2282
     try:
         source = _Asked(await texts.source_keys(go_on), go_on)
         removed = await remove_gone(source, held.reader, remove, what=texts.what, add=add)
+        await companions.remove_unfinished(store, companion)
     except SourceAnsweredNoRows:
         said = SourceHasNoTexts(texts.what, await held.reader.count())
         await companions.record_following(store, companion, replace(before, not_cleaned=str(said)))

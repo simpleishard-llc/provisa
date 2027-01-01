@@ -12,9 +12,15 @@
 
 Tagging a column ``natural_language`` declares an embedding of it with the org's vector model. The
 embedding is a companion table in the materialization store, ``<table>__<column>_embedding`` in
-the table's domain schema, holding one row per row of the table: its row key, its vector, the hash
-of the text it was made from, the model that made it and when. The table's own source and column
-list are never changed.
+the table's domain schema, holding one row per chunk of each row's text (REQ-427,
+:mod:`provisa.vector.chunks`; a text no longer than a chunk is one): the row's key, the chunk's
+number from 0, where it starts and stops in the text, its vector, the hash of the whole text, the
+model that made it and when. The chunk's text is not kept. The table's own source and column list
+are never changed.
+
+A row is embedded once its chunk 0 stands, which is written after its others: a write cut short
+leaves the row to be embedded again. So what is counted here, and what is told of a row, is read of
+chunk 0.
 
 A refresh (:mod:`provisa.vector.text_refresh`) reads the rows that are new or changed and embeds
 those whose text hash differs from the stored one. ``embeddings.following`` holds how far it has
@@ -51,18 +57,21 @@ from typing import TYPE_CHECKING, Protocol
 
 from sqlglot import exp
 
+from provisa.vector.chunks import Span
+
 if TYPE_CHECKING:
     import pyarrow as pa
 
+_VECTOR = exp.DataType(
+    this=exp.DType.ARRAY, expressions=[exp.DataType(this=exp.DType.FLOAT)], nested=True
+)
 #: The companion table's columns, in order.
 COMPANION_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
     ("row_key", exp.DataType(this=exp.DType.TEXT)),
-    (
-        "vector",
-        exp.DataType(
-            this=exp.DType.ARRAY, expressions=[exp.DataType(this=exp.DType.FLOAT)], nested=True
-        ),
-    ),
+    ("chunk", exp.DataType(this=exp.DType.BIGINT)),
+    ("chunk_start", exp.DataType(this=exp.DType.BIGINT)),
+    ("chunk_stop", exp.DataType(this=exp.DType.BIGINT)),
+    ("vector", _VECTOR),
     ("text_hash", exp.DataType(this=exp.DType.TEXT)),
     ("model", exp.DataType(this=exp.DType.TEXT)),
     ("embedded_at", exp.DataType(this=exp.DType.TIMESTAMP)),
@@ -70,6 +79,9 @@ COMPANION_COLUMNS: tuple[tuple[str, exp.DataType], ...] = (
 #: Their IR types (``core.ir_types``), as a batch of them is loaded.
 COMPANION_IR: tuple[tuple[str, str], ...] = (
     ("row_key", "text"),
+    ("chunk", "bigint"),
+    ("chunk_start", "bigint"),
+    ("chunk_stop", "bigint"),
     ("vector", "vector"),
     ("text_hash", "text"),
     ("model", "text"),
@@ -161,6 +173,10 @@ class Store(Protocol):
     async def run(self, statement: exp.Expr) -> None: ...
     async def read(self, statement: exp.Expr) -> list[tuple]: ...
     async def exists(self, schema_name: str, table_name: str) -> bool: ...
+    async def columns(self, schema_name: str, table_name: str) -> list[str] | None:
+        """The table's column names; None where it does not stand."""
+        ...
+
     async def load(
         self,
         schema_name: str,
@@ -202,6 +218,36 @@ class KeyedText:
     row_key: str
     text: str
     text_hash: str
+
+
+@dataclass(frozen=True)
+class Chunk:  # REQ-427
+    """One chunk of a text, ``text[start:stop]``, as its vector."""
+
+    start: int
+    stop: int
+    vector: list[float]
+
+
+#: A row embedded: its row key, the hash of its text and its text's chunks, in order.
+Made = tuple[str, str, list[Chunk]]
+
+
+@dataclass(frozen=True)
+class _Line:
+    """One line of a companion table, without the model and the time of its write."""
+
+    row_key: str
+    text_hash: str
+    number: int
+    chunk: Chunk
+
+
+def _lines(made: Sequence[Made]) -> list[_Line]:
+    """The lines of ``made``, each row's chunk 0 after every other chunk: a row whose chunk 0
+    stands has them all, wherever a write of several statements stopped."""
+    lines = [_Line(k, h, n, c) for k, h, chunks in made for n, c in enumerate(chunks)]
+    return sorted(lines, key=lambda line: line.number == 0)
 
 
 @dataclass(frozen=True)
@@ -270,9 +316,7 @@ def _vector(vector: Sequence[float]) -> exp.Cast:
     next: a model's answer may carry seventeen. The numbers are one node, spelled alike in every
     dialect: a node each made every step of the lowering walk all of a batch's (REQ-2404)."""
     numbers = ", ".join(repr(float(f"{v:.9g}")) for v in array("f", vector))
-    return exp.Cast(
-        this=exp.Array(expressions=[exp.var(numbers)]), to=COMPANION_COLUMNS[1][1].copy()
-    )
+    return exp.Cast(this=exp.Array(expressions=[exp.var(numbers)]), to=_VECTOR.copy())
 
 
 def _offsets(lengths: Iterable[int]) -> pa.Buffer:
@@ -282,12 +326,12 @@ def _offsets(lengths: Iterable[int]) -> pa.Buffer:
     return pa.py_buffer(array("i", accumulate(lengths, initial=0)))
 
 
-def _vector_column(made: Sequence[tuple[str, str, list[float]]]) -> pa.Array:
-    """The vectors of ``made`` as one Arrow column. Each is packed on its own: Arrow reads a whole
+def _vector_column(vectors: Iterable[list[float]]) -> pa.Array:
+    """``vectors`` as one Arrow column. Each is packed on its own: Arrow reads a whole
     batch's lists in one call that lets no other thread run, the event loop's included."""
     import pyarrow as pa
 
-    packed = [array("f", vector) for _, _, vector in made]
+    packed = [array("f", vector) for vector in vectors]
     offsets = pa.Array.from_buffers(
         pa.int32(), len(packed) + 1, [None, _offsets(len(p) for p in packed)]
     )
@@ -308,7 +352,16 @@ def _text_column(texts: Sequence[str]) -> pa.Array:
     )
 
 
-def _batch(made: Sequence[tuple[str, str, list[float]]], model_id: str, now: str) -> pa.RecordBatch:
+def _whole_numbers(numbers: Sequence[int]) -> pa.Array:
+    """``numbers`` as one Arrow bigint column, built from its buffer."""
+    import pyarrow as pa
+
+    return pa.Array.from_buffers(
+        pa.int64(), len(numbers), [None, pa.py_buffer(array("q", numbers))]
+    )
+
+
+def _batch(made: Sequence[Made], model_id: str, now: str) -> pa.RecordBatch:
     """``made``, the vectors ``model_id`` made at ``now``, as the companion's columns.
 
     Every column is built from its buffers, never converted from Python objects: Arrow's first
@@ -318,14 +371,18 @@ def _batch(made: Sequence[tuple[str, str, list[float]]], model_id: str, now: str
     import pyarrow as pa
 
     stamp = (datetime.fromisoformat(now) - datetime(1970, 1, 1)) // timedelta(microseconds=1)
-    stamps = pa.py_buffer(array("q", [stamp]) * len(made))
+    lines = _lines(made)
+    stamps = pa.py_buffer(array("q", [stamp]) * len(lines))
     return pa.RecordBatch.from_arrays(
         [
-            _text_column([k for k, _, _ in made]),
-            _vector_column(made),
-            _text_column([h for _, h, _ in made]),
-            _text_column([model_id] * len(made)),
-            pa.Array.from_buffers(pa.timestamp("us"), len(made), [None, stamps]),
+            _text_column([line.row_key for line in lines]),
+            _whole_numbers([line.number for line in lines]),
+            _whole_numbers([line.chunk.start for line in lines]),
+            _whole_numbers([line.chunk.stop for line in lines]),
+            _vector_column(line.chunk.vector for line in lines),
+            _text_column([line.text_hash for line in lines]),
+            _text_column([model_id] * len(lines)),
+            pa.Array.from_buffers(pa.timestamp("us"), len(lines), [None, stamps]),
         ],
         names=[name for name, _ in COMPANION_IR],
     )
@@ -443,6 +500,16 @@ async def reconcile(store: Store, wanted: Iterable[Companion]) -> list[Companion
     return dropped
 
 
+async def drop_outdated(store: Store) -> None:  # REQ-427
+    """Drop each companion standing without the columns a refresh writes now, for the next
+    reconciliation to declare anew and the next refresh to fill: a derived table, replaced (V1: no
+    migrations)."""
+    for companion in await declared(store):
+        standing = await store.columns(companion.schema_name, companion.name)
+        if standing is not None and any(n not in standing for n, _ in COMPANION_COLUMNS):
+            await drop(store, companion)
+
+
 def _rows(store: Store, companion: Companion) -> exp.Table:
     return store.table(companion.schema_name, companion.name)
 
@@ -482,6 +549,11 @@ def _text_or_null(value: str | None) -> exp.Expr:
     return exp.Cast(this=exp.Null(), to=exp.DataType(this=exp.DType.TEXT))
 
 
+def _first_chunk() -> exp.EQ:
+    """One line of each row a companion holds whole: its chunk 0 (:func:`_lines`)."""
+    return exp.EQ(this=exp.column("chunk"), expression=exp.Literal.number(0))
+
+
 async def _count(store: Store, table: exp.Table, where: exp.Expr) -> int:
     counted = exp.select(exp.Count(this=exp.Star())).from_(table).where(where)
     return int((await store.read(counted))[0][0])
@@ -490,9 +562,9 @@ async def _count(store: Store, table: exp.Table, where: exp.Expr) -> int:
 async def stored(store: Store, companion: Companion) -> dict[str, tuple[str, str]]:
     """``companion``'s rows: (text hash, model) by row key."""
     rows = await store.read(
-        exp.select(exp.column("row_key"), exp.column("text_hash"), exp.column("model")).from_(
-            _rows(store, companion)
-        )
+        exp.select(exp.column("row_key"), exp.column("text_hash"), exp.column("model"))
+        .from_(_rows(store, companion))
+        .where(_first_chunk())
     )
     return {str(r[0]): (str(r[1]), str(r[2])) for r in rows}
 
@@ -500,11 +572,11 @@ async def stored(store: Store, companion: Companion) -> dict[str, tuple[str, str
 async def embedded_hashes(
     store: Store, companion: Companion, keys: Sequence[str]
 ) -> dict[str, str]:  # REQ-2282
-    """The text hash of each row of ``keys`` ``companion`` holds a vector for, by row key."""
+    """The text hash of each row of ``keys`` ``companion`` holds the vectors of, by row key."""
     rows = await store.read(
         exp.select(exp.column("row_key"), exp.column("text_hash"))
         .from_(_rows(store, companion))
-        .where(_in("row_key", keys))
+        .where(_first_chunk(), _in("row_key", keys))
     )
     return {str(r[0]): str(r[1]) for r in rows}
 
@@ -529,25 +601,37 @@ def _reals(numbers: Iterable[float]) -> list[float]:
 
 async def vectors_by_hash(
     store: Store, companion: Companion, model_id: str, hashes: Sequence[str]
-) -> dict[str, list[float]]:  # REQ-2282
-    """The vectors ``companion`` holds of the texts of ``hashes`` made by ``model_id``, by hash."""
+) -> dict[str, dict[Span, list[float]]]:  # REQ-427, REQ-2282
+    """The vectors ``companion`` holds of the texts of ``hashes`` made by ``model_id``, by hash,
+    each by where its chunk is. Two texts of one hash may be laid out apart (a library section's
+    leaves its whitespace out), so a text takes only the vectors of its own chunks."""
     rows = await store.read(
-        exp.select(exp.column("text_hash"), exp.column("vector"))
+        exp.select(*(exp.column(n) for n in ("text_hash", "chunk_start", "chunk_stop", "vector")))
         .from_(_rows(store, companion))
         .where(_equal("model", model_id), _in("text_hash", hashes))
     )
-    return {str(r[0]): _reals(r[1]) for r in rows}
+    found: dict[str, dict[Span, list[float]]] = {}
+    for text_hash, start, stop, vector in rows:
+        found.setdefault(str(text_hash), {})[Span(int(start), int(stop))] = _reals(vector)
+    return found
 
 
-async def vectors(store: Store, companion: Companion, model_id: str) -> dict[str, list[float]]:
-    """``companion``'s vectors made by ``model_id``, by row key. A row another model made is not
-    comparable with this model's question vector and is left out until the rebuild replaces it."""
+async def vectors(
+    store: Store, companion: Companion, model_id: str
+) -> dict[str, list[list[float]]]:
+    """``companion``'s vectors made by ``model_id``, by row key, one to each chunk in order. A row
+    another model made is not comparable with this model's question vector and is left out until
+    the rebuild replaces it."""
     rows = await store.read(
         exp.select(exp.column("row_key"), exp.column("vector"))
         .from_(store.table(companion.schema_name, companion.name))
         .where(_equal("model", model_id))
+        .order_by(exp.column("row_key"), exp.column("chunk"))
     )
-    return {str(r[0]): _reals(r[1]) for r in rows}
+    found: dict[str, list[list[float]]] = {}
+    for key, vector in rows:
+        found.setdefault(str(key), []).append(_reals(vector))
+    return found
 
 
 async def models_of(store: Store, companion: Companion) -> set[str]:
@@ -570,10 +654,10 @@ async def drop_other_models(store: Store, companion: Companion, model_id: str) -
 
 @dataclass(frozen=True)
 class Embedded:
-    """What a batch of rows came to: each row's (row key, text hash, vector), and each refused
-    one's (row key, text hash, reason)."""
+    """What a batch of rows came to: each row embedded (:data:`Made`), and each refused one's (row
+    key, text hash, reason)."""
 
-    made: list[tuple[str, str, list[float]]]
+    made: list[Made]
     refused: list[tuple[str, str, str]]
 
 
@@ -589,8 +673,13 @@ async def write(  # REQ-2282
 ) -> None:
     """Store ``batch``, made by ``model_id`` at ``now``, replacing the rows of it the companion
     holds (``held``) and those recorded as refused (``held_refused``)."""
-    await remove(store, companion, held=held, held_refused=held_refused)
     made, refused = batch.made, batch.refused
+    replaced = dict.fromkeys(held)
+    if not store.takes_arrow:
+        # A row of several chunks may be written by several statements: what a write cut short
+        # left of one is no row held, and goes whatever the row's text has come to since.
+        replaced |= dict.fromkeys(k for k, _, _ in (*made, *refused))
+    await remove(store, companion, held=list(replaced), held_refused=held_refused)
     if made and store.takes_arrow:
         rows_made = await asyncio.to_thread(_batch, made, model_id, now)
         await store.load(companion.schema_name, companion.name, COMPANION_IR, rows_made)
@@ -608,28 +697,39 @@ async def _insert_made(
     store: Store,
     companion: Companion,
     model_id: str,
-    made: Sequence[tuple[str, str, list[float]]],
+    made: Sequence[Made],
     now: str,
 ) -> None:
     """``made`` written as INSERT statements, for a store that takes no batch."""
 
-    def statement(part: Sequence[tuple[str, str, list[float]]]) -> exp.Insert:
+    def statement(part: Sequence[_Line]) -> exp.Insert:
         rows: list[list[exp.Expr]] = [
-            [_text(k), _vector(vector), _text(h), _text(model_id), _instant(now)]
-            for k, h, vector in part
+            [
+                _text(line.row_key),
+                exp.Literal.number(line.number),
+                exp.Literal.number(line.chunk.start),
+                exp.Literal.number(line.chunk.stop),
+                _vector(line.chunk.vector),
+                _text(line.text_hash),
+                _text(model_id),
+                _instant(now),
+            ]
+            for line in part
         ]
         return _insert(_rows(store, companion), COMPANION_COLUMNS, rows)
 
-    width = max((len(vector) for _, _, vector in made), default=1)
+    lines = _lines(made)
+    width = max((len(line.chunk.vector) for line in lines), default=1)
     step = max(1, min(_INSERT_BATCH, _INSERT_ELEMENTS // width))
-    for i in range(0, len(made), step):
-        await store.run(await asyncio.to_thread(statement, made[i : i + step]))
+    for i in range(0, len(lines), step):
+        await store.run(await asyncio.to_thread(statement, lines[i : i + step]))
 
 
 async def remove(
     store: Store, companion: Companion, *, held: Sequence[str], held_refused: Sequence[str]
 ) -> None:
-    """Remove ``companion``'s rows of the keys ``held`` and its refused ones of ``held_refused``."""
+    """Remove ``companion``'s rows of the keys ``held``, every chunk of each, and its refused ones
+    of ``held_refused``."""
     for i in range(0, len(held), _INSERT_BATCH):
         keys = _in("row_key", held[i : i + _INSERT_BATCH])
         await store.run(_delete(_rows(store, companion), keys))
@@ -638,19 +738,27 @@ async def remove(
         await store.run(_delete(_refused(store), exp.and_(_column_match(companion), keys)))
 
 
+async def remove_unfinished(store: Store, companion: Companion) -> None:  # REQ-427
+    """Remove what a write cut short left of a row: chunks without its chunk 0."""
+    lowest = exp.Min(this=exp.column("chunk"))
+    rows = await store.read(
+        exp.select(exp.column("row_key"))
+        .from_(_rows(store, companion))
+        .group_by(exp.column("row_key"))
+        .having(exp.GT(this=lowest, expression=exp.Literal.number(0)))
+    )
+    await remove(store, companion, held=[str(r[0]) for r in rows], held_refused=[])
+
+
 def _column_values(companion: Companion) -> list[exp.Expr]:
     return [_text(companion.domain_id), _text(companion.table_name), _text(companion.column_name)]
 
 
-async def _key_pages(
-    store: Store, table: exp.Table, where: exp.Expr | None
-) -> AsyncIterator[list[str]]:
+async def _key_pages(store: Store, table: exp.Table, where: exp.Expr) -> AsyncIterator[list[str]]:
     last: str | None = None
     key = exp.column("row_key")
     while True:
-        read = exp.select(key.copy()).from_(table.copy())
-        if where is not None:
-            read = read.where(where.copy())
+        read = exp.select(key.copy()).from_(table.copy()).where(where.copy())
         if last is not None:
             read = read.where(exp.GT(this=key.copy(), expression=_text(last)))
         rows = await store.read(read.order_by(key.copy()).limit(KEY_ROWS))
@@ -662,7 +770,7 @@ async def _key_pages(
 
 async def row_keys(store: Store, companion: Companion) -> AsyncIterator[list[str]]:  # REQ-2282
     """The row keys ``companion`` holds, in pages: those with a vector, then those refused."""
-    async for page in _key_pages(store, _rows(store, companion), None):
+    async for page in _key_pages(store, _rows(store, companion), _first_chunk()):
         yield page
     async for page in _key_pages(store, _refused(store), _column_match(companion)):
         yield page
@@ -670,8 +778,7 @@ async def row_keys(store: Store, companion: Companion) -> AsyncIterator[list[str
 
 async def row_count(store: Store, companion: Companion) -> int:
     """How many rows ``companion`` holds, embedded or refused, whichever model made them."""
-    counted = exp.select(exp.Count(this=exp.Star())).from_(_rows(store, companion))
-    made = int((await store.read(counted))[0][0])
+    made = await _count(store, _rows(store, companion), _first_chunk())
     return made + await _count(store, _refused(store), _column_match(companion))
 
 
@@ -758,7 +865,7 @@ async def counts(store: Store, companion: Companion, model_id: str) -> tuple[int
     """How many of the column's texts ``model_id`` embedded, and how many its service refused."""
     by_model = _equal("model", model_id)
     return (
-        await _count(store, _rows(store, companion), by_model),
+        await _count(store, _rows(store, companion), exp.and_(by_model, _first_chunk())),
         await _count(store, _refused(store), exp.and_(_column_match(companion), by_model.copy())),
     )
 
@@ -790,7 +897,8 @@ async def _made_since(store: Store, companion: Companion, model_id: str, since: 
     recent = exp.GTE(
         this=exp.column("embedded_at"), expression=_instant(since.strftime("%Y-%m-%d %H:%M:%S"))
     )
-    return await _count(store, _rows(store, companion), exp.and_(_equal("model", model_id), recent))
+    made = exp.and_(_equal("model", model_id), _first_chunk(), recent)
+    return await _count(store, _rows(store, companion), made)
 
 
 async def progress(  # REQ-2282

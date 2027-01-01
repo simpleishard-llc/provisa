@@ -156,6 +156,7 @@ class TestTheGrantReachesTheCapabilityCheck:
             display_name=None,
             roles=["analyst"],
             acting_roles=["analyst"],
+            acts_as_all=True,
         )
 
     @staticmethod

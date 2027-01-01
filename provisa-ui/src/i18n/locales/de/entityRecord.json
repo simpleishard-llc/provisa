@@ -24,13 +24,17 @@
     "key": "Schlüssel",
     "keyUnavailable": "Schlüssel für Sie nicht verfügbar",
     "matchedBy": "Zugeordnet durch",
-    "rung": {
-      "locator": "Zeilenlokator",
+    "rule": {
+      "identity_relationship": "Identitätsbeziehung",
       "identifier": "Identifikator",
       "key": "Maßgeblicher Schlüssel",
       "name": "Namensübereinstimmung",
-      "probabilistic": "Probabilistischer Abgleich"
+      "alias": "Alias-Übereinstimmung",
+      "surrogate": "Surrogatschlüssel"
     },
+    "heldIn": "„{{value}}“ in",
+    "equalTo": "entspricht „{{value}}“ in",
+    "equalsMore": "und {{n}} weitere",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, Bewertung {{score}}",
     "stewardsAlias": "„{{alias}}“ ist ein vom Steward festgelegter Alias von „{{canonical}}“",
