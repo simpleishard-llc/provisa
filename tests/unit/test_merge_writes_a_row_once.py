@@ -23,7 +23,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.core.pg_error import PostgresError, from_engine
+from provisa.core.pg_error import from_engine
 from provisa.transpiler.duckdb_merge import once_per_row
 from provisa.transpiler.transpile import transpile
 from tests.governed_pg import Refused, governed_database
@@ -38,6 +38,12 @@ def _rows(*rows: tuple[int, str]) -> str:
     return "(VALUES " + ", ".join(f"({i}, '{v}')" for i, v in rows) + ")"
 
 
+def _query(*rows: tuple[int, str]) -> str:
+    """The rows as a derived table ``s``, which a join in parentheses may be led by."""
+    return f"(SELECT * FROM {_rows(*rows)} AS r(id, v)) AS s"
+
+
+_JOIN = f"({_query((1, 'a'), (1, 'b'), (2, 'c'))} JOIN hr.badge AS b ON b.id"
 _TWO = _rows((1, "a"), (1, "b"), (2, "c"))
 _INTO = "MERGE INTO sales.customer AS t USING"
 _ON = f"{_INTO} {_TWO} AS s(id, v) ON t.id = s.id"
@@ -82,10 +88,7 @@ _REFUSED = {
         "MERGE INTO sales.customer USING hr.badge ON hr.badge.id <> sales.customer.id "
         "WHEN MATCHED THEN UPDATE SET region = hr.badge.code"
     ),
-    "a join": (
-        f"{_INTO} ({_TWO} AS s(id, v) JOIN hr.badge AS b ON b.id >= s.id) ON t.id = b.id "
-        f"WHEN MATCHED {_SET}"
-    ),
+    "a join": (f"{_INTO} {_JOIN} >= s.id) ON t.id = b.id WHEN MATCHED {_SET}"),
     "a CTE": (
         f"WITH q AS (SELECT * FROM {_TWO} AS r(id, v)) {_INTO} q AS s ON t.id = s.id "
         f"WHEN MATCHED {_SET}"
@@ -136,7 +139,7 @@ _ANSWERED = {
         {1: "a", 2: "c"},
     ),
     "a query in a clause over a join": (
-        f"{_INTO} ({_TWO} AS s(id, v) JOIN hr.badge AS b ON b.id = s.id) ON t.id = b.id WHEN "
+        f"{_INTO} {_JOIN} = s.id) ON t.id = b.id WHEN "
         f"MATCHED AND s.v = (SELECT min(s.v) FROM {_TWO} AS s(id, v) WHERE s.id = b.id) {_SET}",
         1,
         {2: "c"},
@@ -162,7 +165,8 @@ def test_source_rows_that_match_nothing_are_each_inserted(engine):
 
 def test_a_joins_columns_are_inserted_by_no_relations_name(engine):
     sql = (
-        f"{_INTO} ({_rows((2, 'a'), (4, 'd'))} AS s(num, v) JOIN hr.badge AS b ON b.id = s.num) "
+        f"{_INTO} ((SELECT * FROM {_rows((2, 'a'), (4, 'd'))} AS r(num, v)) AS s JOIN hr.badge AS b "
+        "ON b.id = s.num) "
         "ON t.id = b.id WHEN MATCHED THEN UPDATE SET region = b.code "
         "WHEN NOT MATCHED AND v = 'd' THEN INSERT (id, region) VALUES (num, v)"
     )
@@ -170,12 +174,12 @@ def test_a_joins_columns_are_inserted_by_no_relations_name(engine):
     assert (count, after[1], after[3]) == (2, (2, "s2", "x2", "b2"), (4, None, None, "d"))
 
 
-def test_the_roles_rows_alone_are_counted(engine):
-    """A target row the role's grant leaves out is written by no source row."""
-    assert _done(engine, f"{_ON} WHEN MATCHED {_SET}", rules={1: "id <> 1"}) == (
-        1,
-        [(1, "s1", "x1", "w"), (2, "s2", "x2", "c"), (3, "s3", "x3", "w")],
-    )
+def test_the_source_rows_the_role_reads_alone_are_counted(engine):
+    sql = f"{_INTO} hr.badge AS b ON t.id = 1 WHEN MATCHED THEN UPDATE SET region = b.code"
+    with pytest.raises(Refused, match=_SECOND_TIME):
+        _done(engine, sql)
+    count, after = _done(engine, sql, rules={2: "id = 3"})
+    assert (count, after) == (1, [(1, "s1", "x1", "b3"), *_BEFORE[1:]])
 
 
 def _duck(target: str = "id INTEGER, v INTEGER") -> duckdb.DuckDBPyConnection:
@@ -260,11 +264,11 @@ async def test_the_client_is_told_postgresqls_error(tmp_path):
     driver = DuckDBDriver()
     await driver.connect("", 0, str(path), "", "")
     try:
-        with pytest.raises(PostgresError) as told, source_errors(statement, of_a_role=True):
+        with pytest.raises(duckdb.Error) as told, source_errors(statement, of_a_role=True):
             await driver.execute(statement)
     finally:
         await driver.close()
-    assert (told.value.sqlstate, str(told.value)) == ("21000", _SECOND_TIME)
+    assert (getattr(told.value, "sqlstate"), str(told.value)) == ("21000", _SECOND_TIME)
     with duckdb.connect(str(path), read_only=True) as con:
         assert con.execute("FROM a.t").fetchall() == [(1, 0)]
 
