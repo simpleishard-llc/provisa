@@ -67,7 +67,12 @@ def _request():
         user_id="u1", roles=["steward"], acting_roles=["steward"], derived_roles={}
     )
     return SimpleNamespace(
-        state=SimpleNamespace(identity=identity, active_org_id="a", role="steward")
+        state=SimpleNamespace(
+            identity=identity,
+            active_org_id="a",
+            role="steward",
+            assignments=[SimpleNamespace(role_id="steward", domain_id="*")],
+        )
     )
 
 
