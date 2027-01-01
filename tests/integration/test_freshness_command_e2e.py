@@ -55,7 +55,7 @@ def _commanded(pg, *, gated: bool) -> dict:
         {
             "id": _READER,
             "description": "Asks for versions",
-            "capabilities": [],
+            "capabilities": ["command_execution"],
             "domain_access": ["shop"],
         }
     ]
