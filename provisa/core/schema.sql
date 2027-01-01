@@ -415,6 +415,7 @@ ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding BOOLEAN NOT NULL DE
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_model TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_source_column TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS encrypted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS rules_from JSONB;
 
 -- Migration: add alias/description columns if missing
 DO $$ BEGIN

@@ -1613,7 +1613,18 @@
     key. (Amended 2026-12-31, maintainer: "yes" to the fix as described, issue 466, relates to REQ-1586:)
     A RELATIONSHIP THROUGH A JUNCTION TABLE approves the joins of its two ends to the junction, on the junction''s
     foreign keys, and nothing else. A statement that joins the two ends to each other is refused like any
-    join without a relationship, in a saved query or a view as in typed SQL.'
+    join without a relationship, in a saved query or a view as in typed SQL. (Amended 2026-12-31, THREE
+    CHOICES IN PLACE OF STRICT: maintainer 2026-12-31, "yes" to three choices in place of Strict, after
+    "strict means it cannot do anything that can''t be expressed in the API languages" and "SQL / Cypher
+    still has one more restriction "approved relationships"".) Wherever Strict was chosen, a person or an
+    agent''s settings choose what the answer uses. API, the default: what the API languages can express,
+    approved relationships only; for everyone. SQL / Cypher: all of SQL and Cypher, approved relationships
+    only; for everyone. SQL / Cypher, any join: all of SQL and Cypher, with any join; only for a role whose
+    flag allows the bypass of approved relationships. Only the third carries the opt-out comment. When a
+    choice cannot answer, no nearest query is written in its place: the answer says why, and names the next
+    choice that can, if the role may use it; the choice is never changed for the person. An agent saved
+    with Strict on becomes API; one with it off becomes SQL / Cypher, any join. This replaces what is said
+    above of strict and non-strict, the closest expressible query included; every other control still applies.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -75094,23 +75105,33 @@
     rule (a column''s writable_by) and the row-filter rules are replaced by the role''s write grant for the
     operation (REQ-2074); the one admission, the after-write step and the write capability stand.'
 - id: REQ-1926
-  status: complete
+  status: in-progress
   group: 1. Access Governance & Security
   category: Definitions
   feature: sql-over-http-semantic-sql
   priority: MUST
   type: constraint
   since: 2026-10
-  description: Nothing is defined through a query protocol. An object is defined in the model, or in the
-    source and then admitted into the model; changing the contents of an object is a write (REQ-1925),
-    creating, altering or deleting one is not. CREATE, DROP and ALTER are refused on every surface
-    by one refusal in the semantic layer, Cypher included, where the refusal is made before the statement
-    is lowered to SQL. The one exception is a session's own temporary tables. pgwire answers the refusal
-    with SQLSTATE 0A000. There is no `ddl` capability, no `ddl_catalog` and no `ddl_schema`; a configuration
-    that carries either field fails validation. No client statement registers a table into a role's context,
-    client CREATE TABLE AS is refused, and the Airport create_schema, drop_schema and create_table calls
-    are refused. (Amended 2026-10-19, TRUNCATE IS A DATA WRITE:) TRUNCATE is not refused here; REQ-1942
-    supersedes this requirement's TRUNCATE clause, and a TRUNCATE is a write admitted by the one write admission.
+  description: 'Nothing is defined through a query protocol. An object is defined in the model, or in the
+    source and then admitted into the model; changing the contents of an object is a write (REQ-1925), creating,
+    altering or deleting one is not. CREATE, DROP and ALTER are refused on every surface by one refusal
+    in the semantic layer, Cypher included, where the refusal is made before the statement is lowered to
+    SQL. The one exception is a session''s own temporary tables. pgwire answers the refusal with SQLSTATE
+    0A000. There is no `ddl` capability, no `ddl_catalog` and no `ddl_schema`; a configuration that carries
+    either field fails validation. No client statement registers a table into a role''s context, client
+    CREATE TABLE AS is refused, and the Airport create_schema, drop_schema and create_table calls are refused.
+    (Amended 2026-10-19, TRUNCATE IS A DATA WRITE:) TRUNCATE is not refused here; REQ-1942 supersedes this
+    requirement''s TRUNCATE clause, and a TRUNCATE is a write admitted by the one write admission. (Amended
+    2026-12-31, CREATE TABLE AS SELECT IS TAKEN: maintainer 2026-12-31: "the objective is to support create
+    table select across data sources", and the same statement registers the table.) This replaces "client
+    CREATE TABLE AS is refused" and, for this one statement, "No client statement registers a table". CREATE
+    TABLE target AS SELECT creates the table in a source that takes writes, fills it with the rows of the
+    query, which may read any number of sources, and registers the table in the model, so it can be queried
+    at once. The query is read through the governed pipeline as the person who runs it, so the table holds
+    only what they may read, with their row rules and masks applied; the new table is governed as every
+    registered table is. Who may run it is decided by the rights that exist for creating and registering
+    a table by hand. If a step fails, neither the table nor its registration is left. Every other CREATE,
+    DROP and ALTER is refused as before.'
   use_case: The model is the one declaration of the estate. An object that a client could create through
     a query protocol would exist outside that declaration and outside its governance.
   code:
@@ -78644,7 +78665,7 @@
     provisa/api/rest/openapi_spec.py:390-420 builds command paths; provisa/api/rest/generator.py:766 rest_command_endpoint;
     tests/unit/test_openapi_spec.py:136 TestCommandPaths. Sibling REQ-1156 covers all protocol surfaces.'
 - id: REQ-1400
-  status: complete
+  status: in-progress
   group: 5. Query Languages, Compilation & Operations
   category: Natural Language Queries
   feature: natural-language-query-strict-mode
@@ -78652,11 +78673,18 @@
   type: behavioral
   since: 2026-08
   description: 'Natural-language jobs and /nl-to-sql take a strict flag. Strict mode runs one NL to GraphQL
-    to SQL to Cypher chain, schema-validated, shared by the graphql, sql and cypher branches, so join
-    reachability and aggregate shape come from the schema''s relationships. [SUPERSEDED by REQ-603, 2026-10-24
-    -- non-strict generates Cypher on its own, not from the SQL. Kept here for history; do not implement
-    against it.] Non-strict generates SQL and GraphQL directly and independently from the LLM and derives
-    Cypher from the SQL result. [END SUPERSEDED BLOCK] grpc, jsonapi and openapi are unaffected. Defaults: /nl-to-sql True, NL job and nl_router False.'
+    to SQL to Cypher chain, schema-validated, shared by the graphql, sql and cypher branches, so join reachability
+    and aggregate shape come from the schema''s relationships. [SUPERSEDED by REQ-603, 2026-10-24 -- non-strict
+    generates Cypher on its own, not from the SQL. Kept here for history; do not implement against it.]
+    Non-strict generates SQL and GraphQL directly and independently from the LLM and derives Cypher from
+    the SQL result. [END SUPERSEDED BLOCK] grpc, jsonapi and openapi are unaffected. Defaults: /nl-to-sql
+    True, NL job and nl_router False. (Amended 2026-12-31, THREE CHOICES IN PLACE OF STRICT: maintainer
+    2026-12-31: "strict means it cannot do anything that can''t be expressed in the API languages", then
+    "yes" to three choices in its place, REQ-603.) The strict chain above serves the API choice. An API
+    answer is a query the API languages can express, and nothing is added on top of it to finish what they
+    cannot: no SQL over its rows, no Python, no arithmetic by the model or the agent. The SQL / Cypher choice
+    and the SQL / Cypher, any join choice generate SQL and Cypher on their own, as REQ-603 says. The stored
+    setting keeps its name.'
   code:
   - provisa/nl/runner.py
   - provisa/nl/job.py
@@ -93121,20 +93149,27 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: roles-and-capabilities-platform-admins
   priority: SHOULD
   type: behavioral
-  description: 'Maintainer 2026-11-05: an effective-access explainer. Provisa has no person: the explainer takes
-    what a request carries, a set of roles (one role, or a meta-role set), the session values its row rules read
-    (the attribute values a derived role or a rule uses), and the reader''s region, and for one or more tables answers
-    what that request would read and write and why, across all seven primitives: the capabilities held and the parent
-    each came from; domain reach, including reach through a parent domain; each column''s read and write grants
-    and scope; the mask on each masked column, with its expression; the row rule as resolved through inheritance
-    and parent-domain filters, shown both as written and bound to the given session values; and whether residency
-    lets that region read the table, with the residency grant that decides it. It extends the existing role and
-    table explainers (the role''s effective access and the table''s access) and is computed by the same functions
-    that govern a query, never a parallel copy of the logic. A test asserts, for the same roles, session values,
-    region and table, that the explainer''s columns, masks and row predicate are the ones the governed statement
-    applies. It is available in the Security page and the table''s Access section, through the admin API and to
-    the assistant, and what it shows is limited by the viewer''s own governance right as the existing explainers
-    are.'
+  description: 'Maintainer 2026-11-05: an effective-access explainer. Provisa has no person: the explainer
+    takes what a request carries, a set of roles (one role, or a meta-role set), the session values its
+    row rules read (the attribute values a derived role or a rule uses), and the reader''s region, and for
+    one or more tables answers what that request would read and write and why, across all seven primitives:
+    the capabilities held and the parent each came from; domain reach, including reach through a parent
+    domain; each column''s read and write grants and scope; the mask on each masked column, with its expression;
+    the row rule as resolved through inheritance and parent-domain filters, shown both as written and bound
+    to the given session values; and whether residency lets that region read the table, with the residency
+    grant that decides it. It extends the existing role and table explainers (the role''s effective access
+    and the table''s access) and is computed by the same functions that govern a query, never a parallel
+    copy of the logic. A test asserts, for the same roles, session values, region and table, that the explainer''s
+    columns, masks and row predicate are the ones the governed statement applies. It is available in the
+    Security page and the table''s Access section, through the admin API and to the assistant, and what
+    it shows is limited by the viewer''s own governance right as the existing explainers are. (Amended 2026-12-31,
+    lead, from feat/effective-access-explainer; WHAT DECIDES A REGION:) The residency answer is the one
+    a read gets: the table''s home region and the engines that hold it decide, and a residency grant decides
+    no read; the grants that match are listed beside the answer. Where regions are declared, the session
+    value provisa.region is the answering region, so a rule that reads it is bound to the reader region
+    asked for and not to another value given for it. In the scenario the row rule reads a session value
+    of another name (sales_region = eu, reader region us), and the residency decision is that of the table''s
+    home region.'
   scenario: 'Given a role set whose row rule on orders reads the session value region, a parent-domain filter on
     the finance domain, a masked card column, and a residency grant for eu
 
@@ -100593,7 +100628,35 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: deployment-compose-helm
   priority: MUST
   type: infrastructure
-  description: 'Maintainer 2026-12-18 (after the 518 cloud deploy failed four times patching the live node in place: stale modules, a base image''s old package, a full sandbox disk, a column created before its type was widened). A new release reaches cloud.provisa.dev by blue/green deployment, never by patching a live node. (1) New coordinator and sandbox instances are created from the release''s published images, with no overlay patching; engine shards already take the release image tag. (2) The new instances are tested on their private addresses before any user traffic: health, the engine query, the org base check and every published demo opened (the deploy''s verify steps). (3) Cutover is one switch: the front door, which owns the shared address, moves its backend to the new coordinator. (4) The old instances are stopped and kept for a rollback window, two hours by default, in which rollback is switching the backend back. (5) After the window the old instances and their disks are deleted, and the deploy reads them back and fails if they remain. Prerequisite: the control database leaves the coordinator node (Cloud SQL or a disk both instances reach), so accounts and orgs survive the instance swap; schema changes to that shared database remain under the V1 no-migrations rule. patch stays for hot fixes only. (Amended 2026-12-19, lead, recommended options applied.) As built: scripts/deploy-cloud.sh release <tag> (with release-rollback and release-finish) is the only cloud release path; deploy-cloud-release.sh is retired for cloud releases. The OTel warehouse (MinIO) disk is carried across the swap with the control database disk, since the Iceberg metastore rows in that database point into it. The front door is closed for the few minutes the two disks move to the new coordinator (a disk attaches to one instance at a time); zero downtime waits on the data leaving the node. While the new pair is tested it shares engine shard shared_1 with the old one, accepted because nobody runs cloud in production. Creation, configuration and private verification finish inside the cost guard''s 4-hour bound.'
+  description: 'Maintainer 2026-12-18 (after the 518 cloud deploy failed four times patching the live node
+    in place: stale modules, a base image''s old package, a full sandbox disk, a column created before its
+    type was widened). A new release reaches cloud.provisa.dev by blue/green deployment, never by patching
+    a live node. (1) New coordinator and sandbox instances are created from the release''s published images,
+    with no overlay patching; engine shards already take the release image tag. (2) The new instances are
+    tested on their private addresses before any user traffic: health, the engine query, the org base check
+    and every published demo opened (the deploy''s verify steps). (3) Cutover is one switch: the front door,
+    which owns the shared address, moves its backend to the new coordinator. (4) The old instances are stopped
+    and kept for a rollback window, two hours by default, in which rollback is switching the backend back.
+    (5) After the window the old instances and their disks are deleted, and the deploy reads them back and
+    fails if they remain. Prerequisite: the control database leaves the coordinator node (Cloud SQL or a
+    disk both instances reach), so accounts and orgs survive the instance swap; schema changes to that shared
+    database remain under the V1 no-migrations rule. patch stays for hot fixes only. (Amended 2026-12-19,
+    lead, recommended options applied.) As built: scripts/deploy-cloud.sh release <tag> (with release-rollback
+    and release-finish) is the only cloud release path; deploy-cloud-release.sh is retired for cloud releases.
+    The OTel warehouse (MinIO) disk is carried across the swap with the control database disk, since the
+    Iceberg metastore rows in that database point into it. The front door is closed for the few minutes
+    the two disks move to the new coordinator (a disk attaches to one instance at a time); zero downtime
+    waits on the data leaving the node. [SUPERSEDED by REQ-2421 amendment, 2026-12-31 -- the pair under
+    test has its own engine. Kept here for history; do not implement against it.] While the new pair is
+    tested it shares engine shard shared_1 with the old one, accepted because nobody runs cloud in production.
+    [END SUPERSEDED BLOCK] Creation, configuration and private verification finish inside the cost guard''s
+    4-hour bound. (Amended 2026-12-31, THE PAIR UNDER TEST SHARES NOTHING WITH THE LIVE ONE: maintainer
+    2026-12-31: "Why do they share anything. The point is to test it. Then switch over.") Each slot has
+    its own query engines, as it has its own servers and its own copies of the control database and the
+    object store: nothing the live release reads or writes is reachable by the release under test, nor the
+    reverse. What both must use, the front door and the deployment key, is named in the script with its
+    reason. The test does not start while the two slots name one engine, and the engines of a slot that
+    is removed are deleted with it and read back.'
 - id: REQ-2422
   status: complete
   target: "2027-Q1"
