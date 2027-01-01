@@ -37,7 +37,8 @@ the mapping's where kept, else seeded from $metadata (provisa/odata_source/code_
 A code directory never changes what it holds: each environment of an org records the code it wrote
 for the source, and other code of the same source goes to a directory of its own. So a worker
 started again, whose host reads the directory as it starts, runs the code its source was prepared
-from, whatever any environment has saved since.
+from, whatever any environment has saved since. One no environment records is removed
+(provisa/codesource/builtin_folders.py).
 
 Servers sharing one control plane each keep their own org folder, and the control plane records one
 hash: that of the last save or apply, whichever server made it (REQ-1914). A server whose folder
@@ -77,6 +78,11 @@ _PYTHON_ENV = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
 
 #: What names a code directory: a ``bundle.content_hash``.
 _CONTENT_HASH = re.compile(r"[0-9a-f]{64}")
+
+
+def is_content_hash(name: str) -> bool:
+    """Whether ``name`` is one a code directory has."""
+    return _CONTENT_HASH.fullmatch(name) is not None
 
 
 def _provisa_environment() -> dict[str, str]:
@@ -196,7 +202,7 @@ def code_directory(org_id: str, source_id: str, content_hash: str) -> Path:
     is no content hash is refused: it would name a directory that is not the source's."""
     from provisa.core.org_files import org_root
 
-    if not _CONTENT_HASH.fullmatch(content_hash):
+    if not is_content_hash(content_hash):
         raise BundleRefused(
             "builtin_hash_malformed",
             f"source {source_id}: {content_hash!r} is not the content hash of its built-in code; "
@@ -225,6 +231,9 @@ def _keep(generated: Path, org_id: str, source_id: str) -> str:
     if _held(directory) != written_as:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         _replace_files(directory, generated)
+    else:
+        # A save records it after this: it is written now, however old (builtin_folders).
+        os.utime(directory)
     return written_as
 
 

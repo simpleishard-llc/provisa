@@ -138,6 +138,18 @@ def connection_mark(source: Any) -> str:
     return _digest(json.dumps(fields, sort_keys=True, default=str), source.catalog)
 
 
+def mark_at(mark: str, endpoint: str | None) -> str:
+    """The connection mark ``mark`` with where the source's server listens, for an object that
+    dials a server of this process's own (``endpoint``, its host and port): the object outlives the
+    process, and the next one's server may listen elsewhere."""
+    return mark if endpoint is None else f"{mark}@{endpoint}"
+
+
+def connection_marked(held: str) -> str:
+    """The connection's part of an engine object's mark, without where its server listens."""
+    return held.partition("@")[0]
+
+
 def catalog_mark(statement: str, catalog: str) -> str:
     """What is recorded of the statement that made the engine catalog ``catalog``, which holds its
     connection's credential: a slow digest salted with the catalog name (``attach_record``)."""

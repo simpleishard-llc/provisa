@@ -57,7 +57,9 @@ from sqlglot.dialects.clickhouse import ClickHouse
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
     connection_mark,
+    connection_marked,
     is_prods,
+    mark_at,
     one_at_a_time,
     refuse_moved_on,
 )
@@ -901,10 +903,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
                 # directly — the DATABASE name IS the live-view schema, no VIEW needed.
                 from provisa.federation.clickhouse_connectors import database_ddl
 
-                self._own(source, "database", (schema,))
+                endpoint = details["endpoint"]
+                self._own(source, "database", (schema,), endpoint)
                 self._backend.command(
                     _marked(
-                        database_ddl(schema, details["database_engine"]), connection_mark(source)
+                        database_ddl(schema, details["database_engine"]),
+                        mark_at(connection_mark(source), endpoint),
                     )
                 )
                 return
@@ -946,17 +950,24 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         self._backend.command(_create_view(schema, source.table_name, staged_node))
         self._made_for(source, "view", (schema, source.table_name))
 
-    def _own(self, source: Any, kind: str, parts: tuple[str, ...]) -> None:
+    def _own(
+        self, source: Any, kind: str, parts: tuple[str, ...], endpoint: str | None = None
+    ) -> None:
         """REQ-1914: leave ``parts`` (a database or a staged table) only if it was made of
         ``source``'s connection. It outlives the process that made it, and its DDL makes only what
         is not there: one made of another connection is dropped first. Each carries its
-        connection's mark as its comment; one with none was made of an unknown connection."""
+        connection's mark as its comment; one with none was made of an unknown connection.
+
+        ``endpoint``: where the server of this process's own listens that the source is read
+        through (a code source's sidecar). One left by a process that has gone dials where nothing
+        listens now, or another source's server does: it is made again, once in each process."""
         with self._made_lock:
             if (kind, parts) in self._made.get((source.id, source.catalog), ()):
                 return
         held = self._mark_held(kind, parts)
-        if held is not None and held != connection_mark(source):
-            if is_prods(source.catalog):
+        mark = connection_mark(source)
+        if held is not None and held != mark_at(mark, endpoint):
+            if connection_marked(held) != mark and is_prods(source.catalog):
                 raise AttachedElsewhere(source.id)
             self._drop(kind, parts)
         self._made_for(source, kind, parts)
@@ -1000,7 +1011,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
             with self._made_lock:
                 made, mark = set(self._made.get(key, ())), self._marks.get(key)
             mounted = [self._mark_held(kind, parts) for kind, parts in made if kind != "view"]
-            if any(held is not None and held != mark for held in mounted):
+            if any(held is not None and connection_marked(held) != mark for held in mounted):
                 self._forget_made(key)
                 return
             self._drop_made(key)
