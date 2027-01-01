@@ -90,6 +90,8 @@ def server(tmp_path) -> Iterator[IsolatedServer]:
             'createSource(input: {id: "src", type: "mysql", host: "127.0.0.1", '
             f'port: {port}, database: "provisa", username: "root", password: "provisa"}})',
         )
+        # REQ-1907: DuckDB reads a MySQL table from its replica, which needs a TTL.
+        _admin(srv, 'updateSourceCache(sourceId: "src", cacheEnabled: true, cacheTtl: 3600)')
         # No dataType: each column is typed from what the source states.
         _admin(
             srv,

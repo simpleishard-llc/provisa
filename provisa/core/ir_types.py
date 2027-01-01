@@ -394,9 +394,6 @@ _SUBTYPE_SPELLINGS: dict[str, str] = {
     "information_schema.sql_identifier": "name",  # a domain over name
 }
 
-# The source kinds that speak MySQL's protocol and spell their types as it does.
-_MYSQL_FAMILY = ("mysql", "mariadb", "tidb", "singlestore")
-
 # MySQL's spatial types are PostGIS's planar geometry, whichever shape a column declares.
 _MYSQL_SPATIAL = {
     name: "geometry"
@@ -421,7 +418,7 @@ _PLATFORM_SUBTYPES: dict[str, dict[str, str]] = {
     "clickhouse": {"ipv4": "inet", "ipv6": "inet"},
     "sqlserver": {"money": "money", "smallmoney": "money", "xml": "xml"},
     "oracle": {"xmltype": "xml"},
-    **{kind: _MYSQL_SPATIAL for kind in _MYSQL_FAMILY},
+    **{kind: _MYSQL_SPATIAL for kind in ("mysql", "mariadb", "tidb", "singlestore")},
 }
 
 
@@ -585,11 +582,9 @@ _PLATFORM_ALIASES: dict[str, dict[str, str]] = {
     # REQ-2050: MySQL's TIMESTAMP is an instant (stored in UTC, read in the session's zone, which
     # the driver sets to UTC); its DATETIME is a civil date and time.
     # REQ-2171: a YEAR is a four-digit integer.
-    # REQ-1961: a CHAR listed with no length is text: to PostgreSQL a bare char is character(1),
-    # which cuts the value. One listed with its length keeps it (``column_typing``).
     **{
-        kind: {"timestamp": "timestamptz", "year": "integer", "char": "text"}
-        for kind in _MYSQL_FAMILY
+        kind: {"timestamp": "timestamptz", "year": "integer"}
+        for kind in ("mysql", "mariadb", "tidb", "singlestore")
     },
     "bigquery": {
         "int64": "bigint",
@@ -1116,8 +1111,7 @@ def column_typing(native_type: str, platform: str | None = None) -> ColumnTyping
     of one primitive type at any nesting, its depth and element type. Anything else keeps the
     spelling it was listed with and carries no hidden attribute -- except a spelling only its
     platform has (Databricks' ``long``), which is no type anything after registration can read
-    without knowing the platform: it registers as its IR name. A sized spelling keeps its size, a MySQL ``char(n)`` as the
-    native type of a text column (REQ-1961)."""
+    without knowing the platform: it registers as its IR name. A sized spelling keeps its size."""
     spelling = native_type.strip().lower()
     shape = parse_native_type(spelling)
     if not shape.nested:
@@ -1132,10 +1126,6 @@ def column_typing(native_type: str, platform: str | None = None) -> ColumnTyping
 
         if spelling.split("(", 1)[0].strip() in DECIMAL_NAMES:
             return ColumnTyping(spelling)
-        kind = platform.split("+", 1)[0] if platform else None
-        if kind in _MYSQL_FAMILY and spelling.startswith("char("):
-            # REQ-1961: text that keeps its length, as a PostgreSQL source's char(n) is.
-            return ColumnTyping("text", native_type=spelling, native_platform=kind)
         if not is_ir_type(spelling, platform):
             return ColumnTyping("text")  # REQ-2171: a type naming none of the IR's is text
         return ColumnTyping(own.get(spelling) or own.get(type_name(spelling)) or spelling)
