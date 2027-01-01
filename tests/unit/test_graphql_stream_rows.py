@@ -18,6 +18,8 @@ bounded in rows: it is kept as parts (``cache.parts``)."""
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -25,6 +27,7 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlglot
 
+from provisa.core import request_deadline
 from provisa.pgwire import _pipeline as P
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.transpiler.router import Route
@@ -158,6 +161,78 @@ async def test_engine_rows_stream_batch_by_batch_past_the_threshold(audits, monk
     assert sum(len(b) for b in [first, *rest]) == 100
     assert stream.closed
     assert audits == [200]
+
+
+class _SlowStream(_EngineStream):
+    """Its statement runs until ``ended``, as it is opened or as its first batch is read."""
+
+    def __init__(self, at: str, ended: Callable[[], None]) -> None:
+        super().__init__(10, 10)
+        self._at, self._ended = at, ended
+
+    def opened(self) -> None:
+        if self._at == "open":
+            self._ended()
+
+    def batches(self):
+        if self._at == "batch":
+            self._ended()
+        yield from super().batches()
+
+
+class _SlowEngine(_Engine):
+    def execute_engine_sync(self, statement, params=None, **how):
+        stream = super().execute_engine_sync(statement, params, **how)
+        stream.opened()
+        return stream
+
+
+def _runs_until_cancelled() -> None:
+    """A statement only its driver's cancel ends, as DuckDB's interrupt does."""
+    cancelled = threading.Event()
+    with request_deadline.cancel_on_deadline(cancelled.set):
+        assert cancelled.wait(30)
+        raise RuntimeError("INTERRUPT Error: Interrupted!")
+
+
+async def _reads_to_its_failure(plan: P._Plan, stream: _SlowStream) -> None:
+    rows = await P.open_plan_rows(plan, _state(_SlowEngine(stream)))
+    async for _ in rows.batches:
+        pass
+
+
+_AT = pytest.mark.parametrize("at", ["open", "batch"])
+
+
+@_AT
+async def test_an_engine_read_its_driver_ends_at_the_deadline_is_the_requests_to_record(audits, at):
+    """REQ-2404, REQ-074: the deadline cancels the statement and the wait for it. Whichever ends
+    the read, the request's record alone tells the timeout: here the statement ended first."""
+    with pytest.raises(TimeoutError):
+        with request_deadline.within(0.05):
+            await _reads_to_its_failure(_plan(Route.ENGINE), _SlowStream(at, _runs_until_cancelled))
+    assert audits == []
+
+
+@_AT
+async def test_a_started_engine_read_the_deadline_ends_has_its_outcome(audits, at):
+    """REQ-2410: the log holds its start."""
+    plan = _plan(Route.ENGINE, audit=SimpleNamespace(start=SimpleNamespace(commit=lambda: None)))
+    with pytest.raises(TimeoutError):
+        with request_deadline.within(0.05):
+            await _reads_to_its_failure(plan, _SlowStream(at, _runs_until_cancelled))
+    assert audits == [500]
+
+
+@_AT
+async def test_an_engine_read_that_fails_before_the_deadline_is_recorded(audits, at):
+    def fails() -> None:
+        raise TimeoutError("the engine gave up a lock")
+
+    with pytest.raises(TimeoutError, match="gave up a lock"):
+        with request_deadline.within(30):
+            await _reads_to_its_failure(_plan(Route.ENGINE), _SlowStream(at, fails))
+    assert audits == [500]
 
 
 async def test_direct_rows_stream_from_the_source_cursor(audits):
