@@ -135,6 +135,13 @@ class Target:
     schemas: str
     tls: Prepared | None
 
+    @property
+    def sidecar(self) -> str | None:
+        """Where this process's own server of the source listens, its sidecar; None for a built
+        host, which listens where the source's row says. What an engine keeps across restarts is
+        pointed here again by the next process, whose sidecar may have another port."""
+        return f"{self.host}:{self.port}" if self.tls is None else None
+
 
 _lock = threading.Lock()
 #: Whose attaches: (engine, source type, organisation, environment).
@@ -478,7 +485,11 @@ class PgCodeHostConnector(CodeHost, Connector):
             fdw_user_mapping_ddl(server, [("user", USER), ("password_required", "false")]),
             pg_create_schema(local_schema),
         ]
+        # Where the server dials: pointed on by the process whose sidecar listens elsewhere
+        # (pg_runtime._ensure_server).
+        listens = {} if at.sidecar is None else {"endpoint": at.sidecar}
         return {
+            **listens,
             "attach_ddl": [*server_ddl, import_foreign_schema_ddl(schema, server, local_schema)],
             "local_schema": local_schema,
             "server_ddl_for_copy": server_ddl,

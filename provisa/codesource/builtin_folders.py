@@ -13,8 +13,8 @@
 Each save of a built-in source may write a directory of its own, ``code/builtin/<source id>/<content
 hash>`` in the org's folder (codesource/builtin.py). One is kept while an environment of the org
 records its content for the source (REQ-1524). The rest go at the org's schema builds
-(:func:`remove_unrecorded`), and a source's when it is deleted (:func:`remove_deleted`): all of them
-once no environment holds the source.
+(:func:`remove_unrecorded`), and a source's when it is deleted (:func:`remove_deleted`), with its
+folder once no environment holds the source.
 
 A save writes the directory before it records it, and another process of this server reads the model
 again a moment after a save: one written, or in use here, within :data:`KEPT_FOR_S` is left to a
@@ -56,12 +56,21 @@ def _sources_dir(org_id: str) -> Path:
 
 def _contents(source: Path) -> list[Path]:
     """The source's directories of a content. A release that kept one code per source wrote its
-    files beside them (``builtin._held_as_recorded``): those go with the whole folder alone."""
-    return [d for d in source.iterdir() if is_content_hash(d.name) and d.is_dir()]
+    files beside them (``builtin._held_as_recorded``): those go when no environment holds the
+    source. None for a folder another process removed meanwhile."""
+    try:
+        return [d for d in source.iterdir() if is_content_hash(d.name) and d.is_dir()]
+    except FileNotFoundError:
+        return []
 
 
 def _lately(directory: Path) -> bool:
-    return time.time() - directory.stat().st_mtime < KEPT_FOR_S
+    """Whether it was written or in use within :data:`KEPT_FOR_S`; not one another process sharing
+    the org's folder removed meanwhile (:func:`_remove` passes it by)."""
+    try:
+        return time.time() - directory.stat().st_mtime < KEPT_FOR_S
+    except FileNotFoundError:
+        return False
 
 
 @contextlib.contextmanager
@@ -80,7 +89,7 @@ def used_until_now(org_id: str, source_id: str, content_hash: str) -> None:
     """The source's directory of ``content_hash`` was in use here until now: it is kept for
     :data:`KEPT_FOR_S` from now, for a process that has not read the model again yet."""
     directory = _sources_dir(org_id) / source_id / content_hash
-    if directory.is_dir():
+    with contextlib.suppress(FileNotFoundError):  # none here, or another process removed it
         os.utime(directory)
 
 
@@ -108,6 +117,7 @@ async def _recorded(
 
 
 def _remove(org_id: str, directories: list[Path]) -> None:
+    """Remove each of ``directories``, or a file an earlier release wrote beside them."""
     from provisa.core.org_files import mkdtemp
 
     for directory in directories:
@@ -157,22 +167,29 @@ async def remove_deleted(
     planes: Callable[[], tuple[Database, Database]],
     in_use: set[tuple[str, str]],
 ) -> None:
-    """The source was deleted from an environment of the org: remove its folder where no
-    environment holds it now, else its directories no environment records, but those of
-    ``in_use``. The arguments are :func:`remove_unrecorded`'s."""
+    """The source was deleted from an environment of the org: remove its directories no
+    environment records, but those of ``in_use`` and those written or used lately, which another
+    environment's save may be about to record; and, where no environment holds the source now, all
+    else in its folder, and the folder once it is empty. What is kept goes at a later build. The
+    arguments are :func:`remove_unrecorded`'s."""
     source = _sources_dir(org_id) / source_id
     if not source.is_dir():
         return
     with _left_to_a_later_build(org_id):
         held = (await _recorded(org_id, *planes())).get(source_id)
-        if held is None:
-            gone = [source]
-        elif None in held:
+        if held is not None and None in held:
             return
-        else:
-            gone = [
-                directory
-                for directory in _contents(source)
-                if directory.name not in held and (source_id, directory.name) not in in_use
-            ]
+        gone = [
+            directory
+            for directory in _contents(source)
+            if (held is None or directory.name not in held)
+            and (source_id, directory.name) not in in_use
+            and not _lately(directory)
+        ]
+        if held is not None:
+            await asyncio.to_thread(_remove, org_id, gone)
+            return
+        gone += [each for each in source.iterdir() if not is_content_hash(each.name)]
         await asyncio.to_thread(_remove, org_id, gone)
+        if not any(source.iterdir()):
+            source.rmdir()

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 from types import SimpleNamespace
 
@@ -165,7 +166,7 @@ async def test_nothing_is_removed_while_an_environment_cannot_be_read(org, caplo
 
 
 async def test_a_deleted_sources_folder_goes_once_no_environment_holds_it(org):
-    org.write(A, B, C, age=0)
+    org.write(A, B, C)
     (org.root / _SOURCE / "openapi_source.json").write_text("{}")  # an earlier release's
     await org.record("prod", A)
     await org.record("dev", B)
@@ -176,3 +177,38 @@ async def test_a_deleted_sources_folder_goes_once_no_environment_holds_it(org):
     await builtin_folders.remove_deleted(_ORG, _SOURCE, org.planes, set())
     assert not (org.root / _SOURCE).exists()
     assert not any(org_files.org_tmp(_ORG).iterdir())
+
+
+async def test_a_deletion_keeps_the_code_another_environment_has_just_written(org, monkeypatch):
+    """Prod deletes the source; dev's save has written B and not recorded it yet."""
+    await org.record("prod", A)
+    org.write(A)
+    org.write(B, age=0)
+    (org.root / _SOURCE / "openapi_source.json").write_text("{}")  # an earlier release's
+    await org.retire("prod")
+    await builtin_folders.remove_deleted(_ORG, _SOURCE, org.planes, set())
+    assert org.held() == {B}
+    await org.record("dev", B)
+    monkeypatch.setattr(builtin_folders, "KEPT_FOR_S", -1.0)
+    await org.build()
+    assert org.held() == {B}
+
+
+@pytest.mark.parametrize("whole", [False, True])
+async def test_a_build_goes_on_past_a_folder_another_process_removed(org, monkeypatch, whole):
+    """It goes between this process's listing of it and its look at it: a content, or the source."""
+    await org.record("prod", A)
+    org.write(A, B)
+    listed = builtin_folders._contents
+
+    def _then_gone(source):
+        if whole:
+            shutil.rmtree(source)
+            return listed(source)
+        found = listed(source)
+        shutil.rmtree(source / B)
+        return found
+
+    monkeypatch.setattr(builtin_folders, "_contents", _then_gone)
+    await org.build()
+    assert whole or org.held() == {A}

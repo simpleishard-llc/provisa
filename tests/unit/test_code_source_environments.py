@@ -31,6 +31,7 @@ from provisa.cache.store import RedisCacheStore
 from provisa.codesource import attach, pgwire_sidecar
 from provisa.codesource import source as code_source
 from provisa.codesource.worker import pool
+from provisa.compiler.naming import org_prefixed_catalog
 from provisa.core import org_files
 from provisa.core.models import GraphQLRemoteConfig
 from provisa.core.request_context import active_env, serving
@@ -45,6 +46,11 @@ pytestmark = pytest.mark.unit
 
 _ORG = "acme"
 _SOURCE = "orders-api"
+
+
+def _catalog(env: str) -> str:
+    """The name ``env`` reads the source under."""
+    return org_prefixed_catalog(_ORG, "orders_api", default_org="default", env=env)
 
 
 class _Api:
@@ -131,7 +137,7 @@ class _Deployment:
             column = {"column_name": "id", "native_filter_type": None, "gql_selection": None}
             self.state.environments[env] = SimpleNamespace(
                 source_types={_SOURCE: "openapi"},
-                source_catalogs={_SOURCE: f"org_{_ORG}_{env}__orders_api"},
+                source_catalogs={_SOURCE: _catalog(env)},
                 runtime_sources={_SOURCE: row},
                 federation_engine=SimpleNamespace(
                     engine=self.engine,

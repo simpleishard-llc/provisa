@@ -709,11 +709,21 @@ def stop_sidecar(org_id: str, source_id: str) -> None:
 
 
 def stop_environment(org_id: str, env: str) -> None:
-    """Stop every sidecar of ``org_id``'s environment ``env``: it is retired."""
+    """Stop every sidecar of ``org_id``'s environment ``env``: it is retired. An engine that
+    cannot be reached to drop its catalog of one is logged by name, and the others are stopped."""
     with _lock:
         keys = [key for key in _sidecars if key[:2] == (org_id, env)]
     for key in keys:
-        _let_go(key, None)
+        try:
+            _let_go(key, None)
+        except Exception:  # noqa: BLE001 -- REQ-1542: the environment's schemas are dropped by now,
+            # so its retirement goes on to its end, whatever an engine answers: half retired, it
+            # would keep a registry row over no schemas. No statement reads what the engine kept,
+            # and one of an environment made again by this name attaches anew.
+            log.exception(
+                "org %r, environment %r: the engine's catalog of code source %r was not dropped",
+                *key,
+            )
 
 
 def stop_all_sidecars() -> None:

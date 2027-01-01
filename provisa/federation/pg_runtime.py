@@ -48,7 +48,9 @@ from provisa.core.sync_pool import POOL_IDLE_S
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
     connection_mark,
+    connection_marked,
     is_prods,
+    mark_at,
     refuse_moved_on,
 )
 from provisa.federation.execution_auth import kept_write, write_held
@@ -916,11 +918,6 @@ def _view_turn(schema: str, view: str) -> str:
     return f"provisa.live_view/{schema}.{view}"
 
 
-def _connection_marked(held: str) -> str:
-    """The connection's part of a server's mark, without where its server listens."""
-    return held.partition("@")[0]
-
-
 def _drop_server(cur: Any, server: str) -> None:
     """Drop the foreign server ``server`` and everything over it, waiting at most
     :data:`_DROP_WAIT` for the statements reading through it."""
@@ -1178,14 +1175,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         another source's. It is pointed here once in each process, not each time two that run
         together find each other's."""
         server, mark = details["server"], connection_mark(source)
-        at = f"@{details['endpoint']}" if "endpoint" in details else ""
+        marked = mark_at(mark, details.get("endpoint"))
         made = self._servers.setdefault((source.id, source.catalog), {})
         rows = pg_fdw_fetch_size()  # a refused value stops the attach before any change
         # REQ-1895: a server this process drops or points on is not moved under a governed write.
         with self._attach_gate.write(), _advisory_lock(cur, f"provisa.foreign_server/{server}"):
             refuse_moved_on(source.id)
             there, held = self._server_mark(cur, server)
-            ours = held is not None and _connection_marked(held) == mark
+            ours = held is not None and connection_marked(held) == mark
             if there and not ours:
                 if is_prods(source.catalog):
                     raise AttachedElsewhere(source.id)
@@ -1195,12 +1192,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             self._hold_fetch_size(cur, server, rows)
             if "analyze_sampling" in details:  # REQ-2488: a type that refuses TABLESAMPLE
                 self._hold_analyze_sampling(cur, server, details["analyze_sampling"])
-            if ours and held != mark + at and server not in made:
+            if ours and held != marked and server not in made:
                 host, _, port = details["endpoint"].rpartition(":")
                 cur.execute(move_server_ddl(server, host, port))
                 held = None
             if held is None or not ours:
-                cur.execute(comment_on_server_ddl(server, mark + at))
+                cur.execute(comment_on_server_ddl(server, marked))
             made[server] = mark
 
     @contextlib.contextmanager
@@ -1270,7 +1267,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             for server, mark in self._servers.get(key, {}).items():
                 with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
                     there, held = self._server_mark(cur, server)
-                    if there and held is not None and _connection_marked(held) == mark:
+                    if there and held is not None and connection_marked(held) == mark:
                         _drop_server(cur, server)
                     elif there:
                         made_again = True
