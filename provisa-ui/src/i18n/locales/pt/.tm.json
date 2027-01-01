@@ -11081,7 +11081,6 @@
   "pt/sqlCanvasTableCard.json::sqlCanvasTableCard.toggleColumn": "Toggle selection of column {{columnName}}",
   "pt/sqlCanvasTableCard.json::sqlCanvasTableCard.unjoined": "{{tables}} isn't joined to the other tables",
   "pt/sqlConvert.json::sqlConvert.converting": "Converting the statement…",
-  "pt/sqlConvert.json::sqlConvert.createRelationship_many": "Create {{count}} relationships",
   "pt/sqlConvert.json::sqlConvert.createRelationship_one": "Create relationship",
   "pt/sqlConvert.json::sqlConvert.createRelationship_other": "Create {{count}} relationships",
   "pt/sqlConvert.json::sqlConvert.createStep": "Relationship {{step}} of {{total}}",
