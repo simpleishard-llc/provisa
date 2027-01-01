@@ -1195,8 +1195,8 @@ def _locked(boot: WorkerBoot, table: str) -> Iterator[Any]:
     engine.dispose()
 
 
-def _until(holds: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 20
+def _until(holds: Callable[[], bool], within_s: float = 20) -> None:
+    deadline = time.monotonic() + within_s
     while not holds():
         assert time.monotonic() < deadline
         time.sleep(0.05)
