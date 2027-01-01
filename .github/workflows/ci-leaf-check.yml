@@ -857,10 +857,11 @@ jobs:
           grep -q 'after a failure -- did not run' got/plain/leaf-plain-1of2/not-executed.txt
           # The sampler wrote samples: a load line, memory, and processes by name -- the second
           # sample (the case sleeps 45s) by their CPU over the interval since the first.
-          grep -q 'load: ' got/samples/samples.txt
-          grep -q 'memory: ' got/samples/samples.txt
-          grep -q 'by cpu (last interval):' got/samples/samples.txt
-          grep -qE '^ +[0-9]+ +[0-9.]+% cpu +[0-9?]+ MiB ' got/samples/samples.txt
+          # In sampler/, since the artifact also holds the sampler's own logs beside it.
+          grep -q 'load: ' got/samples/sampler/samples.txt
+          grep -q 'memory: ' got/samples/sampler/samples.txt
+          grep -q 'by cpu (last interval):' got/samples/sampler/samples.txt
+          grep -qE '^ +[0-9]+ +[0-9.]+% cpu +[0-9?]+ MiB ' got/samples/sampler/samples.txt
           # The lane that failed still prepared, started, ran its on-failure and after scripts,
           # and uploaded.
           grep -qx 'started' got/fails/leaf-fails/run.txt
