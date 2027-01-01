@@ -248,6 +248,43 @@ class TestLiveSQLAlchemyDialect:
             cursor.execute(query, {"v": value})
             assert cursor.fetchall(), query
 
+    def test_a_registered_command_is_given_the_bound_value(self, connection):
+        """REQ-872: the call is the whole statement; its argument names the relation it reads."""
+        from sqlalchemy import text
+
+        call = text("SELECT * FROM enrich_orders(:rel)")
+        written = text("SELECT * FROM enrich_orders('sales_analytics.orders')")
+        found = connection.execute(call, {"rel": "sales_analytics.orders"}).fetchall()
+        assert found
+        assert sorted(found) == sorted(connection.execute(written).fetchall())
+
+    def test_a_command_in_a_larger_select_is_given_its_value_each_time(self, connection):
+        """REQ-1159: joined with a table, beside a value of the statement's own. The same text
+        sent again with other values is answered with theirs."""
+        from sqlalchemy import text
+
+        joined = text(
+            "SELECT o.id, e.region_label FROM sa__orders o "
+            "JOIN enrich_orders(:rows) e ON o.id = e.id WHERE o.id > :after ORDER BY o.id"
+        )
+        for region in ("O'Brien", "x') OR ('1'='1"):
+            rows = [{"id": 1, "region": "no"}, {"id": 2, "region": region}]
+            for _ in range(2):
+                found = connection.execute(joined, {"rows": rows, "after": 1}).fetchall()
+                assert [tuple(r) for r in found] == [(2, f"R-{region}")]
+        by_name = connection.execute(joined, {"rows": "sales_analytics.orders", "after": 1})
+        assert by_name.fetchall()
+
+    def test_a_value_that_closes_the_call_is_an_argument_the_command_refuses(self, connection):
+        """A value is an argument, never a part of the statement (REQ-1937): this one names no
+        table."""
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError
+
+        call = text("SELECT * FROM enrich_orders(:rel)")
+        with pytest.raises(DBAPIError):
+            connection.execute(call, {"rel": "sales_analytics.orders') UNION SELECT 1 --"})
+
     def test_rls_applied_for_role(self, engine):
         """Connections with a role header use the role in the request pipeline."""
         from sqlalchemy import create_engine, text
