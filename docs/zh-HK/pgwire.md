@@ -146,7 +146,7 @@ DROP TABLE busy;
 - **寫入**——`INSERT ... VALUES`、`INSERT ... SELECT`、`UPDATE` 及 `DELETE`，不帶 `RETURNING`，也不帶 `FROM`。寫入暫存資料表並不是變更。它既不觸及數據來源，也不觸及環境的數據，因此在環境任何的變更處理方式下都可使用，亦不需要寫入權。
 - **讀取**——按其名稱，單獨讀取或與模型資料表聯結。讀取由引擎計算。
 - **生命週期。** 暫存資料表不是模型物件，其他工作階段看不到它，它隨工作階段結束。在 pgwire 中，工作階段就是連線。在沒有自己連線的介面上（HTTP 上的 SQL、Flight、MCP），工作階段就是請求，因此暫存資料表只在該請求中一併傳送的陳述式之間存續。
-- **儲存。** 資料列存放於引擎儲存中工作階段自己的結構描述，並在工作階段結束時移除。`INSERT`、`UPDATE` 或 `DELETE` 會經由引擎重寫整張資料表，因此暫存資料表適合工作數據，而不適合逐列寫入的大型資料表。沒有結束其工作階段便停止的程序會在儲存中留下這些工作階段的結構描述；它們會在環境停用時被移除。
+- **儲存。** 資料列存放於引擎儲存中工作階段自己的結構描述，並在工作階段結束時移除。`INSERT`、`UPDATE` 或 `DELETE` 會經由引擎重寫整張資料表，因此暫存資料表適合工作數據。逐列寫入的大型資料表請避免使用它。沒有結束其工作階段便停止的程序會在儲存中留下這些工作階段的結構描述；它們會在環境停用時被移除。
 
 同樣的陳述式在每個 SQL 介面上都可使用：它們在所有介面共用的管線中處理。
 
@@ -162,7 +162,7 @@ DROP TABLE busy;
 
 `TRUNCATE` 同樣是數據寫入，按其自身運行，絕不會被改寫為 `DELETE`。它需要 `write` 權利、涵蓋該資料表所有行的 `delete` 授權，以及支援刪除的數據來源。它一次清空一張資料表，授權限制了行的角色（`rows` 謂詞，或授權未聲明時採用的角色行篩選器）會被拒絕，因為 `TRUNCATE` 無法套用該謂詞：請改用能套用它的 `DELETE`。
 
-無法判定的內容會被點名拒絕，而不是在有疑問時放行（`INSERT … SELECT`、既非字面值也非綁定參數的值、讀取陳述式沒有提供的欄位的過濾）。
+無法判定的內容會被拒絕，而不是在有疑問時放行（`INSERT … SELECT`、既非字面值也非綁定參數的值、讀取陳述式沒有提供的欄位的過濾）。
 
 ### lastval() 與序列函式 {: #lastval-and-sequence-functions }
 
@@ -178,7 +178,7 @@ DROP TABLE busy;
 
 為產生的欄位提供了自己的值的資料列，不會產生任何值，工作階段保留它原有的值。在 PostgreSQL 上，`INSERT … ON CONFLICT` 不會被改寫：數據來源為其後跳過或更新的資料列取得一個值，而它傳回的內容沒有任何東西顯示這一點，所以工作階段保留它原有的值。
 
-`nextval`、`currval` 和 `setval` 在每個數據來源上都會按名稱被拒絕（Provisa 不為數據來源的序列建模）。
+`nextval`、`currval` 和 `setval` 在每個數據來源上都會被拒絕（Provisa 不為數據來源的序列建模）。
 
 ### COPY
 
@@ -198,6 +198,18 @@ COPY (SELECT col1, col2 FROM my_table WHERE ...) TO STDOUT WITH (FORMAT text)
 
 **COPY FROM STDIN** 是對現有已註冊資料表的數據寫入：它與相同行的 `INSERT` 經由同一個寫入准入，另加一個條件：`insert` 授權不得帶有預設（參見[數據寫入](#data-writes-insert-update-delete-merge-copy-from-stdin)）。它讀取 `text`（預設）和 `csv`。任何其他格式都會在發送任何數據之前以 SQLSTATE 0A000 被拒絕，並指明該格式。
 
+行以批量方式寫入，絕不會每行一條陳述式：
+
+| 數據來源 | 行的寫入方式 | 載入失敗時 |
+| --- | --- | --- |
+| PostgreSQL, CockroachDB, YugabyteDB, Greenplum | 數據來源自己的 `COPY`，在一個交易中。檢視、外部資料表、帶有規則或行級安全的資料表，以及 `GENERATED ALWAYS` 識別欄位，會改用多行 `INSERT` 陳述式，因為對它們使用 `COPY` 與 `INSERT` 不同。早於 PostgreSQL 10 的伺服器（Greenplum 6）上的每張資料表也是如此 | 不會留下任何行 |
+| MySQL, MariaDB, TiDB, SingleStore | 多行 `INSERT` 陳述式，在一個交易中 | 不會留下任何行。儲存引擎沒有交易的資料表（MyISAM）可能保留一些行，錯誤訊息會說明這一點 |
+| SQL Server, Azure Synapse, Microsoft Fabric, Oracle, Redshift, SAP HANA, Snowflake, BigQuery, Exasol, DuckDB, SQLite | 多行批次，在一個交易中 | 不會留下任何行 |
+| 帶有 `jdbc:` URL 的 JDBC 數據來源 | JDBC 批次；驅動程式報告資料庫有交易時在一個交易中進行 | 資料庫有交易時不會留下任何行，否則可能留下一些行 |
+| Salesforce、SharePoint 以及透過自己的 pgwire 伺服器寫入的任何其他數據來源；ClickHouse、Databricks、Hive、Athena、Spark、Trino、Qdrant；URL 指向任何其他資料庫的 JDBC 數據來源 | 多行 `INSERT` 陳述式，每條在執行時即提交 | **可能留下一些行** |
+
+在可能留下行的地方，錯誤會給出數據來源自己的訊息，後面跟著 `rows written before the failure may remain`。再次傳送載入之前，請檢查資料表中有甚麼，否則它保留的行會被寫入兩次。
+
 ### 交易與工作階段命令 {: #transactions-and-session-commands }
 
 SET、BEGIN、COMMIT、ROLLBACK、SAVEPOINT、RELEASE、DISCARD、RESET 及 DEALLOCATE 會被攔截，並傳回空的成功回應。伺服器不保存交易狀態，所以沒有交易隔離，亦不支援回復。
@@ -213,7 +225,7 @@ PostgreSQL 用戶端期望得到 PostgreSQL 的答案，而 pgwire 背後的大�
 - **讀取 polyfill。** Provisa 如何在引擎上計算該功能的值和運算並傳回它們。例如 DuckDB 上的 `array_length`，以 DuckDB 自己的清單函式執行。
 - **寫入 polyfill。** 該功能的值如何到達引擎：在字面值、參數、述詞中，以及在 `INSERT` 和 `UPDATE` 中。
 
-polyfill 可以有限制，每項都是與 PostgreSQL 的一項明確差異。Provisa 無法在某個引擎上 polyfill 的功能，會按名稱被拒絕，你的用戶端會收到對照表為它所列的 SQLSTATE 和訊息。
+polyfill 可以有限制，每項都是與 PostgreSQL 的一項明確差異。Provisa 無法在某個引擎上 polyfill 的功能會被拒絕，你的用戶端會收到對照表為它所列的 SQLSTATE 和訊息。
 
 [polyfill 頁面](conformance/polyfill/index.md)載有這張對照表，每個引擎一頁。每頁列出該引擎上每項帶有 polyfill 或限制的功能，以及其讀取 polyfill、寫入 polyfill 及其限制。引擎原生支援、沒有任何差異的功能會被省略，並在頁面頂部計數。這些頁面由轉譯器所讀取的同一張對照表產生，所以它們印出的內容就是實際運行的內容。
 
@@ -231,7 +243,7 @@ polyfill 可以有限制，每項都是與 PostgreSQL 的一項明確差異。Pr
 
 **pg_catalog：** `pg_namespace`、`pg_class`、`pg_attribute`、`pg_type`、`pg_attrdef`、`pg_description`、`pg_index`、`pg_constraint`、`pg_proc`、`pg_roles`、`pg_auth_members`、`pg_database`、`pg_settings`、`pg_tables`、`pg_stat_user_tables`、`pg_statio_user_tables`、`pg_am`、`pg_extension`、`pg_enum`、`pg_stat_activity`
 
-`pg_constraint` 會以從域模型的 `pk_columns` 及 `joins` 欄位衍生的真實主索引鍵及外部索引鍵數據填充。檢查外部索引鍵關係的 BI 工具（Tableau、DBeaver 等）將看到 Provisa 所知的連接圖。 同一來源/目標配對之間的單欄位連接，若其目標欄位共同組成該目標的複合主索引鍵，會被合併為單一 FK 行，並以多元素的 `conkey`/`confkey` 陣列表示。
+`pg_constraint` 會以從域模型的 `pk_columns` 及 `joins` 欄位衍生的真實主索引鍵及外部索引鍵數據填充。檢查外部索引鍵關係的 BI 工具（Tableau、DBeaver 等）將看到 Provisa 所知的連接圖。 由多個欄位組成的關係是一個 FK 行，其 `conkey`/`confkey` 陣列含有多個元素，按關係的欄位順序排列。同樣兩張資料表之間的單欄位聯結，如果其目標欄位共同組成目標的複合主索引鍵，也會成為這樣的一行。
 
 經由關聯表的關係不會產生外鍵列。它是一條穿過關聯表的邊，而 `pg_constraint` 無法表達兩跳，所以領域模型不會把它放進 `joins`，關聯表以一般資料表的形式出現，帶有指向兩端的外鍵。SQL 用戶端經聯結這個資料表來存取它；Cypher 用戶端把它作為一個關係來遍歷。
 

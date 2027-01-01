@@ -71,7 +71,6 @@
         <h3 id="q2">2. What happens when a compiled plan uses a construct the target engine lacks?</h3>
         <p>It is refused at compile time, never sent to fail. Clients speak Provisa's supported languages (SQL, GraphQL, Cypher), and every request compiles to one IR. The IR decomposes each request into a set of CTEs (effectively subroutines) and a final simple query; the translator chooses how each CTE executes on each engine. Functions an engine lacks are replaced by inline macros from a per-dialect polyfill library.</p>
         <p>What an engine cannot express, even with a polyfill, is refused by name at compile time, saying which function and which engine. Which functions each engine serves, and which it refuses, is published per engine on the <a href="/docs/conformance/pgwire/">conformance pages</a>.</p>
-        <p>Provisa publishes benchmarks for a wide range of workloads across all supported engines, and ships the same benchmarking tool to customers as a sizing tool.</p>
         <h3 id="q3">3. How is cross-engine semantic equivalence verified (nulls, decimals, collation, time zones)?</h3>
         <p>Each supported engine is tested against PostgreSQL's own answers, for every protocol suite and every function, in CI. The results are published per engine on the <a href="/docs/conformance/overview/">conformance pages</a>: what matches exactly, what is equivalent under a stated rule, what is refused by name, and every known difference with its workaround. The polyfill list is documented.</p>
         <h3 id="q4">4. How are long-running jobs handled: retries, partial failure, checkpointing, and cancellation?</h3>
@@ -126,7 +125,7 @@
           <li>Inlining small, frequently used tables into the query, so a cross-source join becomes a single-source one.</li>
         </ul>
         <h3 id="q15">15. What is the compile overhead per query for interactive workloads?</h3>
-        <p>Overhead scales with query complexity and with the number of governance features applied: under 5 ms for minimal queries and under 50 ms for larger ones. Compiled plans are cached, keyed on the query's shape, the caller's role and identity, and the model version, so a plan compiled for one caller is never served to another. Results by workload are in the published benchmarks.</p>
+        <p>Overhead scales with query complexity and with the number of governance features applied: under 5 ms for minimal queries and under 50 ms for larger ones. Compiled plans are cached, keyed on the query's shape, the caller's role and identity, and the model version, so a plan compiled for one caller is never served to another.</p>
 
         <h2 id="streaming">Streaming</h2>
         <h3 id="q16">16. Is there a streaming execution model, or is Kafka only used for change notification? Where does Provisa stop and Flink begin?</h3>
@@ -159,12 +158,13 @@
         </svg>
         <span class="brand-word">Provisa</span>
       </div>
-      <p class="footer-note">Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, on-prem, in the cloud, or spanning both under one model. Federation, metrics, ontology and governance come from that model. Nothing to keep in sync. Business Source License 1.1. Non-production use (including evaluation) is free forever, for any size organization. Production use is also free for organizations that, together with their affiliates, have under 100 employees and contractors and under $1M in annual revenue, budget, or expenditures; others need a <a href="mailto:license@provisa.dev">commercial license</a> for production use.</p>
+      <p class="footer-note">Provisa is a vendor-neutral, AI-native data fabric, built for mixed workloads (operational and analytical, reads and writes). Federation, metrics, ontology and governance come from one model. Nothing to keep in sync. Business Source License 1.1. Non-production use (including evaluation) is free forever, for any size organization. Production use is also free for organizations that, together with their affiliates, have under 100 employees and contractors and under $1M in annual revenue, budget, or expenditures; others need a <a href="mailto:license@provisa.dev">commercial license</a> for production use.</p>
       <nav class="footer-links" aria-label="Footer">
         <a href="/why/one-model">One model</a>
         <a href="/why/interfaces">Interfaces</a>
         <a href="/why/governance">Governance</a>
         <a href="/why/sources">Sources</a>
+        <a href="/why/engines">Engines</a>
         <a href="/why/materialized-views">Materialized views</a>
         <a href="/why/catalog">Catalog</a>
         <a href="/why/no-lock-in">No lock-in</a>

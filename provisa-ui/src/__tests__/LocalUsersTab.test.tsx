@@ -17,6 +17,9 @@ import type { LocalUser, UserAssignment } from "../api/admin";
 import { untilEndOf } from "../lib/grantUntil";
 import { LIST_COLUMN_CAP_PX } from "../components/list/listCellLimits";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const t = i18n.getFixedT("en");
 
 const createSpy = vi.fn(async () => ({ id: "u2" }));

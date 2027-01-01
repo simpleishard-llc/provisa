@@ -13,7 +13,8 @@ Requirements:
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+import sys
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -95,6 +96,7 @@ class TestDatabricksTlsKwargs:  # REQ-1076
 class TestMssqlLoginTimeout:  # REQ-1077
     async def _connect_capture_timeout(self, monkeypatch, env_value):
         """Drive the driver's connect() with pyodbc mocked; return the login timeout it passed."""
+        import provisa.executor.drivers.zoned  # noqa: F401  (not first beside the stand-in)
         from provisa.executor.drivers.mssql_warehouse import MssqlWarehouseDriver
 
         if env_value is None:
@@ -105,7 +107,8 @@ class TestMssqlLoginTimeout:  # REQ-1077
         driver = MssqlWarehouseDriver()
         monkeypatch.setattr(driver, "_token", lambda: "fake-token")
         fake_pyodbc = MagicMock()
-        with patch.dict("sys.modules", {"pyodbc": fake_pyodbc}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "pyodbc", fake_pyodbc)
             await driver.connect("host", 1433, "db", "user", "pw")
         return fake_pyodbc.connect.call_args.kwargs["timeout"]
 

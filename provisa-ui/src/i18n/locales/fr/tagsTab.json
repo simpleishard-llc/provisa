@@ -45,6 +45,8 @@
     "policy_hidden": "Masqué",
     "policy_optional": "Facultatif",
     "policy_required": "Obligatoire",
+    "sensitiveLabel": "Données sensibles",
+    "sensitiveDesc": "Une colonne portant ce tag est une colonne sensible. Modifier la façon dont elle est masquée exige le droit sensitive_data. Activer ou désactiver cette option exige ce droit dans tous les domaines.",
     "requiredLabel": "Obligatoire",
     "requiredDesc": "Tout objet des types indiqués dans « S'applique à » doit porter ce tag. Un objet sans ce tag apparaît comme manquant dans le rapport des tags.",
     "createButton": "Créer le tag",

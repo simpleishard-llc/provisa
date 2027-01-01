@@ -72,6 +72,7 @@ from provisa.core.repositories import (
 if TYPE_CHECKING:
     from provisa.compiler.rls_validate import RuleNaming
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
 
 log = logging.getLogger(__name__)
 
@@ -362,9 +363,7 @@ def views_as_tables(raw: dict) -> dict:
             from provisa.mv.bitemporal import with_read_columns
 
             entry["columns"] = with_read_columns(
-                entry["columns"],
-                list(entry["business_key"]),
-                entry.get("recorded_time"),
+                entry["columns"], entry.get("valid_time"), entry.get("recorded_time")
             )
         tables.append(entry)
     return raw
@@ -1319,10 +1318,33 @@ def _expand_view_metrics(config: ProvisaConfig) -> None:  # REQ-1318
             )
         elif tbl.view_sql is not None:
             tbl.view_sql, _ = expand_metric_calls_in_sql(tbl.view_sql, metric_registry)
+            _refuse_graph_table(tbl.table_name, tbl.view_sql)
             if pivot.mentions(tbl.view_sql):  # REQ-2474
                 tbl.view_sql = pivot.plain_definition(
                     tbl.view_sql, [_registry_row(t) for t in config.tables]
                 )
+
+
+def _refuse_graph_table(view: str, sql: str) -> None:  # REQ-2515
+    """A GRAPH_TABLE is read over the graph of the whole model, which is not built when a config is
+    read: a view declared here holds its joins, and one saved in the admin has them written out."""
+    from sqlglot.errors import SqlglotError
+
+    from provisa.compiler.view_expand import parsed_view
+    from provisa.transpiler.graph_table import GraphTableRefused
+    from provisa.transpiler.sqlglot_nodes import GraphTable
+
+    if "graph_table" not in sql.lower():
+        return
+    try:
+        held = parsed_view(sql).find(GraphTable)
+    except SqlglotError:
+        return  # a definition not read is answered where it is, as it was
+    if held is not None:
+        raise GraphTableRefused(
+            f"the view {view!r} declared in a config holds one; write its joins there, or save "
+            "the view in the admin, which writes them"
+        )
 
 
 def _registry_row(table: Table) -> dict[str, Any]:
@@ -2448,6 +2470,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     defer_unregistered: bool,
     replace: bool = False,
     recorded: dict[str, dict],
+    contract_right: "ContractRight | None" = None,
 ) -> list[str]:
     """Add and update, through the model store, everything the config declares, within the
     caller's transaction. Nothing the config does not declare is removed; ``replace`` (a demo
@@ -2457,6 +2480,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     ``recorded``: the built-in sources' mappings with their code recorded
     (:func:`_record_builtin_code`), stored in place of their mappings as declared.
 
+    ``contract_right`` is asked for every freshness contract the store did not hold (REQ-858).
+
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
     _refuse_placed_outside_one_domain(config)
@@ -2465,6 +2490,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     from provisa.api.admin._metric_compile import MetricCheck
 
     compiled = None if defer_unregistered else await MetricCheck.begin(conn)
+    contracts = await function_repo.freshness_contracts(conn)
 
     # REQ-1591: a term's domains are derived by joining its refs to registered_tables, so the
     # snapshot step 11's sweep needs is taken here — before the column replace in _upsert_tables
@@ -2549,6 +2575,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
 
     _validate_profilers(config)  # REQ-1934
     _validate_probe_type(config)
+    _validate_freshness_commands(config)
     _validate_watermark_columns(config)
     _validate_seeded_sources(config)
     _validate_control_plane_sources(config)
@@ -2556,7 +2583,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_table_arguments(config)
     _validate_read_names(config)  # REQ-1986
     _validate_row_materialize(config)
-    _validate_file_globs(config)
+    _validate_file_globs(config, await _stored_glob_sources(conn, config))
     _validate_delta(config)
     _validate_role_ttl(config)
     _validate_triggers(config)
@@ -2564,6 +2591,10 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_replicate(config)
     _validate_landing_ttl(config)
     failed_feeds = await _check_change_feeds(config)
+    from provisa.mv import source_rules
+
+    # REQ-1922: a demo rebuild makes its views anew, so none of their columns was there before.
+    rules_before = source_rules.Stored() if replace else await source_rules.stored_rules(conn)
     await _upsert_tables(conn, engine, config, openapi_specs, replace=replace)
     # REQ-1986 (amended 2026-12-08): a parameterized table with no read declared has its read
     # derived, named as the table as registered, and registered with the config's own commands.
@@ -2571,8 +2602,11 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     await _load_after_tables(
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
+    # REQ-1922: once the tags and column rules its sources are masked by are in place.
+    await source_rules.copy_source_rules(conn, rules_before, declared=config.tables)
     if compiled is not None:
         await compiled.require(conn, saved={m.name for m in config.metrics})
+    await function_repo.ask_for_freshness_contracts(conn, contracts, contract_right)
     return failed_feeds
 
 
@@ -2803,6 +2837,36 @@ def _validate_probe_type(config) -> None:  # REQ-982
             raise ValueError(f"Table {table.table_name!r}: {exc}") from exc
 
 
+def _validate_freshness_commands(config) -> None:  # REQ-858
+    """A table judged by a command names a registered one that declares the freshness contract, and
+    a contract names a role that exists: refused at load by name, never asked to fail."""
+    from provisa.core.change_signal import resolve  # noqa: PLC0415
+    from provisa.core.freshness_contract import refusal  # noqa: PLC0415
+
+    roles = {r.id for r in config.roles} | set(SYSTEM_ROLE_IDS)
+    declared = [*config.functions, *config.webhooks]
+    for command in declared:
+        contract = command.freshness_contract
+        if contract is not None and contract.role not in roles:
+            raise ValueError(
+                f"command {command.name!r}: its freshness contract names unknown role "
+                f"{contract.role!r}"
+            )
+    commands = {c.name: {"freshness_contract": c.freshness_contract} for c in declared}
+    signals = {s.id: s.change_signal for s in config.sources}
+    for table in config.tables:
+        refused = refusal(
+            named=f"table {table.table_name!r}",
+            probe_type=table.probe_type,
+            freshness_command=table.freshness_command,
+            is_view=table.view_sql is not None or table.view_metrics is not None,
+            change_signal=resolve(table.change_signal, signals.get(table.source_id)),
+            commands=commands,
+        )
+        if refused is not None:
+            raise ValueError(refused)
+
+
 def _validate_role_ttl(config) -> None:  # REQ-1907
     """Every role a table's role_ttl names must be a declared (or system) role — a TTL for a role
     that does not exist is an operator typo, never silently ignored."""
@@ -3019,33 +3083,57 @@ def _validate_delta(config) -> None:  # REQ-874
             )
 
 
-def _validate_file_globs(config) -> None:  # REQ-788
+async def _stored_glob_sources(conn: "Connection", config) -> dict[str, dict]:  # REQ-788
+    """The stored sources, by id, of the config's tables whose source it does not declare: a
+    config may add a table to a source registered before it."""
+    declared = {s.id for s in config.sources}
+    wanted = {t.source_id for t in config.tables} - declared
+    return await source_repo.get_many(conn, sorted(wanted)) if wanted else {}
+
+
+def _validate_file_globs(config, stored_sources: dict[str, dict]) -> None:  # REQ-788
     """A files table that declares ``file_glob`` is one logical table over the files the glob
     matches under its source's path: they must share a column set, else ``schema.file_columns_differ``
     by name. A glob that matches nothing is a configuration error. The source must be a files
-    source (the only kind the glob read is defined for)."""
-    from provisa.file_source.files_glob import columns_of_file, matched_files, validate_glob_table
+    source (the only kind the glob read is defined for): one the config declares, else one of
+    ``stored_sources`` (:func:`_stored_glob_sources`). One that declares none is a file of its
+    source, reached through no link that leads out of it."""
+    from provisa.core import org_files
+    from provisa.core.secrets import resolve_secrets
+    from provisa.file_source.files_glob import (
+        columns_of_file,
+        matched_files,
+        require_table_inside,
+        validate_glob_table,
+    )
 
-    sources_by_id = {s.id: s for s in config.sources}
+    sources_by_id = {s.id: (s.type.value, s.path, s) for s in config.sources}
+    for row in stored_sources.values():
+        sources_by_id[row["id"]] = (row["type"], row["path"], row)
     for table in config.tables:
         glob = getattr(table, "file_glob", None)
         if not glob:
+            # A table that names no source is caught by the registration check.
+            src_type, path, _ = sources_by_id.get(table.source_id, (None, None, None))
+            if src_type == "files" and path:
+                at = org_files.resolve_path(resolve_secrets(path))
+                require_table_inside(at, table.table_name, None)
             continue
-        source = sources_by_id.get(table.source_id)
-        if source is None:
-            continue  # a table naming no declared source is caught by the FK/registration check
-        src_type = getattr(getattr(source, "type", None), "value", None)
+        if table.source_id not in sources_by_id:
+            raise ValueError(
+                f"table {table.table_name!r}: its source {table.source_id!r} is neither declared "
+                "in this config nor registered, so its file_glob has no files to match"
+            )
+        src_type, path, source = sources_by_id[table.source_id]
         if src_type not in ("files", "csv", "parquet"):
             raise ValueError(
                 f"table {table.table_name!r}: file_glob is defined only for a files source, "
                 f"not {src_type!r}"
             )
-        from provisa.core.secrets import resolve_secrets
-
         from provisa.file_source.cloud_drive import drive_storage_options
 
         options = drive_storage_options(source)  # REQ-2280: a onedrive:// or gdrive:// sign-in
-        files = matched_files(resolve_secrets(source.path or ""), glob, options)
+        files = matched_files(org_files.resolve_path(resolve_secrets(path or "")), glob, options)
         validate_glob_table(
             glob, files, lambda path: columns_of_file(path, storage_options=options)
         )
@@ -3231,10 +3319,12 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
         entity_column_rules,
         entity_exclusions,
         entity_groundings,
+        entity_held_decisions,
     )
 
     for entity_table in (
         entity_exclusions,
+        entity_held_decisions,
         entity_column_rules,
         entity_groundings,
         entities,  # its aliases go with it (ON DELETE CASCADE)
@@ -3427,7 +3517,13 @@ async def rebuild_from_config(  # REQ-1919: DEMO ORGANISATIONS ARE THEIR CONFIG
         reset=reset,
         carried_runs=carried_runs,
         carried_scans=carried_scans,
+        contract_right=_operators_own,
     )
+
+
+def _operators_own(_command: str, _role: str) -> None:
+    """REQ-858: the right asked of the deployment's own file, read at start-up or by a demo's
+    rebuild: whoever writes it runs the deployment, and may have a command called as any role."""
 
 
 async def _apply(
@@ -3442,6 +3538,7 @@ async def _apply(
     carried_runs: Path | None = None,
     carried_scans: Path | None = None,
     naming_by: str | None = None,
+    contract_right: "ContractRight | None",
 ) -> list[str]:
     from provisa.core import model_change
     from provisa.core.org_settings import declared_naming_applied
@@ -3478,6 +3575,7 @@ async def _apply(
                         defer_unregistered=defer_unregistered,
                         replace=replace,
                         recorded=recorded,
+                        contract_right=contract_right,
                     )
                 if carried_runs is not None:
                     from provisa.profiler.carry import load_runs  # noqa: PLC0415
@@ -3505,6 +3603,7 @@ async def apply_config(  # REQ-1919, REQ-164
     engine: Any = None,
     *,
     naming_by: str | None = None,
+    contract_right: "ContractRight | None" = None,
 ) -> list[str]:
     """Apply a configuration as an explicit one-time seed: add and update, through the model
     store (its guards and versions), everything the configuration declares, and remove nothing.
@@ -3514,6 +3613,7 @@ async def apply_config(  # REQ-1919, REQ-164
     applying it to their org: the naming keys it declares are written into the org's settings, in
     the same transaction, and it is registered under the domain mode the org then has
     (``org_settings.declared_naming_applied``); None writes the model alone, under the file's mode.
+    ``contract_right`` is that person's, asked for every freshness contract the store did not hold.
     Returns the source ids whose change feed could not be reached.
     """
     _validate_destinations(config)
@@ -3525,6 +3625,7 @@ async def apply_config(  # REQ-1919, REQ-164
         label="configuration applied",
         defer_unregistered=False,
         naming_by=naming_by,
+        contract_right=contract_right,
     )
 
 
@@ -3550,6 +3651,8 @@ async def dry_run_config(  # REQ-2222
     conn: "Connection",
     engine: Any,
     check_build: Callable[["Connection"], Awaitable[None]],
+    *,
+    contract_right: "ContractRight | None" = None,
 ) -> DryRun:
     """:func:`apply_config`, in a transaction that is rolled back. Every statement runs as an
     apply's would, against the store as it is, under the apply's lock; ``check_build`` then judges
@@ -3577,7 +3680,12 @@ async def dry_run_config(  # REQ-2222
                     # each built-in source is stored as declared.
                     async with declared_naming_applied(conn, config, applied_by="dry run"):
                         failed = await _apply_in_txn(
-                            config, conn, engine, defer_unregistered=False, recorded={}
+                            config,
+                            conn,
+                            engine,
+                            defer_unregistered=False,
+                            recorded={},
+                            contract_right=contract_right,
                         )
                         await check_build(conn)
                     raise _RollBack(DryRun(model_changes(before, await store_model(conn)), failed))
@@ -3599,7 +3707,14 @@ async def seed_config(  # REQ-1919
             return False
     # The boot registers its remote sources' tables after the seed and retries the relationships
     # naming them (api.app, after _load_grpc_remote_sources_from_db).
-    await _apply(config, conn, engine, label="configuration seed", defer_unregistered=True)
+    await _apply(
+        config,
+        conn,
+        engine,
+        label="configuration seed",
+        defer_unregistered=True,
+        contract_right=_operators_own,
+    )
     return True
 
 

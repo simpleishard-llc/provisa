@@ -51,6 +51,9 @@ import {
   type ImportRun,
 } from "../api/syncing";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const mockFetch = vi.mocked(fetchSyncing);
 const mockSet = vi.mocked(setSyncing);
 const mockCheck = vi.mocked(checkEntry);
@@ -756,9 +759,7 @@ describe("SyncingTab", () => {
       trigger: "schedule",
       outcome: "ok",
       applied: [{ kind: "description", object: "wh.public.orders" }],
-      held: [
-        { kind: "owner", object: "wh.public.orders", reason_code: "no_choice", params: {} },
-      ],
+      held: [{ kind: "owner", object: "wh.public.orders", reason_code: "no_choice", params: {} }],
       error: null,
       started_at: "2026-11-22T08:00:00+00:00",
       finished_at: "2026-11-22T08:00:01+00:00",

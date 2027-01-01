@@ -431,6 +431,30 @@ async def test_metadata_declares_keys_types_and_constraints(service):
     assert constraint.get("Property") in types
 
 
+async def test_a_key_the_role_reads_masked_as_null_is_declared_nullable_and_no_key(service):
+    """REQ-2131, REQ-742: CSDL holds a key non-null, so one read as NULL is none to that role; the
+    role that reads it in clear keeps its key."""
+
+    def _orders(root: ET.Element) -> ET.Element:
+        return next(
+            e
+            for e in root.iter(f"{_EDM}EntityType")
+            if "email" in {p.get("Name") for p in e.iter(f"{_EDM}Property")}
+        )
+
+    service.pipeline.masks[(1, "clerk")]["id"] = (
+        MaskingRule(mask_type=MaskType.constant, value=None),
+        "integer",
+    )
+    clerk = _orders(await _metadata(service, "clerk"))
+    assert clerk.find(f"{_EDM}Key") is None
+    assert {p.get("Nullable") for p in clerk.iter(f"{_EDM}Property")} == {None}  # nullable
+    analyst = _orders(await _metadata(service, "analyst"))
+    assert [r.get("Name") for r in analyst.iter(f"{_EDM}PropertyRef")] == ["id"]
+    nullable = {p.get("Name"): p.get("Nullable") for p in analyst.iter(f"{_EDM}Property")}
+    assert nullable["id"] == "false"
+
+
 async def test_a_to_many_relationship_is_a_collection_with_no_constraint(service):
     root = await _metadata(service, "clerk")
     orders = next(n for n in root.iter(f"{_EDM}NavigationProperty") if n.get("Name") == "orders")

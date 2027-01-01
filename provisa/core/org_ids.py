@@ -88,3 +88,10 @@ def serves_sandbox_tier() -> bool:  # REQ-2006
     if value not in ("true", "false"):
         raise ValueError(f"PROVISA_SANDBOX_TIER must be true or false, got {value!r}")
     return value == "true"
+
+
+def runs_jobs_of(org_id: str | None) -> bool:  # REQ-2006
+    """Whether this process runs ``org_id``'s background jobs (None: the deployment's org). The
+    sandbox tier builds the deployment's org too, on an engine of its own: its replicas and their
+    builds are the deployment's API's."""
+    return not serves_sandbox_tier() or (org_id is not None and is_sandbox_tier_org(org_id))

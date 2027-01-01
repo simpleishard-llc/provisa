@@ -13,6 +13,8 @@
     "replace": "Remplacement",
     "value": "Valeur constante",
     "valuePlaceholder": "Valeur (vide pour NULL)",
+    "copied_masks": "Masques copiés de {{columns}}. Ils appartiennent désormais à la vue : son propriétaire peut les modifier.",
+    "copied_readers": "Restriction copiée de {{columns}}. Elle appartient désormais à la vue : son propriétaire peut la modifier.",
     "readsNull": "Lu comme NULL : cette colonne n'est pas du texte, un masque constant ne peut donc être que NULL.",
     "notTextConstant": "Cette colonne n'est pas du texte : un masque constant est lu comme NULL, seul NULL (vide) peut donc être enregistré.",
     "precision": "Précision",

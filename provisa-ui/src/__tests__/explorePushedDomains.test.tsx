@@ -19,6 +19,10 @@ import { useNavigate } from "react-router-dom";
 import { render } from "../test-utils/render";
 
 const ROLE = vi.hoisted(() => ({ id: "org_admin", capabilities: [] }));
+vi.mock("../api/favorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/favorites")>()),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] })),
+}));
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
     role: ROLE,

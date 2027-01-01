@@ -26,6 +26,9 @@ import type { GraphSpec } from "../../../components/provisa-graph/model";
 import type { LanesOptions } from "../../../components/provisa-graph/lanes";
 import en from "../../../i18n/locales/en/dataProductsTab.json";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 vi.mock("../../../components/OwnerResolution", () => ({ OwnerResolutionInline: () => null }));
 vi.mock("../../../components/graph3d/OntologyGraph", () => ({
   OntologySnippet: () => <div data-testid="graph-panel" />,

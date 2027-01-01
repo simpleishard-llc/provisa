@@ -20,6 +20,13 @@ vi.mock("../../../context/AuthContext", () => ({
 }));
 import { fireEvent, render, screen, within } from "../../../test-utils/render";
 vi.mock("../TableClassTerm", () => ({ TableClassTerm: () => <span>class term</span> }));
+const keepFavorite = vi.hoisted(() => vi.fn(async (label: string) => ({ label })));
+vi.mock("../../../hooks/useFavorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useFavorites")>()),
+  keepFavorite,
+  useFavorites: () => ({ favorites: [], error: "" }),
+}));
+
 import { TableReadView } from "../TableReadView";
 import type { RegisteredTable } from "../../../types/admin";
 
@@ -56,6 +63,8 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     implicitMeasures: [],
     implicitDimensions: [],
@@ -114,16 +123,24 @@ const PROFILE = {
   rowCount: 2,
 };
 
-function Harness({ initial = {} }: { initial?: Record<number, unknown> }) {
+function Harness({
+  initial = {},
+  viewsOnly = false,
+  withdrawn = false,
+}: {
+  initial?: Record<number, unknown>;
+  viewsOnly?: boolean;
+  withdrawn?: boolean;
+}) {
   const [profiles, setProfiles] = useState<Record<number, unknown>>(initial);
-  const table = makeTable({ id: 7, sourceId: "pg" });
+  const table = makeTable({ id: 7, sourceId: "pg", withdrawn });
   return (
     <TableReadView
       t={table}
       hidingOnly={false}
       dataProducts={[]}
       navigate={vi.fn()}
-      viewsOnly={false}
+      viewsOnly={viewsOnly}
       deploying={{}}
       setDeploying={vi.fn()}
       deployMsg={{}}
@@ -144,6 +161,22 @@ function Harness({ initial = {} }: { initial?: Record<number, unknown> }) {
     />
   );
 }
+
+describe("the header's star (REQ-2425)", () => {
+  it("keeps a view by its id", () => {
+    render(<Harness viewsOnly />);
+    fireEvent.click(screen.getByTestId("table-read-view-favorite"));
+    expect(keepFavorite).toHaveBeenCalledWith("orders", { kind: "view", objectId: "7" });
+  });
+
+  it.each([
+    ["on the Tables page", {}],
+    ["on a withdrawn view", { viewsOnly: true, withdrawn: true }],
+  ])("is not there %s", (_, props) => {
+    render(<Harness {...props} />);
+    expect(screen.queryByTestId("table-read-view-favorite")).toBeNull();
+  });
+});
 
 describe("the header's profile icon", () => {
   it("runs the profile and opens Quality with the profile table", () => {

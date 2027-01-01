@@ -31,12 +31,11 @@ from pathlib import Path
 
 import httpx
 import psycopg
-from psycopg import sql
 import pytest
+import yaml
+from psycopg import sql
 
 from provisa.core.demo_bundles import store_namespaces
-import yaml
-
 from tests.integration.test_region_read_in_place_e2e import _MASTER_KEY, _Stack
 
 pytestmark = [pytest.mark.integration]
@@ -116,6 +115,7 @@ def nodes(tmp_path_factory):
                 },
             )
             srv.start(timeout=600)
+            srv.await_first_builds()
             started.append(srv)
             servers[region] = srv
         yield {"stack": stack, **servers}

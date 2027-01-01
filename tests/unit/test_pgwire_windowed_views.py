@@ -17,6 +17,7 @@ window opens."""
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -116,12 +117,25 @@ def test_a_read_of_no_windowed_view_is_kept_in_an_org_that_has_one(
 
 
 @pytest.mark.parametrize("alias", ["", " AS trips"], ids=["", "under another name"])
-def test_a_read_through_a_view_of_a_windowed_view_is_never_kept(server, client, alias):
+def test_a_read_through_a_view_of_a_windowed_view_is_refused_outside_its_window(
+    server, client, alias
+):
+    """REQ-1922, REQ-2066: the view below is read from its stored rows, which no user reads outside
+    its window. Until its first build, which the first read asks for, it is refused as not built."""
     sql = f'SELECT id, zone FROM "sales"."view_nearer_trips"{alias}'
+    deadline = time.monotonic() + 60
+    while True:
+        with pytest.raises(psycopg.errors.InternalError_) as refused:
+            client.execute(sql)
+        if "has not been built yet" not in str(refused.value):
+            break
+        assert time.monotonic() < deadline, "the view below was never built"
+        time.sleep(0.2)
+    served = _state(server)["pgwire_served"]
     for _ in range(4):
-        rows, kept = _asked(server, client, sql)
-        assert [r[0] for r in rows] == [1]  # it is answered, not refused
-        assert not kept
+        with pytest.raises(psycopg.errors.InternalError_, match="only within its read window"):
+            client.execute(sql)
+    assert _state(server)["pgwire_served"] == served
 
 
 # -- what is kept, and until when ----------------------------------------------------------------

@@ -142,7 +142,7 @@ beforeEach(() => {
         },
       },
     },
-    names: { crm: { customers: { email: UNALIASED } } },
+    names: { crm: { customers: { email: { table_id: 1, ...UNALIASED } } } },
     hidden_count: 2,
   });
   graphApi.fetchStatingRelationships.mockResolvedValue({ relationships: [STAFF], hidden_count: 0 });
@@ -373,7 +373,14 @@ describe("EntitiesPage", () => {
           },
         },
       },
-      names: { crm: { customers: { email: UNALIASED, full_name: UNALIASED } } },
+      names: {
+        crm: {
+          customers: {
+            email: { table_id: 1, ...UNALIASED },
+            full_name: { table_id: 1, ...UNALIASED },
+          },
+        },
+      },
       hidden_count: 0,
     });
     openParty("references");
@@ -512,6 +519,7 @@ describe("EntitiesPage", () => {
       name_frequency_threshold: null,
       blocking_keys: null,
       block_size_limit: 1000,
+      hub_size_limit: 1000,
       canonical: [
         { table_id: 1, column_name: "full_name" },
         { table_id: 1, column_name: "email" },
@@ -612,6 +620,28 @@ describe("EntitiesPage", () => {
         blocking_keys: ["prefix:4", "first_token"],
         block_size_limit: 250,
       }),
+    );
+  });
+
+  it("shows the hub size limit and lets a steward set it (REQ-2375)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), hub_size_limit: 700 });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    openParty();
+    const panel = await screen.findByTestId("entity-detail-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-matching"));
+    const read = within(panel).getByTestId("entity-matching-party");
+    expect(read).toHaveTextContent("Merge size limit");
+    expect(read).toHaveTextContent("700");
+    await userEvent.click(screen.getByTestId("entity-edit-party"));
+    const limit = await screen.findByTestId("entity-hub-size-limit");
+    expect(limit).toHaveValue("700");
+    await userEvent.clear(limit);
+    await userEvent.type(limit, "40");
+    await userEvent.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ hub_size_limit: 40, block_size_limit: 1000 }),
     );
   });
 

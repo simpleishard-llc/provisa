@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Фонетический ключ и первое слово",
     "blockSizeLimitLabel": "Предел размера блока",
     "blockSizeLimitHelp": "Блок, в котором строк больше этого предела, никогда не сравнивается; он указывается в Context Health, чтобы его ключ можно было сузить.",
+    "hubSizeLimitLabel": "Предел размера слияния",
+    "hubSizeLimitHelp": "Строки, которые слились бы в одну запись с числом строк больше этого предела, остаются раздельными и указываются в Context Health, где стюард разрешает слияние или оставляет их раздельно.",
     "blockingKey": {
       "phonetic": "Фонетический ключ",
       "first_token": "Первое слово",
@@ -56,7 +58,7 @@
     "edit": "Изменить",
     "definitionLabel": "Определение",
     "referencesTitle": "Ссылки",
-    "refersTo": "ссылается на {{table_name}}.{{column_name}}, по связи {{relationship}}",
+    "refersTo": "ссылается на <column>{{table_name}}.{{column_name}}</column>, по связи {{relationship}}",
     "noReferences": "Ссылок пока нет.",
     "aliasesTitle": "Псевдонимы",
     "noAliases": "Псевдонимов нет.",
@@ -81,8 +83,8 @@
     "aliasListCutoffLabel": "Порог",
     "aliasListCutoffNone": "Нет",
     "aliasListMapsTo": "совпадает как",
-    "aliasListScored": "оценка по {{score}}",
-    "aliasListScoredCutoff": "оценка по {{score}}, не ниже {{cutoff}}",
+    "aliasListScored": "оценка по <column>{{score}}</column>",
+    "aliasListScoredCutoff": "оценка по <column>{{score}}</column>, не ниже {{cutoff}}",
     "addAliasList": "Добавить список псевдонимов",
     "removeAliasList": "Удалить список псевдонимов",
     "exclusionsTitle": "Исключения",
@@ -191,6 +193,7 @@
       "accepted": "Добавлено псевдонимов: {{count}}.",
       "declined": "Отклонено псевдонимов: {{count}}.",
       "empty": "Предложенных псевдонимов нет.",
+      "hidden": "Скрыто от вашей роли: {{count}}",
       "signal": {
         "match": "Оценка совпадения",
         "similarity": "Сходство имён",
@@ -257,14 +260,14 @@
     "pickNoTerm": "Нет подходящего термина? Сущности сначала нужен термин.",
     "pickCreate": "Создать термин в глоссарии",
     "pickCreateNamed": "Создать термин «{{name}}» в глоссарии",
-    "linkCount_few": "Связей: {{count}}",
-    "linkCount_many": "Связей: {{count}}",
-    "savedRequested_few": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}.",
-    "savedRequested_many": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}.",
     "goldenRelationships": "Созданные вместе с ним связи:",
     "definitionGenerated": "Сгенерировано",
     "textSource": "имена, найденные в тексте",
     "textSourceOf": "Имена, найденные в просканированном тексте, являются записями этой сущности: {{type}}.",
-    "textHandling": "Как обрабатываются имена, найденные в тексте"
+    "textHandling": "Как обрабатываются имена, найденные в тексте",
+    "linkCount_few": "Связей: {{count}}",
+    "linkCount_many": "Связей: {{count}}",
+    "savedRequested_few": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}.",
+    "savedRequested_many": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}."
   }
 }

@@ -465,7 +465,7 @@ class FederationEngine:  # REQ-840
         """Whether ``source`` asks to be read in place: ``reach: "scan"`` in its federation hints
         (REQ-1867), or a code source: in built mode its image on a remote host (REQ-2100), in dev
         mode its pgwire sidecar (REQ-2267) -- a built-in one (OpenAPI, remote GraphQL, OData)
-        included. REQ-2491 (4): a Neo4j source only by asking, its refreshed copy the default."""
+        included. REQ-2491 (4): a Neo4j or SPARQL source only by asking, else its refreshed copy."""
         from provisa.codesource.languages import served_by_code
 
         hints = getattr(source, "federation_hints", None)
@@ -843,7 +843,7 @@ def build_duckdb_engine(
     connectors, unreachable = _attachable(duckdb_engine_connectors())
     # REQ-1998 (Amended 2026-11-06, MOTHERDUCK IS A REPLICA WHERE IT CANNOT ATTACH; MOTHERDUCK
     # LANDS THROUGH ITS POSTGRES ENDPOINT): attached where MotherDuck's extension loads on this
-    # DuckDB; where it does not, its replicas land through MotherDuck's Postgres endpoint
+    # DuckDB (and is staged, where a staged directory is named); where it does not, its replicas land through MotherDuck's Postgres endpoint
     # (complete_reach gives it its land reach).
     if motherduck_extension_limit() is None:
         connectors.append(DuckDBMotherDuckConnector())
@@ -1837,7 +1837,7 @@ def _code_host_reach(engine: Any) -> tuple[frozenset[str], frozenset[str], froze
     from provisa.codesource.languages import BUILTIN_TYPES, LIVE_BY_CHOICE_TYPES
     from provisa.federation.codehost_connectors import CodeHost
 
-    # REQ-2491 (4): a type read live only by a source that asks (Neo4j) is a refreshed copy by
+    # REQ-2491 (4): a type read live only by a source that asks (Neo4j, SPARQL) is a refreshed copy by
     # default: the type is reached by its copy, its code host an opt-in reach of one source.
     hosts = {
         t: c

@@ -30,7 +30,7 @@ from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import store
 from provisa.ephemeral.classify import resolve
-from provisa.ephemeral.write import Read, _identity
+from provisa.ephemeral.write import Read, _identity, bound_as
 
 
 @dataclass(frozen=True)
@@ -110,7 +110,8 @@ async def write_labels_bound(
     keep = keep or ()
     variables = sorted({var for var, _ in clause.items} | set(keep))
     answer = await read(
-        f"{clause.prefix} RETURN {', '.join(f'{v} AS _v_{v}' for v in variables)}".strip(), params
+        f"{clause.prefix} RETURN {', '.join(f'{v} AS {bound_as(v)}' for v in variables)}".strip(),
+        params,
     )
     named = sorted({var for var, _ in clause.items})
     held = await store.held_labels(state, session)
@@ -118,14 +119,14 @@ async def write_labels_bound(
     given: list[tuple[str, str, str | None]] = []  # (node id, label, model type name)
     for row in answer:
         for var in named:
-            if row[f"_v_{var}"] is None:
+            if row[bound_as(var)] is None:
                 continue  # a null node (an OPTIONAL MATCH's) takes no label
-            node_id, read_by = _identity(row[f"_v_{var}"], label_map, graph)
+            node_id, read_by = _identity(row[bound_as(var)], label_map, graph)
             model = None if node_id in graph.node_keys else read_by[0]
             given.extend((node_id, key, model) for key in keys[var])
     refuse_classes(label_map, given, clause.verb)
     bound_rows = [
-        {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in keep} for row in answer
+        {var: bound_value(row[bound_as(var)], label_map, graph) for var in keep} for row in answer
     ]
     if clause.verb == "REMOVE":
         own = sorted({key for _, key, model in given if key == model})

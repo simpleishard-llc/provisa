@@ -225,6 +225,8 @@ export interface Tag {
   // REQ-1467: a parameterized tag is assigned as "{id}:{value}", e.g. "entity:customer".
   paramPolicy: TagParamPolicy;
   paramValues: TagParamValue[];
+  // REQ-1943: a column carrying the tag is a sensitive column.
+  sensitive: boolean;
   // Each assignment of the tag must cite a library document or section (a gap when it does not).
   requiresCitation: boolean;
   // Every object of the kinds in appliesTo must carry the tag; one without it is a missing row in
@@ -385,6 +387,10 @@ export interface TableColumn {
   visibleTo: string[] | null;
   // The ordered mask list (null when not shown to the caller): the first entry a reader holds applies.
   masks: MaskEntry[] | null;
+  /** REQ-1922: the source columns whose masks a materialized view's column started with. */
+  masksCopiedFrom?: string[] | null;
+  /** REQ-1922: the source columns whose hidden roles it started with. */
+  readersCopiedFrom?: string[] | null;
   alias: string | null;
   computedSqlAlias: string;
   computedGqlAlias: string;
@@ -611,6 +617,8 @@ export interface RegisteredTable {
   changeSignal: string | null;
   probeQuery: string | null;
   probeType: string | null;
+  freshnessCommand: string | null; // REQ-858: the command its freshness is asked of
+  freshnessUnknown: string | null; // REQ-858: why that command last gave no answer; null when it did
   columns: TableColumn[];
   // REQ-2074: null for a caller without view_governance, as a column's grant lists are.
   writeGrants: WriteGrant[] | null;

@@ -12,13 +12,15 @@
 of its own, so a hop answers every edge of every relationship of its type once, and a pattern of
 several hops every combination of them -- but the hops of one MATCH never one edge twice (issue
 #443), which two MATCH clauses may. Each statement is compiled as a Cypher read is and run on
-DuckDB; the rows expected are enumerated from the edges the tables hold."""
+DuckDB, both as the relationship guard judges it and as the pipeline runs it once judged
+(row_pairs); the rows expected are enumerated from the edges the tables hold."""
 
 # Requirements: REQ-345, REQ-347, REQ-348, REQ-1586
 
 from __future__ import annotations
 
 import dataclasses
+import sys
 from collections import Counter
 
 import duckdb
@@ -28,7 +30,9 @@ import sqlglot
 from provisa.compiler import join_guard
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.row_pairs import compared_directly
 from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_types import CompilationContext
 from provisa.core import engine_memory
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.assembler import assemble_rows
@@ -38,7 +42,6 @@ from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import CypherTranslateError
 from tests.unit.ephemeral_harness import Session
 from tests.unit.test_cypher_min_hops import _node, _rel
-from tests.unit.test_cypher_translator_correctness import _rows as _term_rows
 from tests.unit.test_cypher_translator_correctness import terms  # noqa: F401  (fixture)
 from tests.unit.test_optional_match_where_two_nodes import _MODEL as PEOPLE
 from tests.unit.test_optional_match_where_two_nodes import con as four_people  # noqa: F401  (fixture)
@@ -99,23 +102,26 @@ def _relationship(rel_id: int, column: str) -> dict:
     }
 
 
-def _label_map(columns: tuple[str, ...]) -> CypherLabelMap:
-    tables = [
-        {
-            "id": table_id,
-            "source_id": "pg",
-            "domain_id": "shop",
-            "schema_name": "public",
-            "table_name": name,
-            "columns": [{"column_name": c, "visible_to": ["admin"]} for c in cols],
-            "write_ops": [],
-            "write_returns_rows": False,
-            "write_refused_forms": [],
-        }
-        for table_id, (name, cols) in COLUMNS.items()
-    ]
+#: The tables as the registry holds them.
+TABLES = [
+    {
+        "id": table_id,
+        "source_id": "pg",
+        "domain_id": "shop",
+        "schema_name": "public",
+        "table_name": name,
+        "columns": [{"column_name": c, "visible_to": ["admin"]} for c in cols],
+        "write_ops": [],
+        "write_returns_rows": False,
+        "write_refused_forms": [],
+    }
+    for table_id, (name, cols) in COLUMNS.items()
+]
+
+
+def model_context(columns: tuple[str, ...]) -> CompilationContext:
     si = SchemaInput(
-        tables=tables,
+        tables=TABLES,
         relationships=[_relationship(i, c) for i, c in enumerate(columns, 1)],
         column_types={
             table_id: [
@@ -132,7 +138,23 @@ def _label_map(columns: tuple[str, ...]) -> CypherLabelMap:
         role={"id": "admin", "capabilities": ["query_development"], "domain_access": ["*"]},
         domains=[{"id": "shop", "description": "Shop"}],
     )
-    return CypherLabelMap.from_schema(build_context(si), domain_access=["*"], all_tables=tables)
+    return build_context(si)
+
+
+def _label_map(columns: tuple[str, ...]) -> CypherLabelMap:
+    return CypherLabelMap.from_schema(
+        model_context(columns), domain_access=["*"], all_tables=TABLES
+    )
+
+
+#: The statement a test runs, of the one translated: as judged, or as run (``form``).
+_run = compared_directly
+
+
+@pytest.fixture(autouse=True, params=["as judged", "as run"])
+def form(request, monkeypatch):
+    if request.param == "as judged":
+        monkeypatch.setattr(sys.modules[__name__], "_run", lambda tree: tree)
 
 
 @pytest.fixture(scope="module")
@@ -148,14 +170,20 @@ def con():
     return con
 
 
-def _sql(columns: tuple[str, ...], query: str) -> tuple[str, dict]:
+def _translated(columns: tuple[str, ...], query: str) -> tuple[sqlglot.exp.Expr, dict]:
     label_map = _label_map(columns)
     sql, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
-    return apply_graph_rewrites(sql, graph_vars, label_map).sql(dialect="postgres"), graph_vars
+    return apply_graph_rewrites(sql, graph_vars, label_map), graph_vars
+
+
+def _sql(columns: tuple[str, ...], query: str) -> tuple[str, dict]:
+    tree, graph_vars = _translated(columns, query)
+    return tree.sql(dialect="postgres"), graph_vars
 
 
 def _answer(con, columns: tuple[str, ...], query: str) -> list[tuple]:
-    sql, graph_vars = _sql(columns, query)
+    tree, graph_vars = _translated(columns, query)
+    sql = _run(tree).sql(dialect="postgres")
     cur = con.execute(sqlglot.transpile(sql, read="postgres", write="duckdb")[0])
     names = [d[0] for d in cur.description]
     rows = [dict(zip(names, r)) for r in cur.fetchall()]
@@ -403,7 +431,7 @@ def test_a_foreign_key_on_no_whole_key(rel_type, optional):
 
     def answer(query: str) -> Counter:
         sql, _, graph_vars = cypher_to_sql(parse_cypher(query), library, {})
-        sql = apply_graph_rewrites(sql, graph_vars, library)
+        sql = _run(apply_graph_rewrites(sql, graph_vars, library))
         return Counter(con.execute(sql.sql(dialect="duckdb")).fetchall())
 
     for hops, expected in (
@@ -441,7 +469,7 @@ def test_a_foreign_key_on_no_whole_key(rel_type, optional):
 
 
 def _people(con, query: str) -> list[tuple]:
-    return con.execute(_people_sql(query).sql(dialect="duckdb")).fetchall()
+    return con.execute(_run(_people_sql(query)).sql(dialect="duckdb")).fetchall()
 
 
 def _people_sql(query: str) -> sqlglot.exp.Expr:
@@ -461,6 +489,13 @@ def test_hops_of_two_types_are_compared_with_nothing():
     sql, _ = _sql(("a", "b"), "MATCH (v:Venues)<-[:MOVES]-(p:Papers)-[:MOVES]->(w:Venues) RETURN 1")
     for arm in sqlglot.parse_one(sql, read="postgres").find_all(sqlglot.exp.Select):
         assert not arm.find(sqlglot.exp.Exists)
+
+
+def _term_rows(terms, query: str) -> list[tuple]:  # noqa: F811
+    label_map, con = terms
+    sql, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
+    sql = _run(apply_graph_rewrites(sql, graph_vars, label_map))
+    return con.execute(sql.sql(dialect="duckdb")).fetchall()
 
 
 def test_an_alternation_and_one_of_its_types_take_two_relationships(terms):  # noqa: F811

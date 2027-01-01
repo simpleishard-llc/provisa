@@ -131,10 +131,11 @@ def _resolved_capabilities(identity, state) -> set[str]:
     # the rights a role carries, and the seed (schema.sql + apply_tenancy_role_grants) is the single
     # place that decides which role carries which right.
     held = capabilities_for_claims(acting_claims(identity), getattr(state, "roles", {}))
-    # REQ-1528: plus what owning the environment this request is bound to confers. Only a real
-    # identity carries it -- it is settled where the environment is bound, from ``created_by``.
+    # REQ-1528: plus what owning the environment this request is bound to confers, when the request
+    # acts as every role held. Only a real identity carries it -- it is settled where the
+    # environment is bound, from ``created_by``.
     if isinstance(identity, AuthIdentity):
-        held |= identity.env_capabilities
+        held |= identity.owner_rights
     return held
 
 
@@ -402,6 +403,11 @@ def allowed_domains_request(request) -> frozenset[str] | None:  # REQ-1591, REQ-
     role whose ``domain_access`` is ``["*"]``. Callers narrow a query with the frozenset and skip
     narrowing entirely on ``None``, which keeps "unlimited" distinct from "limited to nothing".
     """
+    return allowed_domains_of(getattr(request.state, "identity", None))
+
+
+def allowed_domains_of(identity) -> frozenset[str] | None:  # REQ-1591, REQ-2253
+    """:func:`allowed_domains_request` of the caller ``identity``."""
     from provisa.api.app import state
     from provisa.core import domain_policy
     from provisa.core.env_authority import domains_within
@@ -410,9 +416,8 @@ def allowed_domains_request(request) -> frozenset[str] | None:  # REQ-1591, REQ-
 
     # REQ-2253: an AI-assisted call (an MCP chat tool call) is answered within the domains
     # selected in the domain filter; any other request binds none and is unchanged.
-    if is_anonymous(request):
+    if is_unsecured(identity):
         return narrowed(None)
-    identity = getattr(request.state, "identity", None)
     if domain_policy.single_domain():
         return narrowed(None)
     allowed = domains_within(sorted(_domain_access(identity, state)))

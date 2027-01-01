@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from provisa.executor.session import EngineSession
 from provisa.federation.execution_auth import before_kept
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
@@ -232,6 +233,9 @@ class NativeEngineBackend(EngineBackend):
     # renders each value as a literal of the engine's dialect instead.
     _cache_bind_placeholder: str | None = None
 
+    # The session that terminal runs its statements on, as the runtime connection's driver needs.
+    _cache_session: type[EngineSession] = EngineSession
+
     #: REQ-913: whether this engine's runtime takes each statement as the
     #: :class:`BoundStatement` written from its lowered tree (``run(statement)``) rather than its
     #: text and values (``run(sql, params)``, :func:`runtime_args`). A runtime that takes the
@@ -346,18 +350,20 @@ class NativeEngineBackend(EngineBackend):
     def drop_source(self, state: Any, source_id: str, catalog_name: str | None = None) -> None:
         """A deleted source's attaches go with it: one left to a server that has gone fails every
         catalog listing the runtime makes for other sources. Its tables are forgotten, so one
-        registered again under the same id is attached anew. Bound to the walks of ``state``'s
-        workers, as a release is: an engine with no lock of its own drops in each catalog's turn
-        (``attach_connection.one_at_a_time``)."""
+        registered again under the same id is attached anew. They are forgotten first: where the
+        engine cannot be reached its removal raises, and the next statement that reads the source
+        attaches it again, removing what is left of another connection (``_let_go``). Bound to the
+        walks of ``state``'s workers, as a release is: an engine with no lock of its own drops in
+        each catalog's turn (``attach_connection.one_at_a_time``)."""
         from provisa.api.org_runtime import attaching_of
 
         del catalog_name
         runtime = self._store_runtime()
         # no walk attaches it again while it goes
         with self._walk_lock, attaching(attaching_of(state)):
+            self._forget(lambda key: key[1] == source_id, "its attach was dropped")
             if hasattr(runtime, "drop_source"):
                 runtime.drop_source(source_id)
-            self._forget(lambda key: key[1] == source_id, "its attach was dropped")
             for held in [k for k in self._connections if k[1] == source_id]:
                 del self._connections[held]
                 redaction.release(self._opened_with(*held))
@@ -396,15 +402,13 @@ class NativeEngineBackend(EngineBackend):
         redaction.release(self._opened_with(catalog, source_id))
 
     def _forget(self, match: Callable[[tuple[str, str, str, str]], bool], why: str) -> None:
-        """Forget every table of ``match``, keeping ``why`` for each that was attached. The walk
-        that attached them still stands for its registry state: the next statement that reads one
-        attaches it again. Caller holds ``_walk_lock``."""
-        dropped = {key for key in self._attached if match(key)}
+        """Forget every table of ``match``, keeping ``why`` for each that was attached or whose
+        attach had failed. The walk that tried them still stands for its registry state: the next
+        statement that reads one attaches it again. Caller holds ``_walk_lock``."""
+        dropped = {key for key in (*self._attached, *self._failed) if match(key)}
         held_sets = [self._attached, self._detached, self._starting]
         for held in [*held_sets, *(walk.refused for walk in self._walks.values())]:
             held.difference_update({key for key in held if match(key)})
-        for key in [key for key in self._failed if match(key)]:
-            del self._failed[key]
         self._failed.update(dict.fromkeys(dropped, why))
 
     # -- runtime (subclass hook) ----------------------------------------------
@@ -1647,7 +1651,7 @@ class NativeEngineBackend(EngineBackend):
         REQ-1901: an embedded DuckDB-file store is never ATTACHed on the runtime connection, so
         ``mat_store`` does not exist there; the session then runs every cache statement against
         the store through the store broker instead."""
-        from provisa.executor.session import EngineSession, StoreBrokerSession
+        from provisa.executor.session import StoreBrokerSession
 
         rt = self._runtime_for(state)
         rt.ensure_materialize_attached()
@@ -1655,7 +1659,7 @@ class NativeEngineBackend(EngineBackend):
         if broker is not None:
             yield StoreBrokerSession(broker)
             return
-        session = EngineSession(
+        session = self._cache_session(
             rt.connection, dialect=self.dialect, placeholder=self._cache_bind_placeholder
         )
         # Every runtime declares the lock its run() holds on this connection (``connection_lock``),

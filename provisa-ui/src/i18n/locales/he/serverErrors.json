@@ -19,7 +19,11 @@
       "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
       "system_command_not_found": "'{{name}}' אינה פקודת מערכת",
       "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
-      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה"
+      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה",
+      "definition_refused": "לא ניתן לשמור את הפקודה '{{name}}': {{reason}}",
+      "procedure_ambiguous": "פקודה '{{name}}': למקור יש יותר משגרה אחת בשם '{{function}}'. ציינו את שמות הארגומנטים של השגרה שהפקודה קוראת לה.",
+      "procedure_not_listed": "פקודה '{{name}}': המקור '{{source}}' אינו מציג פרוצדורה שמורה '{{function}}' שפקודה רשאית לקרוא לה.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
@@ -180,7 +184,8 @@
       "parameter_wrong_type": "הפרמטר {{parameter}} מקבל ערך מסוג {{type}}; '{{value}}' אינו כזה.",
       "statement_failed": "ההצהרה נכשלה בתוך השרת ({{kind}}): {{error}}",
       "view_being_rebuilt": "התצוגה {{view}} נבנית מחדש: היא, או תצוגה שהיא קוראת, הוגדרה מחדש מאז שנבנו השורות שלה. ניתן יהיה לקרוא אותה לאחר שהבנייה תסתיים.",
-      "statement_not_served": "הצהרה זו אינה נתמכת: נתמכות רק שאילתה, כתיבת נתונים (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) והטבלאות הזמניות של ההפעלה עצמה."
+      "statement_not_served": "הצהרה זו אינה נתמכת: נתמכות רק שאילתה, כתיבת נתונים (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) והטבלאות הזמניות של ההפעלה עצמה.",
+      "view_not_built": "התצוגה {{view}} עדיין לא נבנתה. ניתן יהיה לקרוא אותה לאחר שהבנייה הראשונה שלה תסתיים."
     },
     "discovery": {
       "adapter_missing_discover_schema": "המתאם עבור '{{source_type}}' אינו מממש discover_schema",
@@ -272,7 +277,8 @@
       "no_plain_list": "אף פעולה של המקור '{{source_id}}' ללא פרמטר חובה אינה מחזירה את השורות של '{{operation}}', ולכן הטבלה שלה נשארת מופעלת",
       "plain_list_unregistered": "'{{operation}}' של המקור '{{source_id}}' מחזירה את השורות של הרשימה שלה {{lists}}; יש לרשום תחילה את הרשימה הזו כטבלה",
       "table_has_dependents": "אובייקטים אחרים עדיין מפנים לטבלה '{{table}}' של הפונקציה '{{name}}'; יש להסיר תחילה את ההפניות האלה",
-      "statement_failed": "הפקודה '{{name}}' נכשלה: {{error}}"
+      "statement_failed": "הפקודה '{{name}}' נכשלה: {{error}}",
+      "procedure_not_committed": "הפקודה '{{name}}' לא נשמרה במסד הנתונים: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspection נכשל: {{error}}",
@@ -364,7 +370,8 @@
       "catalog_view_refused": "{{view}} היא תצוגת קטלוג של תחום meta ולא ניתן לקרוא אותה בהוראה אחת יחד עם טבלה של מקור נתונים: קראו אותן בשתי הוראות.",
       "engine_starting": "מנוע השאילתות {{engine}} עדיין עולה, והשאילתה הזו זקוקה לו. נסה שוב בקרוב.",
       "function_unsupported": "ל-{{function}}() אין מקבילה ב-{{dialect}}.",
-      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב."
+      "audit_unavailable": "השאילתה לא הופעלה: לא ניתן היה לשמור את רשומת הביקורת שלה, ופריסה זו אינה מפעילה שאילתה בלעדיה. נסה שוב בקרוב.",
+      "freshness_unknown": "לא ידוע אם {{table}} עדכנית: {{reason}}"
     },
     "replication": {
       "answer_not_json": "התשובה שנקראה עבור הרפליקה של {{table}} אינה JSON תקין: [{{content_type}}] {{cause}} (ב-{{kib}} KiB שלפני בית {{before_byte}} בתשובה).",
@@ -647,7 +654,8 @@
       "view_sql_from_entities": "ה-SQL של התצוגה '{{view}}' נוצר מהישויות של הארגון: שנו את הישות, או צרו תצוגה משלכם שקוראת אותה",
       "view_sql_from_library": "ה-SQL של התצוגה '{{view}}' נוצר מספריית העיון: שנו את המסמכים שלה, או צרו תצוגה משלכם שקוראת אותה",
       "view_sql_from_metrics": "ה-SQL של התצוגה '{{view}}' נוצר מהמדדים שלה: שנו אותם או את בחירת המדדים והממדים שמרכיבים אותה, או צרו תצוגה משלכם שקוראת אותה",
-      "golden_record_materialized": "התצוגה '{{view}}' מכילה את רשומות הזהב של הישות '{{entity}}', ולכן היא נשארת ממומשת; הסירו את התצוגה כדי להפסיק לאמץ אותן"
+      "golden_record_materialized": "התצוגה '{{view}}' מכילה את רשומות הזהב של הישות '{{entity}}', ולכן היא נשארת ממומשת; הסירו את התצוגה כדי להפסיק לאמץ אותן",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -661,7 +669,8 @@
       "unknown_mode": "מצב אבטחה לא מוכר '{{mode}}'",
       "data_residency_refused": "לא ניתן להגדיר את האזור של {{object}}: הרשאת data_residency אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
       "data_residency_missing": "לא ניתן להגדיר את האזור של {{object}}: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}; הרשאת data_residency שכוללת אותו מתירה זאת",
-      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת"
+      "withdraw_residency_refused": "לא ניתן להסיר את {{object}} מהייצור: אף הרשאת data_residency של המבקש אינה מכסה את {{value}}, שבו הוא נשמר; הרשאת data_residency שכוללת אותו מתירה זאת",
+      "session_value_refused": "ערך סשן מכיל תו שאף משפט אינו יכול להכיל"
     },
     "settings": {
       "auth_required": "לא ניתן לשנות את {{field}} עד שהאימות יוגדר.",
@@ -788,7 +797,10 @@
       "neo4j_commit_unanswered": "הייצוא הסתיים בזמן ש-Neo4j שמר אותו, ולכן ייתכן שהנתונים נשמרו. יש לבדוק ב-Neo4j לפני ייצוא חוזר.",
       "neo4j_auth_failed": "האימות מול Neo4j נכשל",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
-      "neo4j_rejected": "Neo4j דחה את הייצוא, ודבר לא נכתב: {{error}}"
+      "neo4j_rejected": "Neo4j דחה את הייצוא, ודבר לא נכתב: {{error}}",
+      "nested_too_deep": "השאילתה מקוננת עמוק מכדי שמנוע זה יוכל לתכנן אותה. כל קפיצה במסלול מוסיפה רמה: תנו למסלול מגבלת קפיצות, או מגבלה נמוכה יותר.",
+      "too_many_stages": "בשאילתה יש יותר שלבים ממה שמנוע זה מריץ בשאילתה אחת. כל קפיצה במסלול מוסיפה שלבים: תנו למסלול מגבלת קפיצות נמוכה יותר, או ציינו פחות סוגי קשרים.",
+      "relationship_kept_in_session": "הקשר {{type}} נשמר בהפעלה בלבד: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "הזכות שלכם לאשר קשרים אינה מגיעה לאף דומיין שהבקשה הזו נוגעת בו ({{domains}})",
@@ -1186,7 +1198,10 @@
       "mdm_mapping_withdrawn": "{{table}} מסומנת כמיפוי MDM והוסרה משימוש. יש לשחזר אותה או לבטל את הסימון.",
       "unknown_text_type": "{{type}} אינו סוג של שם שנמצא בטקסט.",
       "text_type_keyed": "לישות {{entity}} יש מפתח: רק המקור המוסמך שלה מוסיף לה שורות.",
-      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}."
+      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}.",
+      "bad_hub_size_limit": "מגבלת גודל מיזוג היא מספר שלם של 2 שורות לפחות, לא {{limit}}.",
+      "bad_held_decision": "מיזוג מעוכב משוחרר או מושאר בנפרד, לא {{decision}}.",
+      "held_not_found": "ל-{{entity}} אין מיזוג מעוכב {{key}} שאתם רשאים להחליט עליו."
     },
     "channel": {
       "already_invited": "ל-{{invitee}} כבר יש הזמנה ל-#{{channel}}",

@@ -37,6 +37,7 @@ import grpc
 
 from provisa.audit.context import AuditIdentity, set_audit_identity
 from provisa.auth import bearer
+from provisa.auth.access_watch import Unconfirmed
 from provisa.auth.bearer import authorize_role_or_probe
 from provisa.auth.models import DIRECTORY_NOT_ASKED, AuthIdentity, DirectoryUnreachable
 from provisa.core.request_context import reset_serving, set_serving
@@ -164,6 +165,8 @@ class AuthInterceptor(grpc.ServerInterceptor):
 
         try:
             active = auth_active(self._state)
+        except Unconfirmed as exc:
+            return _abort_handler(grpc.StatusCode.UNAVAILABLE, str(exc))
         except RuntimeError as exc:
             return _abort_handler(grpc.StatusCode.INTERNAL, str(exc))
         if not active:

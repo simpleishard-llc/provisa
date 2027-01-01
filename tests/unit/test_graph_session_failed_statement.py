@@ -29,6 +29,7 @@ from provisa.cypher.parser import split_cypher_statements, writes_in
 from provisa.graph_analytics import catalog
 from tests.unit import test_cypher_page_session as page
 from tests.unit.ephemeral_harness import Session
+from tests.unit.gds_graphs import compiled_graph, nodes_of
 from tests.unit.test_cypher_page_session import _body, _http_session, _request, _row, _state
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
@@ -299,13 +300,13 @@ async def test_a_fault_not_told_to_the_client_still_says_the_model_part_is_kept(
 def _projected(name: str) -> catalog.Projection:
     graph = nx.MultiDiGraph()
     graph.add_node(1, labels=("Pet",), properties={})
-    return catalog.Projection(name, graph, {}, {}, {})
+    return catalog.Projection(name, compiled_graph(graph), {}, {}, {})
 
 
 async def _projections(state) -> dict:
     async with graph_session.session_for(state, "ada", ["analyst"], writes=False):
         held = [await catalog.get(state, n) for n in await catalog.names(state)]
-    return {p.name: (dict(p.graph.nodes(data=True)), p.created, p.modified) for p in held}
+    return {p.name: (nodes_of(p.graph), p.created, p.modified) for p in held}
 
 
 @pytest.mark.parametrize("writes", [True, False])
@@ -383,8 +384,11 @@ async def test_over_http_each_statement_is_undone_alone(dbs, monkeypatch):
     assert script == "CREATE (:Note {t: 'a'});\nCREATE (:Note {t: 'c'});\n"
 
 
-async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monkeypatch):
+@pytest.mark.parametrize("wrote", [True, False])
+async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monkeypatch, wrote):
+    """Where it wrote one: a governed write that changed no row leaves nothing to keep."""
     from provisa.api.rest import cypher_router
+    from provisa.cypher import counters
 
     _http(dbs, monkeypatch)
     real, written = cypher_router._answer, []
@@ -392,6 +396,7 @@ async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monk
     async def answer(body, request, stats, *, internal=False, written_by=None):
         if internal and writes_in(body.query):
             written.append(body.query)
+            counters.count(nodes_created=int(wrote))  # as the governed write counts its rows
             return JSONResponse(content={"columns": [], "rows": []})
         return await real(body, request, stats, internal=internal, written_by=written_by)
 
@@ -399,8 +404,12 @@ async def test_over_http_a_mixed_statement_says_its_model_part_is_kept(dbs, monk
     query = "CREATE (p:Person {id: 9, name: 'New'}), (m:Note {n: 2}) RETURN 1 AS boom"
     (failed,) = _body(await _sent(query, "each"))["results"]
     assert len(written) == 1 and failed["status"] == 400
-    assert failed["body"]["model_part_kept"] is True
-    assert failed["body"]["detail"] == f"Binder Error {graph_session.MODEL_PART_KEPT}"
+    if wrote:
+        assert failed["body"]["model_part_kept"] is True
+        assert failed["body"]["detail"] == f"Binder Error {graph_session.MODEL_PART_KEPT}"
+    else:
+        assert "model_part_kept" not in failed["body"]
+        assert failed["body"]["detail"] == "Binder Error"
 
 
 async def test_over_bolt_and_mcp_a_failed_return_leaves_nothing(ada, dbs, monkeypatch):

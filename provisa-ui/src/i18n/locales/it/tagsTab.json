@@ -45,6 +45,8 @@
     "policy_hidden": "Nascosto",
     "policy_optional": "Facoltativo",
     "policy_required": "Obbligatorio",
+    "sensitiveLabel": "Dati sensibili",
+    "sensitiveDesc": "Una colonna con questo tag è una colonna sensibile. Per cambiare il modo in cui è nascosta serve il diritto sensitive_data. Per attivare o disattivare l'opzione serve quel diritto in ogni dominio.",
     "requiredLabel": "Obbligatorio",
     "requiredDesc": "Ogni oggetto dei tipi indicati in «Si applica a» deve avere questo tag. Un oggetto senza il tag risulta mancante nel report dei tag.",
     "createButton": "Crea tag",

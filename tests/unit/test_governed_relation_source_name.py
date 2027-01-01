@@ -58,6 +58,10 @@ def _served(rule: str | None, mask: MaskingRule | None):
         )
         for i, name in enumerate(_REGISTERED, 1)
     }
+    state.contexts["analyst"].registered_columns = {
+        ("s", name): frozenset(column for column, _ in columns)
+        for name, columns in _REGISTERED.items()
+    }
     state.tables = [
         {
             "id": i,

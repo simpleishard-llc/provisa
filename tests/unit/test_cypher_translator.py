@@ -884,7 +884,8 @@ def test_shortestpath_with_no_schema_path_is_no_rows():
 
 
 def test_shortestpath_multiple_schema_paths_union_all():
-    # Two 1-hop paths Person→Company (WORKS_AT, MANAGES) → must UNION ALL two queries.
+    # Two 1-hop paths Person→Company (WORKS_AT, MANAGES): the hop's step reads both, UNION ALL,
+    # and one row is chosen for each pair (test_cypher_shortest_between_labels.py).
     lm = _make_label_map_multi_path()
     ast = parse_cypher(
         "MATCH p = shortestPath((a:Person)-[*..5]->(b:Company)) RETURN a.name, b.name"
@@ -895,6 +896,7 @@ def test_shortestpath_multiple_schema_paths_union_all():
     # Both paths reference the same persons/companies tables
     assert sql.lower().count("persons") >= 2
     assert sql.lower().count("companies") >= 2
+    assert "ROW_NUMBER()" in sql.upper()
 
 
 def test_shortestpath_with_where_filter():

@@ -11,13 +11,14 @@
 """Standalone, context-agnostic freshness module (REQ-856, REQ-857, REQ-858).
 
 Answers one question — given a subject and its observable state, is it fresh? —
-and returns fresh / stale / failed with a reason. Pure decision logic: no
+and returns fresh / stale / failed / unknown with a reason. Pure decision logic: no
 triggering or refresh (caller responsibilities). MV, Source, cache, and pgvector
 all consume this one implementation via the FreshnessSubject protocol.
 """
 
 from provisa.freshness.decision import Decision, Freshness
 from provisa.freshness.predicate import (
+    Command,
     Probe,
     Strategy,
     Transitive,
@@ -39,6 +40,7 @@ __all__ = [
     "FreshnessSubject",
     "Strategy",
     "Ttl",
+    "Command",
     "Probe",
     "Transitive",
     "TtlThenProbe",

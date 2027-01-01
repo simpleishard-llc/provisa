@@ -45,6 +45,8 @@
     "policy_hidden": "非表示",
     "policy_optional": "任意",
     "policy_required": "必須",
+    "sensitiveLabel": "機密データ",
+    "sensitiveDesc": "このタグが付いた列は機密列です。隠し方の変更には sensitive_data 権限が必要です。この設定の切り替えには、すべてのドメインでその権限が必要です。",
     "requiredLabel": "必須",
     "requiredDesc": "「適用対象」に挙げた種類のすべてのオブジェクトに、このタグが必要です。付いていないオブジェクトは、タグレポートで欠落として表示されます。",
     "createButton": "タグを作成",

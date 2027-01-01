@@ -151,6 +151,8 @@
     "selectTitle": "Objets que cette fusion transporterait",
     "selectHelp": "Cochez des objets pour ne fusionner que ceux-ci. Laissez toutes les cases décochées pour fusionner l'ensemble du modèle.",
     "pulledIn": "Également transportés, car la sélection les requiert :",
+    "regenerated": "Le SQL de ces vues générées est réécrit à partir de ce qui le génère dans la cible :",
+    "keptGenerated": "Ces vues sont générées : le SQL fourni par le dépôt distant n'est donc pas utilisé. Pour le conserver, placez-le dans une vue portant un autre nom :",
     "rebuild": "Reconstruire",
     "rebuilt": "Le modèle de {{env}} a de nouveau été validé dans le dépôt.",
     "rebuildFailed": "{{env}} est toujours en dérive, car le commit n'a pas abouti.",

@@ -139,6 +139,8 @@ async def test_invoke_tracked_function_routes_webhook_over_http(monkeypatch):
     captured: dict = {}
 
     class _Resp:
+        is_success = True
+
         def json(self):
             return {"id": 7, "name": "Rex"}
 
@@ -176,6 +178,8 @@ async def test_a_webhook_url_naming_an_environment_variable_is_resolved_at_the_c
     captured: dict = {}
 
     class _Resp:
+        is_success = True
+
         def json(self):
             return {"id": 7, "name": "Rex"}
 

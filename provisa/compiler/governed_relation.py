@@ -28,9 +28,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import (
+    is_a_group,
+    relation_name,
+    relations_around,
+    relations_given,
+    relations_of,
+    shown_to,
+)
 from provisa.core.domain_policy import reserved_name, trusted_mark
 
 #: The name a governed relation reads its table by, at every level of its chain (REQ-039). It is
@@ -349,9 +358,114 @@ def relations(tree: exp.Expr) -> list[ReadThrough]:
 
 def read_outputs(tree: exp.Expr, relation: ReadThrough) -> set[str] | None:
     """The outputs of ``relation`` that ``tree`` reads outside it, by the names it exposes; None
-    when it reads them all -- a ``*``, the alias's ``.*``, a whole-row reference or a NATURAL
-    join. A name the statement may read unqualified is counted as read."""
+    when it reads them all -- a ``*``, the alias's ``.*``, ``COLUMNS(..)``, a whole-row reference
+    or a NATURAL join. A name the statement may read unqualified is counted as read, and so is a
+    column it reads a field of (``c.f``, ``t.c.f``, ``c.*``): one no relation there goes by the
+    name of (:meth:`StatementReads._field_read`)."""
     return _read_names(tree, relation.relation, relation.alias, relation.columns)
+
+
+def _names_columns_unsaid(node: exp.Expr) -> bool:
+    """Whether ``node`` is ``COLUMNS(..)``, which reads columns it does not name. ``COLUMNS(t.*)``
+    is counted by the star in it, and in FROM ``columns(..)`` is a table function's name."""
+    if isinstance(node.parent, exp.Table):
+        return False
+    if isinstance(node, exp.Anonymous):  # t.COLUMNS(..), read as a call in a schema
+        return node.name.upper() == "COLUMNS"
+    if not isinstance(node, exp.Columns):
+        return False
+    return not (isinstance(node.this, exp.Column) and isinstance(node.this.this, exp.Star))
+
+
+def _apart_from(column: exp.Column) -> set[int]:
+    """The statements around ``column``, by id, whose FROM it stands in inside a derived table that
+    is not LATERAL: it reads none of the items beside that table."""
+    apart: set[int] = set()
+    node: exp.Expr | None = column.parent
+    while node is not None:
+        if isinstance(node, exp.Subquery) and isinstance(node.this, exp.Query):
+            at: exp.Expr = node
+            while isinstance(at.parent, (exp.From, exp.Join, exp.Table, exp.Subquery)):
+                if at.arg_key not in ("this", "joins"):
+                    break  # a query in a join's condition
+                at = at.parent
+            if at.arg_key in ("from_", "joins", "using") and at.parent is not None:
+                apart.add(id(at.parent))
+        node = node.parent
+    return apart
+
+
+def _statement_of(item: exp.Expr) -> exp.Expr | None:
+    node = item.parent
+    while isinstance(node, (exp.From, exp.Join, exp.Table, exp.Subquery, exp.Lateral, exp.Schema)):
+        node = node.parent
+    return node
+
+
+#: The nodes that decide which relations the names under them may be read of.
+_SHOWS = (exp.Query, exp.DML, exp.Merge, exp.With, exp.From, exp.Join, exp.Table, exp.Lateral)
+
+
+class _Shown(NamedTuple):
+    """The relations shown at one place of a statement, those of each name in lower case, and the
+    names of those beside a derived table the place is in, which DuckDB shows it and PostgreSQL
+    does not."""
+
+    every: list[exp.Expr]
+    named: dict[str, list[exp.Expr]]
+    beside: set[str]
+
+
+def _shown_to(column: exp.Column, known: dict[tuple[int, str], _Shown]) -> _Shown:
+    """The relations ``column`` may read. ``known``: what was found for the columns read before
+    it, of one tree, by the place they stand in."""
+    below: exp.Expr = column
+    while below.parent is not None and not isinstance(below.parent, _SHOWS):
+        below = below.parent
+    place = (id(below.parent), below.arg_key or "")
+    if place not in known:
+        apart = _apart_from(column)
+        shown = _Shown([], {}, set())
+        for item in relations_around(column):
+            name = relation_name(item).lower()
+            if id(_statement_of(item)) in apart:
+                shown.beside.add(name)
+            else:
+                shown.every.append(item)
+                shown.named.setdefault(name, []).append(item)
+        known[place] = shown
+    return known[place]
+
+
+def _joined_unshown(column: exp.Column) -> list[exp.Expr]:
+    """The relations of the statements around ``column`` that it may read no column of, for the join
+    that joins them gives none (SEMI, ANTI): not those beside a derived table it stands in, nor
+    those of a statement whose WITH it stands in."""
+    apart = _apart_from(column)
+    found: list[exp.Expr] = []
+    below: exp.Expr = column
+    node = column.parent
+    while node is not None:
+        if not isinstance(below, exp.With) and id(node) not in apart:
+            found += [item for item in relations_of(node) if not shown_to(item, column)]
+        below, node = node, node.parent
+    return found
+
+
+def _starred_by(item: exp.Expr, names: list[str]) -> bool:
+    """Whether ``names`` before a ``*`` may be the relation ``item``: its name, alone or, for a table
+    not governed yet, after its schema's. Governance writes the star of a view's relation out by
+    the last name before it (``stage2._expand_stars``), and the prune after it reads what it wrote."""
+    return relation_name(item).lower() == names[-1] and (
+        len(names) == 1 or isinstance(item, exp.Table)
+    )
+
+
+def _held(item: exp.Expr) -> list[exp.Expr]:
+    """``item``, and the relations inside it where it is a join in parentheses under a name."""
+    if not isinstance(item, exp.Subquery) or not is_a_group(item.this):
+        return [item]
+    return [item] + [held for inner in relations_given(item.this) for held in _held(inner)]
 
 
 class StatementReads:
@@ -361,6 +475,8 @@ class StatementReads:
 
     def __init__(self, scope: exp.Expr) -> None:
         self.columns: dict[tuple[str, str], int] = {}
+        # Each column a field is read of, with the relation (its id) it may be a column of.
+        self.fields: dict[tuple[int, str], int] = {}
         self.stars: dict[str, int] = {}
         self.using: dict[str, int] = {}
         self.method_joins = 0
@@ -368,14 +484,19 @@ class StatementReads:
 
     def add(self, scope: exp.Expr, sign: int) -> None:
         """Count every read under ``scope``, or take them back with a ``sign`` of -1."""
+        known: dict[tuple[int, str], _Shown] = {}
         for node in scope.walk():
             if isinstance(node, exp.Column):
                 qualifier = _folded(node.args.get("table")).lower()
+                field_of = bool(qualifier) and self._field_read(node, sign, known)
                 if isinstance(node.this, exp.Star):
-                    self.stars[qualifier] = self.stars.get(qualifier, 0) + sign
+                    if not field_of:
+                        self.stars[qualifier] = self.stars.get(qualifier, 0) + sign
                 else:
                     key = (qualifier, node.name.lower())
                     self.columns[key] = self.columns.get(key, 0) + sign
+            elif _names_columns_unsaid(node):
+                self.stars[""] = self.stars.get("", 0) + sign
             elif isinstance(node, exp.Join):
                 if node.args.get("method"):
                     self.method_joins += sign
@@ -383,18 +504,51 @@ class StatementReads:
                     name = ident.name.lower()
                     self.using[name] = self.using.get(name, 0) + sign
 
+    def _field_read(
+        self, column: exp.Column, sign: int, known: dict[tuple[int, str], _Shown]
+    ) -> bool:
+        """Count the column the qualified ``column`` reads a field of; whether it reads one. The scope
+        settles it: a name that a relation ``column`` may read goes by is that relation, as
+        PostgreSQL reads it (``e.id``, and ``s.e.id`` by its schema), and what follows it is a
+        column of it, with a field where more follows (``e.c.f``). Where none goes by any of the
+        names, the first is a column of a relation it may read (``c.f``, ``c.*``).
+
+        ``r.*`` is the star of a relation ``r`` joined by SEMI or ANTI too, which ClickHouse
+        answers. ``s.r.*`` over a table ``r`` not governed yet is counted as both: a field's, and
+        the star of ``r`` after its schema's name (:func:`_starred_by`)."""
+        shown = _shown_to(column, known)
+        names = [_folded(part).lower() for part in column.parts[:-1]]
+        at = next((i for i, name in enumerate(names) if name in shown.named), None)
+        starred = isinstance(column.this, exp.Star) and any(
+            _starred_by(item, names)
+            for item in shown.named.get(names[-1]) or _joined_unshown(column)
+        )
+        if at is None and starred and len(names) == 1:
+            return False
+        if at is None:
+            of, read = shown.every, names[0]
+        elif at + 1 < len(names):
+            of, read = shown.named[names[at]], names[at + 1]
+        else:
+            return False
+        for relation in (held for item in of for held in _held(item)):
+            key = (id(relation), read)
+            self.fields[key] = self.fields.get(key, 0) + sign
+        return not starred and (at is not None or names[0] not in shown.beside)
+
 
 def names_read_of(
     table: exp.Table, alias: str, outputs: Iterable[str], reads: StatementReads
 ) -> set[str] | None:
     """Each name, in lower case, the statement ``reads`` tallies may read a column of ``table``
     by, where ``table`` stands under ``alias`` before its governed relation, exposing
-    ``outputs``, takes its place: qualified by ``alias``, unqualified, or in a USING. None when it
-    may read every output, as the prune judges it (:func:`_read_names`)."""
+    ``outputs``, takes its place: qualified by ``alias``, unqualified, by a field of it, or in a
+    USING. None when it may read every output, as the prune judges it (:func:`_read_names`)."""
     if _read_names(table, table, alias, outputs, reads) is None:
         return None
     qualifiers = ("", alias.lower())
     named = {name for (of, name), count in reads.columns.items() if count > 0 and of in qualifiers}
+    named |= {name for (of, name), count in reads.fields.items() if count > 0 and of == id(table)}
     return named | {name for name, count in reads.using.items() if count > 0}
 
 
@@ -439,14 +593,13 @@ def _read_names(
         return None  # a whole-row reference: SELECT t0 FROM ...
     read: set[str] = set()
     for name, spelled in exposed.items():
-        if outside("", name) > 0 or outside(own, name) > 0 or tally.using.get(name, 0) > 0:
+        if (
+            any(outside(of, name) > 0 for of in ("", own))
+            or tally.fields.get((id(relation), name), 0) > 0  # none inside it is shown it
+            or tally.using.get(name, 0) > 0
+        ):
             read.update(spelled)
     return read
-
-
-def keep_read_outputs(tree: exp.Expr, relation: ReadThrough) -> None:
-    """:func:`keep_read` for ``relation``."""
-    keep_read(tree, relation.relation, relation.alias)
 
 
 def keep_read(

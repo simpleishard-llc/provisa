@@ -122,6 +122,7 @@ def code(tmp_path_factory):
 def _sidecar(code, port: int) -> pgwire_sidecar.Sidecar:
     return pgwire_sidecar.Sidecar(
         org_id="acme",
+        env="prod",
         source_id="shop-src",
         source_type="python",
         content_hash="h1",
@@ -417,7 +418,9 @@ def _prepared(
 @pytest.fixture
 def registry(monkeypatch, code):
     monkeypatch.setattr(pgwire_sidecar, "_bounds", lambda: BOUNDS)
-    monkeypatch.setattr(pgwire_sidecar, "_spill_dir", lambda _org, _source: code.root / "spill")
+    monkeypatch.setattr(
+        pgwire_sidecar, "_spill_dir", lambda _org, _env, _source: code.root / "spill"
+    )
     monkeypatch.setattr(pgwire_replica, "_ENDPOINT_ALLOCATOR", pgwire_replica.PortAllocator())
     monkeypatch.setattr(pgwire_sidecar, "_sidecars", {})
     yield
@@ -432,18 +435,18 @@ def test_a_dev_mode_sources_sidecar_is_started_once_and_stopped_when_it_is_forgo
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "acme")
     first = pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
     assert first.host == "127.0.0.1"
-    held = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    held = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     assert pgwire_sidecar.ensure_sidecar(_prepared(code), "python") == first  # type: ignore[arg-type]
-    assert pgwire_sidecar._sidecars[("acme", "shop-src")] is held
+    assert pgwire_sidecar._sidecars[("acme", "prod", "shop-src")] is held
     with psycopg.connect(_dsn(first.port), autocommit=True) as conn:
         assert _rows(conn, "SELECT count(*) FROM orders WHERE _nf_n = 2") == [(2,)]
     # Its code changed: a sidecar of the new code, where the engine already dials.
     again = pgwire_sidecar.ensure_sidecar(_prepared(code, content_hash="h2"), "python")  # type: ignore[arg-type]
     assert again == first
-    assert pgwire_sidecar._sidecars[("acme", "shop-src")] is not held
+    assert pgwire_sidecar._sidecars[("acme", "prod", "shop-src")] is not held
     assert not held.alive()
     forget("shop-src")  # edited, switched to built, or deleted
-    assert ("acme", "shop-src") not in pgwire_sidecar._sidecars
+    assert ("acme", "prod", "shop-src") not in pgwire_sidecar._sidecars
     assert _port_is_free(first.port)
 
 
@@ -506,7 +509,7 @@ def test_duckdb_reads_a_dev_sources_table_through_the_sidecar_its_attach_starts(
         assert asked[0][0].startswith("n=4;")
     finally:
         db.close()
-    assert ("acme", "shop-src") in pgwire_sidecar._sidecars
+    assert ("acme", "prod", "shop-src") in pgwire_sidecar._sidecars
 
 
 def test_a_forgotten_sources_sidecar_stop_drops_each_engines_catalog_of_it(engines, code):
@@ -527,11 +530,11 @@ def test_a_forgotten_source_leaves_another_orgs_sidecar_of_the_same_id(engines, 
     other = _prepared(code)
     other.org_id = "globex"
     pgwire_sidecar.ensure_sidecar(other, "python")  # type: ignore[arg-type]
-    theirs = pgwire_sidecar._sidecars[("globex", "shop-src")]
+    theirs = pgwire_sidecar._sidecars[("globex", "prod", "shop-src")]
     db.close()
     forget("shop-src")  # acme's
     assert engines == [("acme", "shop-src")]
-    assert pgwire_sidecar._sidecars == {("globex", "shop-src"): theirs}
+    assert pgwire_sidecar._sidecars == {("globex", "prod", "shop-src"): theirs}
     assert theirs.health()
 
 
@@ -541,7 +544,7 @@ def test_a_sidecar_let_go_answers_until_the_engines_have_dropped_their_catalogs(
     from provisa.codesource.source import forget
 
     db, alias = _attached_duckdb(code)
-    held = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    held = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     read: list = []
 
     def _drop(_org: str, _source: str) -> None:
@@ -562,7 +565,7 @@ def test_a_source_attached_again_while_its_sidecar_is_let_go_gets_one_of_its_own
     from provisa.codesource.source import forget
 
     first = pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
-    old = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    old = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     again: list = []
     pgwire_sidecar.on_stop(
         "engine",
@@ -573,12 +576,12 @@ def test_a_source_attached_again_while_its_sidecar_is_let_go_gets_one_of_its_own
     forget("shop-src")
     assert again == [first]
     assert not old.alive()
-    assert pgwire_sidecar._sidecars[("acme", "shop-src")].health()
+    assert pgwire_sidecar._sidecars[("acme", "prod", "shop-src")].health()
 
 
 def test_a_content_hash_restart_drops_the_engines_catalog_and_keeps_the_port(engines, code):
     db, alias = _attached_duckdb(code)
-    first = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    first = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     port = first.ports.pgwire_port
     # The same code: nothing stopped, nothing told.
     assert not pgwire_sidecar.retire_changed(_prepared(code))  # type: ignore[arg-type]
@@ -591,7 +594,7 @@ def test_a_content_hash_restart_drops_the_engines_catalog_and_keeps_the_port(eng
     db.close()
     db, alias = _attached_duckdb(code, content_hash="h2")
     try:
-        again = pgwire_sidecar._sidecars[("acme", "shop-src")]
+        again = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
         assert again.content_hash == "h2" and again.ports.pgwire_port == port
         assert db.execute(
             f'SELECT count(*) FROM "{alias}".shop.orders WHERE _nf_n = 2'
@@ -603,7 +606,7 @@ def test_a_content_hash_restart_drops_the_engines_catalog_and_keeps_the_port(eng
 def test_a_changed_credential_stops_the_sidecar_of_the_one_before(engines, code):
     """REQ-1914: the same code reading with another credential is another sidecar."""
     pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
-    first = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    first = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     assert pgwire_sidecar.retire_changed(_prepared(code, reads_with="account-b"))  # type: ignore[arg-type]
     assert engines == [("acme", "shop-src")]
     assert not first.alive()
@@ -612,7 +615,7 @@ def test_a_changed_credential_stops_the_sidecar_of_the_one_before(engines, code)
 def test_a_sidecar_that_ended_is_started_again_keeping_the_engines_catalogs(engines, code):
     db, alias = _attached_duckdb(code)
     db.close()
-    held = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    held = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     held.stop()  # it ended on its own
     db, alias = _attached_duckdb(code)
     try:
@@ -634,7 +637,7 @@ def ended(engines, code, monkeypatch):
     db, alias = _attached_duckdb(code)
     asked = f'SELECT count(*) FROM "{alias}".shop.orders WHERE _nf_n = 2'
     assert db.execute(asked).fetchall() == [(2,)]
-    held = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    held = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     assert held._process is not None
     held._process.kill()
     held._process.wait(timeout=30)
@@ -686,7 +689,7 @@ async def test_a_native_engines_read_starts_a_sidecar_that_ended_on_its_own(ende
     backend = _duckdb_backend(ended.db)
     port = ended.sidecar.ports.pgwire_port
     assert await backend.execute(ended.state, _statement(ended.asked)) == [(2,)]
-    again = pgwire_sidecar._sidecars[("acme", "shop-src")]
+    again = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")]
     assert again.health() and again.ports.pgwire_port == port
     assert engines == []  # the same code on the same port: the engine's catalog of it stands
     assert again._process is not None
@@ -708,7 +711,7 @@ async def test_a_trino_read_starts_a_sidecar_that_ended_on_its_own(ended, monkey
         monkeypatch.setattr(
             trino_flight,
             f"execute_trino_flight{sent}",
-            lambda *_args, **_kw: pgwire_sidecar._sidecars[("acme", "shop-src")].health(),
+            lambda *_args, **_kw: pgwire_sidecar._sidecars[("acme", "prod", "shop-src")].health(),
         )
     serving = getattr(backend, terminal)(ended.state, _statement(ended.asked))
     if terminal == "execute":
@@ -757,7 +760,7 @@ def test_every_call_gives_the_sidecar_the_operators_bounds_as_they_are_then(
     engines, code, monkeypatch
 ):
     pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
-    port = pgwire_sidecar._sidecars[("acme", "shop-src")].ports.pgwire_port
+    port = pgwire_sidecar._sidecars[("acme", "prod", "shop-src")].ports.pgwire_port
     held = code.root / "spill" / "duckdb.json"
     assert json.loads(held.read_text()) == BOUNDS  # the bounds it started with
     changed = {"memory_mb": 384, "threads": 1, "spill_cap_mb": 512}

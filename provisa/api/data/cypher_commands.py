@@ -297,6 +297,10 @@ async def put_command_rows(
     """``tree`` with each composed command call replaced by the command's rows
     (:func:`_command_rows`), the agents the statement calls sharing one budget (REQ-2478)."""
     from provisa.api.mcp.polly_helpers import one_budget
+    from provisa.ephemeral.judge import NotJudged, judging
+
+    if judging():
+        raise NotJudged("a command does its work as it is called")
 
     with one_budget(state, role_id):
         return await _command_rows(tree, role_id, state, given)

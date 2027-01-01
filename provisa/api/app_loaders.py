@@ -30,6 +30,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.naming import apply_convention, prefixed_field_name, source_to_catalog
 from provisa.federation.colocation import colocation_key
 from provisa.compiler.schema_gen import SchemaInput, generate_schema, role_tables
+from provisa.security.inheritance import granted_whole
 from provisa.security.meta_role import is_meta_role_id, rebuild_meta_roles, with_meta_masks
 from provisa.security.mutation_authz import command_reachable
 from provisa.security.rights import (
@@ -63,6 +64,7 @@ if TYPE_CHECKING:
     from provisa.api.app import AppState
     from provisa.api.org_runtime import OrgRuntime
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
     from provisa.mv.models import MVDefinition, TableIdentity
 
 from provisa.transpiler.metadata_views import CATALOG_VIEW_NAMES, NEUTRAL_VIEW_NAMES
@@ -350,8 +352,8 @@ def catalog_name_for_source(  # REQ-1730
     (prometheus, whose rows Trino scrapes directly; google_sheets is the same case, ATTACH_R).
 
     REQ-2491 (4): ``federation_hints`` are the source's own (None: its kind holds none). A Neo4j
-    source has a Trino catalog only when they ask for it to be read live; one read as a copy has
-    none, and is named under the materialize-store catalog as (2) names it.
+    or SPARQL source has a Trino catalog only when they ask for it to be read live; one read as a
+    copy has none, and is named under the materialize-store catalog as (2) names it.
     """
     from provisa.codesource.languages import served_by_code
     from provisa.compiler.naming import org_prefixed_catalog
@@ -648,7 +650,7 @@ def _publish_source_enums(rt: OrgRuntime) -> None:
 
 
 async def apply_configuration(
-    config: ProvisaConfig, *, applied_by: str
+    config: ProvisaConfig, *, applied_by: str, contract_right: ContractRight | None = None
 ) -> None:  # REQ-1919, REQ-164
     """An admin's explicit apply of a configuration to the acting org, as a one-time seed: add
     and update everything it declares through the model store, remove nothing, then issue the
@@ -658,7 +660,8 @@ async def apply_configuration(
     own engine catalogs (REQ-1266), then the apply, the catalogs, source pools/enums, PK
     resolution and the schema rebuild. The naming keys it declares become the org's own
     settings, set by ``applied_by``; the org keeps its value of every other, its domain mode
-    among them, and the configuration is registered under it."""
+    among them, and the configuration is registered under it. ``contract_right`` is theirs, asked
+    for each freshness contract the org's store did not hold (REQ-858)."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.api.org_runtime import count_source_moves, saved_to_its_end
@@ -681,7 +684,13 @@ async def apply_configuration(
         """Store it, and have this worker and its engine follow it."""
         async with model_db.acquire() as conn:
             with domain_policy.trial():
-                await apply_config(config, conn, state.federation_engine, naming_by=applied_by)
+                await apply_config(
+                    config,
+                    conn,
+                    state.federation_engine,
+                    naming_by=applied_by,
+                    contract_right=contract_right,
+                )
             made_at = (await config_stamp.read_on(conn))[config_stamp.MODEL]
         # REQ-1914: the changed sources are refused before the catalogs and pools below follow them.
         await count_source_moves(state, model_db)
@@ -1626,8 +1635,10 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
     col_types_converted: dict[int, list[ColumnMetadata]],
     roles: list[dict],
     role_chains: dict[str, list[str]] | None = None,
+    tables: "Iterable[dict]" = (),
 ) -> None:
     """Load masking rules from table_columns and publish them as state.masking_rules.
+    ``tables``: the build's, whose views' times read from a masked column are masked with it.
 
     REQ-2059: each role reads a column through the first entry of its mask list the role holds
     (its chain, REQ-1677: the role and its ancestors); an entry with no mask, or none held, leaves
@@ -1720,18 +1731,20 @@ async def _load_masking_rules(  # REQ-040, REQ-263, REQ-1677
         col_name = mrow["column_name"]
         col_metas = col_types_converted.get(table_id, [])
         data_type = "varchar"
-        is_nullable = True
         for cm in col_metas:
             if cm.column_name == col_name:
                 data_type = cm.data_type
-                is_nullable = cm.is_nullable
                 break
         for entry in masks:
             if entry["mask"] is not None:
-                validate_masking_rule(rule_of(entry["mask"]), col_name, data_type, is_nullable)
+                validate_masking_rule(rule_of(entry["mask"]), col_name, data_type)
         masked.append((table_id, col_name, masks, data_type))
     masked = await _with_synthetic_masks(conn, masked, col_types_converted, rules)
     masked = await _with_ruled_masks(conn, masked, state.ruled_columns, col_types_converted, rules)
+    from provisa.mv.bitemporal_inherit import read_time_masks
+
+    faked = {(table_id, column) for (table_id, _role), cols in rules.items() for column in cols}
+    masked = [*masked, *read_time_masks(masked, faked, tables)]
     for role in roles:
         for key, cols in reader_masks(masked, role["id"], chains[role["id"]]).items():
             rules.setdefault(key, {}).update(cols)
@@ -2006,6 +2019,10 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "visible_to": _json_list(r["visible_to"]),
             "language_bindings": _json_dict(r["language_bindings"]),  # REQ-2168
             "hints": _json_dict(r["hints"]),  # REQ-2478
+            # REQ-858: None for a command that declares no freshness contract.
+            "freshness_contract": (
+                None if r["freshness_contract"] is None else _json_dict(r["freshness_contract"])
+            ),
         }
         for r in fn_rows
     ]
@@ -2066,6 +2083,10 @@ async def read_tracked_commands(  # REQ-042, REQ-2222
             "inline_return_type": _json_list(r["inline_return_type"]),
             "visible_to": _json_list(r["visible_to"]),
             "hints": _json_dict(r["hints"]),  # REQ-2478
+            # REQ-858: None for a command that declares no freshness contract.
+            "freshness_contract": (
+                None if r["freshness_contract"] is None else _json_dict(r["freshness_contract"])
+            ),
         }
         for r in wh_rows
     ]
@@ -2272,6 +2293,13 @@ def register_role_surface(state: Any, role: dict, rls: Any) -> None:
         return LazySurface(role["id"], parts.surface, parts.reading, unbuilt)
 
     install_surface(runtime, role["id"], unbuilt())
+
+
+def reading_parts(state: Any, role: dict, rls: Any) -> Any:
+    """``role``'s context and row filters from the build inputs of the model this work reads,
+    registered nowhere: what a set of roles resolved aside (meta_role.set_aside) is read by."""
+    runtime = state._active_runtime()
+    return _RoleParts(state, runtime, state.role_build_inputs, role, rls).reading()
 
 
 class _RoleParts:
@@ -2493,8 +2521,7 @@ def whole_model_context(
     }
     # REQ-2154: every column and metric granted to this one role, by name -- the whole model.
     model_tables = [
-        {**t, "columns": [{**c, "visible_to": [model_role["id"]]} for c in t["columns"]]}
-        for t in tables
+        {**t, "columns": [granted_whole(c, model_role["id"]) for c in t["columns"]]} for t in tables
     ]
     model_input = schema_input_for(
         state,
@@ -2670,8 +2697,7 @@ def _build_and_register_schemas(  # REQ-016, REQ-021, REQ-038, REQ-041, REQ-221,
         "capabilities": sorted({c for r in roles for c in (r.get("capabilities") or [])}),
     }
     _wire_tables = [
-        {**t, "columns": [{**c, "visible_to": [_wire_role["id"]]} for c in t["columns"]]}
-        for t in tables
+        {**t, "columns": [granted_whole(c, _wire_role["id"]) for c in t["columns"]]} for t in tables
     ]
     _wire_metrics = [{**m, "visible_to": [_wire_role["id"]]} for m in metrics]
     # REQ-1903: authoritative=True — this is the only call in the build that sees every column of

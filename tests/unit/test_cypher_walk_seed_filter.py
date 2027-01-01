@@ -486,16 +486,26 @@ def _bound(query: str, params: dict) -> tuple[str, list]:
     [
         "MATCH (a:Terms {id: $id})-[:KIND_OF*1..3]->(b:Terms) RETURN count(DISTINCT b.id) AS n",
         "MATCH (a:Terms)-[:KIND_OF*1..3]->(b:Terms) WHERE a.id = $id RETURN b.id AS n",
-        "MATCH p = shortestPath((a:Terms {id: $id})-[:KIND_OF*..4]->(b:Terms {id: $other})) "
-        "RETURN length(p) AS n",
     ],
 )
 def test_a_parameter_start_narrows_the_walk(query: str) -> None:
-    params = {"id": 6, "other": 1} if "$other" in query else {"id": 6}
-    sql, _ = _bound(query, params)
+    sql, _ = _bound(query, {"id": 6})
     starts = [s for s in _walk(sql).split(" UNION ALL ") if "_seed" in s]
     assert starts, sql
     assert all(re.search(r'WHERE _seed\."id" = \$1\b', s) for s in starts), sql
+
+
+def test_a_parameter_at_each_end_narrows_the_search_from_that_end() -> None:
+    """A bounded shortest path steps out from both ends (REQ-603), each from its own row."""
+    sql, values = _bound(
+        "MATCH p = shortestPath((a:Terms {id: $id})-[:KIND_OF*..4]->(b:Terms {id: $other})) "
+        "RETURN length(p) AS n",
+        {"id": 6, "other": 1},
+    )
+    starts = re.findall(r'(_\w+) AS \(SELECT _seed\.[^()]* WHERE (_seed\."id" = \$\d)\)', sql)
+    assert starts == [("_near_t_0", '_seed."id" = $1'), ("_far_t_0", '_seed."id" = $2')], sql
+    assert sql.count(" AS _seed") == len(starts), sql
+    assert values == [6, 1]
 
 
 def test_a_parameter_on_the_far_end_is_not_pushed_into_the_walk() -> None:

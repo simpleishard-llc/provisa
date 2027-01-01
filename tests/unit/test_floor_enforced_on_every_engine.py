@@ -81,6 +81,7 @@ def _registered(source_id: str, schema_name: str, table_name: str) -> dict:
         "live": None,
         "watermark_column": None,
         "probe_type": None,
+        "freshness_command": None,
         "columns": [
             {
                 "column_name": "id",

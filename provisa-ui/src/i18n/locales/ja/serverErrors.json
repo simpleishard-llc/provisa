@@ -19,7 +19,11 @@
       "system_command_read_only": "'{{name}}' はシステムコマンドです。定義は編集できません",
       "system_command_not_found": "'{{name}}' はシステムコマンドではありません",
       "agent_exists": "コマンドでもあるエージェントの名前が '{{name}}' です",
-      "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません"
+      "template_column_not_returned": "コマンド {{name}}: テンプレート {{template}} には列 {{column}} が必要ですが、コマンドはこの列を返しません",
+      "definition_refused": "コマンド '{{name}}' を保存できません: {{reason}}",
+      "procedure_ambiguous": "コマンド '{{name}}': ソースに '{{function}}' という名前のルーチンが複数あります。呼び出すルーチンの引数名を指定してください。",
+      "procedure_not_listed": "コマンド '{{name}}': ソース '{{source}}' には、コマンドが呼び出せるストアドプロシージャ '{{function}}' がありません。",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "各 vector_models エントリには id、provider、dimensions が必要です",
@@ -180,7 +184,8 @@
       "parameter_wrong_type": "パラメーター {{parameter}} は型 {{type}} の値を取ります。'{{value}}' はその型の値ではありません。",
       "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
       "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。",
-      "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。"
+      "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。",
+      "view_not_built": "ビュー {{view}} はまだ構築されていません。最初の構築が完了すると読み取れます。"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」のアダプターは discover_schema を実装していません",
@@ -272,7 +277,8 @@
       "no_plain_list": "ソース '{{source_id}}' の必須パラメーターのない操作で '{{operation}}' の行を返すものがないため、そのテーブルはオンのままです",
       "plain_list_unregistered": "ソース '{{source_id}}' の '{{operation}}' はリスト {{lists}} の行を返します。先にそのリストをテーブルとして登録してください",
       "table_has_dependents": "関数 '{{name}}' のテーブル '{{table}}' はまだ他のオブジェクトから参照されています。先にそれらの参照を削除してください",
-      "statement_failed": "コマンド '{{name}}' が失敗しました：{{error}}"
+      "statement_failed": "コマンド '{{name}}' が失敗しました：{{error}}",
+      "procedure_not_committed": "コマンド '{{name}}' はコミットされませんでした: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "イントロスペクションに失敗しました：{{error}}",
@@ -364,7 +370,8 @@
       "catalog_view_refused": "{{view}} は meta ドメインのカタログビューであり、データソースのテーブルと同じ 1 つのステートメントでは読み取れません。2 つのステートメントに分けて読み取ってください。",
       "engine_starting": "クエリエンジン {{engine}} はまだ起動中であり、このクエリにはそれが必要です。しばらくしてからもう一度お試しください。",
       "function_unsupported": "{{function}}() には {{dialect}} での対応する形式がありません。",
-      "audit_unavailable": "クエリは実行されませんでした。監査レコードを保存できず、このデプロイメントはレコードなしではクエリを実行しません。しばらくしてからもう一度お試しください。"
+      "audit_unavailable": "クエリは実行されませんでした。監査レコードを保存できず、このデプロイメントはレコードなしではクエリを実行しません。しばらくしてからもう一度お試しください。",
+      "freshness_unknown": "{{table}} が最新かどうかは不明です: {{reason}}"
     },
     "replication": {
       "answer_not_json": "{{table}} のレプリカ用に読み取った応答は有効な JSON ではありません: [{{content_type}}] {{cause}}（応答のバイト {{before_byte}} より前の {{kib}} KiB 内）。",
@@ -647,7 +654,8 @@
       "view_sql_from_entities": "ビュー '{{view}}' のSQLは組織のエンティティから生成されています。エンティティを変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_library": "ビュー '{{view}}' のSQLはリファレンスライブラリから生成されています。ライブラリの文書を変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_metrics": "ビュー '{{view}}' のSQLはメトリクスから生成されています。メトリクスを変更するか、構成するメトリクスとディメンションを選び直すか、このビューを読み取る独自のビューを作成してください",
-      "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください"
+      "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -661,7 +669,8 @@
       "unknown_mode": "不明なセキュリティモード「{{mode}}」です",
       "data_residency_refused": "{{object}} のリージョンを設定できません: data_residency の付与は {{value}} を含みません。それを含む data_residency 付与があれば可能です",
       "data_residency_missing": "{{object}} のリージョンを設定できません: 呼び出し元の data_residency 付与はいずれも {{value}} を含みません。それを含む data_residency 付与があれば可能です",
-      "withdraw_residency_refused": "{{object}} を取り下げられません: 保持されている {{value}} を含む data_residency 付与が呼び出し元にありません。それを含む data_residency 付与があれば可能です"
+      "withdraw_residency_refused": "{{object}} を取り下げられません: 保持されている {{value}} を含む data_residency 付与が呼び出し元にありません。それを含む data_residency 付与があれば可能です",
+      "session_value_refused": "セッション値に、どのステートメントにも含めることのできない文字が含まれています"
     },
     "settings": {
       "auth_required": "認証が設定されるまで {{field}} は変更できません。",
@@ -788,7 +797,10 @@
       "neo4j_commit_unanswered": "Neo4j が保存している間にエクスポートが終了したため、データが保存された可能性があります。再度エクスポートする前に Neo4j を確認してください。",
       "neo4j_auth_failed": "Neo4j の認証に失敗しました",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
-      "neo4j_rejected": "Neo4j がエクスポートを拒否し、何も書き込まれませんでした: {{error}}"
+      "neo4j_rejected": "Neo4j がエクスポートを拒否し、何も書き込まれませんでした: {{error}}",
+      "nested_too_deep": "このクエリはネストが深すぎるため、このエンジンでは実行計画を作成できません。パスのホップごとに階層が増えます。パスにホップ数の上限を設定するか、上限を下げてください。",
+      "too_many_stages": "このクエリのステージ数は、このエンジンが 1 つのクエリで実行できる数を超えています。パスのホップごとにステージが増えます。パスのホップ数の上限を下げるか、指定するリレーションシップの種類を減らしてください。",
+      "relationship_kept_in_session": "リレーションシップ {{type}} はセッション内にのみ保持されました: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "リレーションシップを承認するあなたの権限は、このリクエストが関わるドメイン ({{domains}}) のいずれにも及びません",
@@ -1186,7 +1198,10 @@
       "mdm_mapping_withdrawn": "{{table}} は MDM マッピングとして指定されていますが、取り下げられています。復元するか、指定を解除してください。",
       "unknown_text_type": "{{type}} はテキストから検出される名前のタイプではありません。",
       "text_type_keyed": "エンティティ {{entity}} にはキーがあります。行を追加できるのは信頼できるソースだけです。",
-      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。"
+      "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。",
+      "bad_hub_size_limit": "マージサイズの上限は 2 行以上の整数です。{{limit}} は指定できません。",
+      "bad_held_decision": "保留中のマージは解放するか分離を維持します。{{decision}} は指定できません。",
+      "held_not_found": "{{entity}} には、あなたが決定できる保留中のマージ {{key}} がありません。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",

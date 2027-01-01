@@ -24,6 +24,7 @@ import {
   Tabs,
   Text,
 } from "@mantine/core";
+import { entityName } from "../entityName";
 import { PageLoading } from "../PageLoading";
 import { usePurgeCache, useTables } from "../../hooks/useAdminQueries";
 import { useAuth } from "../../context/AuthContext";
@@ -288,7 +289,7 @@ function ResponseCacheTab() {
             render={(tbl) => (
               <ListRow key={tbl.id}>
                 <Table.Td>{tbl.alias || tbl.tableName}</Table.Td>
-                <Table.Td>{tbl.domainId}</Table.Td>
+                <Table.Td>{entityName("domain", tbl.domainId)}</Table.Td>
                 <Table.Td>{entriesByTable.get(tbl.id) ?? 0}</Table.Td>
                 <Table.Td>
                   <Button

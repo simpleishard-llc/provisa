@@ -356,6 +356,7 @@ def test_candidates_are_read_from_rows_as_the_registry_view_builds_them():
             "live": None,
             "watermark_column": None,
             "probe_type": None,
+            "freshness_command": None,
         }
         row.update(settings)
         return row

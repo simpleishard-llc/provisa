@@ -318,7 +318,12 @@ _REFUSES_HIDDEN = {
     "setting": (
         "postgresql",
         "current_setting(note, length(note) = 1)",
-        ("undefined object (SQLSTATE 42704)", "42704"),
+        # Refused before it is sent: only a setting written out is judged to be the session's own.
+        (
+            "[V007] Function 'current_setting' is not served: it reads or acts on its server,"
+            " outside the tables a statement is governed by",
+            "42501",
+        ),
     ),
     "time zone": (
         "duckdb",

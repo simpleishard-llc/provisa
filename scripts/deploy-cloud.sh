@@ -1421,14 +1421,13 @@ sandbox_tier_digest() {
 # The SQL file $1, which drops sandbox schemas, run in every database of the regions tier's stores on
 # $NODE, the databases each store itself lists.
 region_stores_sql() {
-  local b64 running store databases database
-  b64="$(base64 < "$1" | tr -d '\n')"
+  local running store databases database
   running="$(ssh_node "sudo docker ps --format '{{.Names}}'" | tr -d '\r')" || return 1
   for store in $(grep -E 'region-pg-(eu|us)' <<<"$running"); do
     databases="$(ssh_node "sudo docker exec $store psql -U provisa -d provisa -tAc 'SELECT datname FROM pg_database WHERE NOT datistemplate ORDER BY datname'" | tr -d '\r')" || return 1
     [ -n "$databases" ] || { echo "sandbox VM: $store lists no database" >&2; return 1; }
     for database in $databases; do
-      ssh_node "set -e; echo $b64 | base64 -d | sudo docker exec -i $store psql -U provisa -d $database -v ON_ERROR_STOP=1 -q -f -" || return 1
+      REMOTE_STDIN="$1" ssh_node "sudo docker exec -i $store psql -U provisa -d $database -v ON_ERROR_STOP=1 -q -f -" || return 1
       echo "   $store/$database: sandbox schemas dropped"
     done
   done
@@ -1517,6 +1516,8 @@ SQL
 # one bound from the start covers them all, a failed one's retries included. The VMs are held
 # awake until the script exits (wake_and_hold), so the walk runs inside the hold.
 # While a release tests a new coordinator, the walk goes to its private address (SITE_CONNECT).
+# DEMO_WALK_AT_ONCE demos are walked at a time (one when unset), and DEMO_WALK_DEADLINE_S is the bound
+# in seconds (demo_walk.py's own when unset): the front door stops a server up 4 hours in one go.
 verify_sandbox_demos() {
   local named=""
   echo "== verifying every published demo opens and answers its tour"
@@ -1524,6 +1525,7 @@ verify_sandbox_demos() {
     named="$(release_demos)" || exit 1
   fi
   (cd "$REPO" && .venv/bin/python -m scripts.demo_walk verify --site "$SITE" ${SITE_CONNECT:+--connect "$SITE_CONNECT"} \
+    ${DEMO_WALK_DEADLINE_S:+--open-deadline "$DEMO_WALK_DEADLINE_S"} ${DEMO_WALK_AT_ONCE:+--at-once "$DEMO_WALK_AT_ONCE"} \
     ${named:+--named "$named"})
 }
 
@@ -1863,14 +1865,15 @@ SCHEMA_CHECK_PREFIX="check mismatch: "
 # task failed. Each column is named with every view on it, each check with the exact statement
 # that brings it to schema.sql; the deploy changes no database itself. $1 is the schema.sql the
 # deploy pushes: the checkout's, or a release tag's (release_schema_check). public's checks are the
-# platform registry's metadata of the checkout that runs this.
+# platform registry's metadata of the checkout that runs this. Returns 1 when a column or check is not
+# schema.sql's, and 2 when the question was not answered.
 preflight_schema_types() {
   "$REPO/.venv/bin/python" "$REPO/scripts/deploy_schema_types.py" sql "$1" \
     > "$STAGE/schema_types.sql" \
-    || { echo "schema types: scripts/deploy_schema_types.py could not lay out $1" >&2; return 1; }
+    || { echo "schema types: scripts/deploy_schema_types.py could not lay out $1" >&2; return 2; }
   local answer mismatches checks failed=""
   answer="$(run_sql "$STAGE/schema_types.sql" schema-types | tr -d '\r')" \
-    || { echo "schema types: the control plane on $NODE did not answer the check" >&2; return 1; }
+    || { echo "schema types: the control plane on $NODE did not answer the check" >&2; return 2; }
   if mismatches="$(grep "^$SCHEMA_MISMATCH_PREFIX" <<<"$answer")"; then
     printf '%s\n' "$mismatches" >&2
     echo "schema types: $(wc -l <<<"$mismatches" | tr -d ' ') org schema column(s) above are not of schema.sql's type, and the pushed code reads them as it. The deploy alters no database: change each (the views named first), or drop the org, then re-run." >&2
@@ -1895,8 +1898,13 @@ release_schema_check() {
   fetch_release_tag "$RELEASE_TAG" || exit 1
   git -C "$REPO" show "$RELEASE_TAG:provisa/core/schema.sql" > "$STAGE/release-schema.sql" \
     || { echo "release: cannot read provisa/core/schema.sql at $RELEASE_TAG" >&2; exit 1; }
-  NODE="$1" preflight_schema_types "$STAGE/release-schema.sql" \
-    || { echo "release: refused before anything was created: the control DB on $1 is not $RELEASE_TAG's schema.sql (each named above)" >&2; exit 1; }
+  local status=0
+  NODE="$1" preflight_schema_types "$STAGE/release-schema.sql" || status=$?
+  case "$status" in
+    0) ;;
+    1) echo "release: refused before anything was created: the control DB on $1 is not $RELEASE_TAG's schema.sql (each named above)" >&2; exit 1 ;;
+    *) echo "release: refused before anything was created: whether the control DB on $1 is $RELEASE_TAG's schema.sql was not answered (the failure is above)" >&2; exit 1 ;;
+  esac
 }
 
 # The one preflight: every check above the arm needs, all of them, then the refusal.
@@ -2531,6 +2539,8 @@ release_preflight() {
     registry_has "$image" || failed="$failed image"
   done
   release_deployment_ready "$slot"
+  [ -z "${CONTROL_DB_CONVERSION:-}" ] || [ -s "$CONTROL_DB_CONVERSION" ] \
+    || { echo "release: CONTROL_DB_CONVERSION names no file with statements: $CONTROL_DB_CONVERSION" >&2; failed="$failed conversion"; }
   if [ -n "$failed" ]; then
     echo "release preflight: refused before anything was created; failed:$failed (each named above)" >&2
     exit 1
@@ -2741,6 +2751,32 @@ release_wake_slot() {
   wake_slot_and_hold "$NODE" "$address" ${HAS_SANDBOX:+"$SANDBOX_NODE"}
 }
 
+# A kept control database converted once for the release (V1 has no migrations): the statements of the
+# file CONTROL_DB_CONVERSION names, run on the control DB of coordinator $1. Unset, nothing runs. A
+# release runs them on the new pair's test copy (release_configure) and, just before the front door
+# closes, on the database itself (release_cutover); a rerun of either step runs them again. So the
+# file is one transaction (BEGIN to COMMIT) that is safe to run twice. Asked again until
+# the database answers, since a new node's comes up during its startup script; a statement it refuses
+# ends the release at once.
+convert_control_db() {
+  local i out status
+  [ -n "${CONTROL_DB_CONVERSION:-}" ] || return 0
+  echo "== control DB of $1: the one-time conversion"
+  for i in $(seq 1 160); do
+    status=0
+    out="$(NODE="$1" REMOTE_ATTEMPTS=1 run_sql "$CONTROL_DB_CONVERSION" control-db-conversion 2>&1)" || status=$?
+    if [ "$status" = 0 ] && grep -q '^COMMIT' <<<"$out"; then
+      grep -E '^(BEGIN|INSERT|UPDATE|DELETE|COMMIT)' <<<"$out" | sed 's/^/   /'
+      return 0
+    fi
+    [ "$status" != 0 ] || break
+    if grep -q 'ERROR:' <<<"$out"; then break; fi
+    [ "$i" = 160 ] || sleep 15
+  done
+  echo "control DB of $1: the conversion did not run to its COMMIT: $(tail -n 3 <<<"$out")" >&2
+  exit 1
+}
+
 # The new pair's own startup scripts run to their end, then what a release install adds to the
 # release's own stack: the engine images and billing keys in the environment the stack is
 # recreated with, and the private plugin mounted from the host (push_plugin_mount), so the recreate
@@ -2754,6 +2790,7 @@ release_wake_slot() {
 release_configure() {
   phase_reached configured && return 0
   local address
+  convert_control_db "$NODE"
   wait_for_startup "$NODE" stack
   [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE" stack
   preflight_plugin
@@ -2854,6 +2891,15 @@ drop_demo_tier() {
   NODE="$SANDBOX_NODE" ssh_node "sudo sh -c 'rm -rf /root/.provisa/sandbox-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-data/orgs/sbxrtier /root/.provisa/sandbox-regions-warehouse-data/orgs/sbxtpl* /root/.provisa/sandbox-regions-warehouse-data/orgs/sbxrtierwh'"
 }
 
+# The new sandbox VM's demo stores, waited for. Its startup script starts them after the stack; one
+# that stopped at the stack's start (startup_at_stack) never reached that line, and the tier then
+# has no published demo (524: all 32 walks answered 404). Started already, this copies and checks again.
+release_start_demo_stores() {
+  echo "== demo stores on $SANDBOX_NODE: started from the demo image's bundles"
+  NODE="$SANDBOX_NODE" ssh_node "sudo systemctl start provisa-demo-stores.service" \
+    || { NODE="$SANDBOX_NODE" ssh_node "sudo journalctl -u provisa-demo-stores.service -n 80 --no-pager" >&2; echo "demo stores did not start on $SANDBOX_NODE" >&2; exit 1; }
+}
+
 # The deploy's verify steps, against the new pair's private addresses. The cutover is reached only
 # when every one of them passed.
 release_verify() {
@@ -2868,7 +2914,7 @@ release_verify() {
   verify_engine
   verify_org_base
   verify_commerce
-  [ -z "$HAS_SANDBOX" ] || { release_reset_demo_tier copy; verify_sandbox_demos; }
+  [ -z "$HAS_SANDBOX" ] || { release_start_demo_stores; release_reset_demo_tier copy; verify_sandbox_demos; }
   close_private_site
   release_set PHASE verified
 }
@@ -2882,6 +2928,11 @@ release_cutover() {
   old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
   old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
   echo "== cutover: $old_c -> $new_c"
+  # The old coordinator, whose hold may have outlasted its hours by now, is awake before it is written to.
+  if [ -n "${CONTROL_DB_CONVERSION:-}" ] && ! phase_reached closed; then
+    wake_and_hold "$old_c"
+    convert_control_db "$old_c"
+  fi
   # The hold asks through the front door, which is closed from here to the switch.
   release_awake
   close_private_site

@@ -54,14 +54,16 @@ class RecordingHook:
 
 @dataclass
 class Endpoint:
-    """The webhook's remote endpoint: every request made to it, as (method, url, json body)."""
+    """The webhook's remote endpoint: every request made to it, as (method, url, json body). It
+    answers with ``status``."""
 
     requests: list[tuple[str, str, Any]] = field(default_factory=list)
+    status: int = 200
 
     def transport(self) -> httpx.MockTransport:
         def _answer(request: httpx.Request) -> httpx.Response:
             self.requests.append((request.method, str(request.url), json.loads(request.content)))
-            return httpx.Response(200, json=REPLY)
+            return httpx.Response(self.status, json=REPLY)
 
         return httpx.MockTransport(_answer)
 

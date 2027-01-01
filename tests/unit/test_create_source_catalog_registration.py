@@ -304,6 +304,18 @@ def test_trino_names_a_neo4j_source_by_whether_it_asks_to_be_read_live(state, mo
     assert catalog_name_for_source(state, "neo4j", "e2e-neo4j", {}) == "provisa_admin"
 
 
+def test_trino_names_a_sparql_source_by_whether_it_asks_to_be_read_live(state, monkeypatch):
+    """REQ-2491 (4): likewise a SPARQL source: its sidecar's catalog when it asks, else the
+    materialize store's, where Trino holds its copy."""
+    from provisa.api.app_loaders import catalog_name_for_source
+
+    monkeypatch.setattr(state, "federation_engine", _TrinoFederationEngine(), raising=False)
+
+    live = {"reach": "scan"}
+    assert catalog_name_for_source(state, "sparql", "e2e-sparql", live) == "e2e_sparql"
+    assert catalog_name_for_source(state, "sparql", "e2e-sparql", {}) == "provisa_admin"
+
+
 def test_a_source_that_stops_asking_to_be_read_live_is_a_copy_on_every_worker(state, monkeypatch):
     """REQ-2491 (4), REQ-1914: a worker that did not save the change publishes the source from its
     row (``extra_sources``): the hints it held before are gone, and its catalog is the copy's."""

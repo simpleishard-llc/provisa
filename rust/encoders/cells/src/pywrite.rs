@@ -3,6 +3,8 @@
 //! dedup key (`serialize._to_hashable`: Python `==` on the value, or the text of
 //! `json.dumps(sort_keys=True, default=str)` for a dict or list), and `str()` / `repr()`.
 
+use pgwire_encoder::duckdb::timetz_text;
+
 use crate::fmt;
 use crate::pyval::{Dt, Error, Res, Tz, P};
 use crate::text::{self, IvKind, Rd};
@@ -51,6 +53,7 @@ pub fn temporal_text(out: &mut Vec<u8>, p: &P) {
         P::Date(d) => text::date_json(out, *d),
         P::Dt(dt) => text::dt_json(out, dt),
         P::Time(us) => text::time_iso(out, *us, true),
+        P::TimeTz(us, offset) => out.extend_from_slice(timetz_text(*us, *offset, true).as_bytes()),
         P::InfDate(s) | P::InfDt(s, _) => out.extend_from_slice(if *s > 0 { b"infinity" } else { b"-infinity" }),
         _ => unreachable!(),
     }
@@ -76,7 +79,7 @@ pub fn write(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
         P::Dec(d) => quoted(out, |t| text::decimal_f(t, d)),
         P::DecSpecial(s) => fmt::write_str(out, special_f(s).as_bytes()),
         // A map's entry reaches here with its dates and times unconverted: written as at any depth.
-        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => quoted(out, |t| temporal_text(t, p)),
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..) => quoted(out, |t| temporal_text(t, p)),
         P::Td(..) | P::Iv(..) => quoted(out, |t| duration(t, p)),
         P::Mdn(m, d, n) => {
             out.push(b'[');
@@ -143,6 +146,7 @@ pub fn py_str(out: &mut Vec<u8>, p: &P) {
         P::Dt(dt) => text::dt_iso(out, dt, b' ', false),
         P::InfDt(s, a) => text::dt_iso(out, &text::inf_dt(*s, *a), b' ', false),
         P::Time(us) => text::time_iso(out, *us, false),
+        P::TimeTz(..) => temporal_text(out, p),
         P::Td(us) => text::td_str(out, *us),
         P::Iv(m, d, u) => match text::iv_kind(*m, *d, *u) {
             IvKind::Td(us) => text::td_str(out, us),
@@ -197,6 +201,11 @@ pub fn py_repr(out: &mut Vec<u8>, p: &P) {
                 parts.push(f.to_string());
             }
             out.extend_from_slice(format!("datetime.time({})", parts.join(", ")).as_bytes());
+        }
+        P::TimeTz(us, offset) => {
+            py_repr(out, &P::Time(*us));
+            out.pop();
+            out.extend_from_slice(format!(", tzinfo={})", tz_repr(Tz::Py(*offset))).as_bytes());
         }
         P::Td(us) => {
             let days = us.div_euclid(86_400_000_000);

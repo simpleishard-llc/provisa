@@ -18,6 +18,7 @@ use encoder_cells::shapes::{Held, Holds, Unwritten};
 use encoder_cells::source::Source;
 
 use crate::pack::{self, Ends, Form, Zone};
+use crate::pg;
 use crate::records::{Batch, Cells, Records};
 
 /// Values nest no deeper than this: Python's own limit for a function that calls itself.
@@ -351,9 +352,10 @@ fn records<'py>(rows: &Bound<'py, PyList>, start: usize, count: usize, version: 
 
 type Kinds<'py> = Bound<'py, PyDict>;
 
-/// `Read(batches, columns, list_limit=None)`: a read's batches as an engine gave them (its Arrow
+/// `Read(batches, columns, list_limit=None, offsets=False)`: a read's batches as an engine gave them (its Arrow
 /// batches, or a PgBatches, a MyBatches or a RowBatches), `columns` each one's name and what it holds
-/// (`Holds::named`), `list_limit` the entries at which a list may have been cut.
+/// (`Holds::named`), `list_limit` the entries at which a list may have been cut, `offsets` whether an
+/// instant in a named zone is told by its offset there, as the PostgreSQL engine's rows hold one.
 ///
 /// What only Python writes is None from either method: the answer is then Python's, whole.
 #[pyclass(frozen, module = "provisa._encoders.packstream")]
@@ -388,7 +390,13 @@ impl Cells for Given {
     }
 }
 
-fn given(source: Source) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
+fn given(source: Source, offsets: bool) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
+    let at = |mut cells: Vec<Vec<P<'static>>>| {
+        if offsets {
+            pg::at_offsets(&mut cells);
+        }
+        Given::Cells(cells, Vec::new())
+    };
     Ok(match source {
         Source::Arrow(batches) => {
             let read = |batch: arrow::array::RecordBatch| {
@@ -398,9 +406,9 @@ fn given(source: Source) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
             };
             batches.into_iter().map(read).collect::<Result<_, _>>()?
         }
-        Source::Rows(batches) => batches.into_iter().map(|cells| Given::Cells(cells, Vec::new())).collect(),
-        Source::Pg(read) => read.columns()?.into_iter().map(|(cells, arena)| Given::Cells(cells, arena.into_vec())).collect(),
-        Source::My(read) => read.columns()?.into_iter().map(|cells| Given::Cells(cells, Vec::new())).collect(),
+        Source::Rows(batches) => batches.into_iter().map(at).collect(),
+        Source::Pg(read) => pg::cells(&read, offsets)?.into_iter().map(|(cells, arena)| Given::Cells(cells, arena)).collect(),
+        Source::My(read) => read.columns()?.into_iter().map(at).collect(),
     })
 }
 
@@ -414,16 +422,16 @@ fn width(batch: &Given) -> usize {
 #[pymethods]
 impl Read {
     #[new]
-    #[pyo3(signature = (batches, columns, list_limit=None))]
-    fn new(batches: &Bound<'_, PyAny>, columns: Vec<(String, String)>, list_limit: Option<usize>) -> PyResult<Self> {
+    #[pyo3(signature = (batches, columns, list_limit=None, offsets=false))]
+    fn new(batches: &Bound<'_, PyAny>, columns: Vec<(String, String)>, list_limit: Option<usize>, offsets: bool) -> PyResult<Self> {
         let holds = |(name, holds): (String, String)| match Holds::named(&holds) {
             Some(holds) => Ok((name, holds)),
             None => Err(PyValueError::new_err(format!("no column holds {holds:?}"))),
         };
         let records = Records::of(columns.into_iter().map(holds).collect::<PyResult<Vec<_>>>()?, list_limit);
-        let (source, exact) = Source::read(batches)?;
+        let (source, exact) = Source::read(batches, true)?;
         let told = exact && !matches!(&source, Source::Pg(read) if !records.reads(read.kinds()));
-        let read = batches.py().allow_threads(|| given(source)).map_err(encoder_cells::python::py_err)?;
+        let read = batches.py().allow_threads(|| given(source, offsets)).map_err(encoder_cells::python::py_err)?;
         if let Some(other) = read.iter().map(width).find(|width| *width != records.columns()) {
             return Err(PyValueError::new_err(format!("the rows have {other} columns, not {}", records.columns())));
         }
@@ -490,12 +498,13 @@ impl Read {
     }
 }
 
-fn text_of<'py>(py: Python<'py>, text: &[u8]) -> PyResult<Bound<'py, PyString>> {
+/// A string's bytes, half a character's included, as Python's `json.loads` gives them.
+pub fn text_of<'py>(py: Python<'py>, text: &[u8]) -> PyResult<Bound<'py, PyString>> {
     PyString::from_object(&PyBytes::new(py, text), "utf-8", "surrogatepass")
 }
 
 /// A value read from JSON as `json.loads` gives it.
-fn python_of<'py>(py: Python<'py>, p: &P) -> PyResult<Bound<'py, PyAny>> {
+pub fn python_of<'py>(py: Python<'py>, p: &P) -> PyResult<Bound<'py, PyAny>> {
     Ok(match p {
         P::None => py.None().into_bound(py),
         P::Bool(b) => PyBool::new(py, *b).to_owned().into_any(),

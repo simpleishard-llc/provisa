@@ -47,6 +47,7 @@ import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
 from provisa.transpiler.node_names import pg_type_name
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.core.pg_error import MARK, PostgresError, raised_in
 from provisa.core.pg_range import (
     MULTIRANGE_TYPES,
@@ -1597,6 +1598,7 @@ def inline(tree: exp.Expr, dialect: str, *, generated: bool) -> exp.Expr:
     except (pg_forms_json.NoForm, pg_forms_textsearch.NoForm) as refused:
         raise FunctionRefused(refused.called, dialect) from refused
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.WithinGroup):
             if isinstance(node.this, (exp.PercentileCont, exp.PercentileDisc)):

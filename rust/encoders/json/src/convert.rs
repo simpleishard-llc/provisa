@@ -66,7 +66,7 @@ pub fn convert<'a>(p: P<'a>, exact: bool) -> P<'a> {
             text::hex_text(&mut t, b);
             P::Str(Cow::Owned(t))
         }
-        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => {
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..) => {
             let mut t = Vec::new();
             pywrite::temporal_text(&mut t, &p);
             P::Str(Cow::Owned(t))

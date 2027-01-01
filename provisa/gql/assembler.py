@@ -119,7 +119,12 @@ def take_overrun(rows: list[dict]) -> list[dict]:  # REQ-348
         if row[key]:
             from provisa.core import settings_registry
 
-            raise PathDepthExceeded(settings_registry.value("graph.depth_limit"))
+            # 1 is a walk cut there; a shortest path search that stopped short carries one more
+            # than the hops it searched (_Translator._cut_column).
+            searched = int(row[key]) - 1
+            raise PathDepthExceeded(
+                searched if searched > 0 else settings_registry.value("graph.depth_limit")
+            )
         out.append({k: v for k, v in row.items() if k != key})
     return out
 
@@ -667,10 +672,15 @@ async def _register_ids(
     per batch, and the new rows and the rows whose kind or properties change are written in one
     transaction -- not a read and an upsert per item, which made one Cypher read of a few hundred
     nodes hundreds of control-plane commits, and readers running at once queued on them. A held
-    row's properties are merged with the read's, the read's winning (REQ-394)."""
+    row's properties are merged with the read's, the read's winning (REQ-394).
+
+    Every row is written in the order of its composite id, not the order the read met it: two
+    sessions registering the same rows at once lock them in one order, so the second waits for the
+    first. In two orders each held a row the other wanted, and PostgreSQL ended one of the reads
+    with ``deadlock detected``."""
     wanted = {
         cid: (kind, {k: v for k, v in props.items() if v is not None})
-        for cid, (kind, props) in found.items()
+        for cid, (kind, props) in sorted(found.items(), key=lambda item: item[0])
     }
     cids = list(wanted)
     changed_stmt = (
@@ -704,8 +714,11 @@ async def _register_ids(
                 if cid not in held
             ]
             changed = []
-            for cid, (_id, kind_was, props_was) in held.items():
-                kind, props = wanted[cid]
+            # By ``wanted``, not ``held``: the store returns held rows in an order of its own.
+            for cid, (kind, props) in wanted.items():
+                if cid not in held:
+                    continue
+                _id, kind_was, props_was = held[cid]
                 merged = {**props_was, **props}
                 if kind != kind_was or merged != props_was:
                     changed.append({"b_composite_id": cid, "b_kind": kind, "b_properties": merged})
@@ -784,6 +797,20 @@ async def register_node_ids(  # REQ-394
     id_map = await _register_ids(model_db, node_ids, "label", nodes)
     for i, row in enumerate(serializable_rows):
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
+
+
+async def registered_numbers(  # REQ-394, REQ-2404
+    nodes: dict[str, tuple[str, dict]], edges: dict[str, tuple[str, dict]], model_db: Any
+) -> tuple[dict[str, int], dict[str, int]]:
+    """The number of each of ``nodes`` and ``edges`` (its label or type, and its properties, by
+    identity), registered as :func:`register_node_ids` and then :func:`register_rel_ids` do those
+    of rows. None has one where there is no ``model_db``, as there."""
+    if model_db is None:
+        return {}, {}
+    node_numbers = await _register_ids(model_db, node_ids, "label", nodes) if nodes else {}
+    return node_numbers, (
+        await _register_ids(model_db, rel_ids, "rel_type", edges) if edges else {}
+    )
 
 
 @dataclass(frozen=True)

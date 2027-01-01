@@ -63,7 +63,7 @@ class PassthroughEngine(RuntimeEngine):
         self.passthrough: list[str] = []
 
     def execute_pg_engine_passthrough(
-        self, sql, params, result_formats, *, described_oids, authorization
+        self, sql, params, result_formats, *, tree, described_oids, authorization
     ):
         from provisa.federation.execution_auth import verify_governed_authorization
         from provisa.federation.runtime import EngineRuntime
@@ -160,6 +160,7 @@ async def fetch_through_pgwire(
     state.schema_build_cache = {"column_types": {}}
     state.auth_config = None
     state.auth_middleware_active = False
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     state.federation_engine = engine
 

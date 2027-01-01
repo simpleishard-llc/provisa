@@ -104,6 +104,7 @@ def _launched(
     columns: tuple[dict[str, Any], ...] = (),
     tables: tuple[dict[str, Any], ...] = (),
     workers: int = 1,
+    app: str = "tests.kept_reads_main:app",
     **more: Any,
 ) -> Iterator[WorkerBoot]:
     config = _config("127.0.0.1", postgres.port, database)
@@ -144,7 +145,7 @@ def _launched(
         pg_port=postgres.port,
         pg_user=ROLE,
         pg_password=PASSWORD,
-        app="tests.kept_reads_main:app",
+        app=app,
         database=database,
         extra_config={
             "sources": [sales, fares],
@@ -484,11 +485,12 @@ def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _stays_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> None:
-    """Ask until the adapter has answered without a break for longer than the server takes to see a
-    write: a first sign-in's own (the person's profile) ends what was kept before it."""
-    since, deadline = None, time.monotonic() + 30
-    while since is None or time.monotonic() - since < 2:
+def _stays_kept(boot: WorkerBoot, *asked: Any, for_s: float = 2, **how: Any) -> None:
+    """Ask until the adapter has answered without a break for ``for_s``, by default longer than the
+    server takes to see a write: a first sign-in's own (the person's profile) ends what was kept
+    before it."""
+    since, deadline = None, time.monotonic() + 30 + for_s
+    while since is None or time.monotonic() - since < for_s:
         served = _state(boot)["served"]
         _ask(boot, *asked, **how)
         if _state(boot)["served"] == served:
@@ -1178,6 +1180,8 @@ def _locked(boot: WorkerBoot, table: str) -> Iterator[Any]:
     """Every read of ``table`` waits. Gives the count of the statements that do."""
     engine = sa.create_engine(boot.url)
     with engine.connect() as holder, engine.connect() as watcher:
+        # Held until the block ends: the role's sessions are else ended idle after 60 s (REQ-2006).
+        holder.execute(sa.text("SET LOCAL idle_in_transaction_session_timeout = 0"))
         holder.execute(sa.text(f"LOCK TABLE public.{table} IN ACCESS EXCLUSIVE MODE"))
 
         def waiting() -> int:
@@ -1193,8 +1197,8 @@ def _locked(boot: WorkerBoot, table: str) -> Iterator[Any]:
     engine.dispose()
 
 
-def _until(holds: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + 20
+def _until(holds: Callable[[], bool], within_s: float = 20) -> None:
+    deadline = time.monotonic() + within_s
     while not holds():
         assert time.monotonic() < deadline
         time.sleep(0.05)

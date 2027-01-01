@@ -19,7 +19,11 @@
       "system_command_read_only": "'{{name}}' ist ein Systembefehl: Seine Definition kann nicht bearbeitet werden",
       "system_command_not_found": "'{{name}}' ist kein Systembefehl",
       "agent_exists": "Ein Agent, der auch ein Befehl ist, heißt bereits '{{name}}'",
-      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt"
+      "template_column_not_returned": "Befehl {{name}}: Seine Vorlage {{template}} benötigt die Spalte {{column}}, die der Befehl nicht zurückgibt",
+      "definition_refused": "Befehl '{{name}}' kann nicht gespeichert werden: {{reason}}",
+      "procedure_ambiguous": "Befehl '{{name}}': Die Quelle hat mehr als eine Routine namens '{{function}}'. Geben Sie die Argumentnamen derjenigen an, die er aufruft.",
+      "procedure_not_listed": "Befehl '{{name}}': Die Quelle '{{source}}' führt keine gespeicherte Prozedur '{{function}}' auf, die ein Befehl aufrufen darf.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "jeder vector_models-Eintrag erfordert id, provider und dimensions",
@@ -180,7 +184,8 @@
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
       "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
       "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
-      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt."
+      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt.",
+      "view_not_built": "Die Ansicht {{view}} wurde noch nicht erstellt. Sie kann gelesen werden, sobald ihr erster Build abgeschlossen ist."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",
@@ -272,7 +277,8 @@
       "no_plain_list": "Keine Operation der Quelle '{{source_id}}' ohne Pflichtparameter liefert die Zeilen von '{{operation}}', daher bleibt ihre Tabelle eingeschaltet",
       "plain_list_unregistered": "'{{operation}}' der Quelle '{{source_id}}' liefert die Zeilen ihrer Liste {{lists}}; registrieren Sie diese Liste zuerst als Tabelle",
       "table_has_dependents": "Auf die Tabelle '{{table}}' der Funktion '{{name}}' verweisen noch andere Objekte; entfernen Sie zuerst diese Verweise",
-      "statement_failed": "Befehl '{{name}}' fehlgeschlagen: {{error}}"
+      "statement_failed": "Befehl '{{name}}' fehlgeschlagen: {{error}}",
+      "procedure_not_committed": "Befehl '{{name}}' wurde nicht festgeschrieben: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspektion fehlgeschlagen: {{error}}",
@@ -364,7 +370,8 @@
       "catalog_view_refused": "{{view}} ist eine Katalogsicht der Meta-Domäne und kann nicht in einer Anweisung zusammen mit einer Tabelle einer Datenquelle gelesen werden: Lesen Sie sie in zwei Anweisungen.",
       "engine_starting": "Die Abfrage-Engine {{engine}} startet noch, und diese Abfrage benötigt sie. Versuchen Sie es in Kürze erneut.",
       "function_unsupported": "{{function}}() hat auf {{dialect}} keine Entsprechung.",
-      "audit_unavailable": "Die Abfrage wurde nicht ausgeführt: Ihr Audit-Datensatz konnte nicht gespeichert werden, und diese Bereitstellung führt keine Abfrage ohne ihn aus. Versuchen Sie es in Kürze erneut."
+      "audit_unavailable": "Die Abfrage wurde nicht ausgeführt: Ihr Audit-Datensatz konnte nicht gespeichert werden, und diese Bereitstellung führt keine Abfrage ohne ihn aus. Versuchen Sie es in Kürze erneut.",
+      "freshness_unknown": "Es ist nicht bekannt, ob {{table}} aktuell ist: {{reason}}"
     },
     "replication": {
       "answer_not_json": "Die für das Replikat von {{table}} gelesene Antwort ist kein gültiges JSON: [{{content_type}}] {{cause}} (in den {{kib}} KiB vor Byte {{before_byte}} der Antwort).",
@@ -647,7 +654,8 @@
       "view_sql_from_entities": "Das SQL der Sicht '{{view}}' wird aus den Entitäten der Organisation erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
-      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen"
+      "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -661,7 +669,8 @@
       "unknown_mode": "unbekannter Sicherheitsmodus '{{mode}}'",
       "data_residency_refused": "Die Region von {{object}} kann nicht gesetzt werden: die data_residency-Berechtigung deckt {{value}} nicht ab; eine data_residency-Berechtigung, die es aufführt, erlaubt es",
       "data_residency_missing": "Die Region von {{object}} kann nicht gesetzt werden: keine data_residency-Berechtigung des Aufrufers deckt {{value}} ab; eine data_residency-Berechtigung, die es aufführt, erlaubt es",
-      "withdraw_residency_refused": "{{object}} kann nicht zurückgezogen werden: keine data_residency-Berechtigung des Aufrufers deckt {{value}} ab, wo es gehalten wird; eine data_residency-Berechtigung, die es aufführt, erlaubt es"
+      "withdraw_residency_refused": "{{object}} kann nicht zurückgezogen werden: keine data_residency-Berechtigung des Aufrufers deckt {{value}} ab, wo es gehalten wird; eine data_residency-Berechtigung, die es aufführt, erlaubt es",
+      "session_value_refused": "ein Sitzungswert enthält ein Zeichen, das keine Anweisung enthalten kann"
     },
     "settings": {
       "auth_required": "{{field}} kann erst geändert werden, wenn die Authentifizierung konfiguriert ist.",
@@ -788,7 +797,10 @@
       "neo4j_commit_unanswered": "Der Export endete, während Neo4j ihn speicherte; die Daten wurden also möglicherweise gespeichert. Sehen Sie in Neo4j nach, bevor Sie erneut exportieren.",
       "neo4j_auth_failed": "Die Anmeldung bei Neo4j ist fehlgeschlagen",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
-      "neo4j_rejected": "Neo4j hat den Export abgelehnt, und es wurde nichts geschrieben: {{error}}"
+      "neo4j_rejected": "Neo4j hat den Export abgelehnt, und es wurde nichts geschrieben: {{error}}",
+      "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
+      "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
+      "relationship_kept_in_session": "Die Beziehung {{type}} wurde nur in der Sitzung behalten: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Ihr Recht, Beziehungen zu genehmigen, reicht in keine Domäne, die dieser Antrag berührt ({{domains}})",
@@ -1186,7 +1198,10 @@
       "mdm_mapping_withdrawn": "{{table}} ist als MDM-Zuordnung markiert und zurückgezogen. Stellen Sie die Tabelle wieder her oder entfernen Sie die Markierung.",
       "unknown_text_type": "{{type}} ist kein Typ von im Text gefundenen Namen.",
       "text_type_keyed": "Die Entität {{entity}} hat einen Schlüssel: Nur ihre maßgebliche Quelle fügt ihr Zeilen hinzu.",
-      "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}."
+      "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}.",
+      "bad_hub_size_limit": "Eine Grenze für Zusammenführungen ist eine ganze Zahl von mindestens 2 Zeilen, nicht {{limit}}.",
+      "bad_held_decision": "Eine zurückgehaltene Zusammenführung wird freigegeben oder getrennt gehalten, nicht {{decision}}.",
+      "held_not_found": "{{entity}} hat keine zurückgehaltene Zusammenführung {{key}}, über die Sie entscheiden dürfen."
     },
     "channel": {
       "already_invited": "{{invitee}} hat bereits eine Einladung zu #{{channel}}",

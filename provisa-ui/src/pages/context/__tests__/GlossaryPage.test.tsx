@@ -111,6 +111,16 @@ describe("GlossaryPage", () => {
     expect(screen.getByTestId("glossary-search")).toBeInTheDocument();
   });
 
+  it("shows the page's own loading state until its entries come", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    render(<GlossaryPage />);
+    expect(screen.getByTestId("page-loading")).toBeInTheDocument();
+    expect(screen.queryByTestId("glossary-page")).toBeNull();
+  });
+
   it("reads the approved-terms endpoint, and shows only what it sends", async () => {
     await page();
     expect(fetchMock).toHaveBeenCalledWith("/admin/glossary/entries");

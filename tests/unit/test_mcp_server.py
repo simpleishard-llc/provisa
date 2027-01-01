@@ -488,6 +488,41 @@ async def test_run_sql_applies_row_cap(state, monkeypatch):
     assert result["truncated"] is True
 
 
+async def test_run_sql_returns_every_column_of_a_repeated_name(state, monkeypatch):
+    """Issue 470: a join's ``SELECT *`` has two columns named id; each has its own value."""
+    import provisa.pgwire._pipeline as pipeline
+
+    plan = pipeline._Plan(
+        approval_asked=False,
+        read_table_ids=(),
+        route=Route.DIRECT,
+        sql="SELECT 1",
+        source_id="pg",
+        dialect="postgres",
+    )
+    joined = QueryResult(
+        rows=[(1, "Cat 1", 9, "Dr Lee")], column_names=["id", "name", "id", "name"]
+    )
+    monkeypatch.setattr(pipeline, "_govern_and_route", AsyncMock(return_value=plan))
+    monkeypatch.setattr(pipeline, "_execute_plan", AsyncMock(return_value=joined))
+
+    result = await tools.run_sql(state, "analyst", "SELECT * FROM a JOIN b ON a.id = b.a_id")
+    assert result["columns"] == ["id", "name", "id_2", "name_2"]
+    assert result["rows"] == [{"id": 1, "name": "Cat 1", "id_2": 9, "name_2": "Dr Lee"}]
+
+
+@pytest.mark.parametrize(
+    "names, written",
+    [
+        (["id", "name"], ["id", "name"]),
+        (["id", "id", "id"], ["id", "id_2", "id_3"]),
+        (["id", "id", "id_2"], ["id", "id_3", "id_2"]),
+    ],
+)
+def test_a_repeated_column_name_is_numbered_past_the_results_own(names, written):
+    assert tools.told_apart(names) == written
+
+
 async def test_run_sql_permission_error_propagates(state, monkeypatch):
     import provisa.pgwire._pipeline as pipeline
 
@@ -668,6 +703,7 @@ async def test_a_remote_callers_environment_owner_rights_reach_a_capability_tool
     fake_state = _make_state()
     fake_state.contexts["viewer"] = fake_state.contexts["analyst"]
     fake_state.roles = {"viewer": {"capabilities": []}}
+    fake_state.auth_config = {"assignments_source": "provisa"}
     fake_state.tenant_db = _FakePool()
     fake_state.model_db = fake_state.tenant_db
     monkeypatch.setattr("provisa.api.app.state", fake_state)

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -56,10 +57,9 @@ class TestAiEndpointDispatch:
         }
         client = ProvisaLLMClient(operation="sql_generation", config=cfg)
         stub, created = _aisuite_stub()
-        with (
-            patch.dict(os.environ, {"MY_GATEWAY_KEY": "secret-key"}),
-            patch.dict("sys.modules", {"aisuite": stub}),
-        ):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setenv("MY_GATEWAY_KEY", "secret-key")
+            patched.setitem(sys.modules, "aisuite", stub)
             result = client.complete_sync("hello")
         assert result == "ok"
         assert created == [
@@ -75,7 +75,8 @@ class TestAiEndpointDispatch:
         }
         client = ProvisaLLMClient(operation="sql_generation", config=cfg)
         stub, created = _aisuite_stub()
-        with patch.dict("sys.modules", {"aisuite": stub}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aisuite", stub)
             client.complete_sync("hi")
         # No api_key_env configured: no key sent, and the created config carries only base_url.
         assert created == [{"anthropic": {"base_url": "https://gw/anthropic"}}]
@@ -135,7 +136,8 @@ class TestEmptyContent:
                 ]
 
         stub.Client = _NoneClient
-        with patch.dict("sys.modules", {"aisuite": stub}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aisuite", stub)
             with pytest.raises(LLMEmptyResponseError, match="finish_reason='length'"):
                 client.complete_sync("hello", max_tokens=16)
 
@@ -166,7 +168,8 @@ def _detailed(*, content, finish_reason, completion_tokens, max_tokens=16):
     )
     stub = MagicMock()
     stub.Client = _Answering
-    with patch.dict("sys.modules", {"aisuite": stub}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "aisuite", stub)
         return asyncio.run(client.complete_detailed("p", max_tokens=max_tokens))
 
 
@@ -228,7 +231,8 @@ class TestReasoningOff:
         client = ProvisaLLMClient("x", config=cfg, api_keys={"anthropic": "k", "groq": "k"})
         stub = MagicMock()
         stub.Client = _Recording
-        with patch.dict(os.environ, env or {}), patch.dict("sys.modules", {"aisuite": stub}):
+        with patch.dict(os.environ, env or {}), pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aisuite", stub)
             asyncio.run(client.complete_detailed("p", max_tokens=16, reasoning_off=True))
         return sent, created
 
@@ -286,7 +290,8 @@ class TestReasoningOff:
                 usage=None,
             )
         )
-        with patch.dict("sys.modules", {"aisuite": stub}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aisuite", stub)
             asyncio.run(client.complete_detailed("p", max_tokens=16))
         assert "extra_body" not in sent[0] and "thinking" not in sent[0]
 
@@ -326,7 +331,8 @@ class TestJsonAnswer:
         )
         stub = MagicMock()
         stub.Client = _Recording
-        with patch.dict("sys.modules", {"aisuite": stub}):
+        with pytest.MonkeyPatch.context() as patched:
+            patched.setitem(sys.modules, "aisuite", stub)
             asyncio.run(client.complete_detailed("p", max_tokens=16, **asked))
         return sent
 

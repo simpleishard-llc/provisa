@@ -14,7 +14,7 @@
 //
 // The real cytoscape, headless (jsdom has no 2D context).
 
-import { act } from "react";
+import { act, Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "../../../test-utils/render";
 import type { GraphSpec } from "../model";
@@ -113,5 +113,34 @@ describe("the lines of a graph about a node", () => {
     const cy = await drawn("d");
     expect(marked(cy, MARK.lit)).toEqual(["cd"]);
     expect(marked(cy, MARK.faded)).toEqual(["a", "ac"]);
+  });
+
+  // The commit that takes the notice away is the first the drawing is seen in: the marks are on it
+  // by then, not an effect later (a loaded machine reads the drawing in between).
+  it("are marked in the very commit that shows the drawing", async () => {
+    const shown: { picked: boolean; lit: string[] }[] = [];
+    const onRender = () => {
+      const cy = made.cores[made.cores.length - 1] as Core | undefined;
+      if (!cy || screen.queryByTestId("g-laying-out")) return;
+      shown.push({
+        picked: cy.getElementById("d").hasClass(MARK.picked),
+        lit: marked(cy, MARK.lit),
+      });
+    };
+    render(
+      <Profiler id="g" onRender={onRender}>
+        <ProvisaGraph
+          graph={GRAPH}
+          preset="lanes"
+          lanes={LANES}
+          testId="g"
+          exportName="g"
+          opensOn="a"
+          selected="d"
+        />
+      </Profiler>,
+    );
+    await vi.waitFor(() => expect(shown.length).toBeGreaterThan(0));
+    expect(shown[0]).toEqual({ picked: true, lit: ["cd"] });
   });
 });

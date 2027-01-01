@@ -977,6 +977,15 @@ class AppState:
         self._active_runtime().owned_view_reads = value
 
     @property
+    def own_rules_views(self) -> set[str]:
+        """REQ-1922: the views declared materialized, each judged by its own rules alone."""
+        return self._active_runtime().own_rules_views
+
+    @own_rules_views.setter
+    def own_rules_views(self, value: set[str]) -> None:
+        self._active_runtime().own_rules_views = value
+
+    @property
     def view_registration_failure(self) -> Exception | None:
         """Why the last build's view registration registered nothing, or None when it ran."""
         return self._active_runtime().view_registration_failure
@@ -1901,8 +1910,14 @@ async def _load_and_build(
 
     await _load_org_settings(state._default_runtime())
 
+    # REQ-120: which announcement that sign-in was turned on the file read below is as new as.
+    from provisa.auth import sign_in_turned_on
+
+    turned_on = sign_in_turned_on.about_to_read_config(state.admin_db)
+
     path = Path(config_path)
     if not path.exists():
+        sign_in_turned_on.config_read(state.admin_db, turned_on)
         return
 
     # read_config_with_includes (not a bare yaml.safe_load) — config_path may be a wrapper file
@@ -1965,6 +1980,7 @@ async def _load_and_build(
     from provisa.auth.wiring import bind_auth_config
 
     bind_auth_config(state, raw_config.get("auth"))
+    sign_in_turned_on.config_read(state.admin_db, turned_on)
 
     # Load config into PG (and create the engine catalogs)
     from provisa.core.demo_secrets import launched_directory, resolving
@@ -3741,6 +3757,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.bitemporal_view_reads = model.bitemporal_view_reads
     _rt.stored_view_reads = model.stored_view_reads
     _rt.owned_view_reads = model.owned_view_reads  # REQ-2282
+    _rt.own_rules_views = model.own_rules_views  # REQ-1922
     _rt.stored_inputs = model.stored_inputs  # REQ-1914
     _rt.class_tables = model.class_tables
     _rt.refused_classes = model.refused_classes
@@ -3772,6 +3789,7 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
                 prod_rt.schema_build_cache.get("column_types", {}),
                 list(model.roles.values()),
                 model.role_chains,
+                prod_rt.schema_build_cache.get("tables", ()),
             )
         from provisa.entities.governance import carrying_held_masks
         from provisa.fakes.measured import measure_model as _measure_model
@@ -3837,6 +3855,12 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.model_stamp = _stamps[_config_stamp.MODEL]
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
     _rt.sources_at = _stamps[_config_stamp.MODEL]
+
+    # REQ-2100, REQ-2267: what a schema build tells the engine's connectors of the env's code
+    # sources is the env's own (REQ-1529), and PROD's build told them PROD's alone.
+    from provisa.codesource.attach import prepare as _prepare_code_hosts
+
+    await _prepare_code_hosts(state)
 
     # --- Schema versioning ---
     next_schema_version()
@@ -4494,7 +4518,7 @@ async def _rebuild_schemas_impl(
 
         rls_rules = await _rls_repo.list_all(conn)
 
-        await _load_masking_rules(conn, col_types_converted, roles, role_chains_by_id)
+        await _load_masking_rules(conn, col_types_converted, roles, role_chains_by_id, tables)
         await _load_kept(conn)  # REQ-1942
         # REQ-1382: what the org records of its members, so a request's attributes resolve
         # without a read (provisa.auth.attributes).
@@ -4565,6 +4589,10 @@ async def _rebuild_schemas_impl(
             rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
         )
         state.masking_rules = held_masks
+        # REQ-2281 (amended 2026-12-20): no key map of two domains by values its reader is masked.
+        from provisa.entities.governance import without_masked_pairs
+
+        without_masked_pairs(tables, state.masking_rules, {})
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids
@@ -5365,10 +5393,14 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     # REQ-1574: teach the encryption accessor how to find the bound org, and record which orgs hold
     # a key ring of their own. The roster is what makes selection fail closed -- an org named here
     # is served its own key or refused, never quietly written under the deployment's.
+    # The boot org's ring is resolved here, once its build has configured the deployment's service
+    # that unwraps it: ensure_serving_runtime does not resolve it, and resolving it later, at the
+    # first reload of the model, ended every read kept until then (REQ-2404).
     if state.admin_db is not None:
         from provisa.core.org_encryption import ring_owner_org_ids
         from provisa.encryption.runtime import bind_org_selector, note_org_rings
 
+        await ensure_org_encryption(_scope)
         bind_org_selector(current_org.get)
         note_org_rings(await ring_owner_org_ids(state.admin_db))
 
@@ -5968,8 +6000,9 @@ def create_app() -> FastAPI:
         # region that cannot be reached or whose replica there is not built (REQ-1922), a
         # replica the read needs that could not be built (REQ-1661). 503: the statement is good
         # and the answer exists but cannot be given now; the body names the table and the reason.
+        # 400 where the refusal says the statement is what has to change.
         return _JSONResponse(
-            status_code=503,
+            status_code=exc.status,
             content={"detail": str(exc), "code": exc.code, "params": exc.params},
         )
 

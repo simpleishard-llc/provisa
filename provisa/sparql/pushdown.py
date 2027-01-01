@@ -85,7 +85,7 @@ def _term(kind: ApiColumnType, value: Any) -> str | None:
     return None
 
 
-def _filter(var: str, kind: ApiColumnType, op: str, value: Any) -> str | None:
+def pushed_filter(var: str, kind: ApiColumnType, op: str, value: Any) -> str | None:
     """The FILTER expression of one pushed conjunct, or None when it is not pushed."""
     if kind not in _NUMBERS and op not in ("eq", "ne", "in"):
         return None
@@ -117,7 +117,7 @@ def _reshaped(select: exp.Select) -> bool:
     return any(e.find(exp.AggFunc, exp.Window) for e in select.expressions)
 
 
-class _Key(NamedTuple):
+class Key(NamedTuple):
     """One pushed ORDER BY term: its variable, whether it is ordered by its text, its direction,
     and whether its nulls (unbound) come first."""
 
@@ -132,7 +132,7 @@ def _key(
     select: exp.Select,
     names: set[str],
     columns: Mapping[str, tuple[str, ApiColumnType]],
-) -> _Key | None:
+) -> Key | None:
     """One ORDER BY term as the endpoint orders it, or None when the endpoint would not order it
     as the engine does."""
     term = ordered.this
@@ -156,19 +156,25 @@ def _key(
     if found is None:
         return None
     var, kind = found
-    if kind not in _NUMBERS and kind not in (ApiColumnType.boolean, ApiColumnType.date):
-        return None
     desc = bool(ordered.args.get("desc"))
     nulls_first = ordered.args.get("nulls_first")
+    return order_key(var, kind, desc, desc if nulls_first is None else bool(nulls_first))
+
+
+def order_key(var: str, kind: ApiColumnType, desc: bool, nulls_first: bool) -> Key | None:
+    """One ORDER BY term on ``var``, a column of ``kind``, as the endpoint orders it, or None when
+    the endpoint would not order it as the engine does: only a number, a boolean, or a date by its
+    ISO text are ordered alike."""
+    if kind not in _NUMBERS and kind not in (ApiColumnType.boolean, ApiColumnType.date):
+        return None
     # A date lands only from its ISO 8601 text (api_source.flattener), whose order is its text's:
     # unlike an xsd:dateTime, SPARQL 1.1 defines no order for an xsd:date.
-    by_text = kind == ApiColumnType.date
-    return _Key(var, by_text, desc, desc if nulls_first is None else bool(nulls_first))
+    return Key(var, kind == ApiColumnType.date, desc, nulls_first)
 
 
 def _order(
     select: exp.Select, names: set[str], columns: Mapping[str, tuple[str, ApiColumnType]]
-) -> list[_Key] | None:
+) -> list[Key] | None:
     """The pushed keys of ``select``'s whole ORDER BY, or None when any one is not pushed."""
     order = select.args.get("order")
     if order is None or _reshaped(select):
@@ -228,7 +234,7 @@ def narrowed_query(
         pushed = None
         if found is not None and found[0] in columns:
             var, kind = columns[found[0]]
-            pushed = _filter(var, kind, found[1], found[2])
+            pushed = pushed_filter(var, kind, found[1], found[2])
         if pushed is None:
             every_one = False
         else:
@@ -237,10 +243,24 @@ def narrowed_query(
     limit = _limit(select, order is not None) if every_one else None
     if not filters and order is None and limit is None:
         return None
+    return wrapped(query_template, filters, order, limit)
+
+
+def wrapped(
+    query_template: str,
+    filters: list[str],
+    order: list[Key] | None,
+    limit: int | None,
+    variables: list[str] | None = None,
+) -> str:
+    """``query_template`` as the subquery of a SELECT of ``variables`` (every one, ``*``, when
+    None) holding each of ``filters``, ordered by ``order`` and limited to ``limit`` rows, its
+    PREFIX and BASE declarations kept in front (REQ-2138, REQ-2490, REQ-2491)."""
     prologue = _PROLOGUE.match(query_template)
     head = prologue.group(0) if prologue else ""
     body = query_template[len(head) :].strip().rstrip(";")
-    narrowed = f"{head}SELECT * WHERE {{\n  {{ {body} }}\n"
+    projected = "*" if variables is None else " ".join(f"?{v}" for v in variables)
+    narrowed = f"{head}SELECT {projected} WHERE {{\n  {{ {body} }}\n"
     narrowed += "".join(f"  FILTER({f})\n" for f in filters)
     narrowed += "}"
     if order is not None:

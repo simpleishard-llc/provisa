@@ -88,7 +88,9 @@ def test_a_matching_postgres_gets_the_extensions():
     target = _container("pg-ext-target-16")
     staged = _cli("--docker", target)
     assert staged.returncode == 0, staged.stderr
-    assert "pg_duckdb" in staged.stdout and "Restart the server" in staged.stdout
+    assert "pg_duckdb" in staged.stdout
+    assert "shared_preload_libraries was extended" in staged.stdout
+    assert "restart it, then run again with --create" in staged.stdout
     # ALTER SYSTEM takes effect at the restart; until then the change is the file's pending value.
     pending = _sql(
         target, "SELECT setting FROM pg_file_settings WHERE name = 'shared_preload_libraries'"

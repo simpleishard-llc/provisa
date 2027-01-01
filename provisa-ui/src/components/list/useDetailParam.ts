@@ -60,7 +60,12 @@ export const DETAIL_VIEWS = {
   tables: { route: "/tables", ...TABLE_VIEW },
   views: { route: "/views", ...TABLE_VIEW },
   // `edit` opens the relationship's detail in edit (a term's Unlinked tables finding links so).
-  relationships: { route: "/relationships", param: "relationship", alsoClears: ["edit"] },
+  relationships: {
+    route: "/relationships",
+    param: "relationship",
+    tab: { param: "section", first: "overview" }, // REQ-2366
+    alsoClears: ["edit"],
+  },
   // `open` names a term by its name instead: a demo tour's step names a term so, whatever id the
   // org gave it (REQ-2010).
   ontology: { route: "/context/ontology", param: "term", alsoNames: ["open"] },

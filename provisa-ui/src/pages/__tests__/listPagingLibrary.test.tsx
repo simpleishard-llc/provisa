@@ -51,6 +51,9 @@ vi.mock("../../hooks/useCapability", () => ({ useCapability: () => true }));
 
 import { LibraryPage } from "../library/LibraryPage";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const rows = () => document.querySelectorAll("tbody tr.list-row");
 
 describe("REQ-2367 LibraryPage with 10,000 documents", () => {

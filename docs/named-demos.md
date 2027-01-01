@@ -53,7 +53,7 @@ fi
 `config.yaml` is a **whole config**: the launcher sets `PROVISA_CONFIG` to it in place of the
 standard demo config (`config/provisa-install.yaml`), so the demo is exactly what the file lists.
 A `--source` toy source is still overlaid on top. A demo may instead ship a `fragment.yaml`,
-overlaid on the standard config; a demo with neither, or with both, is refused by name. The name
+overlaid on the standard config; a demo with neither, or with both, is refused. The name
 itself is not in any registry or allowlist.
 
 ## The one-start-point invariant
@@ -166,7 +166,7 @@ The role value determines what the bundle build does with each store:
   names, copied out to `dump/<service>/`.
 - `graph`: a Neo4j service, stopped, with its `neo4j` database dumped to
   `dump/<service>/neo4j.dump`. It is dumped after every other store.
-- `seeder`: run once during the build (and during development starts); never in a bundle.
+- `seeder`: run once during the build (and during development starts). A bundle leaves it out.
 - `client`: a client of the demo's own that reads the Provisa a start runs on (the provisioning
   demo's `consumer`). The build does not start it. It runs a client a `client:` step of
   `setup.yaml` names against its own setup server instead.
@@ -231,7 +231,7 @@ tables:
 ```
 
 `query_template` is a Cypher query whose result set becomes the table. Write it from the actual
-schema your generation scripts produce, not from an assumed schema. Each column entry matches
+schema your generation scripts produce. Each column entry matches
 Provisa's `Column` model shape: `name`, `data_type`, optional `is_primary_key`, and
 `visible_to` (list of role names).
 

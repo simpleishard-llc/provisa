@@ -12,6 +12,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { User, Compass, ChevronDown } from "lucide-react";
 import { ActionIcon, Badge, Button, Divider, Menu, Stack, Text } from "@mantine/core";
+import { LicenseBadge } from "./LicenseBadge";
 import { ModalLayout } from "./modal/ModalLayout";
 import { useDialogParam } from "./modal/useDialogParam";
 import { useTranslation } from "react-i18next";
@@ -370,6 +371,7 @@ export function NavBar() {
             </ActionIcon>
           </Tip>
         )}
+        <LicenseBadge />
         <div className="navbar-user-wrapper">
           <Menu position="bottom-end" withinPortal transitionProps={{ duration: 0 }}>
             <Menu.Target>

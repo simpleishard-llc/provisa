@@ -19,7 +19,11 @@
       "system_command_read_only": "'{{name}}' is a system command: its definition cannot be edited",
       "system_command_not_found": "'{{name}}' is not a system command",
       "agent_exists": "An agent, a command too, is named '{{name}}'",
-      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return"
+      "template_column_not_returned": "Command {{name}}: its template {{template}} needs the column {{column}}, which the command does not return",
+      "definition_refused": "Command '{{name}}' cannot be saved: {{reason}}",
+      "procedure_ambiguous": "Command '{{name}}': the source has more than one routine named '{{function}}'. Give the argument names of the one it calls.",
+      "procedure_not_listed": "Command '{{name}}': source '{{source}}' lists no stored procedure '{{function}}' that a command may call.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "each vector_models entry requires id, provider, and dimensions",
@@ -180,7 +184,8 @@
       "parameter_wrong_type": "The parameter {{parameter}} takes a value of type {{type}}; '{{value}}' is not one.",
       "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
       "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
-      "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are."
+      "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are.",
+      "view_not_built": "The view {{view}} has not been built yet. It can be read once its first build has finished."
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",
@@ -272,7 +277,8 @@
       "no_plain_list": "No operation of source '{{source_id}}' without a required parameter returns the rows of '{{operation}}', so its table stays on",
       "plain_list_unregistered": "'{{operation}}' of source '{{source_id}}' returns the rows of its list {{lists}}; register that list as a table first",
       "table_has_dependents": "The table '{{table}}' of function '{{name}}' is still referred to by other objects; remove those references first",
-      "statement_failed": "Command '{{name}}' failed: {{error}}"
+      "statement_failed": "Command '{{name}}' failed: {{error}}",
+      "procedure_not_committed": "Command '{{name}}' was not committed: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspection failed: {{error}}",
@@ -364,7 +370,8 @@
       "catalog_view_refused": "{{view}} is a catalog view of the meta domain and cannot be read in one statement with a table of a data source: read them in two statements.",
       "engine_starting": "The query engine {{engine}} is still starting and this query needs it. Try again shortly.",
       "function_unsupported": "{{function}}() has no form on {{dialect}}.",
-      "audit_unavailable": "The query was not run: its audit record could not be saved, and this deployment runs no query without one. Try again shortly."
+      "audit_unavailable": "The query was not run: its audit record could not be saved, and this deployment runs no query without one. Try again shortly.",
+      "freshness_unknown": "Whether {{table}} is fresh is not known: {{reason}}"
     },
     "replication": {
       "answer_not_json": "The answer read for the replica of {{table}} is not valid JSON: [{{content_type}}] {{cause}} (in the {{kib}} KiB before byte {{before_byte}} of the answer).",
@@ -647,7 +654,8 @@
       "view_sql_from_entities": "The SQL of view '{{view}}' is generated from the org's entities: change the entity, or make a view of your own that reads it",
       "view_sql_from_library": "The SQL of view '{{view}}' is generated from the reference library: change its documents, or make a view of your own that reads it",
       "view_sql_from_metrics": "The SQL of view '{{view}}' is generated from its metrics: change them, or which of them and which dimensions it is composed of, or make a view of your own that reads it",
-      "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them"
+      "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -661,7 +669,8 @@
       "unknown_mode": "unknown security mode '{{mode}}'",
       "data_residency_refused": "The region of {{object}} cannot be set: the data_residency grant does not cover {{value}}; a data_residency grant listing it allows it",
       "data_residency_missing": "The region of {{object}} cannot be set: no data_residency grant of the caller's covers {{value}}; a data_residency grant listing it allows it",
-      "withdraw_residency_refused": "{{object}} cannot be withdrawn: no data_residency grant of the caller's covers {{value}}, where it is kept; a data_residency grant listing it allows it"
+      "withdraw_residency_refused": "{{object}} cannot be withdrawn: no data_residency grant of the caller's covers {{value}}, where it is kept; a data_residency grant listing it allows it",
+      "session_value_refused": "a session value holds a character no statement can"
     },
     "settings": {
       "auth_required": "{{field}} cannot be changed until authentication is configured.",
@@ -788,7 +797,10 @@
       "neo4j_commit_unanswered": "The export ended while Neo4j was storing it, so the data may have been stored. Look in Neo4j before you export it again.",
       "neo4j_auth_failed": "Neo4j authentication failed",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
-      "neo4j_rejected": "Neo4j rejected the export, and nothing was written: {{error}}"
+      "neo4j_rejected": "Neo4j rejected the export, and nothing was written: {{error}}",
+      "nested_too_deep": "The query is nested too deeply for this engine to plan. Each hop of a path adds a level: give the path a hop limit, or a lower one.",
+      "too_many_stages": "The query has more stages than this engine runs in one query. Each hop of a path adds stages: give the path a lower hop limit, or name fewer relationship types.",
+      "relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",
@@ -1186,7 +1198,10 @@
       "mdm_mapping_withdrawn": "{{table}} is marked as an MDM mapping and is withdrawn. Restore it or clear the mark.",
       "unknown_text_type": "{{type}} is not a type of name found in text.",
       "text_type_keyed": "Entity {{entity}} is keyed: only its authoritative source adds rows to it.",
-      "text_type_taken": "Names found in text of type {{type}} are already records of entity {{entity}}."
+      "text_type_taken": "Names found in text of type {{type}} are already records of entity {{entity}}.",
+      "bad_hub_size_limit": "A merge size limit is a whole number of rows of at least 2, not {{limit}}.",
+      "bad_held_decision": "A held merge is released or kept apart, not {{decision}}.",
+      "held_not_found": "{{entity}} has no held merge {{key}} that you may decide."
     },
     "channel": {
       "already_invited": "{{invitee}} already has an invitation to #{{channel}}",

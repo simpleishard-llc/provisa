@@ -54,10 +54,11 @@ def test_direct_backoff_bounded():
 
 
 def test_retry_budget_env(monkeypatch):
-    monkeypatch.setenv("PROVISA_RETRY_BUDGET_SECS", "15")
-    with patch.dict(sys.modules, {"provisa.api.app": None}):
-        from provisa.executor.trino import _retry_budget
+    from provisa.executor.trino import _retry_budget
 
+    monkeypatch.setenv("PROVISA_RETRY_BUDGET_SECS", "15")
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "provisa.api.app", None)
         assert _retry_budget() == 15.0
 
 
@@ -174,13 +175,16 @@ def _app_module(state_obj: MagicMock) -> MagicMock:
 @pytest.mark.asyncio
 async def test_watch_engine_delegates_to_engine_watchdog():
     """The scheduled watch_engine job delegates to the bound engine's watchdog via the seam."""
+    # What the job imports as it runs, so that none of it is first imported beside the stand-in
+    from provisa.federation import engine_wake, k8s_provisioner  # noqa: F401
     from provisa.scheduler.jobs import watch_engine
 
     mock_state = MagicMock()
     mock_state.org_id = "default"  # the job runs as the deployment org (REQ-1266)
     mock_state.shared_federation_engine.watchdog = AsyncMock()
 
-    with patch.dict(sys.modules, {"provisa.api.app": _app_module(mock_state)}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "provisa.api.app", _app_module(mock_state))
         await watch_engine()
 
     mock_state.shared_federation_engine.watchdog.assert_awaited_once()

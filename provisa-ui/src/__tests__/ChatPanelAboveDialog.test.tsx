@@ -74,9 +74,9 @@ describe("Polly above an open dialog (REQ-2277, amended 2026-12-16)", () => {
   it("her toggle and panel sit above the dialog's layer", async () => {
     render(<PollyBesideDialog onClose={() => {}} />);
     const dialogZ = Number(getDefaultZIndex("modal"));
-    const toggle = screen.getByTestId("chat-panel-toggle");
-    expect(zOf(toggle)).toBeGreaterThan(dialogZ);
-    fireEvent.click(toggle);
+    // The launcher is what is laid over the page; her toggle stands in it.
+    expect(zOf(screen.getByTestId("polly-launcher"))).toBeGreaterThan(dialogZ);
+    fireEvent.click(screen.getByTestId("chat-panel-toggle"));
     const panel = await screen.findByTestId("chat-panel");
     expect(zOf(panel)).toBeGreaterThan(dialogZ);
   });

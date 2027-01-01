@@ -11,36 +11,16 @@
 // REQ-2465: the one form that defines an agent, in sections. Read (inside FormRead) it lists the
 // same fields. The layout is edited beside a live view of the page it makes.
 
-import { useEffect, useState } from "react";
-import {
-  ActionIcon,
-  Alert,
-  Button,
-  Checkbox,
-  Divider,
-  NumberInput,
-  Switch,
-  Text,
-  TextInput,
-  Textarea,
-  Title,
-} from "@mantine/core";
-import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { useState } from "react";
+import { Alert, Checkbox, NumberInput, Switch, Text, TextInput, Textarea } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
-  fetchAgentWidgets,
   type AgentAskValue,
-  type AgentBlock,
   type AgentContract,
-  type AgentDefinition,
   type AgentSetting,
   type AgentSkill,
   type AgentValue,
   type AgentValueType,
-  type AgentView,
-  type AgentWidget,
-  type BlockWidth,
-  type WidgetParameter,
 } from "../../api/agents";
 import {
   FieldGroup,
@@ -48,60 +28,41 @@ import {
   FormEntry,
   FormField,
   FormIdentifiers,
-  FormLayout,
   FormSection,
 } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
+import type { RequiredFields } from "../../components/form/useRequiredFields";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
-import { DATA_PARAMETERS, withParameter } from "../../components/agent-widgets/pageValues";
-import { DataParameterField } from "../../components/agent-widgets/SourceFields";
 import { assignableDomainIds } from "../../lib/internalDomains";
 import { CommandHintFields } from "../commands/CommandHints";
-import type { RoleNode } from "../../components/restrictedToRoles";
-import { LiveView } from "./LiveView";
-import { useDrawnPage } from "./useDrawnPage";
-import { LANGUAGE_NAMES } from "./languages";
 import { ImageSourceFields } from "./ImageSourceFields";
 import { RolesField } from "./RolesField";
 import { StepsFields } from "./StepsFields";
 import {
+  type AgentEssential,
   RESULT_TYPES,
   VALUE_TYPES,
   imageOf,
   lackedByRoles,
-  moved,
-  newBlock,
-  resultsFor,
   retyped,
   startValue,
   withChosen,
 } from "./agentDraft";
-
-export interface AgentFieldChoices {
-  domains: string[];
-  roles: string[];
-  commands: string[];
-  /** The agents there are, which are among the commands, and the roles as they inherit. */
-  agents: AgentDefinition[];
-  roleNodes: readonly RoleNode[];
-}
+import { Add, type FieldsProps, ListHeading, Remove } from "./fieldParts";
+import { PageFields } from "./PageFields";
 
 const same = (id: string) => ({ id, label: id });
 
-interface FieldsProps {
-  agent: AgentDefinition;
-  onChange: (change: Partial<AgentDefinition>) => void;
-  choices: AgentFieldChoices;
+interface EssentialsProps extends FieldsProps {
+  /** It exists: its name is its address, and stays. */
+  named: boolean;
+  /** The check of the fields it must have; none where the form is read. */
+  essentials?: RequiredFields<AgentEssential>;
 }
 
 /** What an agent must have to exist: its name, domain and roles. */
-export function AgentEssentials({
-  agent,
-  onChange,
-  choices,
-  named = false,
-}: FieldsProps & { /** It exists: its name is its address, and stays. */ named?: boolean }) {
+function AgentEssentials({ agent, onChange, choices, named, essentials }: EssentialsProps) {
   const { t } = useTranslation();
   return (
     <>
@@ -111,6 +72,7 @@ export function AgentEssentials({
             <TextInput
               label={t("agents.name")}
               required
+              {...essentials?.field("name")}
               value={agent.name}
               onChange={(e) => onChange({ name: e.currentTarget.value })}
               data-testid="agent-name"
@@ -118,10 +80,15 @@ export function AgentEssentials({
           </FormField>
         </FormIdentifiers>
       )}
-      <FormField size="medium">
+      <FormField
+        size="medium"
+        help={t("agents.domainHelp")}
+        docs="define-an-agent/#name-domain-and-roles"
+      >
         <Select
           label={t("agents.domain")}
           required
+          {...essentials?.field("domain")}
           data={assignableDomainIds(choices.domains)}
           value={agent.domainId || null}
           allowDeselect={false}
@@ -134,18 +101,23 @@ export function AgentEssentials({
         onChange={(roles) => onChange({ roles })}
         choices={choices.roles}
         roles={choices.roleNodes}
+        field={essentials?.field("roles")}
       />
     </>
   );
 }
 
-function DefinitionFields(props: FieldsProps) {
+function DefinitionFields(props: EssentialsProps) {
   const { t } = useTranslation();
   const { agent, onChange, choices } = props;
   return (
     <>
-      <AgentEssentials {...props} named />
-      <FormField size="long">
+      <AgentEssentials {...props} />
+      <FormField
+        size="long"
+        help={t("agents.purposeHelp")}
+        docs="define-an-agent/#purpose-and-opening"
+      >
         <TextInput
           label={t("agents.purpose")}
           value={agent.purpose ?? ""}
@@ -153,7 +125,11 @@ function DefinitionFields(props: FieldsProps) {
           data-testid="agent-purpose"
         />
       </FormField>
-      <FormField size="medium">
+      <FormField
+        size="medium"
+        help={t("agents.otherDomainsHelp")}
+        docs="define-an-agent/#other-domains-and-commands"
+      >
         <MultiSelect
           label={t("agents.otherDomains")}
           placeholder="" // none chosen is none, not all
@@ -165,7 +141,12 @@ function DefinitionFields(props: FieldsProps) {
           onChange={(otherDomains) => onChange({ otherDomains })}
         />
       </FormField>
-      <FormField size="medium" hint={t("agents.commandsHint")}>
+      <FormField
+        size="medium"
+        hint={t("agents.commandsHint")}
+        help={t("agents.commandsHelp")}
+        docs="define-an-agent/#other-domains-and-commands"
+      >
         <MultiSelect
           label={t("agents.commands")}
           placeholder=""
@@ -185,7 +166,11 @@ function DefinitionFields(props: FieldsProps) {
         </FormField>
       ))}
       <FormChecks>
-        <FormField size="short" help={t("agents.chatPageHelp")} docs="commands/">
+        <FormField
+          size="short"
+          help={t("agents.chatPageHelp")}
+          docs="define-an-agent/#purpose-and-opening"
+        >
           <Switch
             label={t("agents.chatPage")}
             checked={agent.chatPage}
@@ -195,7 +180,11 @@ function DefinitionFields(props: FieldsProps) {
         </FormField>
       </FormChecks>
       <CommandHintFields agent hints={agent.hints} onChange={(hints) => onChange({ hints })} />
-      <FormField size="full">
+      <FormField
+        size="full"
+        help={t("agents.openingMessageHelp")}
+        docs="define-an-agent/#purpose-and-opening"
+      >
         <Textarea
           label={t("agents.openingMessage")}
           autosize
@@ -205,7 +194,12 @@ function DefinitionFields(props: FieldsProps) {
           data-testid="agent-opening-message"
         />
       </FormField>
-      <FormField size="full" hint={t("agents.onePerLine")}>
+      <FormField
+        size="full"
+        hint={t("agents.onePerLine")}
+        help={t("agents.suggestedQuestionsHelp")}
+        docs="define-an-agent/#purpose-and-opening"
+      >
         <Textarea
           label={t("agents.suggestedQuestions")}
           autosize
@@ -229,58 +223,6 @@ function DefinitionFields(props: FieldsProps) {
   );
 }
 
-/** Takes an entry of a list out of it. Not drawn where the form is read. */
-function Remove({ what, onRemove }: { what: string; onRemove: () => void }) {
-  const { t } = useTranslation();
-  if (useFormRead()) return null;
-  return (
-    <ActionIcon
-      variant="subtle"
-      color="red"
-      aria-label={t("agents.remove", { what })}
-      onClick={onRemove}
-    >
-      <X size={14} />
-    </ActionIcon>
-  );
-}
-
-function Add({
-  label,
-  onAdd,
-  testId,
-  disabled,
-}: {
-  label: string;
-  onAdd: () => void;
-  testId: string;
-  disabled?: boolean;
-}) {
-  if (useFormRead()) return null;
-  return (
-    <FormField size="full">
-      <Button variant="subtle" size="xs" onClick={onAdd} disabled={disabled} data-testid={testId}>
-        {label}
-      </Button>
-    </FormField>
-  );
-}
-
-/** The heading of a list; read, as every form read heads its fields, and none over no entries. */
-function ListHeading({ children, count }: { children: string; count: number }) {
-  if (useFormRead())
-    return count === 0 ? null : (
-      <FormField size="full">
-        <Divider label={children} />
-      </FormField>
-    );
-  return (
-    <FormField size="full">
-      <Title order={5}>{children}</Title>
-    </FormField>
-  );
-}
-
 const FIRST_FILE = "SKILL.md";
 
 function InstructionFields({ agent, onChange }: FieldsProps) {
@@ -293,7 +235,7 @@ function InstructionFields({ agent, onChange }: FieldsProps) {
         size="full"
         hint={t("agents.instructionsHint")}
         help={t("agents.instructionsHelp")}
-        docs="commands/"
+        docs="define-an-agent/#instructions-and-skills"
       >
         <Textarea
           label={t("agents.instructions")}
@@ -304,7 +246,12 @@ function InstructionFields({ agent, onChange }: FieldsProps) {
           data-testid="agent-instructions"
         />
       </FormField>
-      <FormField size="full" hint={t("agents.updateWhenHint")}>
+      <FormField
+        size="full"
+        hint={t("agents.updateWhenHint")}
+        help={t("agents.updateWhenHelp")}
+        docs="define-an-agent/#results"
+      >
         <Textarea
           label={t("agents.updateWhen")}
           autosize
@@ -314,7 +261,13 @@ function InstructionFields({ agent, onChange }: FieldsProps) {
           data-testid="agent-update-when"
         />
       </FormField>
-      <ListHeading count={agent.skills.length}>{t("agents.skills")}</ListHeading>
+      <ListHeading
+        count={agent.skills.length}
+        help={t("agents.skillsHelp")}
+        docs="define-an-agent/#instructions-and-skills"
+      >
+        {t("agents.skills")}
+      </ListHeading>
       {agent.skills.map((skill, i) => {
         const files = Object.entries(skill.files);
         const setFiles = (next: [string, string][]) =>
@@ -322,7 +275,7 @@ function InstructionFields({ agent, onChange }: FieldsProps) {
         return (
           <FormEntry key={i} data-testid={`agent-skill-${i}`}>
             <FieldGroup row>
-              <FormField size="medium">
+              <FormField size="medium" hint={t("agents.skillNameHint")}>
                 <TextInput
                   label={t("agents.skillName")}
                   required
@@ -543,7 +496,13 @@ function ContractFields({ agent, onChange }: FieldsProps) {
   const without = <T,>(items: T[], i: number) => items.filter((_, n) => n !== i);
   return (
     <>
-      <ListHeading count={contract.results.length}>{t("agents.results")}</ListHeading>
+      <ListHeading
+        count={contract.results.length}
+        help={t("agents.resultsHelp")}
+        docs="define-an-agent/#results"
+      >
+        {t("agents.results")}
+      </ListHeading>
       <FormField size="full">
         <Text size="sm" c="dimmed">
           {t("agents.resultsHint")}
@@ -582,7 +541,11 @@ function ContractFields({ agent, onChange }: FieldsProps) {
             what={r.name || String(i + 1)}
             onRemove={() => put({ results: without(contract.results, i) })}
           />
-          <FormField size="long">
+          <FormField
+            size="long"
+            help={t("agents.resultDescriptionHelp")}
+            docs="define-an-agent/#results"
+          >
             <TextInput
               label={t("agents.resultDescription")}
               value={r.description}
@@ -611,7 +574,13 @@ function ContractFields({ agent, onChange }: FieldsProps) {
         }
       />
 
-      <ListHeading count={contract.ask.length}>{t("agents.askValues")}</ListHeading>
+      <ListHeading
+        count={contract.ask.length}
+        help={t("agents.askValuesHelp")}
+        docs="define-an-agent/#values-asked-with-the-question"
+      >
+        {t("agents.askValues")}
+      </ListHeading>
       {contract.ask.map((v, i) => (
         <FieldGroup row key={i} data-testid={`agent-ask-value-${i}`}>
           <TypedFields
@@ -647,7 +616,13 @@ function ContractFields({ agent, onChange }: FieldsProps) {
         }
       />
 
-      <ListHeading count={agent.settings.length}>{t("agents.settings")}</ListHeading>
+      <ListHeading
+        count={agent.settings.length}
+        help={t("agents.settingsHelp")}
+        docs="define-an-agent/#settings"
+      >
+        {t("agents.settings")}
+      </ListHeading>
       {agent.settings.map((s, i) => (
         <FieldGroup row key={i} data-testid={`agent-setting-${i}`}>
           <TypedFields
@@ -657,7 +632,7 @@ function ContractFields({ agent, onChange }: FieldsProps) {
             onRemove={() => onChange({ settings: without(agent.settings, i) })}
             onChange={(next) => onChange({ settings: at(agent.settings, i, next) })}
           />
-          <FormField size="medium">
+          <FormField size="medium" help={t("agents.setterHelp")} docs="define-an-agent/#settings">
             <Select
               label={t("agents.setter")}
               data={[
@@ -700,279 +675,19 @@ function ContractFields({ agent, onChange }: FieldsProps) {
   );
 }
 
-/** The views a page may offer, the one it opens in first; none, as its contract gives them. */
-const VIEW_CHOICES: Record<string, AgentView[]> = {
-  automatic: [],
-  results_chat: ["results", "chat"],
-  chat_results: ["chat", "results"],
-  results: ["results"],
-  chat: ["chat"],
-};
-
-const WIDTHS: readonly BlockWidth[] = ["whole", "half", "third"];
-
-/** One parameter of a block, as a field of the parameter's type. */
-function ParameterField({
-  parameter,
-  value,
-  block,
-  agent,
-  onChange,
-}: {
-  parameter: WidgetParameter;
-  value: unknown;
-  block: AgentBlock;
-  agent: AgentDefinition;
-  onChange: (value: unknown) => void;
-}) {
-  const { t } = useTranslation();
-  const label = t(`agents.parameter_${parameter.name}`);
-  if (DATA_PARAMETERS.has(parameter.type))
-    return <DataParameterField {...{ parameter, value, block, agent, onChange }} />;
-  if (parameter.type === "boolean")
-    return (
-      <FormField size="short">
-        <Checkbox
-          label={label}
-          checked={value === true}
-          onChange={(e) => onChange(e.currentTarget.checked)}
-        />
-      </FormField>
-    );
-  if (parameter.type === "text")
-    return (
-      <FormField size="long">
-        <TextInput
-          label={label}
-          required={parameter.required}
-          value={String(value)}
-          onChange={(e) => onChange(e.currentTarget.value)}
-        />
-      </FormField>
-    );
-  if (parameter.type === "choices")
-    return (
-      <FormField size="medium">
-        <MultiSelect
-          label={label}
-          options={parameter.options.map((o) => ({ id: o, label: LANGUAGE_NAMES[o] }))}
-          value={value as string[]}
-          onChange={onChange}
-        />
-      </FormField>
-    );
-  const data =
-    parameter.type === "choice"
-      ? parameter.options.map((o) => ({ value: o, label: t(`agents.option_${o}`) }))
-      : parameter.type === "setting"
-        ? agent.settings.map((s) => s.name)
-        : resultsFor(agent.contract, parameter.result_type);
-  return (
-    <FormField size="medium">
-      <Select
-        label={label}
-        required={parameter.required}
-        data={data}
-        value={value === null ? null : String(value) || null}
-        allowDeselect={false}
-        onChange={onChange}
-      />
-    </FormField>
-  );
-}
-
-function LayoutBlockFields({
-  block,
-  at,
-  count,
-  widgets,
-  agent,
-  onChange,
-  onMove,
-  onRemove,
-}: {
-  block: AgentBlock;
-  at: number;
-  count: number;
-  widgets: AgentWidget[];
-  agent: AgentDefinition;
-  onChange: (block: AgentBlock) => void;
-  onMove: (to: number) => void;
-  onRemove: () => void;
-}) {
-  const { t } = useTranslation();
-  const read = useFormRead();
-  const widget = widgets.find((w) => w.name === block.widget);
-  const name = t(`agents.widget_${block.widget}`);
-  return (
-    <FieldGroup row data-testid={`agent-layout-block-${at}`}>
-      {read ? (
-        <ListHeading count={1}>{t("agents.block", { number: at + 1 })}</ListHeading>
-      ) : (
-        <FormField size="full">
-          <div className="agent-layout-block__head">
-            <Title order={6}>{t("agents.block", { number: at + 1 })}</Title>
-            <ActionIcon
-              variant="subtle"
-              aria-label={t("agents.moveUp", { what: name })}
-              disabled={at === 0}
-              onClick={() => onMove(at - 1)}
-            >
-              <ArrowUp size={14} />
-            </ActionIcon>
-            <ActionIcon
-              variant="subtle"
-              aria-label={t("agents.moveDown", { what: name })}
-              disabled={at === count - 1}
-              onClick={() => onMove(at + 1)}
-            >
-              <ArrowDown size={14} />
-            </ActionIcon>
-            <Remove what={name} onRemove={onRemove} />
-          </div>
-        </FormField>
-      )}
-      <FormField size="medium">
-        <Select
-          label={t("agents.type")}
-          data={widgets.map((w) => ({ value: w.name, label: t(`agents.widget_${w.name}`) }))}
-          value={block.widget}
-          allowDeselect={false}
-          onChange={(chosen) =>
-            onChange({
-              ...newBlock(
-                widgets.find((w) => w.name === chosen)!,
-                agent,
-              ),
-              width: block.width,
-            })
-          }
-        />
-      </FormField>
-      <FormField size="short">
-        <Select
-          label={t("agents.width")}
-          data={WIDTHS.map((w) => ({ value: w, label: t(`agents.width_${w}`) }))}
-          value={block.width}
-          allowDeselect={false}
-          onChange={(width) => onChange({ ...block, width: width as BlockWidth })}
-        />
-      </FormField>
-      {widget?.parameters.map((p) => (
-        <ParameterField
-          key={p.name}
-          parameter={p}
-          value={p.name in block.parameters ? block.parameters[p.name] : p.default}
-          block={block}
-          agent={agent}
-          onChange={(value) => onChange(withParameter(block, widget, p.name, value))}
-        />
-      ))}
-    </FieldGroup>
-  );
-}
-
-function PageFields({ agent, onChange }: FieldsProps) {
-  const { t } = useTranslation();
-  const read = useFormRead();
-  const [widgets, setWidgets] = useState<AgentWidget[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    fetchAgentWidgets().then(setWidgets, (e) =>
-      setError(e instanceof Error ? e.message : String(e)),
-    );
-  }, []);
-  const seen = useDrawnPage(agent);
-  const set = (layout: AgentBlock[]) => onChange({ layout });
-  const views = Object.keys(VIEW_CHOICES).find(
-    (k) => VIEW_CHOICES[k].join() === agent.views.join(),
-  )!;
-  return (
-    <FormField size="full">
-      {/* Read, it is a field of the read view, which draws nothing else. */}
-      <div className={read ? "form-field form-field--full agent-layout-room" : "agent-layout-room"}>
-        <div className="agent-layout">
-          <div className={read ? "form-layout form-read" : undefined}>
-            <FormLayout>
-              <FormField size="medium">
-                <Select
-                  label={t("agents.views")}
-                  data={Object.keys(VIEW_CHOICES).map((v) => ({
-                    value: v,
-                    label: t(`agents.views_${v}`),
-                  }))}
-                  value={views}
-                  allowDeselect={false}
-                  onChange={(v) => onChange({ views: VIEW_CHOICES[v!] })}
-                  data-testid="agent-views"
-                />
-              </FormField>
-              {error !== null && (
-                <Alert
-                  color="red"
-                  className="form-field form-field--full"
-                  data-testid="agent-widgets-error"
-                >
-                  {error}
-                </Alert>
-              )}
-              {agent.layout.length === 0 && (
-                <Text
-                  size="sm"
-                  c="dimmed"
-                  className="form-field form-field--full"
-                  data-testid="agent-plain-page"
-                >
-                  {t("agents.plainPage")}
-                </Text>
-              )}
-              {/* A block is edited by what its widget takes, so once the widgets are read. */}
-              {(widgets.length === 0 ? [] : agent.layout).map((block, i) => (
-                <LayoutBlockFields
-                  key={i}
-                  block={block}
-                  at={i}
-                  count={agent.layout.length}
-                  widgets={widgets}
-                  agent={agent}
-                  onChange={(next) => set(agent.layout.map((b, n) => (n === i ? next : b)))}
-                  onMove={(to) => set(moved(agent.layout, i, to))}
-                  onRemove={() => set(agent.layout.filter((_, n) => n !== i))}
-                />
-              ))}
-              {agent.layout.length === 0 ? (
-                <Add
-                  label={t("agents.startLayout")}
-                  testId="agent-start-layout"
-                  disabled={seen.drawn === null}
-                  onAdd={() => set(seen.drawn!.page.layout)}
-                />
-              ) : (
-                <Add
-                  label={t("agents.addBlock")}
-                  testId="agent-add-block"
-                  disabled={widgets.length === 0}
-                  onAdd={() => set([...agent.layout, newBlock(widgets[0], agent)])}
-                />
-              )}
-            </FormLayout>
-          </div>
-          {(!read || agent.chatPage) && <LiveView {...seen} />}
-        </div>
-      </div>
-    </FormField>
-  );
-}
-
 /** The form's fields, those of the section in view (`FormSections`). */
-export function AgentFields(props: FieldsProps) {
+export function AgentFields(props: EssentialsProps) {
   return (
     <>
       <FormSection id="command">
         <DefinitionFields {...props} />
       </FormSection>
       <FormSection id="steps">
-        <StepsFields agent={props.agent} onChange={props.onChange} />
+        <StepsFields
+          agent={props.agent}
+          onChange={props.onChange}
+          takes={props.choices.commandArguments}
+        />
       </FormSection>
       <FormSection id="instructions">
         <InstructionFields {...props} />

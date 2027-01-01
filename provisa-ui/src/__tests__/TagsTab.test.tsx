@@ -113,6 +113,7 @@ const SYSTEM_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -129,6 +130,7 @@ const USER_TAG: Tag = {
   reasonPolicy: "required",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -146,6 +148,7 @@ const DERIVED_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -163,6 +166,7 @@ const ENTITY_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "required",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -182,6 +186,7 @@ const COMMAND_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  sensitive: false,
   requiresCitation: false,
   required: false,
   allowedDomains: [],
@@ -368,6 +373,7 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        false,
       ),
     );
   });
@@ -664,6 +670,7 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        false,
       ),
     );
   });
@@ -766,8 +773,24 @@ describe("TagsTab", () => {
         false,
         [],
         [],
+        false,
       ),
     );
+  });
+
+  it("shows a tag's Sensitive data option and saves it as it is, or as it is set", async () => {
+    const held = mockTags;
+    mockTags = held.map((tag) => (tag.id === "finance" ? { ...tag, sensitive: true } : tag));
+    try {
+      render(<TagsTab title="Tags" />);
+      openEdit("finance");
+      expect(screen.getByTestId("tags-sensitive")).toBeChecked();
+      fireEvent.click(screen.getByTestId("tags-save"));
+      await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+      expect(updateSpy.mock.calls[0][10]).toBe(true);
+    } finally {
+      mockTags = held;
+    }
   });
 
   it("duplicates a tag into the create form under a new id", async () => {

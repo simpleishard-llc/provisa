@@ -741,35 +741,13 @@ fn time(text: &'static [u8]) -> Res<P<'static>> {
     Ok(P::Time(clock(text)?))
 }
 
-/// timetz (the driver's _PgTimetzLoader): the row reader writes psycopg's time-with-offset as
-/// `temporal_text` does, its ISO text (`+HH:MM[:SS]` offset, a fraction without trailing zeros);
-/// `24:00:00` with its offset as PostgreSQL's text.
+/// timetz (the driver's _PgTimetzLoader): a time of day and its offset, `24:00:00` as its text.
 fn timetz(text: &'static [u8]) -> Res<P<'static>> {
     if text.starts_with(b"24:") {
         return Ok(P::Str(Cow::Borrowed(text)));
     }
     let k = text.iter().rposition(|b| *b == b'+' || *b == b'-').ok_or_else(|| refused("a timetz's text has no offset"))?;
-    let (clock_text, off_text) = (&text[..k], &text[k..]);
-    clock(clock_text)?; // checked as psycopg reads it
-    let off = offset(off_text)?;
-    let mut out = Vec::with_capacity(clock_text.len() + 9);
-    out.extend_from_slice(clock_text);
-    if let Some(dot) = clock_text.iter().position(|b| *b == b'.') {
-        // isoformat's six digits, then temporal_text's trailing zeros dropped
-        let frac = &clock_text[dot + 1..];
-        let kept = frac.iter().rposition(|b| *b != b'0').map_or(0, |p| p + 1);
-        out.truncate(clock_text.len() - frac.len() + kept);
-        if kept == 0 {
-            out.pop();
-        }
-    }
-    let a = off.unsigned_abs();
-    out.push(if off < 0 { b'-' } else { b'+' });
-    out.extend_from_slice(format!("{:02}:{:02}", a / 3600, a % 3600 / 60).as_bytes());
-    if a % 60 != 0 {
-        out.extend_from_slice(format!(":{:02}", a % 60).as_bytes());
-    }
-    Ok(P::Str(Cow::Owned(out)))
+    Ok(P::TimeTz(clock(&text[..k])?, offset(&text[k..])?))
 }
 
 /// interval in the postgres IntervalStyle (the driver's _PgIntervalLoader, psycopg's pattern):

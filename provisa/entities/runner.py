@@ -114,6 +114,7 @@ from provisa.federation.placed_rows import PlacedRows
 from provisa.entities.served import (
     ALIASES_TABLE,
     BLOCKS_TABLE,
+    HELD_TABLE,
     EDGE_OBS_TABLE,
     ENTITY_SCHEMA,
     HUB_KEYS_PART,
@@ -190,6 +191,11 @@ def blocks_table(domain_id: str) -> StoreTable:
     return StoreTable(domain_id, BLOCKS_TABLE)
 
 
+def held_table(domain_id: str) -> StoreTable:
+    """REQ-2375: domain ``domain_id``'s held hub rows."""
+    return StoreTable(domain_id, HELD_TABLE)
+
+
 def aliases_table(domain_id: str) -> StoreTable:
     """REQ-2281 (amended 2026-12-03): domain ``domain_id``'s column alias table: a store table,
     never served."""
@@ -263,6 +269,16 @@ class EdgesRefreshFailed(OwnWords, RuntimeError):
         super().__init__(f"refresh of the entity edges of domain {domain_id!r} failed: {error}")
         self.domain_id = domain_id
         self.error = error
+
+
+class SourcesNotLanded(OwnWords, RuntimeError):
+    """REQ-2281: a refresh that reads ``copies``, source tables nothing of which has landed yet. A
+    reader may be answered with no rows for one (REQ-2224); a refresh resolved from none would
+    retire the entity's rows."""
+
+    def __init__(self, copies: Iterable[str]) -> None:
+        self.copies = sorted(copies)
+        super().__init__(f"nothing has landed yet of {', '.join(self.copies)}")
 
 
 class EntityLinksNotBuilt(RuntimeError):
@@ -731,6 +747,7 @@ def targets_of(store: EntityStore) -> BuildTargets:
         values_table=lambda n: _node(store, values_table(n)),
         weights_table=lambda d: _node(store, weights_table(d)),
         blocks_table=lambda d: _node(store, blocks_table(d)),
+        held_table=lambda d: _node(store, held_table(d)),
         hub_keys_table=lambda n: _node(store, hub_keys_table(n)),
         row_keys_table=lambda n: _node(store, row_keys_table(n)),
     )
@@ -1071,6 +1088,7 @@ async def refresh_plan(
                 veto_table(domain_id),
                 weights_table(domain_id),
                 blocks_table(domain_id),
+                held_table(domain_id),
                 aliases_table(domain_id),
             ):
                 if await store.exists(gone):
@@ -1088,6 +1106,7 @@ async def refresh_plan(
             now=now,
             found=plan.found,
             crosswalks=plan.crosswalks,
+            released=plan.released,
         )
         mentioning = feeding | set(scanned)
         await clear_former_mentions(store, mentioning, book=book)
@@ -1529,6 +1548,61 @@ async def read_blocks(store: EntityStore, entity_name: str, domains: list[str]) 
             for key, value, size, limit in rows
         )
     return out
+
+
+async def read_held(store: EntityStore, entity_name: str, domains: list[str]) -> list[dict]:
+    """REQ-2375: ``entity_name``'s held hub rows in the held tables of ``domains`` that stand in
+    the store, each once: the key it has when released, how many rows it gathers and the limit, each
+    domain holding a row of it with a name of its own, and the identifier values it gathers from one
+    domain, by kind. Read as the system; what a reader is shown is the caller's to judge."""
+    out: dict[str, dict] = {}
+    for domain_id in domains:
+        table = held_table(domain_id)
+        if not await store.exists(table):
+            continue
+        rows = await store.read(
+            _store_read(
+                store,
+                table,
+                (
+                    "hub_key",
+                    "size",
+                    "size_limit",
+                    "name",
+                    "key_space",
+                    "source_table",
+                    "source_column",
+                    "raw_value",
+                ),
+                _of_entity(entity_name),
+                ("hub_key", "key_space", "raw_value"),
+            )
+        )
+        for key, size, limit, name, key_space, source_table, column, raw in rows:
+            held = out.setdefault(
+                key,
+                {
+                    "entity": entity_name,
+                    "hub_key": key,
+                    "size": int(size),
+                    "size_limit": int(limit),
+                    "domains": [],
+                    "identifiers": [],
+                },
+            )
+            if key_space is None:
+                held["domains"].append({"domain_id": domain_id, "name": name})
+                continue
+            held["identifiers"].append(
+                {
+                    "domain_id": domain_id,
+                    "key_space": key_space,
+                    "source_table": source_table,
+                    "source_column": column,
+                    "raw_value": raw,
+                }
+            )
+    return list(out.values())
 
 
 async def read_crosswalk_refusals(

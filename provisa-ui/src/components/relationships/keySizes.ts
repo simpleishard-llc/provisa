@@ -50,6 +50,17 @@ function endsOf(form: RelForm): KeyEnd[] {
   return ends;
 }
 
+/** How many of the columns a form is keyed on still need a size. */
+export function missingSizes(form: RelForm, tables: ListedTable[]): number {
+  const missing = new Set<string>();
+  for (const end of endsOf(form)) {
+    for (const column of unsizedColumns(tables, end)) {
+      if (!form.keySizes[end.table]?.[column]) missing.add(JSON.stringify([end.table, column]));
+    }
+  }
+  return missing.size;
+}
+
 /** The sizes given in a form for the columns it is still keyed on. */
 export function givenSizes(form: RelForm, tables: ListedTable[]): KeySizes {
   const given: KeySizes = {};

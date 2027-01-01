@@ -33,6 +33,7 @@ from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import TokenError
 from sqlglot.tokens import TokenType
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.pgcatalog_core.pg_text import pg_tokens
 from provisa.transpiler import dialects, function_macros, pg_syntax, pg_xml, sqlglot_ext
 from provisa.transpiler.form_templates import decimal, fill, raised
@@ -1244,6 +1245,7 @@ def _type_said(value: exp.Expr) -> str | None:
     return "regtype" if named is not None and named[0] == "pg_typeof" else None
 
 
+@joins_kept
 def _call(node: exp.Expr) -> exp.Expr:
     """A call of an overload DuckDB's function of the name does not take."""
     if isinstance(node, (exp.StrToDate, exp.StrToTime)) and _said_text(node.args.get("format")):

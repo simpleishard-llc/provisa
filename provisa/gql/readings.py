@@ -54,6 +54,7 @@ from provisa.gql.translator_helpers import _join_alias, one_row_condition
 from provisa.gql.translator_types import CypherTranslateError
 
 # Requirements: REQ-345, REQ-347, REQ-348
+from provisa.gql.written_walk import reads_itself, with_walks
 
 if TYPE_CHECKING:
     from provisa.gql.translator import _Translator
@@ -282,8 +283,9 @@ class ReadingsMixin:  # REQ-345, REQ-347
         for n, (reading, query) in enumerate(queries[1:]):
             own = reading._recursive_ctes[walks_before:]
             if own != walks:
-                for name, walk in own:
-                    query = query.with_(name, as_=walk, recursive=True)
+                query = with_walks(query, own)
+                if any(reads_itself(name, walk) for name, walk in own):
+                    query.args["with_"].set("recursive", True)
                 query = exp.select(exp.Star()).from_(
                     exp.alias_(exp.Subquery(this=query), alias=f"_reading{n}", table=True)
                 )

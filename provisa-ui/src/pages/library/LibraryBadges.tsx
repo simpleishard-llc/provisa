@@ -12,6 +12,7 @@
 
 import { Badge, Group } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { entityName } from "../../components/entityName";
 import type { LibraryDocument } from "../../api/referenceLibrary";
 import { WHOLE_ORG } from "../../components/admin/referenceScope";
 import { indexLabel, readerLabel } from "./libraryParts";
@@ -24,7 +25,7 @@ export function ReaderBadges({ domains }: { domains: string[] }) {
     <Group gap={4} wrap="wrap">
       {domains.map((d) => (
         <Badge key={d} size="xs" variant="light" color={d === WHOLE_ORG ? "grape" : "blue"}>
-          {readerLabel(d, t)}
+          {d === WHOLE_ORG ? readerLabel(d, t) : entityName("domain", d)}
         </Badge>
       ))}
     </Group>

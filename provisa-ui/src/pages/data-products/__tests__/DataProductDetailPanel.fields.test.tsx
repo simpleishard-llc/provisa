@@ -17,6 +17,9 @@ import { DataProductDetailPanel } from "../DataProductDetailPanel";
 import type { DataProduct } from "../../../types/admin";
 import { lifecycleProps } from "./lifecycleProps";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 // Who an owner role resolves to is its own fetch, held by its own tests.
 vi.mock("../../../components/OwnerResolution", () => ({ OwnerResolutionInline: () => null }));
 // The panel's 3D graph is its own component, held by its own tests.
@@ -31,7 +34,10 @@ const PRODUCT = {
   version: "1.2.0",
   status: "live",
   owners: ["vera", "vik"],
-  namedOwners: [{ principal: "vera", kind: "person" as const }, { principal: "vik", kind: "person" as const }],
+  namedOwners: [
+    { principal: "vera", kind: "person" as const },
+    { principal: "vik", kind: "person" as const },
+  ],
   teamRole: null,
   support: "#pet-health",
   supportContact: "vets@petstore.example",

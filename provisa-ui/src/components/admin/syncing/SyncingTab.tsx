@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { Alert, Badge, Group, Loader, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { TriangleAlert } from "lucide-react";
+import { domainNames } from "../../entityName";
 import {
   blankEntry,
   checkEntry,
@@ -308,7 +309,7 @@ export function SyncingTab() {
               <Table.Td>{e.id}</Table.Td>
               <Table.Td>{t(`syncingTab.direction_${e.direction}`)}</Table.Td>
               <Table.Td>{e.provider ? providerName(e.provider) : "—"}</Table.Td>
-              <Table.Td>{e.domains.length ? e.domains.join(", ") : "—"}</Table.Td>
+              <Table.Td>{domainNames(e.domains) ?? "—"}</Table.Td>
               <Table.Td data-testid={`syncing-row-last-run-${e.id}`}>
                 {e.last_run ? (
                   <Badge size="sm" variant="light" color={e.last_run.ok ? "green" : "red"}>

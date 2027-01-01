@@ -46,6 +46,8 @@
     "blockingKeysDefault": "Chave fonética e primeira palavra",
     "blockSizeLimitLabel": "Limite de tamanho do bloco",
     "blockSizeLimitHelp": "Um bloco com mais linhas do que este limite nunca é comparado; ele é listado em Context Health para que sua chave possa ser restringida.",
+    "hubSizeLimitLabel": "Limite de tamanho da mesclagem",
+    "hubSizeLimitHelp": "As linhas que se mesclariam em um registro com mais linhas do que este limite ficam separadas e são listadas em Context Health, onde um steward as libera ou as mantém separadas.",
     "blockingKey": {
       "phonetic": "Chave fonética",
       "first_token": "Primeira palavra",
@@ -56,7 +58,7 @@
     "edit": "Editar",
     "definitionLabel": "Definição",
     "referencesTitle": "Referências",
-    "refersTo": "faz referência a {{table_name}}.{{column_name}}, por {{relationship}}",
+    "refersTo": "faz referência a <column>{{table_name}}.{{column_name}}</column>, por {{relationship}}",
     "noReferences": "Ainda não há referências.",
     "aliasesTitle": "Aliases",
     "noAliases": "Nenhum alias.",
@@ -81,8 +83,8 @@
     "aliasListCutoffLabel": "Limite",
     "aliasListCutoffNone": "Nenhum",
     "aliasListMapsTo": "corresponde como",
-    "aliasListScored": "pontuado por {{score}}",
-    "aliasListScoredCutoff": "pontuado por {{score}}, no mínimo {{cutoff}}",
+    "aliasListScored": "pontuado por <column>{{score}}</column>",
+    "aliasListScoredCutoff": "pontuado por <column>{{score}}</column>, no mínimo {{cutoff}}",
     "addAliasList": "Adicionar lista de aliases",
     "removeAliasList": "Remover a lista de aliases",
     "exclusionsTitle": "Exclusões",
@@ -191,6 +193,7 @@
       "accepted": "Aliases adicionados: {{count}}.",
       "declined": "Aliases rejeitados: {{count}}.",
       "empty": "Nenhuma sugestão de alias.",
+      "hidden": "Ocultas para a sua função: {{count}}",
       "signal": {
         "match": "Pontuação da correspondência",
         "similarity": "Semelhança dos nomes",
@@ -257,12 +260,12 @@
     "pickNoTerm": "Nenhum termo serve? Uma entidade precisa primeiro de um termo.",
     "pickCreate": "Criar um termo no glossário",
     "pickCreateNamed": "Criar o termo \"{{name}}\" no glossário",
-    "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios.",
     "goldenRelationships": "Relacionamentos criados com ela:",
     "definitionGenerated": "Gerada",
     "textSource": "nomes encontrados no texto",
     "textSourceOf": "Os nomes encontrados no texto analisado são registros desta entidade: {{type}}.",
-    "textHandling": "Como os nomes encontrados no texto são tratados"
+    "textHandling": "Como os nomes encontrados no texto são tratados",
+    "linkCount_many": "{{count}} de vínculos",
+    "savedRequested_many": "Salvo. {{count}} de alterações de papel foram enviadas aos stewards dos seus domínios."
   }
 }

@@ -95,6 +95,8 @@ pub enum P<'a> {
     InfDt(i8, bool),
     /// A `time` of day in microseconds.
     Time(i64),
+    /// A `time` with an offset: its microseconds of the day, and its seconds east of UTC.
+    TimeTz(i64, i32),
     /// A `timedelta` in microseconds (a nanosecond duration floored to the microsecond).
     Td(i128),
     /// An IR interval (`ir_types.interval_value`): months, days, microseconds.
@@ -130,6 +132,7 @@ impl<'a> P<'a> {
             P::Dt(d) => P::Dt(d),
             P::InfDt(s, a) => P::InfDt(s, a),
             P::Time(t) => P::Time(t),
+            P::TimeTz(t, offset) => P::TimeTz(t, offset),
             P::Td(t) => P::Td(t),
             P::Iv(m, d, u) => P::Iv(m, d, u),
             P::Mdn(m, d, n) => P::Mdn(m, d, n),
@@ -582,7 +585,11 @@ impl Reader {
             Reader::Date64(a) => P::Date(a.value(r).div_euclid(86_400_000)),
             Reader::Time(a, u) => {
                 let v = a.value(r);
-                let us = if *u == Unit::Ns { v.div_euclid(1000).rem_euclid(DAY_US) } else { v * u.us_mult() };
+                let us = match u {
+                    Unit::Ns if v.div_euclid(1000) != DAY_US => v.div_euclid(1000).rem_euclid(DAY_US),
+                    Unit::Ns => DAY_US,
+                    _ => v * u.us_mult(),
+                };
                 // 24:00:00 is a time PostgreSQL holds, and a row holds as its text
                 // (duckdb_arrow._time)
                 if !(0..=DAY_US).contains(&us) {
@@ -678,12 +685,14 @@ impl Reader {
     }
 }
 
-/// One of DuckDB's values as a row holds it (duckdb_arrow.arrow_rows), a TIMETZ as JSON writes it.
+/// One of DuckDB's values as a row holds it (duckdb_arrow.arrow_rows), a TIMETZ at the day's end,
+/// which Python's `time` cannot hold, as its text.
 fn duckdb_value(held: duckdb::Value) -> P<'static> {
     match held {
         duckdb::Value::Int(v) => P::Int(v),
         duckdb::Value::BigInt(digits) => P::BigInt(Cow::Owned(digits)),
         duckdb::Value::Text(text) => P::owned_str(text),
+        duckdb::Value::TimeTz(us, offset) if us < DAY_US => P::TimeTz(us, offset),
         duckdb::Value::TimeTz(us, offset) => P::owned_str(duckdb::timetz_text(us, offset, true)),
     }
 }
@@ -722,7 +731,7 @@ fn union_at<'r>(ids: &[i8], offs: &Option<Vec<i32>>, kids: &'r [(i8, Reader)], r
 pub fn key_text(key: P<'_>) -> Res<Cow<'_, [u8]>> {
     match key {
         P::Str(s) => Ok(s),
-        P::Date(_) | P::Dt(_) | P::Time(_) | P::InfDate(_) | P::InfDt(..) => {
+        P::Date(_) | P::Dt(_) | P::Time(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..) => {
             let mut text = Vec::new();
             crate::pywrite::temporal_text(&mut text, &key);
             Ok(Cow::Owned(text))

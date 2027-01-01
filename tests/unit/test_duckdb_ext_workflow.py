@@ -164,15 +164,29 @@ def test_the_wheels_are_attached_here_and_published_to_pypi_by_the_orchestrator(
     assert "provisa-duckdb-ext-wheels-sha256" in staged
 
 
-def test_the_mirror_carries_crypto_community_and_the_patched_postgres_scanner():
-    # The core extensions come from the third-party duckdb-extension-* wheels (REQ-1142 amendment,
-    # TEMPORARY EXTENSION SOURCES FOR DUCKDB 2.0): nothing here installs or packs them. Provisa's
-    # patched postgres_scanner replaces that wheel's build and rides in the last part.
+def test_the_mirror_carries_every_extension_and_crypto_first():
     steps = _steps("mirror")
     run = steps["Mirror + prove-load DuckDB extensions"]["run"]
     assert run.startswith("uv run --no-sync python scripts/ci/mirror_duckdb_extensions.py ")
-    assert "duckdb-extension-" not in WORKFLOW.read_text()
-    assert _collect().PRIORITY[0] == "crypto" and _collect().PRIORITY[-1] == "postgres_scanner"
+    assert _collect().PRIORITY[0] == "crypto"
+
+
+def test_ci_stages_the_patched_extensions_from_their_pins_release_before_the_rest():
+    # The part that carries them is on the package index only once a release uploads it (REQ-1989):
+    # a branch that moves the pin is tested before that.
+    action = yaml.safe_load(
+        (REPO / ".github" / "actions" / "setup-python" / "action.yml").read_text()
+    )
+    (stage,) = [s for s in action["runs"]["steps"] if s.get("name") == "Stage DuckDB extensions"]
+    patched = "uv run --no-sync python scripts/ci/stage_patched_extensions.py"
+    rest = "uv run --no-sync python scripts/stage_duckdb_extensions.py"
+    assert [line.strip() for line in stage["run"].splitlines()] == [patched, rest]
+    nixos = [
+        line.strip()
+        for line in (REPO / ".github" / "workflows" / "nixos.yml").read_text().splitlines()
+    ]
+    at = [i for i, line in enumerate(nixos) if line == rest]
+    assert at and all(nixos[i - 1] == patched for i in at)
 
 
 def test_the_release_and_its_locator_name_the_same_version_and_nothing_pins_a_part():

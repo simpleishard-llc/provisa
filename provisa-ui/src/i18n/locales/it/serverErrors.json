@@ -19,7 +19,11 @@
       "system_command_read_only": "'{{name}}' è un comando di sistema: la sua definizione non può essere modificata",
       "system_command_not_found": "'{{name}}' non è un comando di sistema",
       "agent_exists": "Un agente, che è anche un comando, si chiama '{{name}}'",
-      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce"
+      "template_column_not_returned": "Comando {{name}}: il suo modello {{template}} richiede la colonna {{column}}, che il comando non restituisce",
+      "definition_refused": "Impossibile salvare il comando '{{name}}': {{reason}}",
+      "procedure_ambiguous": "Comando '{{name}}': l'origine ha più di una routine denominata '{{function}}'. Indicare i nomi degli argomenti di quella che chiama.",
+      "procedure_not_listed": "Comando '{{name}}': l'origine '{{source}}' non elenca alcuna stored procedure '{{function}}' che un comando possa chiamare.",
+      "freshness_contract_unkept": "{{reason}}"
     },
     "ai_models": {
       "vector_model_fields_required": "ogni voce di vector_models richiede id, provider e dimensions",
@@ -180,7 +184,8 @@
       "parameter_wrong_type": "Il parametro {{parameter}} accetta un valore di tipo {{type}}; '{{value}}' non lo è.",
       "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}",
       "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
-      "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione."
+      "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione.",
+      "view_not_built": "La vista {{view}} non è ancora stata costruita. Potrà essere letta al termine della sua prima costruzione."
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adattatore per '{{source_type}}' non implementa discover_schema",
@@ -272,7 +277,8 @@
       "no_plain_list": "Nessuna operazione della sorgente '{{source_id}}' senza un parametro obbligatorio restituisce le righe di '{{operation}}', quindi la sua tabella resta attiva",
       "plain_list_unregistered": "'{{operation}}' della sorgente '{{source_id}}' restituisce le righe del suo elenco {{lists}}; registrare prima quell'elenco come tabella",
       "table_has_dependents": "La tabella '{{table}}' della funzione '{{name}}' è ancora referenziata da altri oggetti; rimuovere prima quei riferimenti",
-      "statement_failed": "Il comando '{{name}}' è fallito: {{error}}"
+      "statement_failed": "Il comando '{{name}}' è fallito: {{error}}",
+      "procedure_not_committed": "Il comando '{{name}}' non è stato confermato: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspezione non riuscita: {{error}}",
@@ -364,7 +370,8 @@
       "catalog_view_refused": "{{view}} è una vista di catalogo del dominio meta e non può essere letta in un'unica istruzione con una tabella di un'origine dati: leggile in due istruzioni.",
       "engine_starting": "Il motore di query {{engine}} è ancora in fase di avvio e questa query ne ha bisogno. Riprova tra poco.",
       "function_unsupported": "{{function}}() non ha un equivalente su {{dialect}}.",
-      "audit_unavailable": "La query non è stata eseguita: il suo record di audit non è stato salvato e questa distribuzione non esegue alcuna query senza di esso. Riprova tra poco."
+      "audit_unavailable": "La query non è stata eseguita: il suo record di audit non è stato salvato e questa distribuzione non esegue alcuna query senza di esso. Riprova tra poco.",
+      "freshness_unknown": "Non è noto se {{table}} è aggiornata: {{reason}}"
     },
     "replication": {
       "answer_not_json": "La risposta letta per la replica di {{table}} non è JSON valido: [{{content_type}}] {{cause}} (nei {{kib}} KiB prima del byte {{before_byte}} della risposta).",
@@ -647,7 +654,8 @@
       "view_sql_from_entities": "L'SQL della vista '{{view}}' è generato dalle entità dell'organizzazione: modifica l'entità o crea una tua vista che la legga",
       "view_sql_from_library": "L'SQL della vista '{{view}}' è generato dalla biblioteca di riferimento: modifica i suoi documenti o crea una tua vista che la legga",
       "view_sql_from_metrics": "L'SQL della vista '{{view}}' è generato dalle sue metriche: modificale, cambia le metriche e le dimensioni che la compongono o crea una tua vista che la legga",
-      "golden_record_materialized": "La vista '{{view}}' contiene i golden record dell'entità '{{entity}}', quindi resta materializzata; rimuovi la vista per smettere di adottarli"
+      "golden_record_materialized": "La vista '{{view}}' contiene i golden record dell'entità '{{entity}}', quindi resta materializzata; rimuovi la vista per smettere di adottarli",
+      "freshness_command_refused": "{{reason}}"
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -661,7 +669,8 @@
       "unknown_mode": "modalità di sicurezza '{{mode}}' sconosciuta",
       "data_residency_refused": "Impossibile impostare la regione di {{object}}: la concessione data_residency non copre {{value}}; lo consente una concessione data_residency che lo elenca",
       "data_residency_missing": "Impossibile impostare la regione di {{object}}: nessuna concessione data_residency del chiamante copre {{value}}; lo consente una concessione data_residency che lo elenca",
-      "withdraw_residency_refused": "Impossibile ritirare {{object}}: nessuna concessione data_residency del chiamante copre {{value}}, dove è conservato; lo consente una concessione data_residency che lo elenca"
+      "withdraw_residency_refused": "Impossibile ritirare {{object}}: nessuna concessione data_residency del chiamante copre {{value}}, dove è conservato; lo consente una concessione data_residency che lo elenca",
+      "session_value_refused": "un valore di sessione contiene un carattere che nessuna istruzione può contenere"
     },
     "settings": {
       "auth_required": "{{field}} non può essere modificato finché l'autenticazione non è configurata.",
@@ -788,7 +797,10 @@
       "neo4j_commit_unanswered": "L'esportazione è terminata mentre Neo4j la stava salvando, quindi i dati potrebbero essere stati salvati. Controlli in Neo4j prima di esportare di nuovo.",
       "neo4j_auth_failed": "Autenticazione a Neo4j non riuscita",
       "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
-      "neo4j_rejected": "Neo4j ha rifiutato l'esportazione e non è stato scritto nulla: {{error}}"
+      "neo4j_rejected": "Neo4j ha rifiutato l'esportazione e non è stato scritto nulla: {{error}}",
+      "nested_too_deep": "La query è annidata troppo in profondità perché questo motore possa pianificarla. Ogni salto di un percorso aggiunge un livello: dai al percorso un limite di salti, o uno più basso.",
+      "too_many_stages": "La query ha più fasi di quante questo motore ne esegua in una query. Ogni salto di un percorso aggiunge fasi: dai al percorso un limite di salti più basso o indica meno tipi di relazione.",
+      "relationship_kept_in_session": "La relazione {{type}} è stata mantenuta solo nella sessione: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Il tuo diritto di approvare relazioni non raggiunge alcun dominio toccato da questa richiesta ({{domains}})",
@@ -1186,7 +1198,10 @@
       "mdm_mapping_withdrawn": "{{table}} è contrassegnata come mappatura MDM ed è ritirata. Ripristinarla o togliere il contrassegno.",
       "unknown_text_type": "{{type}} non è un tipo di nome trovato nel testo.",
       "text_type_keyed": "L'entità {{entity}} ha una chiave: solo la sua fonte autorevole vi aggiunge righe.",
-      "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}."
+      "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}.",
+      "bad_hub_size_limit": "Un limite di dimensione dell'unione è un numero intero di almeno 2 righe, non {{limit}}.",
+      "bad_held_decision": "Un'unione trattenuta viene rilasciata o tenuta separata, non {{decision}}.",
+      "held_not_found": "{{entity}} non ha alcuna unione trattenuta {{key}} su cui possiate decidere."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",

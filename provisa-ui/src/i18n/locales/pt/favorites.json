@@ -3,7 +3,7 @@
     "add": "Adicionar aos favoritos",
     "added": "{{label}} adicionado aos favoritos",
     "title": "Favoritos",
-    "empty": "Nenhum favorito ainda. Adicione uma consulta, visão, métrica, relatório ou diagrama com o botão de estrela.",
+    "empty": "Nenhum favorito ainda. Clique na estrela no SQL Explorer, no Cypher ou no SPARQL, ou em uma visão, métrica, relatório ou diagrama, para guardá-lo aqui.",
     "kind": {
       "query": "Consultas",
       "view": "Visões",

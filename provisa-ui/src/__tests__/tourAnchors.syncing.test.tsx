@@ -28,6 +28,9 @@ vi.mock("../api/syncing", async (importOriginal) => ({
 
 import { fetchSyncing } from "../api/syncing";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const MARQUEZ: SyncEntry = {
   id: "marquez",
   type: "data_catalog",

@@ -27,6 +27,7 @@ from provisa.api import _entity_tables
 from provisa.api._entity_admission import ALIASED, BLOCKED, NAMED, VETOED, WEIGHED, KeptReads
 from provisa.api.admin import entities_router, entity_alias_review_router
 from provisa.api.errors import ApiError
+from provisa.auth.models import AuthIdentity
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.entities.alias_review import COLUMN, FUZZY, MENTION, Evidence
 from provisa.entities import alias_review
@@ -311,7 +312,17 @@ async def _explanation() -> dict:
     return await entities_router.name_explanation(_request("entity_steward"), "party", "a", "b")
 
 
-_LISTED = {"vetoes": _vetoes, "blocks": _blocks, "conflicts": _conflicts, "suggestions": _review}
+async def _held() -> dict:
+    return await entities_router.held_hub_rows(_request("entity_steward"))
+
+
+_LISTED = {
+    "vetoes": _vetoes,
+    "blocks": _blocks,
+    "held": _held,
+    "conflicts": _conflicts,
+    "suggestions": _review,
+}
 
 
 @pytest.fixture
@@ -336,6 +347,10 @@ async def steward(plane, monkeypatch):  # noqa: F811
     async def blocks(name, _domains):
         return [{"entity": name, "domain_id": "crm", "block_key": "first_token", "size": 12}]
 
+    async def held_hub_rows(name, _domains):
+        gathers = {"domains": [{"domain_id": "crm", "name": "Bob"}], "identifiers": []}
+        return [{"entity": name, "hub_key": "k1", "size": 12, "size_limit": 10, **gathers}]
+
     async def column_aliases(name, _domains):
         at = {"entity": name, "domain_id": "crm", "table_name": "customers"}
         return [
@@ -354,7 +369,7 @@ async def steward(plane, monkeypatch):  # noqa: F811
     async def name_weights(_name, domains, names):
         return {n: NameWeight(n, 1, 2, 0.5, 0.9, 0, 1.0, 0.5, True) for n in names if domains}
 
-    for read in (vetoes, blocks, column_aliases, alias_evidence, name_weights):
+    for read in (vetoes, blocks, held_hub_rows, column_aliases, alias_evidence, name_weights):
         monkeypatch.setattr(_entity_tables, read.__name__, read)
 
     async def found_texts(_conn):
@@ -508,6 +523,59 @@ async def test_a_meta_role_is_shown_hub_names_when_every_member_reads_every_sour
     assert not await shown("entity_steward")
     assert not await shown("auditor")
     assert not await shown()
+
+
+@pytest.fixture
+def acting(steward, monkeypatch):
+    """``await acting(whole, *roles)``: the review read as all of ``roles`` at once, those in
+    ``whole`` reading every source of the hub whole."""
+    reach = {"billing_steward": ["entities", "billing"], "second_steward": ["entities", "crm"]}
+    for role, domains in reach.items():
+        access = {"own_domain_access": domains, "domain_access": domains}
+        held = {"id": role, "capabilities": ["table_registration"], **access}
+        monkeypatch.setitem(appmod.state.roles, role, held)
+
+    async def read(whole: set[str], *roles: str) -> tuple[list[str], int]:
+        meta = "meta:" + "+".join(roles)
+        monkeypatch.setitem(appmod.state.meta_roles, meta, roles)
+        held = frozenset((role, steward.hub) for role in whole)
+        monkeypatch.setattr(appmod.state, "entity_held_whole", held)
+        request = _request(meta)
+        request.state.identity = AuthIdentity(
+            user_id=PERSON, email=None, display_name=None, roles=[*roles], acting_roles=[*roles]
+        )
+        out = await entity_alias_review_router.review(request)
+        return [s["alias"] for s in out["suggestions"]], out["hidden_count"]
+
+    return read
+
+
+@pytest.mark.parametrize("other", ["entity_reader", "second_steward", "billing_steward"])
+async def test_a_role_added_takes_no_suggestion_away(acting, other):
+    # REQ-2281 (amended 2026-12-30): one role that may be shown a suggestion alone is enough.
+    alone = await acting({"entity_steward"}, "entity_steward")
+    assert alone == (["A1", "A2", "A3"], 0)
+    assert await acting({"entity_steward"}, "entity_steward", other) == alone
+    assert await acting({"entity_steward"}, other, "entity_steward") == alone
+
+
+async def test_what_several_roles_read_is_not_put_together(acting):
+    # The reader of every source is no steward, so no suggestion is its to be shown.
+    seen = await acting({"entity_reader"}, "entity_steward", "entity_reader")
+    assert seen == (["A1"], 2)
+    # One steward reaches crm, the other reads the hub's names: neither alone is shown the crm
+    # name beside the hub's (A2); the second is shown the one found in text.
+    seen = await acting({"billing_steward"}, "entity_steward", "billing_steward")
+    assert seen == (["A1", "A3"], 1)
+
+
+async def test_the_hook_is_asked_as_the_role_a_suggestion_is_shown_to(steward, acting):
+    hook = steward.hooked(_Hook())
+    await acting({"entity_steward"}, "second_steward", "entity_steward")
+    assert {tuple(a.roles) for a in hook.asked} == {("second_steward",), ("entity_steward",)}
+    hook.asked.clear()
+    await acting({"entity_steward"}, "entity_reader", "entity_steward")
+    assert {tuple(a.roles) for a in hook.asked} == {("entity_steward",)}
 
 
 async def test_unmatched_rows_are_the_stewards_own_read(plane, monkeypatch):  # noqa: F811

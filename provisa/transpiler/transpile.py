@@ -43,6 +43,7 @@ from provisa.transpiler import (
     clickhouse_case_fold,
     clickhouse_quantified,
     dialects,
+    digests,
     distinct_rows,
     duckdb_quantified,
     function_macros,
@@ -76,6 +77,7 @@ from provisa.transpiler import catalog_writers  # noqa: F401 -- the driver state
 from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE, marked_state
 from provisa.transpiler.native_arrays import resolve_native_arrays
 from provisa.transpiler.native_json import resolve_native_json
+from provisa.transpiler.object_lists import resolve_object_lists
 from provisa.transpiler.native_subtype import resolve_reads
 from provisa.transpiler import sqlite_direct
 from provisa.transpiler.nested_reads import (
@@ -86,6 +88,7 @@ from provisa.transpiler.nested_reads import (
     per_parent_row,
 )
 from provisa.transpiler.duckdb_json_once import json_written_once
+from provisa.transpiler.duckdb_merge import once_per_row
 from provisa.transpiler.kept_on_tree import kept_on
 from provisa.transpiler.pg_forms_json import json_member
 from provisa.transpiler.polyfill import ported as polyfill_ported
@@ -102,6 +105,7 @@ from provisa.transpiler.pg_literals import (
 )
 from provisa.transpiler.pg_input_refusals import refuse_past_inputs
 from provisa.transpiler.polyfill.duckdb_literals import refuse_past_stamps
+from provisa.transpiler.shortest_steps import each_step_read_once
 from provisa.transpiler import row_sample
 from provisa.transpiler.row_fields import answered_rows_named
 from provisa.transpiler.to_char import to_char_tree
@@ -228,6 +232,8 @@ def trino_lowered(
     """:func:`transpile_to_trino`'s tree, every step taken, ready to be written (:func:`written`).
     A tree ``pg_sql`` is this call's and is changed in place."""
     tree, said = _statement(pg_sql)
+    if generated:
+        tree = each_step_read_once(said, tree, "trino")
     tree = rewrite_correlated_subqueries_for_trino(tree)
     tree, _identify = _lowered(
         tree,
@@ -266,6 +272,7 @@ def _trino_rewrites(tree: exp.Expr) -> exp.Expr:
     tree = _nested_json_for_trino(tree)
     tree = _rewrite_regex_backreferences_for_trino(tree)
     tree = _rewrite_json_size_for_trino(tree)
+    tree = _parsed_json_items_for_trino(tree)
     return _rewrite_to_json_for_trino(tree)
 
 
@@ -677,12 +684,17 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
 def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
     """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
     object in it, is the JSON it is, not a string of it: Trino holds either as text, which
-    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
+    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404).
+    So is a node a graph walk's rows hold, in the relationship that names it."""
+    from provisa.compiler.sql_selection import is_walk_json
+
     for pair in tree.find_all(exp.JSONKeyValue):
         value = pair.expression
         read = value.this if isinstance(value, exp.Coalesce) else value
-        if isinstance(value, exp.JSONObject) or (
-            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        if (
+            isinstance(value, exp.JSONObject)
+            or (isinstance(read, exp.Column) and _is_json_text_aggregate(read))
+            or is_walk_json(value)
         ):
             pair.set("expression", exp.FormatJson(this=value))
     return tree
@@ -837,6 +849,47 @@ def rewrite_prometheus_labels_for_trino(
                 this=exp.Column(this=exp.to_identifier("labels"), table=column.args.get("table")),
                 expressions=[exp.Literal.string(column.name)],
             )
+        )
+    return tree
+
+
+def _is_json_object_text(node: object) -> bool:
+    """Whether ``node`` is a JSON object as Trino's JSON_OBJECT answers it, which is text, or that
+    object where a condition holds and null elsewhere."""
+    if isinstance(node, exp.Case):
+        values = [branch.args["true"] for branch in node.args["ifs"]]
+        values += [node.args["default"]] if node.args.get("default") is not None else []
+        given = [v for v in values if not isinstance(v, exp.Null)]
+        return bool(given) and all(_is_json_object_text(v) for v in given)
+    return isinstance(node, exp.JSONObject) or (
+        isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_OBJECT"
+    )
+
+
+def _parsed_json_items_for_trino(tree: exp.Expr) -> exp.Expr:
+    """Each JSON object of a list cast to JSON[] (a path's nodes and relationships, REQ-348) parsed:
+    Trino's JSON_OBJECT is text, and its CAST of text to JSON is a JSON string, not the object. An
+    item is the object, or a column the statement names one by."""
+    lists = [
+        cast.this
+        for cast in tree.find_all(exp.Cast)
+        if isinstance(cast.this, exp.Array)
+        and cast.to.this == exp.DataType.Type.ARRAY
+        and [t.this for t in cast.to.expressions] == [exp.DataType.Type.JSON]
+    ]
+    if not lists:
+        return tree
+    named = {a.alias for a in tree.find_all(exp.Alias) if _is_json_object_text(a.this)}
+    for items in lists:
+        items.set(
+            "expressions",
+            [
+                exp.ParseJSON(this=item)
+                if _is_json_object_text(item)
+                or (isinstance(item, exp.Column) and item.name in named)
+                else item
+                for item in items.expressions
+            ],
         )
     return tree
 
@@ -2848,6 +2901,21 @@ def _traced(target_dialect: str, result: str) -> None:
     trace_stage(f"transpile.{target_dialect}", result)
 
 
+#: The dialects whose WITH takes PostgreSQL's [NOT] MATERIALIZED, and the products of one of them
+#: whose does not.
+_SAYS_MATERIALIZED = frozenset({"postgres", "duckdb", "sqlite"})
+_SAYS_IT_NOT = frozenset({"greenplum", "opengauss"})
+
+
+def _without_materialized(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` with no WITH query marked MATERIALIZED or NOT, for an engine whose grammar has no
+    such words: how a query is computed, never what it answers."""
+    if "materialized" in said.lower():
+        for cte in tree.find_all(exp.CTE):
+            cte.set("materialized", None)
+    return tree
+
+
 class JoinGroupRefused(ValueError):  # REQ-039, REQ-263
     """A parenthesised join group with no flat form, or in a FROM with a condition that reads a name
     from outside its join, on ClickHouse. It would read a name of the group's (``trips.fare``) as a
@@ -2895,6 +2963,10 @@ def _lowered(
     # REQ-2204: first, while each call still holds the name it is called by.
     tree = keyword_calls.named_as_called(said, tree, target_dialect, _is_a_value)
     said, before = _said_now(tree, said, before)
+    if generated:
+        tree = each_step_read_once(said, tree, target_dialect)
+    tree = resolve_object_lists(said, tree, target_dialect)
+    said, before = _said_now(tree, said, before)
     # REQ-2320: an operation of a natively array column, as any other array's from here.
     tree = resolve_native_arrays(said, tree, target_dialect)
     said, before = _said_now(tree, said, before)
@@ -2907,9 +2979,10 @@ def _lowered(
         _groups_unparenthesised(tree)
         # REQ-263: a CTE read through a column alias list, which ClickHouse ignores on a name,
         # read by place before any step reads its columns by name.
-        from provisa.transpiler.clickhouse_column_lists import placed
+        # REQ-039: and a column a derived table gives of a join, by the name PostgreSQL gives it.
+        from provisa.transpiler.clickhouse_column_lists import outputs_named, placed
 
-        tree = placed(tree)
+        tree = outputs_named(placed(tree))
         said, before = _said_now(tree, said, before)
     # REQ-2167: a call ClickHouse answers in DuckDB's form, held out of what follows.
     tree, ported = polyfill_ported.held_out(said, tree, target_dialect, generated=generated)
@@ -2960,6 +3033,8 @@ def _lowered(
     # too (materialize_exec.py's `build_table`, `quoted_name(..., quote=True)`) so both sides of
     # the seam agree on always-quoted.
     identify = identifies(target_dialect, quote_identifiers)
+    if target_dialect not in _SAYS_MATERIALIZED or engine_kind in _SAYS_IT_NOT:
+        tree = _without_materialized(said, tree)
     if target_dialect in ("trino", "athena") and isinstance(tree, (exp.Insert, exp.Update)):
         # REQ-1981: Trino's INSERT and UPDATE grammar has no target alias (``UPDATE t AS x SET``
         # is a syntax error, verified live on Athena); a DIRECT write reaches here with the
@@ -3101,8 +3176,13 @@ def _lowered(
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
         tree = clickhouse_case_fold.folded(tree, engine_kind)
+    # REQ-2135: after every step that reads a function's name or a lower(), so none reads a form's.
+    tree = digests.lower(said, tree, target_dialect, engine_kind)
     # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
     tree = null_order.plain_keys(tree, target_dialect)
+    if target_dialect == "duckdb":
+        # REQ-066: after every step that writes an expression of the MERGE, which it copies.
+        tree = once_per_row(tree)
     if json_build_object:
         if target_dialect != "postgres":
             raise ValueError(f"json_build_object is PostgreSQL's; the target is {target_dialect}")

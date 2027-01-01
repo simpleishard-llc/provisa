@@ -863,8 +863,8 @@
         "help": "The most hops a Cypher variable-length path or a SPARQL property path walks when the query sets no bound of its own. A Cypher path keeps no relationship twice and, if it would go further, fails by name; a SPARQL result cut at this depth says it was cut. Very large by default (1000)."
       },
       "union_limit": {
-        "label": "Most predicates a variable predicate covers",
-        "help": "A SPARQL pattern whose predicate is a variable reads every mapped predicate it could match, one branch each. A query needing more branches than this is refused, naming the limit."
+        "label": "Most branches a graph pattern reads",
+        "help": "A SPARQL pattern whose predicate is a variable reads every mapped predicate it could match, and a GRAPH_TABLE pattern reads every set of tables and relationships its labels allow, one branch each. A query needing more branches than this is refused, naming the limit."
       }
     },
     "codesource": {

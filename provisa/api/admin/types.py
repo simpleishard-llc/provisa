@@ -654,6 +654,21 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     change_signal: str | None = None  # REQ-929: override source change signal; None = inherit
     probe_query: str | None = None  # REQ-929: source-native freshness probe
     probe_type: str | None = None  # REQ-982: input-probe method; None = resolve per source class
+    freshness_command: str | None = None  # REQ-858: the command its freshness is asked of
+
+    @strawberry.field
+    async def freshness_unknown(self) -> str | None:  # REQ-858
+        """Why the table's freshness is unknown: what its freshness command failed with when it was
+        last called. None when it answered, or when the table names no command."""
+        if self.freshness_command is None:
+            return None
+        from provisa.api.app import state
+        from provisa.federation.freshness_command import last_error
+
+        return await last_error(
+            state, (self.source_id, self.schema_name, self.table_name), self.freshness_command
+        )
+
     materialize: bool = False
     mv_refresh_interval: int = 300
     mv_debounce_quiet: float = 0.0  # REQ-963: seconds of quiet before firing; 0 = real-time
@@ -899,6 +914,11 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     # search over it and a text written to it are embedded by.
     embedding: bool = False
     embedding_model: str | None = None
+    # REQ-1922: the source columns (schema.table.column) whose masks, and whose hidden roles, a
+    # materialized view's column started with; both are the view's own, for its owner to change.
+    # Null to a caller not shown the masks.
+    masks_copied_from: list[str] | None = strawberry.field(default_factory=list)
+    readers_copied_from: list[str] | None = strawberry.field(default_factory=list)
     is_primary_key: bool = False
     is_foreign_key: bool = False
     is_alternate_key: bool = False
@@ -1543,7 +1563,9 @@ class TagInput:  # REQ-1373
     reason_policy: str = "optional"  # hidden | optional | required
     expires_policy: str = "optional"
     param_policy: str = "none"  # REQ-1467: none | required
-    sensitive: bool = False  # REQ-1943: the Sensitive data option
+    # REQ-1943: the Sensitive data option. Left out (None), a saved tag keeps what it has; a new
+    # one is not sensitive.
+    sensitive: bool | None = None
     # REQ-2208: each assignment must cite a library document or section (a gap, never refused).
     requires_citation: bool = False
     # REQ-2208 (THE TAGS REPORT): required on every object of the kinds applies_to lists; the tags
@@ -1845,6 +1867,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     probe_type: str | None = (
         _kept_when_left_out()
     )  # REQ-982: input-probe method; None = resolve per source class
+    freshness_command: str | None = (
+        _kept_when_left_out()
+    )  # REQ-858: the command its freshness is asked of, under probe_type "command"
     materialize: bool = _kept_when_left_out(False, bool | None)
     mv_refresh_interval: int = _kept_when_left_out(300, int | None)
     mv_debounce_quiet: float = _kept_when_left_out(
@@ -1943,7 +1968,8 @@ class RelationshipParameterInput:  # REQ-2099
 @strawberry.input
 class RelationshipInput:  # REQ-019, REQ-020, REQ-158, REQ-413
     id: str
-    source_table_id: str  # table name (resolved to ID)
+    # REQ-2114: a table is given by its registered name or its id.
+    source_table_id: str
     target_table_id: str = ""  # empty for computed relationships
     source_column: str
     target_column: str = ""  # empty for computed relationships

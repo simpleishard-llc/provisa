@@ -12,7 +12,7 @@
  * REQ-1483 / REQ-1687 / REQ-194: a Hasura v2 import driven through the browser, end to end.
  *
  * Hasura's own metadatautil sample (tests/fixtures/hasura_v2_t1_metadata.json) is uploaded on
- * Admin → Import; the administrator supplies the connection to the chinook demo source, picks the
+ * Admin → Migrations; the administrator supplies the connection to the chinook demo source, picks the
  * domains, converts again, edits the remote schema's endpoint in the config, and applies. Then the
  * data GraphQL endpoint answers as the sample's `user` role: the select permission's session
  * variable filter holds (REQ-1682), the FK-declared relationship joins (REQ-1680), and the landed
@@ -64,12 +64,16 @@ test("import Hasura's sample through the tab, then query it as the sample's user
   const tag = `${Date.now().toString(36)}${testInfo.retry}`;
   const music = `music${tag}`;
   const geo = `geo${tag}`;
-  await page.goto("/admin/import");
+  await page.goto("/admin/migrations");
   await expect(page.getByRole("button", { name: "Choose file" })).toBeVisible({ timeout: 60_000 });
 
+  // The migration type comes first: no file is taken until it is chosen.
+  await expect(page.getByRole("button", { name: "Choose file" })).toBeDisabled();
+  await page.getByRole("textbox", { name: "Migration type" }).click();
+  await page.getByRole("option", { name: "Hasura v2" }).click();
   await page.setInputFiles('input[type="file"]', SAMPLE);
   await page.getByRole("button", { name: "Convert and preview" }).click();
-  await expect(page.getByText("What this import produces")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("What this migration produces")).toBeVisible({ timeout: 60_000 });
 
   // The export names its database by environment variable; the connection is ours to supply.
   await page.getByTestId("import-source-host-default").fill("localhost");
@@ -82,7 +86,7 @@ test("import Hasura's sample through the tab, then query it as the sample's user
   await expect(page.getByTestId("import-domain-new-public")).toBeVisible();
   await page.getByTestId("import-domain-countries").fill(geo);
   await page.getByTestId("import-reconvert").click();
-  await expect(page.getByText("What this import produces")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("What this migration produces")).toBeVisible({ timeout: 60_000 });
 
   // With the connection reachable, no source or column stays untyped.
   const warnings = page.getByTestId("import-warnings");

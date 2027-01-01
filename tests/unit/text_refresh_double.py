@@ -61,6 +61,14 @@ class DuckStore:
         self.read_sizes.append(len(rows))
         return rows
 
+    async def columns(self, schema_name: str, table_name: str) -> list[str] | None:
+        rows = self.db.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = ? AND table_name = ?",
+            [schema_name, table_name],
+        ).fetchall()
+        return [name for (name,) in rows] or None
+
 
 class Runtime:
     """The federation runtime a table's texts are read through, on DuckDB."""

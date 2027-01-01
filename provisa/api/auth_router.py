@@ -191,8 +191,9 @@ async def me(request: Request):
             for r in org_rows
         ],
         "assignments": assignments,
-        # REQ-1528: what the caller holds by OWNING the environment this request is bound to --
-        # the same set the capability check reads, so the UI offers what the server will accept.
+        # REQ-1528: what OWNING the environment this request is bound to confers, whatever roles the
+        # request acts as: the UI reads this once and adds it while every role held is acted as, by
+        # the capability check's own rule (AuthIdentity.owner_rights).
         "env_capabilities": sorted(identity.env_capabilities),
         # REQ-2057: the derived roles the caller holds, which a request names like any role.
         "derived_roles": [
@@ -354,17 +355,10 @@ async def superuser_password(body: SuperuserPasswordRequest):
 @router.get("/provider-type")  # REQ-120
 async def provider_type():
     from provisa.api.app import state
+    from provisa.auth.wiring import auth_setting, sign_in_now
 
-    cfg = getattr(state, "config", None)
-    auth_cfg = getattr(cfg, "auth", None) if cfg else None
-    if auth_cfg is None:
-        return {"provider": None}
-    provider = (
-        auth_cfg.get("provider")
-        if isinstance(auth_cfg, dict)
-        else getattr(auth_cfg, "provider", None)
-    )
-    return {"provider": provider}
+    auth_cfg = sign_in_now(state)
+    return {"provider": None if auth_cfg is None else auth_setting(auth_cfg, "provider")}
 
 
 @router.get("/license-status")  # REQ-1137
@@ -708,17 +702,12 @@ class RegisterRequest(BaseModel):
 @router.post("/register")  # REQ-124
 async def register(body: RegisterRequest, request: Request):
     from provisa.api.app import state
+    from provisa.auth.wiring import auth_setting
 
-    cfg = getattr(state, "config", None)
-    auth_cfg = getattr(cfg, "auth", None) if cfg else None
-    if auth_cfg is None:
-        return {"detail": "Auth not configured"}, 400
-    provider = (
-        auth_cfg.get("provider")
-        if isinstance(auth_cfg, dict)
-        else getattr(auth_cfg, "provider", None)
-    )
-    if provider != "basic":
+    # The auth in force, as the middleware that let this request through reads it: another worker's
+    # setup may have turned sign-in on since this one loaded its config (REQ-120).
+    auth_cfg = state.auth_config
+    if auth_cfg is None or auth_setting(auth_cfg, "provider") != "basic":
         raise ApiError(
             400,
             "auth.registration_basic_only",
@@ -726,12 +715,7 @@ async def register(body: RegisterRequest, request: Request):
         )
     # REQ-1265: a deployment whose only sign-in is the break-glass account (the chart's
     # auth.provider: local) creates no other accounts.
-    allow_registration = (
-        auth_cfg.get("allow_registration", True)
-        if isinstance(auth_cfg, dict)
-        else getattr(auth_cfg, "allow_registration", True)
-    )
-    if not allow_registration:
+    if not auth_setting(auth_cfg, "allow_registration"):
         raise ApiError(403, "auth.registration_disabled", "Account registration is turned off")
 
     import bcrypt

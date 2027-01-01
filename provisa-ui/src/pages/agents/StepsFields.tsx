@@ -9,12 +9,15 @@
 // permission from the copyright holder.
 
 // REQ-2479: the steps an agent is, in order: what does each, what it is given and the result it
-// gives. A step the model does may name its provider and model.
+// gives. While the agent is edited a step is added, moved, removed and edited here; a step the model
+// does may name its provider and model.
 
 import { useEffect, useState } from "react";
-import { Code, Loader, Title } from "@mantine/core";
+import { Button, Code, Loader, Menu, Title } from "@mantine/core";
+import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import type { ActionArg } from "../../api/actions";
 import {
   fetchModelProviders,
   fetchProviderModels,
@@ -24,10 +27,13 @@ import {
 } from "../../api/agents";
 import { DetailFields, type DetailField } from "../../components/detail/DetailFields";
 import { EntityLink } from "../../components/EntityLink";
-import { FieldGroup, FormField } from "../../components/form/FormLayout";
+import { FieldGroup, FormEntry, FormField, LabelWithHelp } from "../../components/form/FormLayout";
 import { useFormRead } from "../../components/form/formRead";
 import { Autocomplete, Select } from "../../components/Select";
-import { resultsReturned } from "./agentDraft";
+import { moved, resultsReturned } from "./agentDraft";
+import { MoveButtons, Remove } from "./fieldParts";
+import { newStep, STEP_KINDS, type StepKind } from "./stepDraft";
+import { StepEditor } from "./StepEditor";
 
 type ModelStep = Extract<AgentStep, { does: "model" }>;
 
@@ -156,7 +162,12 @@ function ModelChoice({
     provider === undefined || providers.includes(provider) ? providers : [...providers, provider];
   return (
     <FieldGroup row>
-      <FormField size="medium" hint={unlisted ?? t("agents.stepProviderHint")}>
+      <FormField
+        size="medium"
+        hint={unlisted ?? t("agents.stepProviderHint")}
+        help={t("agents.stepProviderHelp")}
+        docs="define-an-agent/#steps"
+      >
         <Select
           label={t("agents.stepProvider")}
           placeholder={t("agents.organizationModel")}
@@ -174,7 +185,12 @@ function ModelChoice({
         />
       </FormField>
       {provider !== undefined && (
-        <FormField size="medium" hint={known?.problem}>
+        <FormField
+          size="medium"
+          hint={known?.problem}
+          help={t("agents.stepModelHelp")}
+          docs="define-an-agent/#steps"
+        >
           <Autocomplete
             label={t("agents.stepModel")}
             required
@@ -190,36 +206,109 @@ function ModelChoice({
   );
 }
 
+/** Adds a step at the end, of the kind chosen. */
+function AddStep({ onAdd }: { onAdd: (kind: StepKind) => void }) {
+  const { t } = useTranslation();
+  return (
+    <FormField size="full">
+      <Menu position="bottom-start">
+        <Menu.Target>
+          <Button
+            variant="subtle"
+            size="xs"
+            rightSection={<ChevronDown size={14} />}
+            data-testid="agent-add-step"
+          >
+            {t("agents.addStep")}
+          </Button>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {STEP_KINDS.map((kind) => (
+            <Menu.Item
+              key={kind}
+              onClick={() => onAdd(kind)}
+              data-testid={`agent-add-step-${kind}`}
+            >
+              {t(`agents.stepBy_${kind}`)}
+            </Menu.Item>
+          ))}
+        </Menu.Dropdown>
+      </Menu>
+    </FormField>
+  );
+}
+
 export function StepsFields({
   agent,
   onChange,
+  takes,
 }: {
   agent: AgentDefinition;
   onChange: (change: Partial<AgentDefinition>) => void;
+  /** The arguments each command takes, by its name. */
+  takes: Readonly<Record<string, ActionArg[]>>;
 }) {
   const { t } = useTranslation();
   const read = useFormRead();
+  const { plan } = agent;
+  const onPlan = (next: AgentStep[]) => onChange({ plan: next });
+  const heading = (step: AgentStep, i: number) =>
+    t("agents.stepHeading", { number: i + 1, name: step.name });
+  if (read)
+    return (
+      <>
+        {plan.map((step, i) => (
+          <div
+            key={i}
+            className="form-field form-field--full agent-step"
+            data-testid={`agent-step-${i}`}
+          >
+            <Title order={6}>{heading(step, i)}</Title>
+            <DetailFields fields={fieldsOf(t, step, agent, true)} />
+          </div>
+        ))}
+      </>
+    );
   return (
     <>
-      {agent.plan.map((step, i) => (
-        <div
-          key={i}
-          className="form-field form-field--full agent-step"
-          data-testid={`agent-step-${i}`}
-        >
-          <Title order={6}>{t("agents.stepHeading", { number: i + 1, name: step.name })}</Title>
-          <DetailFields fields={fieldsOf(t, step, agent, read)} />
-          {!read && step.does === "model" && (
-            <ModelChoice
-              step={step}
-              at={i}
-              onChange={(next) =>
-                onChange({ plan: agent.plan.map((s, n) => (n === i ? next : s)) })
-              }
-            />
+      {plan.map((step, i) => (
+        <FormEntry key={i} data-testid={`agent-step-${i}`}>
+          <FieldGroup row>
+            <FormField size="full">
+              <div className="agent-layout-block__head">
+                <Title order={6}>
+                  <LabelWithHelp
+                    label={heading(step, i)}
+                    help={t("agents.stepHelp")}
+                    docs="define-an-agent/#steps"
+                  />
+                </Title>
+                <MoveButtons
+                  what={step.name}
+                  at={i}
+                  count={plan.length}
+                  onMove={(to) => onPlan(moved(plan, i, to))}
+                />
+                <Remove what={step.name} onRemove={() => onPlan(plan.filter((_, n) => n !== i))} />
+              </div>
+            </FormField>
+          </FieldGroup>
+          <StepEditor agent={agent} at={i} takes={takes} onPlan={onPlan} />
+          {step.does === "model" && (
+            <>
+              <ModelChoice
+                step={step}
+                at={i}
+                onChange={(next) => onPlan(plan.map((s, n) => (n === i ? next : s)))}
+              />
+              <div className="form-field form-field--full">
+                <DetailFields fields={fieldsOf(t, step, agent, false)} />
+              </div>
+            </>
           )}
-        </div>
+        </FormEntry>
       ))}
+      <AddStep onAdd={(kind) => onPlan([...plan, newStep(kind, agent)])} />
     </>
   );
 }

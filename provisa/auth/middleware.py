@@ -26,7 +26,7 @@ from starlette.responses import JSONResponse
 
 from provisa._encoders.token import role_names
 from provisa.audit.context import audit_identity_scope
-from provisa.auth import kept_principals
+from provisa.auth import access_watch, kept_principals, sign_in_turned_on
 from provisa.auth.models import (
     DIRECTORY_NOT_ASKED,
     REGISTERED_SCHEME,
@@ -606,6 +606,13 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         resolver = self._config_resolver
         if resolver is None:
             return  # eager/test path — settings were passed in and are final
+        await self._resolve(resolver)
+        if self._provider is None:
+            # REQ-120: another worker's setup may have turned sign-in on.
+            sign_in_turned_on.confirm_off(_app_state())
+            await self._resolve(resolver)
+
+    async def _resolve(self, resolver: Callable[[], dict]) -> None:
         gen = self._current_generation()
         if self._resolved and gen == self._resolved_generation:
             return
@@ -882,7 +889,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         ):
             return None
 
-        await self._ensure_resolved()
+        try:
+            await self._ensure_resolved()
+        except access_watch.Unconfirmed as exc:
+            return _deny(request, 503, str(exc), cause="sign-in not confirmed off")
 
         from provisa.core.request_context import reset_current_org, set_current_org
 
@@ -976,6 +986,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             raw_claims={},
             active_org_id=org_id,
             acting_roles=[PUBLIC_ROLE],
+            acts_as_all=True,
             # A visitor is no member, so the org records nothing of it.
             org_attributes={},
             derived_roles={},
@@ -1138,6 +1149,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 # platform_admin is the special case: break-glass acts as both of its roles, on
                 # both planes, whatever a request names.
                 su_identity.acting_roles = list(su_identity.roles)
+                su_identity.acts_as_all = True
                 # Break-glass is no org's member, so no org records anything of it.
                 su_identity.org_attributes = {}
                 su_identity.derived_roles = {}
@@ -1811,6 +1823,18 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         identity.acting_roles = _assignments_to_claims(
             [a for a in assignments if a.role_id in acting_ids]
         )
+        # REQ-1528: judged by the roles the request NAMED, so a control-plane role picked alone is
+        # not every role held. Counted as the UI counts them: the data-plane roles the environment
+        # serving the request defines; with no org bound there is none, and the platform plane's
+        # definitions answer, as above. A person naming none acts as all they hold, whichever role
+        # their claims are mapped to (held_assignments.settle_acting).
+        served_roles = (
+            _all_roles if _org_binding is None else self._in_org(_org_binding, _loaded_roles)
+        )
+        identity.acts_as_all = (not requested_roles and token_roles is None) or {
+            r for r in _data_plane_roles if r in served_roles
+        } <= (set(requested_roles) if requested_roles else acting_ids)
+        identity.acts_as = role
 
         request.state.identity = identity
         request.state.role = role

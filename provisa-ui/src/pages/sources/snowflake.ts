@@ -25,13 +25,18 @@ export function snowflakeHints(fields: Record<string, string>): Record<string, s
   return givenOf(HINTS, fields);
 }
 
-/** A saved source's hints, and the password field as it holds it, into the form. */
+/** A saved source's hints, and its username and password field as it holds them, into the form. */
 export function snowflakeSeed(
   hints: Record<string, unknown>,
+  username: string | null | undefined,
   passwordRef: string | null | undefined,
 ): AuthSeed {
   return {
     authType: SNOWFLAKE_PASSWORD,
-    authFields: { ...heldOf(HINTS, hints), ...(passwordRef ? { password: passwordRef } : {}) },
+    authFields: {
+      ...heldOf(HINTS, hints),
+      ...(username ? { username } : {}),
+      ...(passwordRef ? { password: passwordRef } : {}),
+    },
   };
 }

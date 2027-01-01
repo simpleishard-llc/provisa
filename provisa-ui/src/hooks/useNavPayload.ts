@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { FAVORITE_OPENED } from "./useOpenedFavorite";
 
 /**
  * Handle the value a page is handed as router state (a query to open, a method to select).
@@ -42,6 +43,9 @@ export function useNavPayload<T>(handler: (payload: T) => void): void {
 
   useEffect(() => {
     if (location.state == null || handled.current === location.key) return;
+    // A press in Favorites (REQ-2425) is not the page's: what opens the favorite reads it, perhaps
+    // only once the page has loaded, and clears it then (useOpenedFavorite).
+    if (FAVORITE_OPENED in location.state) return;
     handled.current = location.key;
     // The payload is cleared first, so a handler that writes the URL itself (REQ-2241: a panel it
     // opens) is the last word and not overwritten by the clearing.

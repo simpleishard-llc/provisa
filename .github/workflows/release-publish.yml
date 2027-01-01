@@ -62,9 +62,7 @@ jobs:
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       channel: ${{ steps.meta.outputs.channel }}
       dmg_name: ${{ steps.meta.outputs.dmg_name }}
-      dmg_obs_name: ${{ steps.meta.outputs.dmg_obs_name }}
-      dmg_container_name: ${{ steps.meta.outputs.dmg_container_name }}
-      dmg_demo_name: ${{ steps.meta.outputs.dmg_demo_name }}
+      compose_name: ${{ steps.meta.outputs.compose_name }}
       linux_name: ${{ steps.meta.outputs.linux_name }}
       windows_name: ${{ steps.meta.outputs.windows_name }}
       windows_container_name: ${{ steps.meta.outputs.windows_container_name }}
@@ -121,9 +119,7 @@ jobs:
           CHANNEL: ${{ needs.metadata.outputs.channel }}
           REQUIRED: |
             ${{ needs.metadata.outputs.dmg_name }}
-            ${{ needs.metadata.outputs.dmg_container_name }}
-            ${{ needs.metadata.outputs.dmg_obs_name }}
-            ${{ needs.metadata.outputs.dmg_demo_name }}
+            ${{ needs.metadata.outputs.compose_name }}
             ${{ needs.metadata.outputs.linux_name }}
             ${{ needs.metadata.outputs.windows_name }}
             ${{ needs.metadata.outputs.windows_container_name }}

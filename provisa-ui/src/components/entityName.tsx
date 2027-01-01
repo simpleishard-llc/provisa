@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { EntityKind } from "../lib/entityHref";
 import { EntityLink } from "./EntityLink";
 
@@ -27,4 +27,23 @@ export function entityName(
       {id}
     </EntityLink>
   );
+}
+
+/** Names on one line of text, comma-separated. */
+export function commaSeparated(names: readonly ReactNode[]): ReactNode {
+  return names.map((name, i) => (
+    <Fragment key={i}>
+      {i > 0 && ", "}
+      {name}
+    </Fragment>
+  ));
+}
+
+/** The grant and scope lists' mark for every domain, which is no domain's id. */
+const EVERY_DOMAIN = "*";
+
+/** The domains `ids` on one line, each its link; null where there are none. */
+export function domainNames(ids: readonly string[]): ReactNode {
+  if (ids.length === 0) return null;
+  return commaSeparated(ids.map((id) => (id === EVERY_DOMAIN ? id : entityName("domain", id))));
 }

@@ -8,7 +8,9 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
+
+import pytest
 
 
 # ---------------------------------------------------------------------------
@@ -23,11 +25,13 @@ def test_get_tracer_returns_tracer_without_otel():
     import sys
     import importlib
 
-    # Pre-import so patch.dict does not drop provisa.otel_compat on exit
+    # Reloaded below without opentelemetry, then again with it
     import provisa.otel_compat as _mod  # noqa: PLC0415
 
     # Force ImportError for opentelemetry
-    with patch.dict(sys.modules, {"opentelemetry": None, "opentelemetry.trace": None}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "opentelemetry", None)
+        patched.setitem(sys.modules, "opentelemetry.trace", None)
         importlib.reload(_mod)
         tracer = _mod.get_tracer("test-component")
         assert hasattr(tracer, "start_as_current_span")
@@ -41,10 +45,12 @@ def test_get_tracer_noop_span_context_manager():
     import sys
     import importlib
 
-    # Pre-import so patch.dict does not drop provisa.otel_compat on exit
+    # Reloaded below without opentelemetry, then again with it
     import provisa.otel_compat as _mod  # noqa: PLC0415
 
-    with patch.dict(sys.modules, {"opentelemetry": None, "opentelemetry.trace": None}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "opentelemetry", None)
+        patched.setitem(sys.modules, "opentelemetry.trace", None)
         importlib.reload(_mod)
         tracer = _mod.get_tracer("test-component")
         span = tracer.start_as_current_span("my-span")
@@ -61,10 +67,12 @@ def test_get_tracer_noop_span_set_attribute():
     import sys
     import importlib
 
-    # Pre-import so patch.dict does not drop provisa.otel_compat on exit
+    # Reloaded below without opentelemetry, then again with it
     import provisa.otel_compat as _mod  # noqa: PLC0415
 
-    with patch.dict(sys.modules, {"opentelemetry": None, "opentelemetry.trace": None}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "opentelemetry", None)
+        patched.setitem(sys.modules, "opentelemetry.trace", None)
         importlib.reload(_mod)
         tracer = _mod.get_tracer("test-component")
         span = tracer.start_span("op")
@@ -79,10 +87,12 @@ def test_get_tracer_noop_span_record_exception():
     import sys
     import importlib
 
-    # Pre-import so patch.dict does not drop provisa.otel_compat on exit
+    # Reloaded below without opentelemetry, then again with it
     import provisa.otel_compat as _mod  # noqa: PLC0415
 
-    with patch.dict(sys.modules, {"opentelemetry": None, "opentelemetry.trace": None}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "opentelemetry", None)
+        patched.setitem(sys.modules, "opentelemetry.trace", None)
         importlib.reload(_mod)
         tracer = _mod.get_tracer("test-component")
         span = tracer.start_span("op")

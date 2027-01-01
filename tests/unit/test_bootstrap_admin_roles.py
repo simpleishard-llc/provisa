@@ -26,6 +26,8 @@ import pytest
 
 from provisa.api.errors import ApiError
 
+pytestmark = pytest.mark.usefixtures("no_other_workers")
+
 
 class _Result:
     def __init__(self, scalar=None, row=None):

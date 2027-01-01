@@ -33,10 +33,12 @@ from typing import Any, Protocol, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.object_columns import ServedObject
 from provisa.compiler.params import IMPLIED_VALUE
+from provisa.compiler.sql_nodes import json_key
 from provisa.core.cypher_refusal import arithmetic_refusal, conversion_refusal
 from provisa.gql.mistakes import invalid_regex, kind_of_type, regex_problem, type_mismatch
-from provisa.gql import virtual
+from provisa.gql import object_reads, virtual
 from provisa.gql.expr_ast import (
     Binary,
     Case,
@@ -68,6 +70,7 @@ from provisa.gql.expr_ast import (
     walk,
 )
 from provisa.gql import spatial, temporal, vectors
+from provisa.gql.select_builder import NODE_KEY_PROPERTY
 from provisa.gql.terms import axiom_table_iri
 from provisa.gql.translator_helpers import _and_all, _json_valued
 from provisa.gql.translator_types import (
@@ -76,6 +79,7 @@ from provisa.gql.translator_types import (
     WRITTEN,
     CypherTranslateError,
 )
+from provisa.transpiler.object_lists import object_or_items
 from provisa.transpiler.quantified_lists import uncast
 
 #: A regex's leading inline flags, which PostgreSQL takes only at the regex's start.
@@ -177,6 +181,10 @@ class ExprContext(Protocol):
         """Whether ``obj.name`` is a registered table's own (typed) column, as opposed to a value
         the translator builds itself — the VARCHAR identity of a node drawn from several tables,
         or a scalar extracted from an assembled row."""
+        ...
+
+    def key_is_text(self, obj: exp.Expression) -> bool:
+        """Whether the ``_id`` of ``obj``, a node drawn from several tables, is read as text."""
         ...
 
     def over_items(self, var: str, written: CypherExpr) -> AbstractContextManager[None]:
@@ -284,6 +292,14 @@ class ExprContext(Protocol):
         answers), None for any other name."""
         ...
 
+    def reads_object_column(self, expr: CypherExpr) -> bool:
+        """Whether ``expr`` is a node's declared object column or a key inside one."""
+        ...
+
+    def served_object(self, var: str, prop: str) -> ServedObject | None:
+        """What the role is served of a node's declared object column, None for another property."""
+        ...
+
     def is_json_property(self, expr: CypherExpr) -> bool:
         """Whether ``expr`` is a property held as one JSON value (a column of type json)."""
         ...
@@ -313,6 +329,11 @@ class ExprContext(Protocol):
     ) -> exp.Expression:
         """``node`` over ``source``, a list of graph elements, read one row per item in order:
         a comprehension whose body reads a subquery, which no lambda holds."""
+        ...
+
+    def walk_hops(self, name: str) -> exp.Expression | None:
+        """How many relationships the walk that gives ``name`` its relationships took, as the walk
+        counts them; None for any other variable."""
         ...
 
     def is_bound(self, name: str) -> bool:
@@ -758,8 +779,9 @@ def _json_string(value: exp.Expression) -> exp.Expression:
 
 
 def _pattern_variables(body: Any) -> list[str]:
-    """The node and relationship variables a pattern predicate's statement names, in order."""
-    from provisa.gql.ir import MatchStep, PathPattern
+    """The node and relationship variables a pattern predicate's statement names, in order: not
+    the name an anonymous pattern was given for its inline property map or its labels."""
+    from provisa.gql.ir import INLINE_PREFIX, LABELS_PREFIX, MatchStep, PathPattern
 
     found: list[str] = []
     for step in getattr(body, "pipeline", []):
@@ -770,8 +792,13 @@ def _pattern_variables(body: Any) -> list[str]:
             if not isinstance(pattern, PathPattern):
                 continue
             for item in [*pattern.nodes, *pattern.rels]:
-                if item.variable and item.variable not in found:
-                    found.append(item.variable)
+                name = item.variable
+                if (
+                    name
+                    and name not in found
+                    and not name.startswith((INLINE_PREFIX, LABELS_PREFIX))
+                ):
+                    found.append(name)
     return found
 
 
@@ -1058,6 +1085,12 @@ class ExprLowering:
             return spatial.point_property(spatial.of_json(self.lower(node.obj)), node.name)
         if not isinstance(node.obj, (MapLiteral, Variable)):
             held = self.lower(node.obj)
+            if self._ctx.reads_object_column(node.obj):
+                # n.contact.phone: a key of a map property (REQ-1991), read as the GraphQL
+                # compiler reads it and held as json: PostgreSQL's json functions take no jsonb,
+                # which the column may be.
+                key = json_key(held, node.name, scalar=False)
+                return exp.Paren(this=exp.Cast(this=key, to=exp.DataType.build("json")))
             if isinstance(node.obj, Parameter) and self._given_type(node.obj) is dict:
                 return self._ctx.resolve_property(held, node.name)
             if _json_valued(held) == "value" or self._ctx.is_json_value(node.obj):
@@ -1115,10 +1148,20 @@ class ExprLowering:
             return computed
         return exp.Neg(this=operand)
 
+    def _is_text_key(self, node: CypherExpr) -> bool:
+        """``x._id`` where the nodes ``x`` is drawn from have no one type of key."""
+        return (
+            isinstance(node, Property)
+            and node.name == NODE_KEY_PROPERTY
+            and self._ctx.key_is_text(self.lower(node.obj))
+        )
+
     def _is_text_identity(self, node: CypherExpr) -> bool:
         """``x.id`` where ``x`` is not bound to one registered table and is read as text — see
         ``_lower_Binary``. A node drawn from several tables whose ``id`` is one number in each
-        reads it as that number."""
+        reads it as that number. ``x._id`` too, where it is read as text."""
+        if self._is_text_key(node):
+            return True
         if not (isinstance(node, Property) and node.name == "id"):
             return False
         if self._ctx.reads_map(node):
@@ -1521,6 +1564,12 @@ class ExprLowering:
                 left = exp.Cast(this=left, to=exp.DataType.build("text"))
             return _BINARY_CMP[op](this=left, expression=right)
         if op in _BINARY_CMP:
+            # A key read as text beside a number has the order of the number it writes; one that
+            # writes none (the handle of a node a session made) has no order with it, null.
+            if self._is_text_key(node.left) and self._value_kind(node.right) == "number":
+                left = self.lower(FunctionCall("toInteger", [node.left]))
+            elif self._is_text_key(node.right) and self._value_kind(node.left) == "number":
+                right = self.lower(FunctionCall("toInteger", [node.right]))
             return _BINARY_CMP[op](this=left, expression=right)
         if op == "^":
             computed = self._json_arithmetic(node)
@@ -1549,6 +1598,14 @@ class ExprLowering:
             return _anon(
                 "any_match", right, _lam("_in", exp.EQ(this=exp.column("_in"), expression=left))
             )
+        if op == "IN" and self._is_text_key(node.left):
+            # As ``=`` below: each value beside a key read as text is compared as text.
+            text = exp.DataType.build("text")
+            if isinstance(node.right, ListLiteral):
+                items = [exp.Cast(this=self.lower(i), to=text.copy()) for i in node.right.items]
+                return exp.In(this=left, expressions=items)
+            if isinstance(right, exp.Parameter):
+                right = exp.Cast(this=right, to=exp.DataType.build("text[]", "postgres"))
         if op == "IN":
             read_as = (
                 temporal.SQL_TYPES[left_kind]
@@ -1977,6 +2034,10 @@ class ExprLowering:
                 return exp.Literal.number(len(given.items))
             if isinstance(given, Literal) and given.kind == "null":
                 return exp.Null()
+            if isinstance(given, Variable):
+                hops = self._ctx.walk_hops(given.name)
+                if hops is not None:
+                    return hops
             if (
                 isinstance(given, Variable) and given.name in self._json_vars
             ) or self._ctx.is_json_value(given):
@@ -2149,7 +2210,17 @@ class ExprLowering:
         untyped null cannot tell the type of."""
         if isinstance(value, Literal) and value.kind == "null":
             return exp.Cast(this=exp.Null(), to=exp.DataType.build("JSON"))
-        return _anon("to_json", self.lower(value))
+        read = object_reads.selected_fields(value, self._ctx.served_object)
+        return _anon("to_json", self.lower(value if read is None else read))
+
+    def _lower_SelectedFields(self, node: object_reads.SelectedFields) -> exp.Expression:
+        """An object column's selected fields, of each item where it holds a list (REQ-1929): json
+        on every engine, as a key of the column is."""
+        column = self.lower(node.column)
+        value = object_or_items(
+            node.column.name, column, node.fields, column.copy() if node.whole else None
+        )
+        return exp.Cast(this=value, to=exp.DataType.build("json"))
 
     def _lower_MapLiteral(self, node: MapLiteral) -> exp.Expression:
         deep = _deep_written(node, self.lower)

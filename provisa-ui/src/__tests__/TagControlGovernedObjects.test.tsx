@@ -46,6 +46,7 @@ function tag(id: string, appliesTo: TagObjectType[]): Tag {
     reasonPolicy: "optional",
     expiresPolicy: "hidden",
     paramPolicy: "none",
+    sensitive: false,
     requiresCitation: false,
     required: false,
     allowedDomains: [],

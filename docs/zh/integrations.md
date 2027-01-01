@@ -81,13 +81,47 @@ Provisa 的 JDBC 驱动以 Arrow Flight 作为底层传输方式。对于具备 
 
 下载 [provisa-jdbc.jar](https://provisa.dev/dl/jdbc)（始终为最新版本），并将其添加到你工具的驱动路径中。
 
-JDBC URL：
+JDBC URL 写的是服务器的 HTTP 地址。如果服务器有 `https://` 地址，请将其写在 `jdbc:provisa:` 之后：
 
-```yaml
-jdbc:provisa://<host>:8815
+```text
+jdbc:provisa:https://<host>
+jdbc:provisa://<host>:8001
 ```
 
+第二种形式是未加密的 HTTP。URL 中没有端口时，驱动认为 Flight 在 8815 上。
+
+| 属性 | 默认值 | 说明 |
+| ----------- | --------- | ------------- |
+| `user`、`password` | 无 | 您的 Provisa 登录信息 |
+| `role` | 无 | 以哪个角色执行；省略时由 Provisa 根据您的身份推导角色 |
+| `flight_port` | HTTP 端口旁边的端口 | Arrow Flight 端口。当 URL 中写的是 443 之类的端口时请设置它 |
+| `flight_tls` | 跟随 URL | Flight 是否使用 TLS，`true` 或 `false`；https URL 表示使用 TLS |
+
+将 `role`、`flight_port` 和 `flight_tls` 设为连接属性，或写在 URL 中：`jdbc:provisa:https://<host>:443?flight_port=8815`。
+
 身份验证使用标准 JDBC 的 `user` / `password` 属性。驱动用它们换取一个会话令牌，并随每个请求发送；被拒绝的登录会以服务器的状态和原因使连接失败。Provisa 从登录的身份推导角色。可选属性 `role`（或 URL 中的 `?role=`）请求以用户持有的一个角色执行，或以这类角色的逗号分隔集合执行；用户不持有的角色会被拒绝。在没有身份验证提供程序的部署中不存在登录，用户名被当作请求的角色。
+
+### 通过 TLS 使用 Flight {: #flight-over-tls }
+
+您的会话令牌通过 Flight 连接传输，因此只要 URL 是 https，驱动就会加密该连接。它在发送任何其他内容之前检查服务器的证书和主机名。
+
+如果证书未通过检查，或 Flight 端口未提供 TLS，打开连接会失败并给出原因。驱动不会在没有 TLS 的情况下重试。如果 Flight 端口上没有任何监听，查询会发往 https 地址。
+
+当 https API 位于专用网络中未加密的 Flight 端口之前时，设置 `flight_tls=false`；当只有 Flight 端口提供 TLS 时，设置 `flight_tls=true`。
+
+如果服务器的证书来自私有颁发机构或为自签名，则该机构必须位于您的工具所用 Java 运行时的信任库中。将其导入信任库：
+
+```bash
+keytool -importcert -noprompt -alias provisa -file ca.pem \
+  -keystore provisa-trust.p12 -storetype PKCS12 -storepass changeit
+```
+
+然后在工具的 Java 选项中指明该信任库。一个信任库同时用于登录和 Flight，并取代运行时自带的公共颁发机构列表：
+
+```text
+-Djavax.net.ssl.trustStore=/path/to/provisa-trust.p12
+-Djavax.net.ssl.trustStorePassword=changeit
+```
 
 ### BI 工具设置 {: #bi-tool-setup }
 
@@ -95,14 +129,14 @@ jdbc:provisa://<host>:8815
 
 1. 管理 → 驱动程序 → 安装 Provisa JDBC
 2. 连接 → 其他数据库（JDBC）
-3. URL：`jdbc:provisa://localhost:8815`
+3. URL：`jdbc:provisa://localhost:8001`
 4. 在系统提示时输入用户名及密码
 
 **DBeaver**（JDBC 方式；pgwire 方式见上文）
 
 1. 数据库 → 新建连接 → JDBC
 2. 驱动：添加 `provisa-jdbc.jar`
-3. URL：`jdbc:provisa://localhost:8815`
+3. URL：`jdbc:provisa://localhost:8001`
 4. 在“身份验证”选项卡中输入用户名及密码
 
 **Power BI** —— 使用 ODBC 网关配合 Provisa JDBC-ODBC 桥接器（已包含在安装程序中）。
@@ -124,7 +158,7 @@ pip install provisa-client
 ```python
 from provisa_client import ProvisaClient
 
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8001", token="provisa_pat_...", role="analyst")
 
 # Arrow Flight → pyarrow Table (high-throughput, streaming)
 table = client.flight("SELECT id, amount FROM sales.orders")
@@ -137,6 +171,10 @@ df = client.query_df("{ orders { id amount } }")
 ```
 
 完整参考资料（包括 DB-API 2.0、SQLAlchemy 方言及 ADBC）请参阅 [docs/python-client.md](python-client.md)。
+
+### Cypher
+
+同样的调用也接受 Cypher。[通过 Arrow Flight 导出大型 Cypher 结果](cypher-over-flight.md)介绍笔记本魔法命令、查询参数、原始 ticket、逐批读取，以及节点或路径在 Arrow 中的样子。
 
 ### Python（原生 PyArrow） {: #python-raw-pyarrow }
 

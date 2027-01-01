@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { ListOrdered } from "lucide-react";
+import { domainNames } from "../components/entityName";
 import { DetailFields } from "../components/detail/DetailFields";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
@@ -529,7 +530,7 @@ export function RequestsPage() {
     const asked = (row.payload as Record<string, unknown>)._asked as string;
     return [
       { label: t("materializeRequest.asks"), value: t(`materializeRequest.${asked}`) },
-      { label: t("materializeRequest.domains"), value: row.domains.join(", ") },
+      { label: t("materializeRequest.domains"), value: domainNames(row.domains) },
     ];
   };
 

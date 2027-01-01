@@ -32,7 +32,7 @@
       "sync": "每个目录上次同步是什么时候？",
       "requests": "哪些请求在等待审查？"
     },
-    "toggleTooltip": "Polly，你的数据助手",
+    "toggleTooltip": "Polly，你的数据助手。拖动即可移动。",
     "notSetUpTitle": "Polly 尚未设置",
     "needsVendor": "Polly 需要先配置 LLM 供应商和凭据才能聊天。",
     "needsVendorReason": "Polly 需要先配置 LLM 供应商和凭据才能聊天（{{reason}}）。",
@@ -54,6 +54,8 @@
     "confirm": "确认",
     "confirmed": "已确认，请继续。",
     "cancelled": "已取消。",
+    "refused": "已拒绝：{{reason}}",
+    "refusedBefore": "上次被拒绝：{{reason}}",
     "chooseFile": "要发送的文件",
     "graphCaption": "节点：{{nodes}} · 关系：{{relationships}}",
     "downloadPng": "下载 PNG",

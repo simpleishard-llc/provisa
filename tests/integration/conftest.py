@@ -410,15 +410,17 @@ def _coordinator_starts_seen_end_with_their_module():
 def _reset_app_state():
     """Reset global app state between test modules.
 
-    The module-level `state` singleton in provisa.api.app accumulates
-    auth_config from whichever module-scoped lifespan fixture ran last.
-    Resetting before each module ensures create_app() sees a clean slate.
+    The module-level `state` singleton in provisa.api.app keeps the auth of whichever
+    module-scoped lifespan ran last: its config, and the flag that says a sign-in is configured.
+    Both are put back together, as the boot binds them. The flag left True made a later module's
+    unsecured request a caller nobody signed in as, refused with 401 (REQ-1265).
     """
     from provisa.api import app as _app_module
+    from provisa.auth.wiring import bind_auth_config
 
-    _app_module.state.auth_config = None
+    bind_auth_config(_app_module.state, None)
     yield
-    _app_module.state.auth_config = None
+    bind_auth_config(_app_module.state, None)
 
 
 # --- Real-Postgres-backed pgwire server (REQ-883) ------------------------------

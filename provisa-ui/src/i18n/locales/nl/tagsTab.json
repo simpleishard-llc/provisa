@@ -45,6 +45,8 @@
     "policy_hidden": "Verborgen",
     "policy_optional": "Optioneel",
     "policy_required": "Verplicht",
+    "sensitiveLabel": "Gevoelige gegevens",
+    "sensitiveDesc": "Een kolom met deze tag is een gevoelige kolom. Wijzigen hoe die wordt verborgen vereist het recht sensitive_data. Deze optie in- of uitschakelen vereist dat recht in elk domein.",
     "requiredLabel": "Verplicht",
     "requiredDesc": "Elk object van de soorten onder ‘Geldt voor’ moet deze tag hebben. Een object zonder de tag staat als ontbrekend in het tagrapport.",
     "createButton": "Tag aanmaken",

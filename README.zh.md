@@ -6,7 +6,7 @@
 
 ---
 
-Provisa 是一个数据控制平面：一个编译器和运行时，把您已有的组件变成一个厂商中立的数据编织（data fabric），可部署在本地、云端，或在同一模型下横跨两者。声明一小组语义原语，整个受治理的 API 便随之而来。
+Provisa 是一个厂商中立、AI 原生的数据编织（data fabric），专为混合工作负载而建（运营与分析、读取与写入）。其底层是一个数据控制平面：一个编译器和运行时，把您已有的组件变成这个数据编织，可部署在本地、云端，或在同一模型下横跨两者。声明一小组语义原语，整个受治理的 API 便随之而来。
 
 它的构建方式就像构建操作系统一样。数据源驱动、引擎驱动和密钥驱动即插即用，无需重新安装即可更换；命令绑定应答其他工具的调用；客户端通过标准协议连接。
 
@@ -18,7 +18,7 @@ Provisa 编译每个请求并把它交给您的引擎。结果以流的形式返
 
 由这一个模型带来四件事：
 
-- **跨数据源查询。** 76 个数据源驱动可以连到 200 多种数据源，其中包括 Salesforce、ServiceNow 和 Stripe。支撑您业务运行的 SaaS 系统会作为表出现在您的数据库旁边，就地读取，不需要先建管道把数据送进数仓。联邦在模型中声明；由您选择的引擎来运行它。
+- **跨数据源查询。** 任何 SQL 数据库、API 或文件存储都可以成为数据源，包括 Salesforce、ServiceNow 和 Stripe。支撑您业务运行的 SaaS 系统会作为表出现在您的数据库旁边，就地读取，不需要先建管道把数据送进数仓。联邦在模型中声明；由您选择的引擎来运行它。
 - **指标。** 指标是有名称、受治理的聚合。只需定义一次，任何工具、任何语言来问，得到的都是同一个定义。
 - **本体。** 业务术语表是一张由概念、概念定义以及概念之间关系构成的图。Provisa 把它映射到保存这些值的表和列上。一个概念在到达数据之前始终是草稿。术语表说明一个概念是什么；指标说明一个数字怎么算。
 - **治理。** 六层检查会编译进每个查询计划，覆盖每种语言、每种协议。每个请求都以同样的方式记录：谁查询了什么、以什么角色、依据什么策略。追踪、指标和日志也作为可查询的表，注册在您的业务数据旁边。
@@ -124,7 +124,7 @@ Provisa 用这种方式管理系统时间，也就是它记录一个版本的时
 
 ### 数据源 {: #data-sources }
 
-- **87 个连接器，200 多种数据源。** 通用连接器（代码解析器、GraphQL、OpenAPI 和 JDBC）远远超出那些有名称的连接器，托管的 PostgreSQL 服务和 File Crawler 的文件格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元组存储、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位于同一个 API 之后。图和 RDF 数据源与关系型数据源地位相同。
+- **任何 SQL 数据库、API 或文件存储。** 通用连接器（代码解析器、GraphQL、OpenAPI 和 JDBC）远远超出那些有名称的连接器，托管的 PostgreSQL 服务和 File Crawler 的文件格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元组存储、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位于同一个 API 之后。图和 RDF 数据源与关系型数据源地位相同。
 - **智能路由。** 单源查询直接路由到驱动（低于 100ms）。多源查询经由引擎执行，可以用您自己的集群，也可以用内置的工作节点。
 - **API 数据源** —— 把 REST、GraphQL、gRPC、WebSocket 或 RSS 端点注册为可查询的表，并附带 SPARQL 辅助工具。API 数据源与关系型数据源之间的联邦连接无需额外设置。
 - **远程 schema 内省** —— 指向任意 GraphQL、OpenAPI 或 gRPC 端点；已记录的操作会自动暴露为可查询的表、图节点和边，并在其上完整应用治理
@@ -212,9 +212,9 @@ Provisa 对每种查询语言（GraphQL、SQL、Cypher）和每种传输方式�
 
 ### 关系治理 {: #relationship-governance }
 
-在 SQL 中，JOIN 条件必须与表之间已注册并获批准的关系相符，未获批准的联接会被拒绝。每个关系都带有易读的原因和描述，向人和自主代理说明这条路径为什么存在。这是治理策略，不是硬性的安全边界。无论联接是什么形状，第 2 至第 5 层都照样生效，所以刻意绕行也不会暴露角色用两个独立查询拿不到的任何东西，而且每次尝试都会记入日志以供审计。
+在 SQL 中，JOIN 条件必须与表之间已注册并获批准的关系相符，未获批准的联接会被拒绝。每个关系都带有易读的原因和描述，向人和 AI 说明这条路径为什么存在。这是治理策略，不是硬性的安全边界。无论联接是什么形状，第 2 至第 5 层都照样生效，所以刻意绕行也不会暴露角色用两个独立查询拿不到的任何东西，而且每次尝试都会记入日志以供审计。
 
-无效的联接永远不会在您的数据上运行。角色默认受治理，要退出，就得有意把 `ignore_relationships` 权限授予您信任的角色。代理的 OAuth 令牌映射到一个角色，所以代理得到的层与人相同。带上下文层的数据目录告诉代理它应该做什么；Provisa 强制规定它能做什么。
+无效的联接永远不会在您的数据上运行。角色默认受治理，要退出，就得有意把 `ignore_relationships` 权限授予您信任的角色。AI 客户端的 OAuth 令牌映射到一个角色，所以它得到的层与人相同。带上下文层的数据目录告诉 AI 它应该做什么；Provisa 强制规定它能做什么。
 
 ---
 
@@ -231,7 +231,7 @@ pip install provisa
 provisa run --demo
 ```
 
-附加组件会增加功能：`provisa[vector]` 加入本地嵌入模型运行所需的库（目录搜索、参考资料库），`provisa[demo]` 加入演示的数据质量扫描所运行的检查器。在 Linux 上，在带有 `vector` 的安装中加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。`provisa run --demo` 会在 8000 端口启动 API、在 3000 端口启动 UI，部署内置的 pet-store 演示并打开您的浏览器。对它运行第一次查询：
+Provisa 运行在 Python 3.12 上。附加组件会增加功能：`provisa[vector]` 加入本地嵌入模型运行所需的库（目录搜索、参考资料库），`provisa[demo]` 加入演示的数据质量扫描所运行的检查器。在 Linux 上，在带有 `vector` 的安装中加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。`provisa run --demo` 会在 8000 端口启动 API、在 3000 端口启动 UI，部署内置的 pet-store 演示并打开您的浏览器。对它运行第一次查询：
 
 ```bash
 curl -X POST http://localhost:8000/data/sql \
@@ -300,8 +300,13 @@ curl -X POST https://provisa.example.com/data/graphql \
 下载 [provisa-jdbc.jar](https://provisa.dev/dl/jdbc)（始终是最新版本），并将其加入你的 BI 工具的驱动路径。
 
 ```text
-jdbc:provisa://localhost:8815
+# Provisa installed on this machine
+jdbc:provisa://localhost:8000?flight_port=8815
+# a server with an https address
+jdbc:provisa:https://provisa.example.com
 ```
+
+URL 中写的是 API 的端口，驱动在该端口登录。`flight_port` 是 Arrow Flight 端口，结果从该端口流式返回。使用 https 地址时，两个连接都使用 TLS。
 
 使用您的 Provisa 用户名和密码进行认证，服务器会为您分配角色。
 

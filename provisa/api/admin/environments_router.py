@@ -82,6 +82,7 @@ from provisa.api.admin._platform_guard import (
 )
 from provisa.api.admin import materialize_right
 from provisa.api.admin.agents_admin import AGENT_RW, agent_change_right
+from provisa.api.admin.contract_right import contract_load_right
 from provisa.api.admin.env_rights import (
     EnvRights,
     rights_in,
@@ -380,7 +381,8 @@ async def _guard_within(
 ) -> str | None:
     """An act INSIDE one environment. Held either by a holder of environment_management in that
     environment (:func:`_guard`), or by whoever created the environment — who holds org_admin's
-    model-editing rights within it and nowhere else (REQ-1528).
+    model-editing rights within it and nowhere else (REQ-1528), while they act as every role they
+    hold there: acting as fewer, they have exactly those roles' rights.
 
     The owner's authority is derived from ``environments.created_by`` at this moment rather than
     read from a grant table, so it cannot describe an environment that no longer exists.
@@ -397,6 +399,8 @@ async def _guard_within(
     user_id = _caller_user_id(request)
     if user_id is not None and await owns_environment(_admin_pool(), org_id, name, user_id):
         await _owner_standing(request, org_id, name, user_id)
+        if not (await _rights_in(request, org_id, name)).identity.acts_as_all:
+            return await _guard(request, org_id, name, token_of=token_of)
         _issued_for(request, org_id, name, token_of)
         await _org_ready_on_this_node(org_id)
         return user_id
@@ -1079,6 +1083,7 @@ async def merge_into_environment(request: Request, org_id: str, name: str, body:
                 selection=body.selection,
                 agent_right=agent_change_right(held),
                 view_right=materialize_right.load_right(held),
+                contract_right=contract_load_right(held),
             )
     except (MergeSelectionError, DeployError) as exc:
         raise _unmergeable(org_id, name, body.from_env, exc) from exc
@@ -1418,6 +1423,7 @@ async def deploy_into_environment(
                 ref=sha,
                 agent_right=agent_change_right(held),
                 view_right=materialize_right.load_right(held),
+                contract_right=contract_load_right(held),
             )
     except DeployError as exc:
         # REQ-1496: a tree that does not hold is refused WHOLE. Nothing partial has landed -- the
@@ -1573,6 +1579,7 @@ async def _move(
             ref=target,
             agent_right=agent_change_right(held),
             view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
         )
     except DeployError as exc:
         raise ApiError(
@@ -1720,6 +1727,7 @@ async def _decide_merge_request(
             note=body.note,
             agent_right=agent_change_right(held),
             view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
         )
     except env_approvals.MergeRequestError as exc:
         raise ApiError(
@@ -2371,6 +2379,7 @@ async def pull_environment(request: Request, org_id: str, name: str) -> dict:
             base_sha=base_sha,
             agent_right=agent_change_right(held),
             view_right=materialize_right.load_right(held),
+            contract_right=contract_load_right(held),
         )
     except DeployError as exc:
         raise ApiError(
