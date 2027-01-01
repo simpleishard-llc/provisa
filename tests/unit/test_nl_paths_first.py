@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from provisa.agents.contract import API, SQL_CYPHER, QueryChoice
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
@@ -290,7 +291,7 @@ def _job_state(selected: set[str]) -> Any:
     return state
 
 
-async def _run(selected: set[str], llm: LLMClient, strict: bool = False) -> Any:
+async def _run(selected: set[str], llm: LLMClient, choice: QueryChoice = SQL_CYPHER) -> Any:
     from provisa.nl.job import InMemoryJobStore, NlJob, new_job_id
     from provisa.nl.runner import run_nl_job
 
@@ -309,7 +310,7 @@ async def _run(selected: set[str], llm: LLMClient, strict: bool = False) -> Any:
         patch("provisa.nl.executor.execute", side_effect=_execute),
     ):
         await run_nl_job(
-            job_id, _QUESTION, "default", _job_state(selected), store, llm, strict, deliver=None
+            job_id, _QUESTION, "default", _job_state(selected), store, llm, choice, deliver=None
         )
     return await store.get(job_id)
 
@@ -325,7 +326,7 @@ async def test_an_unconnected_question_is_not_available_with_no_generation():
             asked.append(prompt)
             return _GRAPHQL
 
-    job = await _run({"Pets", "Employees", "Suppliers"}, _Never())
+    job = await _run({"Pets", "Employees", "Suppliers"}, _Never(), API)
     assert asked == []
     for target in ("graphql", "sql", "cypher"):
         branch = job.branches[target]
@@ -336,7 +337,7 @@ async def test_an_unconnected_question_is_not_available_with_no_generation():
 
 @pytest.mark.asyncio
 async def test_the_job_gives_the_graphql_root_in_the_first_prompt():
-    """run_nl_job, non-strict: the GraphQL branch's first prompt names the root and the paths, and
+    """run_nl_job, SQL / Cypher: the GraphQL branch's first prompt names the root and the paths, and
     its first query is the panel's."""
     graphql_prompts: list[str] = []
 
@@ -367,14 +368,16 @@ async def test_the_job_gives_the_graphql_root_in_the_first_prompt():
     ],
     ids=["one", "connected", "none"],
 )
-async def test_strict_sends_the_schema_of_the_questions_tables_only(selected, sent):
-    """run_nl_job, strict: the schema in the prompt holds the tables the question names and those
+async def test_the_api_choice_sends_the_schema_of_the_questions_tables_only(selected, sent):
+    """run_nl_job, API: the schema in the prompt holds the tables the question names and those
     on the path connecting them, and no other table's types; the account says how many."""
     from graphql import build_schema
 
     seen: dict[str, Any] = {}
 
-    async def _loop(nl_query, target, schema_sdl, compiler, llm, relevant_entities="", paths=""):
+    async def _loop(
+        nl_query, target, schema_sdl, compiler, llm, relevant_entities="", paths="", **_k
+    ):
         seen.update(sdl=schema_sdl, paths=paths, target=target)
         return None, "stopped"
 
@@ -382,14 +385,14 @@ async def test_strict_sends_the_schema_of_the_questions_tables_only(selected, se
 
     class _Never(LLMClient):
         async def complete(self, prompt: str) -> str:
-            raise AssertionError("the strict chain has its own model client")
+            raise AssertionError("the API chain has its own model client")
 
     with (
         patch("provisa.nl.runner.generation_loop", _loop),
         patch("provisa.nl.runner.note_described", described.append),
         patch("provisa.nl.runner._resolve_llm_org_ctx", AsyncMock(return_value=(None, {}))),
     ):
-        await _run(selected, _Never(), strict=True)
+        await _run(selected, _Never(), API)
 
     assert seen["target"] == "graphql"
     schema = build_schema(seen["sdl"])

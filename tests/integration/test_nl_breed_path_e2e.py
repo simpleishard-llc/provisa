@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """E2E (REQ-603): the default demo answers "What is the adoption rate for each breed linked to
-inquiries?" in the pet-store and shelter domains, strict and not.
+inquiries?" in the pet-store and shelter domains, under each choice.
 
 The ``test`` instance: an isolated start of config/provisa-install.yaml on DuckDB with its demo
 sources, its models pointed at an OpenAI-compatible endpoint this test serves. The table selector
@@ -130,13 +130,13 @@ def instance(model, tmp_path_factory) -> Iterator[Instance]:
         mp.undo()
 
 
-def _ask(inst: Instance, *, strict: bool) -> dict[str, dict]:
+def _ask(inst: Instance, *, choice: str) -> dict[str, dict]:
     """The branches the job's stream carries, by language, asked as the page asks."""
     base = f"{inst.url}/query/nl"
     headers = {"Content-Type": "application/json", "x-provisa-role": _ROLE}
     asked = urllib.request.Request(
         base,
-        data=json.dumps({"q": _QUESTION, "strict": strict, "domains": _DOMAINS}).encode(),
+        data=json.dumps({"q": _QUESTION, "strict": choice, "domains": _DOMAINS}).encode(),
         headers=headers,
         method="POST",
     )
@@ -151,9 +151,9 @@ def _ask(inst: Instance, *, strict: bool) -> dict[str, dict]:
     return {b["target"]: b for b in branches}
 
 
-@pytest.mark.parametrize("strict", [True, False], ids=["strict", "best_effort"])
-def test_the_breed_question_is_answered_along_its_path(instance, strict):
-    branches = _ask(instance, strict=strict)
+@pytest.mark.parametrize("choice", ["api", "sql_cypher", "any_join"])
+def test_the_breed_question_is_answered_along_its_path(instance, choice):
+    branches = _ask(instance, choice=choice)
     log = instance.backend_log()[-6000:]
     for target in ("graphql", "sql", "cypher"):
         branch = branches[target]

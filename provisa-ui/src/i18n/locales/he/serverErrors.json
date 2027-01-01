@@ -140,6 +140,7 @@
       "row_level_filter_required": "הטבלה '{{table}}' משוכפלת שורה אחר שורה מפני שהיא גדולה, ולכן אינה נקראת במלואה: הוסיפו מסנן על העמודות שלה, או צרפו אותה לפי המפתח שלה לקשר מסונן.",
       "schema_cache_not_ready": "מטמון בניית הסכמה אינו מוכן",
       "sql_generation_failed": "לא ניתן היה להפיק SQL תקין לאחר 3 ניסיונות: {{error}}",
+      "question_not_answered": "לא נענה: {{reason}}",
       "table_not_found": "הטבלה '{{table}}' לא נמצאה",
       "unknown_command_field": "שדה פקודה לא מוכר: '{{field}}'",
       "unknown_command": "פקודה לא מוכרת '{{name}}'",

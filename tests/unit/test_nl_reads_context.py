@@ -33,6 +33,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import insert, select, update
 
+from provisa.agents.contract import API, SQL_CYPHER, QueryChoice
 from provisa.api import search_commands
 from provisa.api.mcp import tools
 from provisa.compiler.context import build_context
@@ -542,7 +543,9 @@ def generated(org, monkeypatch):
         yield
 
 
-async def _ask(org: _Org, question: str = QUESTION, *, strict: bool = False, scope=None) -> dict:
+async def _ask(
+    org: _Org, question: str = QUESTION, *, choice: QueryChoice = SQL_CYPHER, scope=None
+) -> dict:
     job_store = InMemoryJobStore()
     job_id = new_job_id()
     await job_store.put(NlJob(job_id=job_id, nl_query=question, role="analyst"))
@@ -553,7 +556,7 @@ async def _ask(org: _Org, question: str = QUESTION, *, strict: bool = False, sco
         org.state,
         job_store,
         _Sent("branch"),  # type: ignore[arg-type]
-        strict,
+        choice,
         deliver=None,
         scope=scope,
     )
@@ -604,14 +607,16 @@ async def test_a_column_s_term_is_used_only_where_the_column_is_read(
     assert [t["name"] for t in sql.how["terms"]] == (["signup day"] if used else [])
 
 
-@pytest.mark.parametrize("strict", [False, True])
-async def test_every_language_is_given_the_definition(org, generated, strict):
+@pytest.mark.parametrize("choice", [SQL_CYPHER, API])
+async def test_every_language_is_given_the_definition(org, generated, choice):
     definition = "A customer with an order in the last 90 days."
     await org.term("active customer", definition, table="accounts")
-    await _ask(org, "active customers", strict=strict)
+    await _ask(org, "active customers", choice=choice)
     prompts = [p for purpose, p in _Sent.sent if purpose != "table_selection"]
     assert prompts and all(definition in p for p in prompts)
-    targets = {"GraphQL query (read-only"} if strict else {"GraphQL query (read-only", "Cypher"}
+    targets = (
+        {"GraphQL query (read-only"} if choice == API else {"GraphQL query (read-only", "Cypher"}
+    )
     assert all(any(t in p for p in prompts) for t in targets)
 
 

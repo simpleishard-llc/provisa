@@ -283,7 +283,7 @@ def _by_the_generator(server: Any, question: str) -> _Answer:
     answer, started = _Answer(), time.monotonic()
     asked = httpx.post(
         f"{server.base_url}/query/nl",
-        json={"q": question, "strict": True},
+        json={"q": question, "strict": "api"},
         headers=_HEADERS,
         timeout=60,
     )

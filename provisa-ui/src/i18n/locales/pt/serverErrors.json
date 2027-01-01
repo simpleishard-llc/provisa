@@ -140,6 +140,7 @@
       "row_level_filter_required": "A tabela '{{table}}' é replicada linha a linha porque é grande, então não é lida inteira: adicione um filtro em suas colunas, ou junte-a pela chave a uma relação filtrada.",
       "schema_cache_not_ready": "Cache de build de esquema não está pronto",
       "sql_generation_failed": "Não foi possível gerar SQL válido após 3 tentativas: {{error}}",
+      "question_not_answered": "Sem resposta: {{reason}}",
       "table_not_found": "Tabela '{{table}}' não encontrada",
       "unknown_command_field": "Campo de comando desconhecido: '{{field}}'",
       "unknown_command": "Comando desconhecido '{{name}}'",

@@ -1,0 +1,12 @@
+{
+  "queryChoice": {
+    "label": "Le risposte possono usare",
+    "help": "Che cosa possono usare le risposte",
+    "api": "API",
+    "sql_cypher": "SQL / Cypher",
+    "any_join": "SQL / Cypher, qualsiasi join",
+    "api_help": "API: query che i linguaggi API possono esprimere, lungo relazioni approvate. Non viene aggiunto altro.",
+    "sql_cypher_help": "SQL / Cypher: tutto SQL e Cypher, lungo relazioni approvate.",
+    "any_join_help": "SQL / Cypher, qualsiasi join: tutto SQL e Cypher, e le tabelle possono essere unite senza una relazione approvata."
+  }
+}

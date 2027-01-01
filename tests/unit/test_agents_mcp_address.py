@@ -218,7 +218,13 @@ async def test_a_setting_is_told_with_the_persons_value_and_narrows_the_domains(
 
     settings = [
         {"name": "areas", "type": "domains", "setter": "person"},
-        {"name": "strict", "type": "boolean", "default": True, "setter": "person"},
+        {
+            "name": "tone",
+            "type": "choice",
+            "options": ["brief", "full"],
+            "default": "full",
+            "setter": "person",
+        },
     ]
     held = Agent(name="sales_desk", domain_id="sales", roles=["viewer"], settings=settings)
     await _change(desk, settings=held.model_dump()["settings"])
@@ -228,7 +234,7 @@ async def test_a_setting_is_told_with_the_persons_value_and_narrows_the_domains(
         async with mcp.connect(DESK, "alice") as hers, mcp.connect(DESK, "bob") as his:
             pass
     assert "these domains and no others: finance." in hers.told
-    assert "areas: finance; strict: True" in hers.told
+    assert "areas: finance; tone: full" in hers.told
     assert "these domains and no others: finance, sales." in his.told
 
 

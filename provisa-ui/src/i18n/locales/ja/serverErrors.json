@@ -140,6 +140,7 @@
       "row_level_filter_required": "テーブル '{{table}}' は大きいため行単位でレプリケートされており、全体は読み取られません: 列にフィルターを追加するか、キーでフィルター済みのリレーションと結合してください。",
       "schema_cache_not_ready": "スキーマビルドキャッシュの準備ができていません",
       "sql_generation_failed": "3回試行しましたが有効な SQL を生成できませんでした：{{error}}",
+      "question_not_answered": "回答できませんでした：{{reason}}",
       "table_not_found": "テーブル「{{table}}」が見つかりません",
       "unknown_command_field": "不明なコマンドフィールド：「{{field}}」",
       "unknown_command": "不明なコマンド「{{name}}」です",

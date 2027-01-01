@@ -5,8 +5,6 @@
     "newTab": "新查詢分頁",
     "detachedBadge": "已分離",
     "nlPlaceholder": "以自然語言發問以產生 SQL…",
-    "nlStrict": "嚴格",
-    "nlStrictHint": "嚴格：透過經結構描述驗證的 GraphQL 編譯器產生（僅限已核准的聯結與彙總）。關閉：直接產生 SQL（表達力更強，但僅以重試檢查驗證）。",
     "nlCypherBadge": "可使用 Cypher。按一下即可複製。",
     "clear": "清除",
     "generate": "產生 SQL",

@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""E2E: a strict Ask your data question whose GraphQL groups and selects a relationship under the
+"""E2E: an Ask your data question of the API choice whose GraphQL groups and selects a relationship under the
 groups' nodes -- the default demo's suggested 'How many customer inquiries are there by
 species?', answered as ``inquiries_group_by(by: [pet_id]) { ... nodes { pet { species } } }``.
 
@@ -203,12 +203,12 @@ def server(model):
 
 
 def _ask(boot) -> dict[str, dict]:
-    """The branches the job's stream carries, by language, asked strict as the page asks."""
+    """The branches the job's stream carries, by language, asked by the API choice as the page asks."""
     base = f"http://127.0.0.1:{boot.ports['http']}/query/nl"
     headers = {"Content-Type": "application/json", "x-provisa-role": _ROLE}
     asked = urllib.request.Request(
         base,
-        data=json.dumps({"q": _QUESTION, "strict": True}).encode(),
+        data=json.dumps({"q": _QUESTION, "strict": "api"}).encode(),
         headers=headers,
         method="POST",
     )

@@ -21,20 +21,19 @@ import {
   Paper,
   Popover,
   Stack,
-  Switch,
   Text,
   Textarea,
 } from "@mantine/core";
 import { ArrowUp, ChevronDown } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import type { AgentBlock, AgentPageLayout, AgentValue } from "../../api/agents";
-import { HelpBubble } from "../../components/HelpBubble";
+import type { QueryChoice } from "../../api/queryChoices";
 import { MultiSelect } from "../../components/MultiSelect";
 import { NavBarDomainList } from "../../components/NavBarDomainList";
+import { QueryChoiceSelect } from "../../components/QueryChoiceSelect";
 import { RoleSelector } from "../../components/RoleSelector";
 import { ShortcutActionIcon } from "../../components/shortcut/ShortcutButton";
 import { shortcutLabel } from "../../components/shortcut/shortcuts";
-import { Tip } from "../../components/Tip";
 import type { BlockProps } from "./AgentBlocks";
 import { given, questionWith, readable } from "./agentPage";
 import { LANGUAGE_NAMES } from "./languages";
@@ -161,7 +160,7 @@ function DomainsChip({
 
 /** The question generator's own settings, which Provisa names (contract.py, GENERATOR_SETTINGS). */
 const SETTING_LABELS: Readonly<Record<string, string>> = {
-  strict: "nlPage.strictMode",
+  strict: "queryChoice.label",
   languages: "agents.parameter_languages",
   domains: "agents.domains",
 };
@@ -185,26 +184,14 @@ export function SettingBlock({ block, of, inBox = false }: BlockProps & { inBox?
   const testId = `agent-value-${setting.name}`;
   if (setting.name === "strict")
     return (
-      <HelpBubble
-        title={t("nlPage.strictHelpTitle")}
-        paragraphs={[t("nlPage.strictModeTooltip")]}
-        ariaLabel={label}
-        testId="agent-strict-help"
-        target={
-          <Tip text={setting.fixed && t("nlPage.strictLocked")}>
-            <span>
-              <Switch
-                data-changes="true"
-                size="sm"
-                label={label}
-                checked={draft.value === true}
-                disabled={disabled}
-                onChange={(e) => set(e.currentTarget.checked)}
-                data-testid={testId}
-              />
-            </span>
-          </Tip>
-        }
+      <QueryChoiceSelect
+        value={draft.value as QueryChoice}
+        options={setting.options as QueryChoice[]}
+        onChange={set}
+        size={inBox ? "xs" : "sm"}
+        saves
+        disabled={disabled}
+        testId={testId}
       />
     );
   if (inBox && (setting.type === "domains" || setting.type === "choices")) {

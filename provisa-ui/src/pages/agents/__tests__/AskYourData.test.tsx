@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2465, REQ-2427: Ask your data, the agent Provisa ships: the question box with the domains, the
-// role and Strict at its foot, the example chips, the answer as a chart or a table with how it was
+// role and what answers may use at its foot, the example chips, the answer as a chart or a table with how it was
 // reached beside it, and one tab per language with its own state. Every part of it is a widget of
 // the layout, so what is drawn here is drawn for a copy of it too.
 
@@ -92,7 +92,7 @@ const LAYOUT = [
 ];
 
 let kept: Record<string, AgentValue>;
-let strictFixed: boolean;
+let choices: string[];
 let saved: Record<string, AgentValue>[];
 let refusal: string | null;
 let pages: number;
@@ -104,13 +104,13 @@ const page = () => {
     options,
     default: byDefault,
     setter: "person",
-    fixed: name === "strict" && strictFixed,
-    value: name === "strict" && strictFixed ? true : (kept[name] ?? byDefault),
+    fixed: false,
+    value: kept[name] ?? byDefault,
   });
   return {
     settings: [
       setting("domains", "domains", DOMAINS, DOMAINS),
-      setting("strict", "boolean", true, []),
+      setting("strict", "choice", "api", choices),
       setting("languages", "choices", LANGUAGES, LANGUAGES),
     ],
     page: "own",
@@ -324,7 +324,7 @@ beforeEach(() => {
   removeStored("nl-language");
   idb.clear();
   kept = {};
-  strictFixed = false;
+  choices = ["api", "sql_cypher", "any_join"];
   saved = [];
   refusal = null;
   pages = 0;
@@ -338,7 +338,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("the question box", () => {
-  it("holds the domains, the role, Strict, the languages and the send button", async () => {
+  it("holds the domains, the role, what answers may use, the languages and the send button", async () => {
     open();
     expect(await screen.findByRole("heading", { name: "Ask your data" })).toBeInTheDocument();
     const box = within(screen.getByTestId("agent-question-box"));
@@ -371,53 +371,53 @@ describe("the question box", () => {
 
   it("keeps a setting apart from the others, which follow the agent", async () => {
     open();
-    await userEvent.click(await screen.findByTestId("agent-value-strict"));
-    await waitFor(() => expect(saved).toEqual([{ strict: false }]));
-    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).not.toBeChecked());
+    const choice = await screen.findByTestId("agent-value-strict");
+    expect(choice).toHaveValue("API");
+    await userEvent.click(choice);
+    await userEvent.click(await screen.findByRole("option", { name: "SQL / Cypher, any join" }));
+    await waitFor(() => expect(saved).toEqual([{ strict: "any_join" }]));
+    await waitFor(() =>
+      expect(screen.getByTestId("agent-value-strict")).toHaveValue("SQL / Cypher, any join"),
+    );
     await userEvent.click(screen.getByTestId("agent-value-languages"));
     await userEvent.click(await screen.findByTestId("agent-value-languages-grpc"));
     await waitFor(() =>
       expect(saved.at(-1)).toEqual({
-        strict: false,
+        strict: "any_join",
         languages: LANGUAGES.filter((l) => l !== "grpc"),
       }),
     );
   });
 
-  it("holds Strict on for a role that may only use approved relationships, and says so", async () => {
-    strictFixed = true;
-    kept = { strict: false }; // the person last chose non-strict, as another role
+  it("offers any join only to a role that may bypass approved relationships", async () => {
+    choices = ["api", "sql_cypher"];
     open();
-    const strict = await screen.findByTestId("agent-value-strict");
-    expect(strict).toBeChecked();
-    expect(strict).toBeDisabled();
-    await userEvent.hover(strict.closest("span") as HTMLElement);
-    expect(await screen.findByText("This role may only use approved relationships")).toBeTruthy();
+    await userEvent.click(await screen.findByTestId("agent-value-strict"));
+    const offered = await screen.findAllByRole("option");
+    expect(offered.map((o) => o.textContent)).toEqual(["API", "SQL / Cypher"]);
   });
 
-  it("is free for a role that may bypass the relationship guard, from the person's own choice", async () => {
-    kept = { strict: false }; // the person last chose non-strict
+  it("is the person's own choice, left out once it is back at the agent's own", async () => {
+    kept = { strict: "any_join" };
     open();
-    const strict = await screen.findByTestId("agent-value-strict");
-    expect(strict).not.toBeChecked();
-    expect(strict).not.toBeDisabled();
-    await userEvent.click(strict);
-    // Back at its default, the choice is left out and follows the agent.
+    const choice = await screen.findByTestId("agent-value-strict");
+    expect(choice).toHaveValue("SQL / Cypher, any join");
+    await userEvent.click(choice);
+    await userEvent.click(await screen.findByRole("option", { name: "API" }));
     await waitFor(() => expect(saved).toEqual([{}]));
-    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toBeChecked());
+    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toHaveValue("API"));
   });
 
-  it("takes Strict as the roles now acted as hold it", async () => {
+  it("offers what the roles now acted as may use", async () => {
     const { rerender } = open();
-    const free = await screen.findByTestId("agent-value-strict");
-    expect(free).not.toBeDisabled();
+    await screen.findByTestId("agent-value-strict");
     expect(pages).toBe(1);
-    strictFixed = true;
+    choices = ["api", "sql_cypher"];
     acting.roles = "analyst";
     rerender(tree());
     await waitFor(() => expect(pages).toBe(2));
-    await waitFor(() => expect(screen.getByTestId("agent-value-strict")).toBeDisabled());
-    expect(screen.getByTestId("agent-value-strict")).toBeChecked();
+    await userEvent.click(screen.getByTestId("agent-value-strict"));
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
   });
 
   it("asks as the selected set of roles, in the header alone", async () => {

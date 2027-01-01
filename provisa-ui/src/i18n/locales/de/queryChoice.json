@@ -1,0 +1,12 @@
+{
+  "queryChoice": {
+    "label": "Antworten dürfen nutzen",
+    "help": "Was Antworten nutzen dürfen",
+    "api": "API",
+    "sql_cypher": "SQL / Cypher",
+    "any_join": "SQL / Cypher, beliebige Joins",
+    "api_help": "API: Abfragen, die die API-Sprachen ausdrücken können, entlang genehmigter Beziehungen. Nichts wird darüber hinaus ergänzt.",
+    "sql_cypher_help": "SQL / Cypher: alles, was SQL und Cypher können, entlang genehmigter Beziehungen.",
+    "any_join_help": "SQL / Cypher, beliebige Joins: alles, was SQL und Cypher können, und Tabellen dürfen ohne genehmigte Beziehung verknüpft werden."
+  }
+}

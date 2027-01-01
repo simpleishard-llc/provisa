@@ -32,7 +32,16 @@ from sqlalchemy import insert, select
 
 from provisa.agents import ask_your_data, chat_page, mcp_address
 from provisa.agents.chat_page import AgentTurn
-from provisa.agents.contract import LANGUAGES, QUERY_LANGUAGES, STRICT, WIDGETS
+from provisa.agents.contract import (
+    ANY_JOIN,
+    API,
+    LANGUAGES,
+    QUERY_CHOICES,
+    QUERY_LANGUAGES,
+    SQL_CYPHER,
+    STRICT,
+    WIDGETS,
+)
 from provisa.agents.mcp_address import ServedAgent
 from provisa.api import search_commands
 from provisa.api.admin import agents_admin
@@ -91,7 +100,7 @@ def test_every_feature_of_the_page_it_replaces_is_a_block_of_its_layout():
 @pytest.mark.parametrize(
     ("setting", "reason"),
     [
-        ({"name": STRICT, "type": "text", "default": "yes"}, "is a boolean"),
+        ({"name": STRICT, "type": "text", "default": "yes"}, "is a choice"),
         (
             {"name": LANGUAGES, "type": "choices", "default": [], "options": ["sql", "malloy"]},
             "is made of cypher",
@@ -206,24 +215,33 @@ async def test_only_who_may_open_explore_is_laid_out_the_queries(shipped, explor
 
 
 @pytest.mark.parametrize("bypasses", [True, False])
-async def test_a_role_that_may_not_bypass_the_guard_is_held_to_strict(
+async def test_any_join_is_offered_only_to_a_role_that_may_bypass_the_guard(
     shipped, monkeypatch, bypasses
 ):
+    """REQ-603: everyone is offered API and SQL / Cypher; the page of any other role offers no any
+    join, and answers what was saved of it as SQL / Cypher."""
     monkeypatch.setattr(runner, "nl_may_bypass", lambda *_: bypasses)
     identity = _identity("alice", "viewer")
     with runtime.entitlements_scope(identity):
         request = _request(identity)
-        body = agents_admin.SettingValuesBody(values={STRICT: False})
+        body = agents_admin.SettingValuesBody(values={STRICT: ANY_JOIN if bypasses else SQL_CYPHER})
         page = await agents_admin.save_setting_values(request, NAME, body)
         served = await agents_admin.agent_at_mcp_address(request, NAME)
     [strict] = [s for s in page["settings"] if s["name"] == STRICT]
-    assert (strict["value"], strict["fixed"]) == (not bypasses, not bypasses)
-    assert served.settings[STRICT] is not bypasses
+    offered = list(QUERY_CHOICES) if bypasses else [API, SQL_CYPHER]
+    assert (strict["options"], strict["fixed"], strict["default"]) == (offered, False, API)
+    assert strict["value"] == served.settings[STRICT] == (ANY_JOIN if bypasses else SQL_CYPHER)
 
 
-async def test_what_a_person_chose_of_a_fixed_setting_is_kept_for_a_role_that_may(
-    shipped, monkeypatch
-):
+async def test_a_role_that_may_not_bypass_is_refused_any_join(shipped, monkeypatch):
+    monkeypatch.setattr(runner, "nl_may_bypass", lambda *_: False)
+    identity = _identity("alice", "viewer")
+    body = agents_admin.SettingValuesBody(values={STRICT: ANY_JOIN})
+    with runtime.entitlements_scope(identity), pytest.raises(ApiError):
+        await agents_admin.save_setting_values(_request(identity), NAME, body)
+
+
+async def test_any_join_is_kept_for_a_role_that_may_while_another_is_in_use(shipped, monkeypatch):
     may = {"bypass": True}
     monkeypatch.setattr(runner, "nl_may_bypass", lambda *_: may["bypass"])
     identity = _identity("alice", "viewer")
@@ -234,13 +252,13 @@ async def test_what_a_person_chose_of_a_fixed_setting_is_kept_for_a_role_that_ma
             page = await agents_admin.save_setting_values(_request(identity), NAME, body)
         return {s["name"]: s["value"] for s in page["settings"]}
 
-    assert (await _save(strict=False))[STRICT] is False
+    assert (await _save(strict=ANY_JOIN))[STRICT] == ANY_JOIN
     may["bypass"] = False
-    held = await _save(domains=["sales"], strict=True)
-    assert (held["domains"], held[STRICT]) == (["sales"], True)
+    held = await _save(domains=["sales"], strict=SQL_CYPHER)
+    assert (held["domains"], held[STRICT]) == (["sales"], SQL_CYPHER)
     may["bypass"] = True
     page = await _page("viewer")
-    assert {s["name"]: s["value"] for s in page["settings"]}[STRICT] is False
+    assert {s["name"]: s["value"] for s in page["settings"]}[STRICT] == ANY_JOIN
 
 
 async def test_an_answer_in_another_language_stands_where_sql_has_none(model, jobs):  # noqa: F811
@@ -262,7 +280,7 @@ HOW = {"tables": ["orders"], "joins": [], "model_input": {"tables_named": 3, "at
 
 def _served(**settings: Any) -> ServedAgent:
     held = ask_your_data.definition(["sales"], ["analyst"])
-    values = {"domains": ["sales"], STRICT: True, LANGUAGES: list(QUERY_LANGUAGES)}
+    values = {"domains": ["sales"], STRICT: API, LANGUAGES: list(QUERY_LANGUAGES)}
     return ServedAgent(held, ("sales",), (), values | settings)
 
 
@@ -286,8 +304,8 @@ def jobs(monkeypatch):
         "grpc": BranchResult(error="Not available: no rpc answers it"),
     }
 
-    async def _run(job_id, question, role, state, store, llm, *, strict, deliver, scope, languages):
-        ran.append(SimpleNamespace(question=question, strict=strict, languages=languages))
+    async def _run(job_id, question, role, state, store, llm, *, choice, deliver, scope, languages):
+        ran.append(SimpleNamespace(question=question, choice=choice, languages=languages))
         for target, branch in made.items():
             await store.update_branch(job_id, target, branch)
 
@@ -318,29 +336,29 @@ UPDATED = (
 
 
 @pytest.mark.parametrize(
-    ("settings", "strict", "languages"),
+    ("settings", "choice", "languages"),
     [
-        ({}, True, list(QUERY_LANGUAGES)),
-        ({STRICT: False, LANGUAGES: ["cypher"]}, False, ["cypher"]),
+        ({}, API, list(QUERY_LANGUAGES)),
+        ({STRICT: ANY_JOIN, LANGUAGES: ["cypher"]}, ANY_JOIN, ["cypher"]),
     ],
 )
 async def test_its_settings_bind_the_generator_whatever_the_model_says(
     model,  # noqa: F811
     jobs,
     settings,
-    strict,
+    choice,
     languages,
 ):
     model.script([ASKED], "Done.")
     await _say(AgentTurn(_served(**settings)))
     [ran] = jobs.ran
-    assert (ran.strict, ran.languages) == (strict, languages)
+    assert (ran.choice, ran.languages) == (choice, languages)
 
 
 async def test_outside_an_agent_the_generator_runs_as_it_did(jobs):
     state = chat_mod_state()
     found = await search_commands.generate_explore_queries(state, "analyst", "Total by region?")
-    assert (jobs.ran[0].strict, jobs.ran[0].languages) == (False, None)
+    assert (jobs.ran[0].choice, jobs.ran[0].languages) == (ANY_JOIN, None)
     assert found["sql"] == {"query": SQL, "error": None}
 
 

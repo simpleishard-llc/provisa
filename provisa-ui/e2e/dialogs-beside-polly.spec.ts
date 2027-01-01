@@ -58,7 +58,7 @@ const MODELING_CONTROLS = [
   "sql-modeling-top-tab",
   "sql-modeling-close",
   "sql-modeling-nl-input",
-  "sql-modeling-nl-strict-toggle",
+  "sql-modeling-nl-choice",
   "sql-modeling-generate-sql",
   "sql-modeling-run",
   "sql-modeling-sample-mode",

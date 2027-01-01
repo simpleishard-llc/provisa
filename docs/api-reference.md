@@ -459,6 +459,8 @@ Submit a natural-language question. The service starts an async job and returns 
 {"q": "How many orders were placed last month?", "role": "org_admin"}
 ```
 
+`strict` sets what the generated queries may use: `"api"` (the default), `"sql_cypher"` or `"any_join"`. The last is answered as `"sql_cypher"` for a role that may not bypass approved relationships. `GET /query/nl/mode` lists the choices the acting role has, as `{"choices": [...]}`. The older values `true` and `false` still work, as `"api"` and `"any_join"`.
+
 Returns `{"job_id": "<id>"}`. Exceeding the per-role NL rate limit returns `429` with a `Retry-After` header.
 
 **Retrieve the result:**

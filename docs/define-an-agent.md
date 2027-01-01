@@ -126,6 +126,8 @@ A setting changes how the agent works without a change to the agent itself. Ever
 - **Whoever defines the agent:** the default in this form applies to everyone.
 - **Each person, for themselves:** a person's choice affects only their own use. A program can pass a value when it calls the agent.
 
+An agent that answers questions about data can have the setting **Answers may use**. It takes [one of three choices](features.md#natural-language-query-strict-mode): **API**, **SQL / Cypher**, or **SQL / Cypher, any join**. The last is offered only to people whose role may bypass approved relationships. Anyone else using an agent set to it gets **SQL / Cypher**.
+
 ## Page layout
 
 The **Page** tab lays out the agent's page beside a live view with sample results. The live view starts once the agent has a name, a domain and a role.

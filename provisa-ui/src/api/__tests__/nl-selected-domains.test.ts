@@ -39,12 +39,12 @@ function body(): Record<string, unknown> {
 
 describe("NL requests carry the selected domains", () => {
   it("nlToSql sends the selection, the no-domain domain among it", async () => {
-    await nlToSql("how many orders", "analyst", true, new Set(["sales", ""]));
+    await nlToSql("how many orders", "analyst", "api", new Set(["sales", ""]));
     expect(body().domains).toEqual(["sales", ""]);
   });
 
   it("nlToSql sends no domains when the view is not narrowed", async () => {
-    await nlToSql("how many orders", "analyst", true, null);
+    await nlToSql("how many orders", "analyst", "api", null);
     expect(body()).not.toHaveProperty("domains");
   });
 

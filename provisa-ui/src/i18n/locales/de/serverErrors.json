@@ -140,6 +140,7 @@
       "row_level_filter_required": "Die Tabelle '{{table}}' wird zeilenweise repliziert, weil sie groß ist, und wird daher nicht vollständig gelesen: Fügen Sie einen Filter auf ihre Spalten hinzu oder verknüpfen Sie sie über ihren Schlüssel mit einer gefilterten Relation.",
       "schema_cache_not_ready": "Schema-Build-Cache noch nicht bereit",
       "sql_generation_failed": "Nach 3 Versuchen konnte kein gültiges SQL erzeugt werden: {{error}}",
+      "question_not_answered": "Nicht beantwortet: {{reason}}",
       "table_not_found": "Tabelle '{{table}}' nicht gefunden",
       "unknown_command_field": "Unbekanntes Befehlsfeld: '{{field}}'",
       "unknown_command": "Unbekannter Befehl '{{name}}'",

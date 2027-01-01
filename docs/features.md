@@ -329,7 +329,7 @@ Ask a question in plain language and Provisa starts an asynchronous job. It gene
 The model is shown only the schema the asking role may see. A generated query runs with that role's rights like any other query, and it can be saved.
 { #natural-language-query-role-scope }
 
-In strict mode, one chain turns the question into GraphQL, then SQL, then Cypher. Both generation paths produce a best-effort Cypher form beside the SQL, and grouped results can include related columns by dot-path.
+You choose what an answer's queries may use. **API**, the default, is what the API languages can express along approved relationships: one chain turns the question into GraphQL, then SQL, then Cypher, and nothing is added on top. **SQL / Cypher** is all of SQL and Cypher, still along approved relationships. **SQL / Cypher, any join** may also join tables that no approved relationship connects, and is offered only to a role that may bypass them. When a choice cannot answer a question, the answer says why and names the next choice that can.
 { #natural-language-query-strict-mode }
 
 ### REST, JSON:API and OpenAPI

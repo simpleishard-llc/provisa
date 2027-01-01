@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import sqlglot
 
+from provisa.agents.contract import SQL_CYPHER
 from provisa.compiler.context import build_context
 from provisa.compiler.parser import parse_query
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
@@ -338,7 +339,7 @@ async def _asked(monkeypatch, state: RoleState, sql: str) -> tuple[dict, list[st
             state,
             store,
             _Model(),
-            False,
+            SQL_CYPHER,
             deliver=None,
             languages=["sql"],
         )
@@ -347,7 +348,7 @@ async def _asked(monkeypatch, state: RoleState, sql: str) -> tuple[dict, list[st
 
 
 @pytest.mark.asyncio
-async def test_best_effort_sql_is_told_and_its_answer_says_what_it_left_out(monkeypatch):
+async def test_sql_is_told_and_its_answer_says_what_it_left_out(monkeypatch):
     how, sent = await _asked(monkeypatch, _state(), f"{_SOME} LIMIT 100")
     assert how["left_out"] == _REST
     assert EVERY_COLUMN["sql"] in sent[1] and _EVERY in sent[1]

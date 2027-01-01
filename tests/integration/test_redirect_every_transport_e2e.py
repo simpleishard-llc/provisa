@@ -87,7 +87,7 @@ def results_store():
 
 # NL generation needs a model. The test serves one of its own: an OpenAI-style chat-completions
 # endpoint, registered as the org's custom endpoint (REQ-1790) for the NL operations. The test's
-# role may not bypass the relationship guard, so its NL runs strict (REQ-603): the GraphQL prompt
+# question is asked by the API choice, the default (REQ-603): the GraphQL prompt
 # is answered with the GraphQL read, which compiles to the SQL branch's statement, run with the
 # delivery; every other prompt with that SQL.
 _NL_SQL = "SELECT id FROM sales.orders"
@@ -431,7 +431,7 @@ def _nl(boot) -> dict:
         time.sleep(1)
     branch = out["branches"]["sql"]
     assert out["state"] == "complete" and branch["error"] is None, out
-    # The branch reports the governed statement strict NL compiled from the GraphQL read: the
+    # The branch reports the governed statement the API choice compiled from the GraphQL read: the
     # table through its governed relation (REQ-039).
     read = sqlglot.parse_one(branch["query"], dialect="postgres")
     assert {(t.db, t.name) for t in read.find_all(exp.Table)} == {("sales", "orders")}, branch

@@ -11,6 +11,7 @@
 import type { Role, RoleAssignment, OrgMembership, DerivedRole } from "../types/auth";
 import type { ImportTextProposal } from "./importer";
 import type { ViewerRequest } from "../components/nativeParams";
+import type { QueryChoice } from "./queryChoices";
 import type { Paging, PagingKind } from "../types/admin";
 import { ORG_HEADER } from "../lib/authFetch";
 import { normalizeRole, type RawRole } from "../lib/roles";
@@ -2789,14 +2790,14 @@ function selectedDomainsBody(domains: ReadonlySet<string> | null): { domains?: s
 export async function nlToSql(
   question: string,
   role: string,
-  strict: boolean,
+  choice: QueryChoice,
   domains: ReadonlySet<string> | null,
 ): Promise<{ sql: string; cypher?: string; attempts: number; error?: string }> {
   try {
     const resp = await fetch(`${API_BASE_RAW}/data/nl-to-sql`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
-      body: JSON.stringify({ question, strict, ...selectedDomainsBody(domains) }),
+      body: JSON.stringify({ question, strict: choice, ...selectedDomainsBody(domains) }),
     });
     if (!resp.ok) {
       return { sql: "", attempts: 0, error: await refusal(resp, "nlToSql") };

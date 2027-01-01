@@ -319,7 +319,7 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
 async def execute_own_sql(
     tree: Any, role: str, app_state: Any, *, shown: str, deliver: "Delivery | None"
 ) -> dict:  # REQ-266, REQ-357
-    """Run ``tree``, a SQL statement Provisa wrote from a request it judged (strict NL's compiled
+    """Run ``tree``, a SQL statement Provisa wrote from a request it judged (the API choice's compiled
     GraphQL, REQ-603), as :func:`execute` runs the SQL branch's text: governed as ``role`` in the
     one pipeline, its rows the answer. It is governed as Provisa's own statement, so the names
     governance wrote into it (its governed relations' ``_provisa_source``) are not refused as a

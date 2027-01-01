@@ -66,7 +66,13 @@ def _chooses_strict(monkeypatch):
 
 SETTINGS: list[dict[str, Any]] = [
     {"name": "within", "type": "domains", "setter": "person"},
-    {"name": "strict", "type": "boolean", "default": True, "setter": "person"},
+    {
+        "name": "strict",
+        "type": "choice",
+        "options": ["api", "sql_cypher", "any_join"],
+        "default": "api",
+        "setter": "person",
+    },
     {
         "name": "languages",
         "type": "choices",
@@ -121,7 +127,13 @@ def _parts_of(held: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _setting(**changed: Any) -> dict[str, Any]:
-    setting = {"name": "strict", "type": "boolean", "default": True, "setter": "person"}
+    setting = {
+        "name": "strict",
+        "type": "choice",
+        "options": ["api", "sql_cypher", "any_join"],
+        "default": "api",
+        "setter": "person",
+    }
     return {"settings": [{**setting, **changed}], "layout": []}
 
 
@@ -140,12 +152,20 @@ def _contract(**changed: Any) -> dict[str, Any]:
         (_setting(type="colour"), "type"),
         (_setting(setter="anyone"), "setter"),
         (_setting(default=None), "'strict' needs a default"),
-        (_setting(default="yes"), "default of 'strict' takes true or false"),
-        (_setting(type="choice", default="a"), "'strict'.*needs its options"),
-        (_setting(options=["a"]), "'strict'.*takes no options"),
-        (_setting(type="choice", options=["a", "a"], default="a"), "each once"),
-        (_setting(type="choice", options=["a"], default="b"), "takes one of 'a'"),
-        (_setting(type="domains", default=["sales"]), "'strict' takes no default"),
+        (
+            _setting(name="loud", type="boolean", options=[], default="yes"),
+            "'loud' takes true or false",
+        ),
+        (_setting(name="loud", options=[], default="a"), "'loud'.*needs its options"),
+        (_setting(name="loud", type="boolean", default=True), "'loud'.*takes no options"),
+        (_setting(type="text", options=[], default="yes"), "is a choice"),
+        (_setting(options=["api", "anything"]), "anything|api, sql_cypher"),
+        (_setting(name="tone", options=["a", "a"], default="a"), "each once"),
+        (_setting(name="tone", options=["a"], default="b"), "takes one of 'a'"),
+        (
+            _setting(name="within", type="domains", options=[], default=["sales"]),
+            "'within' takes no default",
+        ),
         ({"settings": [SETTINGS[1]] * 2}, "setting strict is declared more than once"),
         # A setting the person may change is an argument of a call, beside the values asked for.
         (_setting(name="as_of"), "setting as_of has the name of a value"),
@@ -613,7 +633,7 @@ async def test_the_page_beside_the_form_is_the_page_once_saved_and_nothing_is_ke
 
 async def test_a_caller_is_told_what_a_call_takes_and_its_results_and_nothing_else(org):  # noqa: F811
     await _save("sales_steward", **PARTS)
-    await _set("u1", strict=False)
+    await _set("u1", strict="any_join")
     told = await _told()
     assert told.keys() == {"ask", "results"}
     assert told["results"] == [{**r, "description": ""} for r in CONTRACT["results"]]
@@ -623,7 +643,7 @@ async def test_a_caller_is_told_what_a_call_takes_and_its_results_and_nothing_el
         ("as_of", False, None),
         ("region", True, None),
         ("within", False, ["sales"]),
-        ("strict", False, False),
+        ("strict", False, "any_join"),
         ("languages", False, ["sql"]),
     ]
     # The agent names sales and finance; seller reaches sales alone.
@@ -668,7 +688,7 @@ async def test_the_page_is_whole_and_narrowed_to_the_person(org):  # noqa: F811
     assert (within["options"], within["default"], within["value"]) == (["sales"],) * 3
     assert {s["name"]: s["value"] for s in page["settings"]} == {
         "within": ["sales"],
-        "strict": True,
+        "strict": "api",
         "languages": ["sql"],
         "rows": 100,
     }
@@ -676,7 +696,7 @@ async def test_the_page_is_whole_and_narrowed_to_the_person(org):  # noqa: F811
 
 async def test_a_role_not_granted_it_reads_and_sets_nothing_of_it(org):  # noqa: F811
     await _save("sales_steward", **PARTS)
-    body = agents_admin.SettingValuesBody(values={"strict": False})
+    body = agents_admin.SettingValuesBody(values={"strict": "any_join"})
     for request, code in (
         (_request("outsider"), "agents.not_found"),
         (_request(PUBLIC_ROLE, public_visitor_id("acme")), "auth.required"),
@@ -708,16 +728,16 @@ async def _values(user: str) -> dict[str, Any]:
 async def test_a_persons_values_are_kept_for_them_alone(org):  # noqa: F811
     await _save("sales_steward", **PARTS)
     defaults = await _values("ann")
-    assert await _set("ann", strict=False, languages=["graphql"]) == {
+    assert await _set("ann", strict="any_join", languages=["graphql"]) == {
         **defaults,
-        "strict": False,
+        "strict": "any_join",
         "languages": ["graphql"],
     }
-    assert await _values("ann") == {**defaults, "strict": False, "languages": ["graphql"]}
+    assert await _values("ann") == {**defaults, "strict": "any_join", "languages": ["graphql"]}
     assert await _values("bob") == defaults
     # The values sent are all of them: one left out goes back to its default.
-    await _set("ann", strict=False)
-    assert await _values("ann") == {**defaults, "strict": False}
+    await _set("ann", strict="any_join")
+    assert await _values("ann") == {**defaults, "strict": "any_join"}
     held = await _held(org)
     assert _parts_of(held) == _stored()
 
@@ -727,7 +747,7 @@ async def test_a_persons_values_are_kept_for_them_alone(org):  # noqa: F811
     [
         ({"rows": 5}, "is set by whoever defines the agent"),
         ({"tone": "dry"}, "is not a setting of this agent"),
-        ({"strict": "no"}, "takes true or false"),
+        ({"strict": "no"}, "takes one of"),
         ({"languages": ["cypher"]}, "takes a list of options"),
         ({"within": ["finance"]}, "takes a list of the agent's domains"),
     ],
@@ -738,9 +758,9 @@ async def test_a_value_they_may_not_set_is_refused_and_none_is_saved(
     reason,
 ):
     await _save("sales_steward", **PARTS)
-    before = await _set("ann", strict=False)
+    before = await _set("ann", strict="any_join")
     with pytest.raises(ApiError) as refused:
-        await _set("ann", **{"strict": True, **values})
+        await _set("ann", **{"strict": "api", **values})
     assert (refused.value.status_code, refused.value.code) == (422, "agents.setting_refused")
     assert refused.value.params["setting"] == next(iter(values))
     assert reason in refused.value.params["reason"]
@@ -749,13 +769,13 @@ async def test_a_value_they_may_not_set_is_refused_and_none_is_saved(
 
 async def test_a_kept_value_the_agent_no_longer_takes_is_not_in_force(org):  # noqa: F811
     await _save("sales_steward", **PARTS)
-    await _set("ann", strict=False, languages=["graphql"])
+    await _set("ann", strict="any_join", languages=["graphql"])
     changed = copy.deepcopy(SETTINGS)
     changed[1]["setter"] = "definer"
     changed[2]["options"] = ["sql"]
     await _save("sales_steward", **{**PARTS, "settings": changed})
     values = await _values("ann")
-    assert (values["strict"], values["languages"]) == (True, ["sql"])
+    assert (values["strict"], values["languages"]) == ("api", ["sql"])
 
 
 async def test_a_kept_list_of_domains_is_what_of_it_they_are_still_offered(org):  # noqa: F811
@@ -772,22 +792,22 @@ async def test_two_saves_of_one_person_at_once_both_succeed(org):  # noqa: F811
 
     async def _second() -> None:
         async with org.acquire() as conn, conn.transaction():
-            await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": True})
+            await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": "api"})
 
     # A statement runs on its caller's thread, so the save that waits is on a thread of its own.
     with ThreadPoolExecutor(1) as pool:
         async with org.acquire() as conn, conn.transaction():
-            await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": False})
+            await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": "any_join"})
             later = pool.submit(asyncio.run, _second())
             with pytest.raises(TimeoutError):
                 later.result(0.5)  # it waits on the first, which has not committed
         later.result(30)
-    assert (await _values("ann"))["strict"] is True
+    assert (await _values("ann"))["strict"] == "api"
 
 
 async def test_deleting_the_agent_takes_the_values_kept_for_it(org):  # noqa: F811
     await _save("sales_steward", **PARTS)
-    await _set("ann", strict=False)
+    await _set("ann", strict="any_join")
     await agents_admin.delete_definition(_request("sales_steward"), "sales_desk")
     async with org.acquire() as conn:
         assert (await conn.execute_core(select(agent_setting_values))).fetchall() == []
@@ -826,13 +846,13 @@ async def test_a_deploy_carries_it_and_leaves_each_persons_values(control_plane,
     async with _store(control_plane, monkeypatch) as conn:
         await apply_config(parse_config_dict(_config()), conn)
         tree = await project(conn, definition.SCHEMA)
-        await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": False})
+        await agent_repo.keep_values(conn, "sales_desk", "ann", {"strict": "any_join"})
         # A person's values are not the model's.
         assert await project(conn, definition.SCHEMA) == tree
     target = control_plane.org()  # the same store: a deploy clears its agents and writes them again
     definition._serve_roles(monkeypatch)
     right = agents_admin.agent_change_right(bound_rights(_request("sales_steward")))
-    for strict in (False, True):  # deployed, then deployed again with the agent changed
+    for strict in ("any_join", "api"):  # deployed, then deployed again with the agent changed
         tree["agents/sales_desk.yaml"]["settings"][1]["default"] = strict
         await deploy_tree(
             target, "default", None, copy.deepcopy(tree), ref="test", agent_right=right
@@ -840,9 +860,9 @@ async def test_a_deploy_carries_it_and_leaves_each_persons_values(control_plane,
         async with target.acquire() as conn:
             held = await agent_repo.get(conn, "sales_desk")
             assert held is not None
-            assert held["settings"][1]["default"] is strict
+            assert held["settings"][1]["default"] == strict
             assert held["layout"] == _stored()["layout"]
-            assert await agent_repo.kept_values(conn, "sales_desk", "ann") == {"strict": False}
+            assert await agent_repo.kept_values(conn, "sales_desk", "ann") == {"strict": "any_join"}
 
 
 async def test_a_deploy_of_parts_that_do_not_hold_together_is_refused(control_plane, monkeypatch):

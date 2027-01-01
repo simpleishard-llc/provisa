@@ -1,0 +1,12 @@
+{
+  "queryChoice": {
+    "label": "回答に使えるもの",
+    "help": "回答に使えるもの",
+    "api": "API",
+    "sql_cypher": "SQL / Cypher",
+    "any_join": "SQL / Cypher、任意の結合",
+    "api_help": "API: API 言語で表現できるクエリを、承認済みのリレーションシップに沿って使います。それ以外は何も追加しません。",
+    "sql_cypher_help": "SQL / Cypher: SQL と Cypher のすべてを、承認済みのリレーションシップに沿って使います。",
+    "any_join_help": "SQL / Cypher、任意の結合: SQL と Cypher のすべてを使い、承認済みのリレーションシップがなくてもテーブルを結合できます。"
+  }
+}
