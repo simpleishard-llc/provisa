@@ -299,6 +299,13 @@ def test_a_view_whose_rows_a_masked_column_chooses_is_refused(definition):
         _read(definition, _narrow(gov, 1, "ssn", "masked"), views=views)
 
 
+def test_an_output_named_as_the_column_it_is_computed_from_is_read_as_computed_from_it():
+    read = _masked(
+        "SELECT id, upper(ssn) AS ssn, upper(name) AS name FROM fx.emp", "id", "ssn", "name"
+    )
+    assert read == {"id": '"v"."id"', "ssn": _MASKED, "name": '"v"."name"'}
+
+
 def test_a_column_transforms_outputs_are_masked_with_what_it_is_given():
     read = _masked("SELECT id, enrich(ssn || name) FROM fx.emp", "id", "score")
     assert read == {"id": '"v"."id"', "score": _MASKED}
@@ -367,6 +374,31 @@ def test_a_row_rule_no_filter_of_the_stored_rows_can_hold_is_refused(definition)
         _read(definition, _ruled(), stored=frozenset({rule_input("e", "region")}))
 
 
+_EVERY_READ = [
+    (
+        "SELECT p.id, w.s AS name FROM fx.emp AS p JOIN fx.w AS w ON w.id = p.id + 1",
+        {"fx.w": "SELECT id, name AS s FROM fx.emp"},
+    ),
+    (
+        "SELECT p.id, w.s AS name FROM fx.emp AS p JOIN fx.w AS w ON w.id = p.salary",
+        {"fx.w": "SELECT id, name AS s FROM fx.emp"},
+    ),
+    (
+        "SELECT p.id, m.score AS name "
+        "FROM pairup('fx.emp') AS m JOIN fx.emp AS p ON p.id <> m.emp_id",
+        {},
+    ),
+]
+
+
+@pytest.mark.parametrize("definition, views", _EVERY_READ)
+def test_a_row_rule_is_held_over_every_read_of_its_table(definition, views):
+    kept = frozenset({rule_input("p", "region")})
+    with pytest.raises(PermissionError, match="V003.*'fx.emp'") as refused:
+        _read(definition, _ruled(), views=views, stored=kept)
+    assert "no one output" not in str(refused.value)
+
+
 # --- the views it reads ------------------------------------------------------------------------
 
 
@@ -429,11 +461,11 @@ def test_any_other_form_is_refused_whatever_narrows_the_role(definition, by, his
 @pytest.mark.parametrize(
     "definition",
     [
-        "SELECT d.id, u.x FROM fx.dept AS d CROSS JOIN unnest(reveal()) AS u(x)",
+        "SELECT d.id, u.x FROM fx.dept AS d CROSS JOIN unnest(lookup()) AS u(x)",
         "SELECT d.id, u.x FROM fx.dept AS d CROSS JOIN unnest(ARRAY[d.label]) AS u(x)",
         "SELECT d.id, g AS x FROM fx.dept AS d CROSS JOIN generate_series(1, 2) AS g",
-        "SELECT d.id, (d).leak AS x FROM fx.dept AS d",
-        "SELECT d.id, reveal(d.id) AS x FROM fx.dept AS d",
+        "SELECT d.id, (d).other AS x FROM fx.dept AS d",
+        "SELECT d.id, lookup(d.id) AS x FROM fx.dept AS d",
         "SELECT d.id, fx.upper(d.label) AS x FROM fx.dept AS d",
         "SELECT d.id, d.label OPERATOR(fx.||) 'a' AS x FROM fx.dept AS d",
         "SELECT d.id, d.label::fx.t AS x FROM fx.dept AS d",
@@ -462,7 +494,7 @@ def test_a_listed_call_is_one_of_one_row_whatever_it_is_given():
 
 
 def test_a_table_a_role_is_served_nothing_of_does_not_narrow_it():
-    unknown = "SELECT d.id, reveal(d.id) AS x FROM fx.dept AS d"
+    unknown = "SELECT d.id, lookup(d.id) AS x FROM fx.dept AS d"
     gov = _gov("emp", ["id", "x"])
     gov.visible_columns[1] = frozenset()
     assert _clear(_read(unknown, gov)) == {"id", "x"}
@@ -503,6 +535,31 @@ def test_only_the_key_of_the_command_given_the_keyed_table_is_read_as_a_key(defi
     gov = _narrow(_gov("emp", ["emp_id", "score"]), 1, "ssn", "masked")
     read = _items(_read(definition, gov, relationships=_KEYED))
     assert read == {"emp_id": emp_id, "score": _MASKED}
+
+
+def test_a_key_of_one_command_is_no_key_of_another():
+    definition = (
+        "SELECT b.emp_id, b.score FROM pairup('fx.emp') AS a "
+        "JOIN pairup('fx.dept') AS b ON a.emp_id <> b.emp_id"
+    )
+    gov = _narrow(_gov("emp", ["emp_id", "score"]), 3, "label", "masked")
+    read = _items(_read(definition, gov, relationships=_KEYED))
+    assert read == {"emp_id": _MASKED, "score": _MASKED}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "SELECT id, name AS s FROM fx.emp WHERE ssn = 'S1'",
+        "SELECT d.id, d.label AS s FROM fx.dept AS d JOIN fx.emp AS e ON e.ssn = d.label",
+        "SELECT id, max(name) AS s FROM fx.emp GROUP BY id, ssn",
+        "SELECT id, name AS s FROM fx.emp ORDER BY ssn LIMIT 1",
+    ],
+)
+def test_a_commands_outputs_are_masked_where_the_view_it_is_given_reads_a_masked_column(body):
+    definition = "SELECT m.emp_id, m.score FROM pairup('fx.w') AS m"
+    read = _masked(definition, "emp_id", "score", views={"fx.w": body})
+    assert read == {"emp_id": _MASKED, "score": _MASKED}
 
 
 # --- the definition as it is written -----------------------------------------------------------

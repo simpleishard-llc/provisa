@@ -573,7 +573,7 @@ class _Lineage:
 
     # --- what is read ---
 
-    def of_definition(self, definition: str) -> _Relation:
+    def of_definition(self, definition: str | exp.Expr) -> _Relation:
         """The columns of ``definition``. A column or a star no case here read, wherever it stands,
         is of every column it could mean (:meth:`_may_mean`): a form not known tells more, never
         less. An item of it that says no name, which one read from its stored rows has none of
@@ -1482,7 +1482,7 @@ def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | Non
 
 
 def output_lineage(
-    definition: str,
+    definition: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     table_map: Mapping[str, int],
     columns_of: Callable[[int], Mapping[str, str]],
     column_read: Callable[[int, exp.Column], str],
@@ -2709,7 +2709,7 @@ def _tested_by(
                 [exp.alias_(c.copy(), f"tested_{i}", quoted=True) for i, c in enumerate(columns)],
             )
             found = output_lineage(
-                read.sql(dialect="postgres", normalize_functions=False),
+                read,
                 *read_by[1:],
                 given=given,
                 expands=expands,

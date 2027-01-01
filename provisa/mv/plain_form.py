@@ -571,7 +571,7 @@ def _one_meaning(select: exp.Select, reading: Reading) -> set[str]:
             raise _NotPlain(f"reads two relations by the name {relation.alias_or_name!r}")
         relations[alias] = relation
     items = select.expressions
-    aliased = {_key(i.alias): i.this for i in items if isinstance(i, exp.Alias)}
+    aliased = {_key(i.alias): i for i in items if isinstance(i, exp.Alias)}
     for part in [*items, *conditions(select)]:
         for column in part.find_all(exp.Column):
             if column.table:
@@ -580,9 +580,10 @@ def _one_meaning(select: exp.Select, reading: Reading) -> set[str]:
                 named = list(relations.values())
             if sum(_columns_named(relation, column, reading) for relation in named) != 1:
                 raise _NotPlain(f"reads {_said(column)}, which is no one column of what it reads")
-            value = aliased.get(_key(column.name))
-            # Some engines read an output's alias before a table's column.
-            if not column.table and value is not None:
+            output = aliased.get(_key(column.name))
+            # Some engines read an output's alias before a table's column, but not in that output.
+            if not column.table and output is not None and output is not part:
+                value = output.this
                 if not isinstance(value, exp.Column) or _key(value.name) != _key(column.name):
                     raise _NotPlain(f"reads {column.name!r}, a column and an output's alias")
     given: set[str] = set()

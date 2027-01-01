@@ -238,7 +238,7 @@ class _View:
         (tree,) = got
         return run.store(tree)
 
-    async def read(self, run, stored, said="SELECT v.a FROM s.said v", **rights):
+    async def read(self, run, stored, said="SELECT v.a FROM s.said v", *, as_plain=True, **rights):
         self.state(**rights)
 
         async def kept(_mv, _state):
@@ -254,6 +254,8 @@ class _View:
             try:
                 answered = await read()
             except plain_form.ViewNotPlain:
+                if not as_plain:
+                    raise
                 answered = None
             # What each output of a definition is computed from is told whatever its form, for the
             # builds that ask it too (source_rules): a form a narrowed reader is refused
@@ -537,8 +539,8 @@ async def test_a_history_that_calls_no_function_of_postgresqls_is_refused_a_mask
     run = engine(view.columns)
     stored = await view.build(run)
     assert "raw-title" in str(await view.read(run, stored))
-    with pytest.raises(PermissionError, match="V003.*said.*cannot be told"):
-        await view.read(run, stored, masked=("title",))
+    with pytest.raises(PermissionError, match="V003.*said.*none of the functions listed"):
+        await view.read(run, stored, masked=("title",), as_plain=False)
 
 
 async def _derives_from_title(engine, monkeypatch, model, definition, **view_of):
