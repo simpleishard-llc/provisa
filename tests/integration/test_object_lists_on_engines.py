@@ -25,6 +25,7 @@ import pytest
 from provisa.executor.result import QueryResult
 from provisa.transpiler.transpile import transpile, transpile_to_trino
 from tests.unit import test_object_lists_in_cypher as in_cypher
+from tests.unit.test_nl_object_column_every_language import _ROLE
 from tests.unit.test_object_column_types import _VALUES, _listed_statement, _nodes, names
 
 pytestmark = [pytest.mark.integration]
@@ -83,10 +84,22 @@ def test_on_trino(trino_conn, held, read):
 # -- the Cypher generated from a GraphQL read ---------------------------------------------------------
 
 
-def _cypher_statement(place: str) -> tuple:
-    """The SQL of the Cypher generated from a read at ``place``, its tables this session's, and the
-    answer's variables."""
-    found = in_cypher.surface()
+#: Each value with what a role reads of it: the role that is hidden fields and, of a value with no
+#: field to select, the one served every field too.
+_CYPHER_VALUES = [
+    *(pytest.param(_ROLE, *value.values, id=str(value.id)) for value in in_cypher.VALUES),
+    *(
+        pytest.param(role, value.values[0], value.values[at], id=f"{value.id}, {role}")
+        for value in in_cypher.NEITHER
+        for at, role in ((1, in_cypher.WHOLE), (2, _ROLE))
+    ),
+]
+
+
+def _cypher_statement(place: str, role: str) -> tuple:
+    """The SQL of the Cypher generated from ``role``'s read at ``place``, its tables this session's,
+    and the answer's variables."""
+    found = in_cypher.surface(role)
     sql, variables = in_cypher.cypher_sql(
         found, in_cypher.generated_cypher(found, in_cypher.READS[place])
     )
@@ -99,11 +112,11 @@ def _literal(held: object) -> str:
     return "NULL" if text is None else f"'{text}'"
 
 
-@pytest.mark.parametrize("held,read", in_cypher.VALUES)
+@pytest.mark.parametrize("role,held,read", _CYPHER_VALUES)
 @pytest.mark.parametrize("place", in_cypher.READS)
 @pytest.mark.parametrize("column_type", ["jsonb", "json"])
-def test_the_generated_cypher_on_postgresql(docker_postgres, place, held, read, column_type):
-    sql, variables = _cypher_statement(place)
+def test_the_generated_cypher_on_postgresql(docker_postgres, place, role, held, read, column_type):
+    sql, variables = _cypher_statement(place, role)
     con = psycopg2.connect(
         host=docker_postgres["host"],
         port=docker_postgres["port"],
@@ -129,10 +142,10 @@ def test_the_generated_cypher_on_postgresql(docker_postgres, place, held, read, 
 
 
 @pytest.mark.requires_trino
-@pytest.mark.parametrize("held,read", in_cypher.VALUES)
+@pytest.mark.parametrize("role,held,read", _CYPHER_VALUES)
 @pytest.mark.parametrize("place", in_cypher.READS)
-def test_the_generated_cypher_on_trino(trino_conn, place, held, read):
-    sql, variables = _cypher_statement(place)
+def test_the_generated_cypher_on_trino(trino_conn, place, role, held, read):
+    sql, variables = _cypher_statement(place, role)
     value = "CAST(NULL AS JSON)" if held is None else f"JSON_PARSE({_literal(held)})"
     written = transpile_to_trino(sql, generated=True)
     assert not written.upper().startswith("WITH")

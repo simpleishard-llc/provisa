@@ -322,7 +322,6 @@ def _nodes_column(
                 if served is not None and served.whole
                 else None,
             )
-            built.text.add(key)
             built.checked = True
             pairs.append(key_value(key, inside))
         else:

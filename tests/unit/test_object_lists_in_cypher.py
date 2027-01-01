@@ -93,6 +93,18 @@ VALUES = [
     pytest.param("null", None, id="a JSON null"),
     pytest.param(None, None, id="no value"),
 ]
+#: A value with no field to select, as a role served every field reads it and as one that is not does:
+#: text there may hold a hidden field.
+NEITHER = [
+    pytest.param(5, 5, None, id="a number"),
+    pytest.param("call in", "call in", None, id="a text"),
+    pytest.param([5, _ITEM, None], [5, _ITEM_READ, None], [None, _ITEM_READ, None], id="an item"),
+    pytest.param(
+        {**_ITEM, "addr": 5}, {**_ITEM_READ, "addr": 5}, {**_ITEM_READ, "addr": None}, id="a field"
+    ),
+]
+#: The role served every field of the column.
+WHOLE = "hr"
 
 
 def said(held: object) -> str | None:
@@ -185,11 +197,41 @@ def test_the_generated_cypher_answers_the_selected_fields_of_each_item(place, he
     assert contact_of(*_on_duckdb(sql, held), variables) == read
 
 
+@pytest.mark.parametrize("held,whole,read", NEITHER)
+@pytest.mark.parametrize("place", READS)
+def test_a_value_with_no_fields_is_itself_for_a_role_served_every_field(place, held, whole, read):
+    from provisa.executor.json_encoders import graphql_field, result_batches
+    from provisa.executor.result import QueryResult
+
+    for role, expected in ((WHOLE, whole), (_ROLE, read)):
+        found = surface(role)
+        sql, variables = cypher_sql(found, generated_cypher(found, READS[place]))
+        assert contact_of(*_on_duckdb(sql, held), variables) == expected
+        if place == "a group's nodes":
+            document = parse_query(found.schema, READS[place], {}, ctx=found.context)
+            (compiled,) = compile_query(document, found.context, {})
+            columns, row = _on_duckdb(compiled.sql, held)
+            (group,) = json.loads(
+                graphql_field(result_batches(QueryResult([row], columns)), compiled.columns).body
+            )
+            assert group["nodes"][0]["contact"] == expected
+
+
 @pytest.mark.parametrize("held,read", VALUES)
 def test_the_generated_cypher_answers_each_item_on_clickhouse(held, read):
+    assert _on_clickhouse(surface(), held) == read
+
+
+@pytest.mark.parametrize("held,whole,read", NEITHER)
+def test_a_value_with_no_fields_on_clickhouse(held, whole, read):
+    assert _on_clickhouse(surface(WHOLE), held) == whole
+    assert _on_clickhouse(surface(), held) == read
+
+
+def _on_clickhouse(found: SimpleNamespace, held: object) -> Any:
+    """The contact the rows' generated Cypher answers of ``held`` on ClickHouse."""
     from chdb import session
 
-    found = surface()
     sql, variables = cypher_sql(found, generated_cypher(found, READS["rows"]))
     text = said(held)
     value = "NULL" if text is None else exp.Literal.string(text).sql("clickhouse")
@@ -209,7 +251,7 @@ def test_the_generated_cypher_answers_each_item_on_clickhouse(held, read):
     finally:
         server.close()
     (row,) = answer["data"]
-    assert contact_of([c["name"] for c in answer["meta"]], tuple(row), variables) == read
+    return contact_of([c["name"] for c in answer["meta"]], tuple(row), variables)
 
 
 @pytest.mark.parametrize("place", ["a relationship", "a group's nodes"])

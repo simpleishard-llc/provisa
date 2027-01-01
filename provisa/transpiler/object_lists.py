@@ -9,13 +9,15 @@
 # permission from the copyright holder.
 
 """An object column that may hold a list of objects, inside the JSON a statement builds: the
-selected fields of each item where the value is a list, of the value itself where it is an object,
-and null where it is neither. An object inside an object is read alike.
+selected fields of each item where the value is a list, of the value itself where it is an object.
+One that is neither has no field to select: it is answered as it is where the role is served every
+field, and is null where it is not, as it may be text that holds a hidden one. An object inside an
+object, and an item, are read alike.
 
 A remote GraphQL, gRPC or OpenAPI source registers a list of objects and an object alike, a JSON
 column with declared fields, so which of the two a value is is read from the value. The compiler
 marks the column (``object_or_items``); where the routed dialect is known the marker becomes that
-engine's own CASE of the two (``resolve_object_lists``). An item that is no object is null. A field
+engine's own CASE of the two (``resolve_object_lists``). A field
 is the JSON the value holds, a number or a boolean as one, as the whole value would answer it.
 
 A dialect with no form in ``_LISTED`` cannot say what a list's fields are, and reading one as an
@@ -39,25 +41,26 @@ MARKER = "provisa_object_items"
 Fields = list[tuple[str, str, "Fields | None"]]
 
 #: Each dialect's form, ``__v`` the value, ``__object`` the object of its fields and ``__item`` the
-#: object of the item ``@item``, a name each depth has its own of.
+#: object of the item ``@item``, a name each depth has its own of. ``@neither`` is the branch of a
+#: value that is neither (``_NEITHER``) and ``@other`` that of such an item, where there is one.
 _TRINO = (
     "CASE WHEN json_format(json_extract(__v, '$')) LIKE '[%' THEN json_format(CAST(transform("
     "CAST(json_extract(__v, '$') AS ARRAY(JSON)), "
-    "@item -> CASE WHEN json_format(@item) LIKE '{%' THEN json_parse(__item) END) AS JSON)) "
-    "WHEN json_format(json_extract(__v, '$')) LIKE '{%' THEN __object END"
+    "@item -> CASE WHEN json_format(@item) LIKE '{%' THEN json_parse(__item) @other END) "
+    "AS JSON)) WHEN json_format(json_extract(__v, '$')) LIKE '{%' THEN __object @neither END"
 )
 _LISTED = {
     "postgres": (
         "CASE WHEN json_typeof(CAST(__v AS JSON)) = 'array' THEN COALESCE((SELECT json_agg("
-        "CASE WHEN json_typeof(@item) = 'object' THEN __item END) "
+        "CASE WHEN json_typeof(@item) = 'object' THEN __item @other END) "
         "FROM json_array_elements(CAST(__v AS JSON)) AS @items(@item)), CAST('[]' AS JSON)) "
-        "WHEN json_typeof(CAST(__v AS JSON)) = 'object' THEN __object END"
+        "WHEN json_typeof(CAST(__v AS JSON)) = 'object' THEN __object @neither END"
     ),
     "duckdb": (
         "CASE WHEN json_type(CAST(__v AS JSON)) = 'ARRAY' THEN to_json(list_transform("
         "CAST(CAST(__v AS JSON) AS JSON[]), "
-        "@item -> CASE WHEN json_type(@item) = 'OBJECT' THEN __item END)) "
-        "WHEN json_type(CAST(__v AS JSON)) = 'OBJECT' THEN __object END"
+        "@item -> CASE WHEN json_type(@item) = 'OBJECT' THEN __item @other END)) "
+        "WHEN json_type(CAST(__v AS JSON)) = 'OBJECT' THEN __object @neither END"
     ),
     # Its JSON is text too, as json_format writes it.
     "trino": _TRINO,
@@ -66,12 +69,24 @@ _LISTED = {
     # Its JSON is text: FORMAT JSON tells clickhouse_json the text is JSON the statement built.
     "clickhouse": (
         "CASE WHEN JSONType(ifNull(__v, '')) = 'Array' THEN __listed "
-        "WHEN JSONType(ifNull(__v, '')) = 'Object' THEN __object END"
+        "WHEN JSONType(ifNull(__v, '')) = 'Object' THEN __object @neither END"
     ),
+}
+_TRINO_NEITHER = (
+    "WHEN json_format(json_extract(__v, '$')) <> 'null' THEN json_format(json_extract(__v, '$'))"
+)
+#: A value that is neither list nor object as the form answers it; a JSON null is null.
+_NEITHER = {
+    "postgres": "WHEN json_typeof(CAST(__v AS JSON)) <> 'null' THEN CAST(__v AS JSON)",
+    "duckdb": "WHEN json_type(CAST(__v AS JSON)) <> 'NULL' THEN CAST(__v AS JSON)",
+    "trino": _TRINO_NEITHER,
+    "presto": _TRINO_NEITHER,
+    "athena": _TRINO_NEITHER,
+    "clickhouse": "WHEN JSONType(ifNull(__v, '')) <> 'Null' THEN __self",
 }
 _CLICKHOUSE_LIST = (
     "concat('[', arrayStringConcat(arrayMap(@item -> if(JSONType(@item) = 'Object', "
-    "__item, 'null'), JSONExtractArrayRaw(ifNull(__v, ''))), ','), ']')"
+    "__item, @other), JSONExtractArrayRaw(ifNull(__v, ''))), ','), ']')"
 )
 
 
@@ -135,33 +150,43 @@ def _resolved(node: exp.Expr, dialect: str) -> exp.Expr:
         return _resolved(node.this, dialect)
     if isinstance(node, exp.Cast) and dialect in _WRITES_TEXT and _marked(node.this):
         return exp.ParseJSON(this=_resolved(node.this, dialect))
+    if isinstance(node, exp.JSONKeyValue) and dialect in _WRITES_TEXT and _marked(node.expression):
+        node.set("expression", exp.FormatJson(this=_resolved(node.expression, dialect)))
+        return node
     if not _marked(node):
         return node
     column, said, *whole = node.expressions
     name, fields = json.loads(said.name)
     if dialect in _LISTED:
-        return _read(column, fields, dialect, 0)
+        return _read(column, fields, dialect, 0, bool(whole))
     if whole:
         return whole[0]
     raise ObjectListRefused(name, dialect)
 
 
-def _read(value: exp.Expr, fields: Fields, dialect: str, depth: int) -> exp.Expr:
-    """``value``, ``depth`` objects inside the column, read by ``fields``."""
+def _read(value: exp.Expr, fields: Fields, dialect: str, depth: int, whole: bool) -> exp.Expr:
+    """``value``, ``depth`` objects inside the column, read by ``fields``. ``whole``: the role is
+    served every field of the column."""
     # PostgreSQL's JSON_OBJECT is jsonb where a member is, and a CASE of json and jsonb is refused.
     held = exp.cast(value.copy(), "JSON") if dialect == "postgres" else value
     name = f"_item{depth}"
-    alone = _object(held, fields, dialect, depth)
-    item = _object(exp.column(name), fields, dialect, depth)
-    form = _LISTED[dialect].replace("@item", name)
+    nodes = {"v": value, "object": _object(held, fields, dialect, depth, whole)}
+    item = _object(exp.column(name), fields, dialect, depth, whole)
+    form = _LISTED[dialect].replace("@neither", _NEITHER[dialect] if whole else "")
     if dialect != "clickhouse":
-        return fill(form, v=value, object=alone, item=item, dialect=dialect)
-    listing = _CLICKHOUSE_LIST.replace("@item", name)
-    listed = exp.FormatJson(this=fill(listing, v=value, item=item, dialect=dialect))
-    return fill(form, v=value, listed=listed, object=alone, dialect=dialect)
+        form = form.replace("@other", "ELSE @item" if whole else "").replace("@item", name)
+        return fill(form, item=item, dialect=dialect, **nodes)
+    listing = _CLICKHOUSE_LIST.replace("@other", "@item" if whole else "'null'")
+    listed = fill(listing.replace("@item", name), v=value, item=item, dialect=dialect)
+    nodes["listed"] = exp.FormatJson(this=listed)
+    if whole:
+        nodes["self"] = exp.FormatJson(this=value.copy())
+    return fill(form, dialect=dialect, **nodes)
 
 
-def _object(base: exp.Expr, fields: Fields, dialect: str, depth: int) -> exp.JSONObject:
+def _object(
+    base: exp.Expr, fields: Fields, dialect: str, depth: int, whole: bool
+) -> exp.JSONObject:
     """The object of ``fields`` read inside the JSON object ``base``, each the JSON it is."""
     from provisa.compiler.sql_nodes import json_key, json_object, key_value
 
@@ -171,7 +196,7 @@ def _object(base: exp.Expr, fields: Fields, dialect: str, depth: int) -> exp.JSO
         read = (
             member_marker(value, JSON_VALUE)
             if inside is None
-            else _read(value, inside, dialect, depth + 1)
+            else _read(value, inside, dialect, depth + 1, whole)
         )
         if inside is not None and dialect in _WRITES_TEXT:
             read = exp.FormatJson(this=read)
