@@ -41,6 +41,7 @@ from tests.unit.test_bolt_answer import postgres as postgres  # noqa: PLC0414 --
 from tests.unit.test_bolt_kept_reads import (
     _MANY,
     _ONE,
+    _counts,
     _keep,
     _made_kept,
     _reads_wait,
@@ -109,6 +110,20 @@ def _comes(boot: WorkerBoot, holds: Callable[[], bool], within: float = 60) -> N
             told = "\n\n".join(f"{count} connections:\n{at}" for at, count in where)
             raise AssertionError(f"not within {within:g} s; the server's are at\n{told}")
         time.sleep(0.05)
+
+
+def _all_kept(boot: WorkerBoot, more_than: int, within: float = 60) -> None:
+    """Wait until more than ``more_than`` RUNs in a row were answered from a kept read and none by
+    Python, however few a second the machine answers. A write of anyone's access has every open
+    session sign in again, and Python answers each one's next RUN (REQ-2404): the people a test
+    makes are such writes, and a worker reads of them up to a second later."""
+    in_a_row, seen = 0, []
+    deadline = time.monotonic() + within
+    while in_a_row <= more_than:
+        assert time.monotonic() < deadline, (more_than, seen[-20:], _state(boot)["why"])
+        time.sleep(0.1)
+        seen.append(_counts(boot, True))
+        in_a_row = 0 if "pythons" in seen[-1] else in_a_row + seen[-1].get("kept", 0)
 
 
 def _faults(boot: WorkerBoot) -> str:
@@ -224,9 +239,8 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
         assert half_read.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
         assert len(half_read.said(msg.PULL, {"n": 10})) == 11
         _keep(loaded, True)
-        time.sleep(0.5)
         # The load is on the kept read when the access goes.
-        assert _keep(loaded, True) > len(everyone), _state(loaded)["why"]
+        _all_kept(loaded, len(everyone))
 
         _write(loaded, gone.format(leaver))
         saved = time.monotonic()
@@ -240,8 +254,15 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
                 assert "the server closed the connection" in str(closed)  # noqa: PT017
         then = [reader.answered for reader in readers[stayer]]
         _keep(loaded, True)
-        time.sleep(1)
-        assert _keep(loaded, False) > 0  # a colleague's reads are the kept one's still
+        _all_kept(loaded, len(then))  # a colleague's reads are the kept one's still
+        _comes(
+            loaded,
+            lambda: all(
+                reader.answered > before or reader.refused
+                for reader, before in zip(readers[stayer], then, strict=True)
+            ),
+        )
+        _keep(loaded, False)
     late = [reader.last_asked - saved for reader in readers[leaver]]
     assert max(late) < 5, sorted(late)
     assert [reader.refused for reader in readers[stayer]] == [None] * len(then)

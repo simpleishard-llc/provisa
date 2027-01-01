@@ -3206,6 +3206,8 @@
   "nl/entitiesPage.json::entitiesPage.goldenDomainHint": "It owns and governs the materialized view.",
   "nl/entitiesPage.json::entitiesPage.goldenEvery": "every {{seconds}} s",
   "nl/entitiesPage.json::entitiesPage.goldenHelp": "A domain adopts this entity's records as golden records by materializing them as a view it owns. Star schemas, products and reports use that view.",
+  "nl/entitiesPage.json::entitiesPage.goldenKept": "Column {{column}} is empty: the entity no longer has it. It is kept because it is used by {{users}}",
+  "nl/entitiesPage.json::entitiesPage.goldenKeptOthers": "objects you cannot see ({{count}})",
   "nl/entitiesPage.json::entitiesPage.goldenName": "View name",
   "nl/entitiesPage.json::entitiesPage.goldenNameHint": "Letters, digits and underscores.",
   "nl/entitiesPage.json::entitiesPage.goldenNone": "No domain has adopted these records.",
