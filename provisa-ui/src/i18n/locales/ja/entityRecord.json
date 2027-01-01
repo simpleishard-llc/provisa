@@ -24,13 +24,17 @@
     "key": "キー",
     "keyUnavailable": "キーは表示できません",
     "matchedBy": "一致の根拠",
-    "rung": {
-      "locator": "行ロケーター",
+    "rule": {
+      "identity_relationship": "同一性リレーションシップ",
       "identifier": "識別子",
       "key": "権威キー",
       "name": "名前の一致",
-      "probabilistic": "確率的一致"
+      "alias": "別名の一致",
+      "surrogate": "サロゲートキー"
     },
+    "heldIn": "「{{value}}」、列",
+    "equalTo": "「{{value}}」と一致、列",
+    "equalsMore": "他 {{n}} 件",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}、スコア {{score}}",
     "stewardsAlias": "「{{alias}}」はスチュワードが定めた「{{canonical}}」の別名です",
