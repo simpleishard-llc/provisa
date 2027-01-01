@@ -36,7 +36,7 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import compile_query
 from provisa.transpiler.transpile import transpile
 from tests.role_state import RoleState
-from tests.unit.test_sql_to_api import joined, store  # noqa: F401 -- fixtures
+from tests.unit.test_sql_to_api import _snake_case, joined, store  # noqa: F401 -- fixtures
 
 ROLE = "admin"
 
@@ -108,7 +108,7 @@ QUERIES: dict[str, tuple[str, dict]] = {
         {"name": "Tom", "n": 2, "o": 1},
     ),
     "variable_where": (
-        "query Q($w: PetsWhereInput) { pets(where: $w) { id } }",
+        "query Q($w: PetsWhere) { pets(where: $w) { id } }",
         {"w": {"_or": [{"id": {"eq": 1}}, {"id": {"eq": 4}}]}},
     ),
     "variable_default": ("query Q($n: Int = 2) { pets(limit: $n) { id } }", {}),
@@ -130,8 +130,8 @@ QUERIES: dict[str, tuple[str, dict]] = {
         "{ pets_aggregate(where: {id: {gt: 1}}) { aggregate { count min { name } } } }",
         {},
     ),
-    "aggregate_filtered_by_a_related_row": (
-        '{ pets_aggregate(where: {parent: {name: {eq: "Rex"}}}) { aggregate { count } } }',
+    "aggregate_filtered_by_either": (
+        '{ pets_aggregate(where: {_or: [{name: {eq: "Rex"}}, {id: {gt: 3}}]}) { aggregate { count } } }',
         {},
     ),
     "group_by": (

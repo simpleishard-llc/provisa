@@ -24,6 +24,7 @@ from provisa.executor.result import QueryResult
 
 import json
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -317,6 +318,66 @@ async def test_params_that_are_not_a_json_object_are_refused(surface, kind):
     resp = await _get(surface, kind, "orders", {"params": "region=EU"})
     assert resp.status_code == 400
     assert "params" in resp.text
+
+
+#: The parameter a whole condition is given in (REQ-062, REQ-1929).
+_WHERE = {"rest": "where", "jsonapi": "filter"}
+
+
+@pytest.mark.parametrize("kind", list(_SURFACES))
+async def test_a_whole_condition_is_read_as_graphql_reads_it(surface, kind):
+    where = {"_or": [{"customer": {"eq": "acme"}}, {"total": {"gt": 12.5}}]}
+    query = {"params": json.dumps({"region": "EU"}), _WHERE[kind]: json.dumps(where)}
+    resp = await _get(surface, kind, "orders", query)
+    assert resp.status_code == 200, resp.text
+    (sql, params) = surface.pipeline.statements[0]
+    assert " OR " in sql
+    assert params[:2] == ["acme", 12.5]
+
+
+@pytest.mark.parametrize("given", ["{", "[]", '{"colour": {"eq": "red"}}'])
+@pytest.mark.parametrize("kind", list(_SURFACES))
+async def test_a_condition_that_is_none_is_refused(surface, kind, given):
+    query = {"params": json.dumps({"region": "EU"}), _WHERE[kind]: given}
+    resp = await _get(surface, kind, "orders", query)
+    assert resp.status_code == 400, resp.text
+    assert not surface.pipeline.statements
+
+
+@pytest.mark.parametrize("given", ["{", "[]", '{"lines": {"limit": 1}}', '{"": {"colour": 1}}'])
+@pytest.mark.parametrize("kind", list(_SURFACES))
+async def test_arguments_of_a_field_not_read_are_refused(surface, kind, given):
+    query = {"params": json.dumps({"region": "EU"}), "fieldArgs": given}
+    resp = await _get(surface, kind, "orders", query)
+    assert resp.status_code == 400, resp.text
+    assert not surface.pipeline.statements
+
+
+async def test_a_page_offset_is_where_the_page_starts_and_its_links_keep_it(surface):
+    query = {
+        "params": json.dumps({"region": "EU"}),
+        "page[size]": "2",
+        "page[offset]": "3",
+        "filter": '{"total": {"gt": 1}}',
+    }
+    resp = await _get(surface, "jsonapi", "orders", query)
+    assert resp.status_code == 200, resp.text
+    (sql, params) = surface.pipeline.statements[0]
+    assert "OFFSET" in sql and 3 in params
+    sent = parse_qs(urlsplit(resp.json()["links"]["self"]).query)
+    assert sent["page[offset]"] == ["3"]
+    assert sent["filter"] == [query["filter"]]
+
+
+async def test_the_rest_filter_and_where_are_not_given_together(surface):
+    query = {
+        "params": json.dumps({"region": "EU"}),
+        "where": '{"total": {"gt": 1}}',
+        **_filter("rest", "customer", "acme"),
+    }
+    resp = await _get(surface, "rest", "orders", query)
+    assert resp.status_code == 400
+    assert "where" in resp.text
 
 
 def test_the_rest_spec_offers_a_tables_parameters_as_params():

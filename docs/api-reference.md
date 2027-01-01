@@ -369,7 +369,9 @@ Auto-generated plain REST endpoint for every registered table. The query string 
 - `offset`: skip rows (≥ 0)
 - `fields`: comma-separated field names as the GraphQL schema spells them, camelCase under the default naming convention, e.g. `?fields=orderId,amount` (defaults to all scalar fields). `filter` and `orderBy` field names follow the same spelling. JSON:API takes the physical column name instead (`fields[orders]=order_id`).
 - `filter`: JSON array of `{"field", "comparator", "value"}` filter objects. A value is read as its column's type, so `"100"` on a number column compares as 100; a value its column's type cannot hold returns `400`.
-- `orderBy`: JSON array of `{"field", "direction"}` sort objects
+- `where`: a whole condition as one JSON object, shaped as the GraphQL `where` argument: `_and`, `_or`, `_not`, every operator, and a relationship's own condition, e.g. `?where={"_or":[{"region":{"eq":"EU"}},{"customer":{"name":{"like":"A%"}}}]}`. Names follow the GraphQL spelling. A request gives `filter` or `where`; both together return `400`.
+- `orderBy`: JSON array of `{"field", "direction"}` sort objects. `direction` is one of the six values of the [`orderBy` format](#orderby-argument-format). `field` may be a dot-path through a to-one relationship (`customer.name`); with `groupBy` it may be `aggregate.count` or `aggregate.<function>.<field>`.
+- `fieldArgs`: the arguments of the fields read, as one JSON object keyed by the field's dot-path, e.g. `?fields=id,lines.sku&fieldArgs={"lines":{"order_by":[{"sku":"asc"}],"limit":2}}`. The key `""` is the table itself and takes the arguments with no parameter of their own, such as `distinct_on` or `having`. A path the request does not read returns `400`.
 - `params`: the table's parameters as one JSON object keyed by parameter name, e.g. `?params={"region":"EU"}`. A table registered over an API, or a query table, has a parameter for each input its source takes. A read that leaves out a required parameter returns `400` naming it, as does a name the table has no parameter for. Each value is checked against its parameter's type.
 
 Filter values and parameter values travel beside the GraphQL text the endpoint builds, as variables, so a value containing a quote is compared as written.
@@ -384,7 +386,7 @@ The OpenAPI explorer page (`/app/openapi`) embeds the Swagger UI in a sandboxed 
 
 The page loads the spec HTML with `fetch()` instead of a direct iframe `src`. That way the request carries the session's bearer token, and Swagger UI's own relative requests resolve against the same origin.
 
-Opened from an NL "Open in OpenAPI" link, the page expands the target endpoint, fills in the query parameters from the NL-generated URL (e.g. `aggregate`, `groupBy`) and clicks Execute, polling the DOM so that each step finishes before the next starts.
+Opened from an NL "Open in OpenAPI" link, or from "See it in OpenAPI" in the GraphQL page's Provisa panel, the page expands the target endpoint, fills in the query parameters from the URL it is handed (e.g. `aggregate`, `groupBy`) and clicks Execute, polling the DOM so that each step finishes before the next starts.
 
 ---
 
@@ -398,9 +400,12 @@ Auto-generated [JSON:API](https://jsonapi.org)-compliant endpoint for every regi
 
 - `fields[<type>]`: sparse fieldsets, e.g. `?fields[orders]=amount`. Names are the physical column names, e.g. `fields[orders]=order_id`, as are `filter[...]`, `sort` and the emitted attribute keys. REST takes the GraphQL spelling instead (`fields=orderId`).
 - `filter[<col>]` / `filter[<col>][<op>]`: e.g. `?filter[region]=US`, `?filter[amount][gt]=100`. A value is read as its column's type; a value the type cannot hold returns `400`.
+- `filter`: a whole condition as one JSON object, as the REST endpoint's `where`, with physical names: `?filter={"_or":[{"region":{"eq":"EU"}},{"order_total":{"gt":100}}]}`.
 - `params`: the table's parameters as one JSON object keyed by parameter name, e.g. `?params={"region":"EU"}`, as on the REST endpoint. A missing required parameter returns `400` naming it; an unknown name or a value of the wrong type returns `400` with `source.parameter` set to `params`. Pagination links keep the parameter.
-- `sort`: comma-separated, `-` prefix for descending, e.g. `?sort=-created_at,amount`
+- `sort`: comma-separated, `-` prefix for descending, e.g. `?sort=-created_at,amount`. A key may be a dot-path through a to-one relationship (`customer.name`) and may end in `:nulls_first` or `:nulls_last`. With `groupBy` it may be `aggregate.count` or `aggregate.<function>.<column>`.
 - `page[number]` / `page[size]`: pagination
+- `page[offset]`: the rows skipped before the first page, for a start that is no multiple of `page[size]`
+- `fieldArgs`: the arguments of the fields read, as on the REST endpoint, with physical names
 - `page[total]`: `true` counts the rows the filter matches and returns `meta.total` and `links.last`. Without it the response carries `links.self`, `links.first`, `links.prev` and `links.next` only, and the database runs no count. Any value other than `true` or `false` returns `400`. Links in a response keep the parameter.
 - `aggregate`: comma-separated aggregate functions to run instead of row retrieval: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. Use `?aggregate=count,sum` to request a subset. Aggregate responses return `data: null` with results in `meta.aggregate`.
 - `groupBy`: comma-separated column names; used with `?aggregate=` to group results. Only columns in the table's `DistinctOnColumn` enum are valid; the server returns `400` for any column the role cannot see.
@@ -1502,6 +1507,8 @@ service ProvisaService {
 Each table at the root of the role's schema produces a `Query{TypeName}` streaming RPC. These are the tables the role's GraphQL `Query` type lists. A table the role reaches only through a relationship has no RPC of its own, as it has no root field in GraphQL. `Insert{TypeName}` RPCs exist for schema symmetry but abort with `UNIMPLEMENTED`.
 
 **Parameters.** A table with parameters (a table registered over an API, or a query table) has a `{TypeName}Params` message, one optional field per parameter named without its `_nf_` prefix, and `Query{TypeName}Request` carries it as `params`. Each value set there reaches the source as the parameter, bound into the statement; a name that is not one of the table's parameters is refused with `INVALID_ARGUMENT`, and a read that leaves out a required parameter is refused naming it. The HTTP gRPC proxy takes the same values as the body's `params` object (HTTP 400, code `data.invalid_parameter`, for an unknown name or a value of the wrong JSON type).
+
+**Conditions, order and field arguments.** `Query{TypeName}Request` takes `filter` for equality on columns and `where` for a whole condition: a `google.protobuf.Struct` shaped as the GraphQL `where` argument, with the message's field names. `order_by` is a list of `{field, direction}`; `field` may be a dot-path through a to-one relationship. `field_args` is a `Struct` holding the arguments of the fields read, keyed by dot-path, with `""` for the table itself. The aggregate and group-by requests take `where` and `field_args` too, and the HTTP gRPC proxy takes all of them in its JSON body.
 
 A method that is not part of the caller's role's service answers `UNIMPLEMENTED`.
 

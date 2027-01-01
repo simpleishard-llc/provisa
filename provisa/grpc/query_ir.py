@@ -263,7 +263,9 @@ def _condition(
     from provisa.compiler.request_names import GRPC_NAMES, UnknownName, from_surface
 
     where = _object(where_msg)
-    if where and _filter_set_fields(filter_msg):
+    if not where:
+        return {}
+    if _filter_set_fields(filter_msg):
         raise FilterError("where", type_name, "give filter or where, not both")
     try:
         return from_surface(where, ctx, meta, GRPC_NAMES)

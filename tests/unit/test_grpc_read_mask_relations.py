@@ -219,6 +219,7 @@ def _request(paths, batch_rows=0):
     return SimpleNamespace(
         limit=10,
         offset=0,
+        order_by=[],
         batch_rows=batch_rows,
         read_mask=SimpleNamespace(paths=paths),
         HasField=lambda _name: False,

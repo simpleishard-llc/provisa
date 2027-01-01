@@ -143,6 +143,7 @@ class TestServicerRejectsBeforeAnyStatement:
         request = SimpleNamespace(
             limit=10,
             offset=0,
+            order_by=[],
             filter=_filter(amount=10.5),
             read_mask=SimpleNamespace(paths=[]),
             HasField=lambda name: name == "filter",

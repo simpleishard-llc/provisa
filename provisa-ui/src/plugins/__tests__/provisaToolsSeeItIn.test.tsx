@@ -87,7 +87,7 @@ describe("Provisa panel, See it in", () => {
   it("opens a root field's read on each page and runs it", async () => {
     const [orders] = await panels();
     for (const [surface, name, to, state] of [
-      ["grpc", "gRPC", "/grpc", { grpcMethod: "QueryOrders", grpcBody: BODY, autoRun: true }],
+      ["grpc", "gRPC", "/grpc", { grpcMethod: "QueryOrders()", grpcBody: BODY, autoRun: true }],
       ["jsonapi", "JSON:API", "/jsonapi", { jsonapiUrl: JSONAPI, autoRun: true }],
       ["rest", "OpenAPI", "/openapi", { openApiUrl: REST, autoRun: true }],
     ] as const) {
