@@ -30,7 +30,7 @@ import sqlglot.expressions as exp
 from sqlalchemy import select
 
 from provisa.codesource.languages import CODE_SOURCE_TYPES
-from provisa.core.procedure import IN, INOUT, OUT, ProcedureParameter
+from provisa.core.procedure import IN, INOUT, OUT, ProcedureParameter, is_the_databases_own
 from provisa.transpiler.catalog_read import catalog_read
 from provisa.transpiler.procedure_call import DIALECTS
 from provisa.core.org_settings import graphql_remote_max_rows
@@ -2819,6 +2819,9 @@ _TSQL_PROCEDURES = (
     "FROM INFORMATION_SCHEMA.ROUTINES r LEFT JOIN INFORMATION_SCHEMA.PARAMETERS p "
     "ON p.SPECIFIC_SCHEMA = r.SPECIFIC_SCHEMA AND p.SPECIFIC_NAME = r.SPECIFIC_NAME "
     "WHERE r.ROUTINE_SCHEMA = $1 AND r.ROUTINE_TYPE = 'PROCEDURE' "
+    # SQL Server's own in a user's schema: msdb.dbo.sp_add_jobstep runs the SQL it is given.
+    "AND OBJECTPROPERTY(OBJECT_ID(QUOTENAME(r.SPECIFIC_SCHEMA) + '.' + "
+    "QUOTENAME(r.SPECIFIC_NAME)), 'IsMSShipped') = 0 "
     "ORDER BY r.ROUTINE_NAME, p.ORDINAL_POSITION"
 )
 # A MySQL function may share its procedure's name; PARAMETERS says whose each one is.
@@ -2915,7 +2918,10 @@ async def _pg_routines(
     result = await pool.execute(
         source_id, catalog_read(pool, source_id, _PG_ROUTINE_SQL, [schema_name])
     )
-    return [_row_to_routine(row) for row in result.rows]
+    routines = [_row_to_routine(row) for row in result.rows]
+    if is_the_databases_own("postgres", schema_name):
+        return [r for r in routines if r.procedure is None]
+    return routines
 
 
 async def native_routines(  # REQ-887
@@ -2945,9 +2951,12 @@ async def native_routines(  # REQ-887
     dialect = pool.dialect_for(source_id)
     if dialect not in DIALECTS:
         return None
+    if dialect != "postgres" and is_the_databases_own(dialect, schema_name):
+        return []  # no command calls them
     if t == "jdbc":
         driver = _jdbc_source_driver(pool, source_id)
-        if driver.is_jdbc:
+        # SQL Server's metadata lists its own procedures among a schema's: its catalog tells them.
+        if driver.is_jdbc and not driver.is_sql_server:
             listed = await driver.procedure_parameters(schema_name)
             return _procedures(schema_name, listed, dialect)
     if dialect == "postgres":

@@ -30,7 +30,7 @@ from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX, BlockingPool, PoolTimeout
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.cursor_stream import PooledCursorStream, fetch_chunked
-from provisa.executor.drivers.procedures import run_on_cursor
+from provisa.executor.drivers.procedures import Ending, run_on_cursor
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad
 from provisa.executor.drivers.zoned import mssql_connection
 from provisa.executor.result import QueryResult
@@ -42,6 +42,20 @@ if TYPE_CHECKING:
 
 def _is_broken(exc: BaseException) -> bool:
     return isinstance(exc, (pyodbc.OperationalError, pyodbc.InterfaceError))
+
+
+def _left_open(conn: Any) -> bool:  # noqa: ANN401 -- a pyodbc connection
+    """Whether a procedure left ``conn`` in a transaction, which is rolled back. By the server's own
+    statement: pyodbc's rollback ends none that T-SQL began under autocommit."""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT @@TRANCOUNT")
+        (count,) = cur.fetchone()
+        if count:
+            cur.execute("ROLLBACK TRANSACTION")
+        return bool(count)
+    finally:
+        cur.close()
 
 
 def load_on_odbc(conn: Any, statements: Iterable[BoundStatement]) -> None:  # noqa: ANN401
@@ -146,7 +160,14 @@ class SQLServerDriver(DirectDriver):  # REQ-052, REQ-068, REQ-229, REQ-550
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
-        with self._require_pool().connection(is_broken=_is_broken) as conn:
+        """The call, on a connection that is closed when the procedure left it in a transaction."""
+        ending = Ending(call)
+        with (
+            self._require_pool().connection(
+                is_broken=lambda exc: not ending.settled or _is_broken(exc)
+            ) as conn,
+            ending.checked(lambda: _left_open(conn)),
+        ):
             cur = conn.cursor()
             try:
                 with request_deadline.cancel_on_deadline(cur.cancel):

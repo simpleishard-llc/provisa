@@ -20,7 +20,8 @@
       "system_command_not_found": "'{{name}}' não é um comando do sistema",
       "agent_exists": "Um agente, que também é um comando, se chama '{{name}}'",
       "template_column_not_returned": "Comando {{name}}: seu modelo {{template}} precisa da coluna {{column}}, que o comando não retorna",
-      "procedure_ambiguous": "Comando '{{name}}': a origem tem mais de uma rotina chamada '{{function}}'. Informe os nomes dos argumentos da que ele chama."
+      "procedure_ambiguous": "Comando '{{name}}': a origem tem mais de uma rotina chamada '{{function}}'. Informe os nomes dos argumentos da que ele chama.",
+      "procedure_not_listed": "Comando '{{name}}': a fonte '{{source}}' não lista nenhum procedimento armazenado '{{function}}' que um comando possa chamar."
     },
     "ai_models": {
       "vector_model_fields_required": "cada entrada de vector_models requer id, provider e dimensions",

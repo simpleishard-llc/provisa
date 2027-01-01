@@ -678,9 +678,15 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
     pool = state.source_pools.of(sources_of(state))
     procedure = parameters_of(fn.get("name", fn["function_name"]), fn.get("binding") or {})
     if procedure is not None:
-        return await pool.call_procedure(
-            src_id, stored_procedure_call(fn, procedure, args, pool.dialect_for(src_id))
-        )
+        from provisa.executor.drivers.procedures import ProcedureNotCommitted
+
+        call = stored_procedure_call(fn, procedure, args, pool.dialect_for(src_id))
+        try:
+            return await pool.call_procedure(src_id, call)
+        except ProcedureNotCommitted as exc:
+            raise ApiError(
+                422, "functions.procedure_not_committed", str(exc), reason=str(exc)
+            ) from exc
     params = list(args.values())
     # REQ-913: the call is a tree, written for the source's driver with its values.
     statement = pool.bound(src_id, source_procedure_call(fn, len(params)), params)

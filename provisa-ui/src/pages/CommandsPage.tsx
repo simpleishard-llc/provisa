@@ -572,7 +572,12 @@ export function CommandsPage() {
             kind: isStatement ? undefined : isTemplate ? "query" : form.kind,
             returnSchema:
               isDataset && !isStatement && !isTemplate ? deriveReturnSchema(outputColumns) : null,
-            outputColumns: isStatement || isTemplate ? null : outputColumns, // REQ-1159
+            // REQ-1159. REQ-2001: an empty list declares that the command returns nothing, which
+            // one returning a registered table does not.
+            outputColumns:
+              isStatement || isTemplate || (!isDataset && outputColumns.length === 0)
+                ? null
+                : outputColumns,
             implKind: form.implKind,
             binding: form.binding,
             materialize: form.materialize,

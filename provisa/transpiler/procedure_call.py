@@ -25,14 +25,17 @@ What an OUT parameter is given differs by source, and so does how its value come
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
+from sqlglot.errors import SqlglotError
 
-from provisa.core.procedure import INOUT, OUT, ProcedureParameter
+from provisa.core.procedure import INOUT, OUT, ProcedureParameter, is_the_databases_own
 import provisa.db2.dialect  # noqa: F401 -- the db2 dialect a call is written in
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
@@ -105,9 +108,46 @@ def _variable(number: int) -> exp.Var:
     return exp.var(f"@provisa_out{number}")
 
 
+_IDENTIFIER = r'(?:"(?:[^"]|"")+"|[^\W\d][\w$#@]*)'
+#: The whole of a type: a name, qualified or quoted, or words (``double precision``), then its size,
+#: the words after that (``timestamp(3) with time zone``), and its array marks.
+_TYPE = re.compile(
+    rf"(?P<base>(?P<name>{_IDENTIFIER}(?:\.{_IDENTIFIER})*)(?P<words>(?: [A-Za-z]+)*))"
+    r"(?P<size>\((?:max|\d+(?:, ?-?\d+)?)\)(?P<after>(?: [A-Za-z]+)*))?(?P<array>(?:\[\])*)",
+    re.IGNORECASE,
+)
+#: PostgreSQL's types that hold one character or bit when named bare, by the name that bounds
+#: nothing: its catalog keeps no length of a procedure's parameter, which takes any.
+_UNBOUNDED = {
+    "character": "bpchar",
+    "char": "bpchar",
+    "bpchar": "bpchar",
+    "bit": '"bit"',
+    "bit varying": "varbit",
+}
+
+
 def _typed(parameter: ProcedureParameter, dialect: str) -> exp.DataType:
-    """The parameter's type, read as a type: text that is not one is refused, not written."""
-    return exp.DataType.build(parameter.type, dialect=dialect, udt=True)
+    """The parameter's type, read as a type: text that is not one, whole, is refused, not written."""
+    text = parameter.type
+    shape = _TYPE.fullmatch(text)
+    if shape is None:
+        raise ProcedureCallRefused(f"parameter {parameter.name!r}: {text!r} is not a type")
+    if dialect == "postgres" and shape["size"] is None and shape["base"].lower() in _UNBOUNDED:
+        return _as_written(_UNBOUNDED[shape["base"].lower()] + shape["array"])
+    try:
+        return sqlglot.parse_one(text, into=exp.DataType, dialect=dialect)
+    except SqlglotError:
+        if shape["words"] or shape["after"]:
+            raise ProcedureCallRefused(
+                f"parameter {parameter.name!r}: {text!r} is not a type"
+            ) from None
+    # One name: a type of the source's own (an enum, a domain), or one SQLGlot does not know.
+    return _as_written(text)
+
+
+def _as_written(name: str) -> exp.DataType:
+    return exp.DataType(this=exp.DataType.Type.USERDEFINED, kind=name)
 
 
 def _invocation(procedure: exp.Table, form: str, arguments: list[exp.Expr]) -> ProcedureInvocation:
@@ -236,6 +276,10 @@ def procedure_call(
 ) -> ProcedureCall:
     """The call of ``schema.name`` in ``dialect`` with ``given``, its arguments by name. An INOUT
     parameter left out starts NULL; an IN one left out is refused."""
+    if is_the_databases_own(dialect, schema):
+        raise ProcedureCallRefused(
+            f"procedure {schema}.{name} is the database's own, which no command calls"
+        )
     build = _BUILDERS.get(dialect)
     if build is None:
         raise ProcedureCallRefused(

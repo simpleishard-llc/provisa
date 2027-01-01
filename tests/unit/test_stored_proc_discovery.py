@@ -209,7 +209,7 @@ async def test_db2_lists_its_procedures_through_either_url(monkeypatch, url_is_j
     and by the driver's metadata at a jdbc: one."""
     row = ("SQL1", "CLOSE_ORDER", None, "TOTAL", "O" if not url_is_jdbc else "OUT", "INTEGER")
     rows = [(*row, None, None, None)]
-    driver = MagicMock(is_jdbc=url_is_jdbc)
+    driver = MagicMock(is_jdbc=url_is_jdbc, is_sql_server=False)
     driver.procedure_parameters = AsyncMock(return_value=rows)
     monkeypatch.setattr("provisa.api.admin.introspect._jdbc_source_driver", lambda *_a: driver)
     pool = _pool(rows)

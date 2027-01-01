@@ -51,15 +51,26 @@ _PROCEDURES = (
     CREATE OR REPLACE PROCEDURE public.drop_region(IN gone text)
     LANGUAGE sql AS $$ DELETE FROM public.orders WHERE region = gone $$
     """,
+    """
+    CREATE OR REPLACE PROCEDURE public.read_code(IN code char(3), IN flags bit(4), OUT got text)
+    LANGUAGE plpgsql AS $$ BEGIN got := code || '/' || flags::text; END $$
+    """,
 )
+#: What each command declares it returns; ``add_order_silent`` calls add_order and answers nothing.
+_RETURNED = {
+    "add_order": [{"name": "in_region", "type": "bigint"}],
+    "add_order_silent": [],
+    "drop_region": [],
+    "read_code": [{"name": "got", "type": "varchar"}],
+}
 
 
-def _http(boot, role: str, path: str, body: dict) -> tuple[int, str]:
+def _http(boot, role: str, path: str, body: dict, method: str = "POST") -> tuple[int, str]:
     req = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}{path}",
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "x-provisa-role": role},
-        method="POST",
+        method=method,
     )
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
@@ -97,29 +108,29 @@ def server():
         boot.cleanup()
 
 
+def _command(name: str, **over) -> dict:
+    return {
+        "name": name,
+        "sourceId": "sales-pg",
+        "schemaName": "public",
+        "functionName": name.removesuffix("_silent"),
+        "domainId": "sales",
+        "visibleTo": ["org_admin", "writer"],
+        "outputColumns": _RETURNED[name],
+        **over,
+    }
+
+
 @pytest.fixture(scope="module")
 def commands(server):
-    """Both procedures, created on the source and registered as the Commands form registers them:
-    by name, with no shape of their own."""
+    """The procedures, created on the source and registered as the Commands form registers them: by
+    name and the columns returned."""
     engine = sa.create_engine(server.url, isolation_level="AUTOCOMMIT")
     with engine.connect() as conn:
         for procedure in _PROCEDURES:
             conn.exec_driver_sql(procedure)
-    for name in ("add_order", "drop_region"):
-        status, body = _http(
-            server,
-            "org_admin",
-            "/admin/actions/functions",
-            {
-                "name": name,
-                "sourceId": "sales-pg",
-                "schemaName": "public",
-                "functionName": name,
-                "domainId": "sales",
-                "visibleTo": ["org_admin", "writer"],
-                "outputColumns": [],
-            },
-        )
+    for name in _RETURNED:
+        status, body = _http(server, "org_admin", "/admin/actions/functions", _command(name))
         assert status == 200, f"{body}\n{server.dump_stderr_debug()[-6000:]}"
     yield engine
     engine.dispose()
@@ -171,3 +182,33 @@ def test_a_call_answers_its_out_parameter_and_keeps_its_write(server, source):
 def test_a_procedure_with_no_output_answers_nothing(server, source):
     assert _called(server, "SELECT * FROM drop_region('west')") == []
     assert source() == [(1, "east")]
+
+
+def test_a_command_declared_to_return_nothing_shows_none_of_the_procedures_values(server, source):
+    assert _called(server, "SELECT * FROM add_order_silent(11, 'north')") == []
+    assert source() == [*_SEED, (11, "north")]
+
+
+def test_an_argument_arrives_whole(server, source):
+    assert _called(server, "SELECT * FROM read_code('abc', '1010')") == [{"got": "abc/1010"}]
+
+
+def test_a_procedure_is_not_made_a_query(server, source):
+    path = "/admin/actions/functions/drop_region"
+    for asked in (
+        _http(server, "org_admin", f"{path}/kind", {"kind": "query"}, "PUT"),
+        _http(server, "org_admin", path, _command("drop_region", kind="query"), "PUT"),
+    ):
+        assert asked[0] == 422, asked[1]
+    assert _called(server, "SELECT * FROM drop_region('west')") == []
+
+
+def test_a_binding_the_caller_wrote_is_not_kept(server, source):
+    sent = {"procedure": [{"name": "gone", "mode": "in", "type": "text); DROP TABLE x --"}]}
+    unlisted = _command("drop_region", name="unlisted", functionName="nope", binding=sent)
+    status, body = _http(server, "org_admin", "/admin/actions/functions", unlisted)
+    assert status == 422 and "procedure_not_listed" in body, body
+    edited = _command("drop_region", binding=sent)
+    status, body = _http(server, "org_admin", "/admin/actions/functions/drop_region", edited, "PUT")
+    assert status == 200, body
+    assert _called(server, "SELECT * FROM drop_region('west')") == []

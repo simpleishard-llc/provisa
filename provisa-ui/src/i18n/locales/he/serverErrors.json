@@ -20,7 +20,8 @@
       "system_command_not_found": "'{{name}}' אינה פקודת מערכת",
       "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
       "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה",
-      "procedure_ambiguous": "פקודה '{{name}}': למקור יש יותר משגרה אחת בשם '{{function}}'. ציינו את שמות הארגומנטים של השגרה שהפקודה קוראת לה."
+      "procedure_ambiguous": "פקודה '{{name}}': למקור יש יותר משגרה אחת בשם '{{function}}'. ציינו את שמות הארגומנטים של השגרה שהפקודה קוראת לה.",
+      "procedure_not_listed": "פקודה '{{name}}': המקור '{{source}}' אינו מציג פרוצדורה שמורה '{{function}}' שפקודה רשאית לקרוא לה."
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",

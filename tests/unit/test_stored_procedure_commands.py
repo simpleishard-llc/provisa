@@ -37,7 +37,7 @@ from provisa.executor.pool import SourcePool
 from provisa.executor.result import QueryResult
 from provisa.otel_compat import MemoryUdfTraceSink
 from provisa.transpiler.bind_style import FORMAT, NUMERIC, PYFORMAT, QMARK
-from provisa.transpiler.procedure_call import procedure_call
+from provisa.transpiler.procedure_call import ProcedureCallRefused, procedure_call
 
 # An OUT parameter stands between the two that take a value.
 _PARAMETERS = [
@@ -215,6 +215,83 @@ def test_a_procedure_is_never_selected_from():
     command = _declared()
     with pytest.raises(ValueError, match="it is called, never selected from"):
         build_function_sql(command, [7, "x"])
+
+
+# -- a parameter's type, written into the call ------------------------------------------------------
+
+
+@pytest.mark.parametrize("dialect", ["tsql", "postgres"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "int; DROP TABLE x; --",
+        "int = 1; DROP TABLE x; DECLARE @z int",
+        "text), (SELECT secret FROM s",
+        "int) DROP TABLE x --",
+        "foo bar; DROP TABLE x --",
+        "int, @z int; EXEC xp_cmdshell 'id' --",
+        "int -- ;\nDROP",
+        "int\nDROP TABLE x",
+        "int /*x*/",
+        "int DEFAULT 1",
+        "int NOT NULL",
+        "foo bar",
+        "varchar(20)) x",
+        "varchar('a')",
+        "varchar(select 1)",
+        "table(a int)",
+        'public."a" b',
+        "",
+    ],
+)
+def test_text_that_is_not_a_type_is_refused(dialect, text):
+    with pytest.raises(ProcedureCallRefused, match="is not a type"):
+        procedure_call(dialect, "dbo", "p", (ProcedureParameter("b", "inout", text),), {"b": 1})
+
+
+@pytest.mark.parametrize(
+    "named,written",
+    [
+        # Written bare, each of these holds one character or bit; a procedure keeps no length.
+        ("character", "bpchar"),
+        ("char", "bpchar"),
+        ("bpchar", "bpchar"),
+        ("character[]", "bpchar[]"),
+        ("bit", '"bit"'),
+        ("bit[]", '"bit"[]'),
+        ("bit varying", "varbit"),
+        ("bit varying[]", "varbit[]"),
+        ("character(3)", "CHAR(3)"),
+        ("character varying", "VARCHAR"),
+        ("timestamp without time zone", "TIMESTAMP"),
+        ("time with time zone", "TIMETZ"),
+        ("double precision", "DOUBLE PRECISION"),
+        ("integer[]", "INT[]"),
+        ("public.mood", "public.mood"),
+        ('shop."Mood"[]', 'shop."Mood"[]'),
+        ('"Odd Type"', '"Odd Type"'),
+        ('"char"', '"char"'),
+        ("tsvector", "tsvector"),
+    ],
+)
+def test_a_postgresql_argument_is_cast_to_its_whole_type(named, written):
+    call = procedure_call("postgres", "s", "p", (ProcedureParameter("a", "in", named),), {"a": "x"})
+    assert call.statement(PYFORMAT).text == f'CALL "s"."p"(CAST(%(p1)s AS {written}))'
+
+
+@pytest.mark.parametrize(
+    "named,written",
+    [
+        ("nvarchar(max)", "NVARCHAR(MAX)"),
+        ("decimal(18, 4)", "NUMERIC(18, 4)"),
+        ("datetime2", "DATETIME2"),
+        ("hierarchyid", "hierarchyid"),
+        ("dbo.Flag", "dbo.Flag"),
+    ],
+)
+def test_a_t_sql_variable_is_declared_of_its_type(named, written):
+    call = procedure_call("tsql", "s", "p", (ProcedureParameter("a", "out", named),), {})
+    assert call.statement(QMARK).text.startswith(f"DECLARE @provisa_out1 {written}\n")
 
 
 # -- what the command may declare -------------------------------------------------------------------
@@ -424,7 +501,7 @@ async def test_registering_a_procedure_takes_its_shape_from_the_catalog(monkeypa
     assert body.kind == "mutation"
     assert body.arguments == [{"name": "order_id", "type": "Int"}]
     assert [p["name"] for p in body.binding["procedure"]] == ["order_id", "total"]
-    assert body.outputColumns is None  # an empty list is a VOID command, which answers nothing
+    assert body.outputColumns == []  # declared to return nothing, and so it answers nothing
 
 
 @pytest.mark.asyncio
@@ -436,11 +513,72 @@ async def test_registering_a_function_leaves_it_a_function(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_routine_the_catalog_does_not_list_is_left_as_sent(monkeypatch):
+async def test_a_routine_the_catalog_does_not_list_has_no_procedure_binding(monkeypatch):
+    """Its parameters' types are written into the call and it may be any routine of the server's:
+    they come from the source's catalog, never from the caller."""
     _offered(monkeypatch)
-    body = _sent(kind="mutation", binding={"procedure": _PARAMETERS})
+    await _refused_as_unlisted(_sent(kind="mutation", binding={"procedure": _PARAMETERS}))
+    body = _sent(kind="mutation")  # no procedure: a function, called as one
     await _as_stored_procedure(body)
-    assert body.binding == {"procedure": _PARAMETERS}
+    assert (body.kind, body.binding) == ("mutation", {})
+
+
+async def _refused_as_unlisted(body: FunctionInput) -> None:
+    with pytest.raises(ApiError) as refused:
+        await _as_stored_procedure(body)
+    assert (refused.value.status_code, refused.value.code) == (
+        422,
+        "actions.procedure_not_listed",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_lists_no_routines_takes_no_procedure_binding(monkeypatch):
+    _offered(monkeypatch)
+    monkeypatch.setattr(
+        "provisa.api.admin.introspect.native_routines", AsyncMock(return_value=None)
+    )
+    await _refused_as_unlisted(_sent(kind="mutation", binding={"procedure": []}))
+    await _refused_as_unlisted(
+        _sent(kind="mutation", sourceId="gone", binding={"procedure": _PARAMETERS})
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "dialect,source_type,schema",
+    [
+        ("tsql", "sqlserver", "sys"),
+        ("tsql", "sqlserver", "INFORMATION_SCHEMA"),
+        ("mysql", "mysql", "sys"),
+        ("mysql", "mariadb", "MySQL"),
+        ("oracle", "oracle", "SYS"),
+        ("oracle", "oracle", "APEX_230100"),
+        ("db2", "jdbc", "SYSPROC"),
+        ("db2", "jdbc", "SQLJ"),
+        ("postgres", "postgresql", "pg_catalog"),
+    ],
+)
+async def test_a_databases_own_procedure_is_neither_listed_nor_called(dialect, source_type, schema):
+    """Some take SQL as an argument (sp_executesql, execute_prepared_stmt, ADMIN_CMD)."""
+    from provisa.api.admin.introspect import native_routines
+
+    with pytest.raises(ProcedureCallRefused, match="the database's own"):
+        procedure_call(dialect, schema, "p", (_ID,), {"order_id": 1})
+    row = (schema, "p", "p", "v", False, [], [], None, [])
+    answer = QueryResult(
+        rows=[row] if dialect == "postgres" else [(1, "p", *[None] * 7)], column_names=[]
+    )
+    pool = SimpleNamespace(
+        has=lambda _s: True,
+        dialect_for=lambda _s: dialect,
+        execute=AsyncMock(return_value=answer),
+    )
+    import provisa.api.admin.introspect as introspect
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(introspect, "catalog_read", lambda *_a: None)
+        assert await native_routines("s1", source_type, schema, pool) == []
 
 
 @pytest.mark.asyncio

@@ -37,7 +37,7 @@ from provisa.api.engine_error_names import client_text
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import TableInput
-    from provisa.core.models import CommandBinding
+    from provisa.core.models import CommandBinding, Function
     from provisa.core.repositories.command_template import TemplateColumnNotReturned
     from provisa.executor.source_operation import Operation
 
@@ -487,35 +487,79 @@ def _as_statement(body: FunctionInput) -> None:  # REQ-2001
     body.functionName = body.functionName or body.name
 
 
-async def _as_stored_procedure(body: FunctionInput) -> None:  # REQ-205
+def _calls_the_stored_routine(body: FunctionInput, stored: dict) -> bool:  # REQ-205
+    """Whether the save leaves the routine the stored command calls as it is: where it is, the
+    argument names that tell one overload from another, and the binding, as read or left out."""
+    from provisa.core.procedure import BINDING_KEY
+
+    was, held = (stored["binding"] or {}).get(BINDING_KEY), body.binding.get(BINDING_KEY)
+    return (
+        (body.implKind, body.sourceId, body.schemaName, body.functionName)
+        == tuple(stored[k] for k in ("impl_kind", "source_id", "schema_name", "function_name"))
+        and {a["name"] for a in body.arguments} == {a["name"] for a in stored["arguments"]}
+        and (held is None or held == was)
+    )
+
+
+def _take_procedure(
+    body: FunctionInput, binding: dict, types: list[tuple[str, str]], *, keep_kind: bool
+) -> None:
+    """``body`` as the command of a procedure of ``binding``, whose arguments are of ``types``."""
+    sent = {a["name"]: a for a in body.arguments}
+    body.binding = binding
+    body.arguments = [{**sent.get(name, {}), "name": name, "type": kind} for name, kind in types]
+    if not keep_kind:
+        body.kind = "mutation"
+
+
+async def _as_stored_procedure(body: FunctionInput, stored: dict | None = None) -> None:  # REQ-205
     """A command naming a stored procedure of its source is one: a mutation whose arguments are the
     procedure's that take a value, and whose binding holds its parameters as the source's catalog
-    lists them. A function of the source is left as it was sent, as is a routine its catalog does
-    not list."""
+    lists them. A binding the caller wrote is never kept: its types are written into the call, and
+    it could name any routine of the server's. A function of the source is left as it was sent.
+
+    ``stored`` is the command an edit changes: one whose routine stays as it is keeps the stored
+    shape, and its source is not asked. An edit's kind is kept as sent, for the save to refuse."""
     from provisa.api.admin.introspect import native_routines
     from provisa.api.app import state
     from provisa.core.procedure import BINDING_KEY, procedure_binding
 
+    if body.implKind != "source_procedure":
+        return
+    keep_kind = stored is not None and "kind" in body.model_fields_set
+    if stored is not None and _calls_the_stored_routine(body, stored):
+        if BINDING_KEY in (stored["binding"] or {}):
+            types = [(a["name"], a["type"]) for a in stored["arguments"]]
+            _take_procedure(body, stored["binding"], types, keep_kind=keep_kind)
+        return
     source_type = (getattr(state, "source_types", None) or {}).get(body.sourceId)
-    if body.implKind != "source_procedure" or source_type is None:
-        return
-    routines = await native_routines(
-        body.sourceId,
-        source_type,
-        body.schemaName,
-        state.source_pools.now("registration reads a procedure's parameters"),
-    )
-    if routines is None:
-        return
-    named = [r for r in routines if r.routine_name == body.functionName]
+    routines = None
+    if source_type is not None:
+        routines = await native_routines(
+            body.sourceId,
+            source_type,
+            body.schemaName,
+            state.source_pools.now("registration reads a procedure's parameters"),
+        )
+    named = [r for r in routines or [] if r.routine_name == body.functionName]
     if not named:
+        if BINDING_KEY in body.binding:
+            raise ApiError(
+                422,
+                "actions.procedure_not_listed",
+                f"command {body.name!r}: source {body.sourceId!r} lists no stored procedure "
+                f"{body.schemaName}.{body.functionName} that a command may call",
+                name=body.name,
+                source=body.sourceId,
+                function=body.functionName,
+            )
         return
     if not any(r.procedure is not None for r in named):
         body.binding = {k: v for k, v in body.binding.items() if k != BINDING_KEY}
         return
-    sent = {a["name"]: a for a in body.arguments}
     if len(named) > 1:
-        named = [r for r in named if {a.name for a in r.arguments} == set(sent)]
+        sent = {a["name"] for a in body.arguments}
+        named = [r for r in named if {a.name for a in r.arguments} == sent]
     if len(named) != 1:
         raise ApiError(
             422,
@@ -527,15 +571,10 @@ async def _as_stored_procedure(body: FunctionInput) -> None:  # REQ-205
         )
     (found,) = named
     if found.procedure is None:
+        body.binding = {k: v for k, v in body.binding.items() if k != BINDING_KEY}
         return
-    body.kind = "mutation"
-    body.binding = procedure_binding(found.procedure)
-    body.arguments = [
-        {**sent.get(a.name, {}), "name": a.name, "type": a.type} for a in found.arguments
-    ]
-    # None declared is not none returned: an empty list would make it VOID (REQ-2001), and its OUT
-    # parameters would be dropped.
-    body.outputColumns = body.outputColumns or None
+    types = [(a.name, a.type) for a in found.arguments]
+    _take_procedure(body, procedure_binding(found.procedure), types, keep_kind=keep_kind)
 
 
 def _check_native_sql(body: FunctionInput) -> None:  # REQ-1988
@@ -701,6 +740,32 @@ async def _require_reclassification(  # REQ-870, REQ-1944
     )
 
 
+def _model_fields(row: dict[str, Any]) -> dict[str, Any]:
+    """A command's row as startup hands it to the model: a NULL is the field's own default."""
+    from provisa.core.models import Function
+
+    return {k: v for k, v in row.items() if k in Function.model_fields and v is not None}
+
+
+def _checked_function(name: str, fields: dict[str, Any]) -> "Function":
+    """The command ``name`` of ``fields`` as the model reads it. One it cannot read is refused
+    (422) before it is written: startup reads every stored command through the model, and one it
+    could not read would keep the server from starting."""
+    from pydantic import ValidationError
+
+    from provisa.core.models import Function
+
+    reason = None
+    if fields["kind"] not in ("mutation", "query"):
+        reason = f"command {name!r}: a command is a mutation or a query, not {fields['kind']!r}"
+    else:
+        try:
+            return Function.model_validate(fields)
+        except ValidationError as exc:
+            reason = str(exc.errors()[0]["msg"])
+    raise ApiError(422, "actions.definition_refused", reason, name=name, reason=reason)
+
+
 class KindInput(BaseModel):  # REQ-870
     kind: str
 
@@ -721,6 +786,10 @@ async def _reclassify(request: Request, table, name: str, kind: str) -> dict:  #
         )
         from provisa.core.repositories import function as function_repo
 
+        if table is tracked_functions:
+            stored = await function_repo.get_function(conn, name)
+            assert stored is not None  # its row was read above, on this connection
+            _checked_function(name, {**_model_fields(stored), "kind": kind})
         await function_repo.set_kind(conn, table, name, kind)
     from provisa.api.app import _rebuild_schemas
 
@@ -851,7 +920,6 @@ async def register_function(
     _check_command_bindings(body)  # REQ-2168
     _check_written_table(body)
     from provisa.api.app import state
-    from provisa.core.models import DatasetColumn, Function, FunctionArgument
     from provisa.core.repositories import function as function_repo
     from provisa.core.repositories.command_template import TemplateColumnNotReturned
 
@@ -861,13 +929,13 @@ async def register_function(
         await _refuse_taken_name(_conn, tracked_functions, body.name, "function")
     await _settle_table(request, body, operation, None, sent)  # REQ-1986
 
-    func = Function(
+    fields = dict(
         name=body.name,
         source_id=body.sourceId,
         schema_name=body.schemaName,
         function_name=body.functionName,
         returns=body.returns,
-        arguments=[FunctionArgument(**a) for a in _args_from_ui(body.arguments)],
+        arguments=_args_from_ui(body.arguments),
         visible_to=_created_grant(request, body.visibleTo),
         domain_id=body.domainId,
         description=body.description,
@@ -883,12 +951,10 @@ async def register_function(
         language_bindings=_command_bindings(body),  # REQ-2168
         # REQ-1159: the wire model carries the raw [{name,type}] the UI posts (the update path
         # below writes it straight into a JSON column); the domain model wants the typed contract.
-        output_columns=(
-            [DatasetColumn(**c) for c in body.outputColumns]
-            if body.outputColumns is not None
-            else None
-        ),
+        output_columns=body.outputColumns,
+        return_schema=body.returnSchema,
     )
+    func = _checked_function(body.name, fields)
     # return_schema is a JSON column — pass the Python object directly (no double-encoding).
     async with state.model_db.acquire() as _conn:
         await _refuse_unreachable_mask(_conn, body.outputColumns)
@@ -921,10 +987,6 @@ async def update_function(
     await _as_code_command(body)  # REQ-2226
     await _as_column_transform(body)  # REQ-2131
     _as_statement(body)  # REQ-2001
-    await _as_stored_procedure(body)  # REQ-205
-    _check_native_sql(body)  # REQ-1988
-    _check_command_bindings(body)  # REQ-2168
-    _check_written_table(body)
     from provisa.api.app import state
 
     if state.model_db is None:
@@ -934,16 +996,15 @@ async def update_function(
     from provisa.core.repositories import function as function_repo
     from provisa.core.repositories.command_template import TemplateColumnNotReturned
 
+    async with state.model_db.acquire() as conn:
+        stored = await function_repo.get_function(conn, name)
+    if stored is None:
+        raise ApiError(404, "actions.function_not_found", f"Function '{name}' not found", name=name)
+    await _as_stored_procedure(body, stored)  # REQ-205
+    _check_native_sql(body)  # REQ-1988
+    _check_command_bindings(body)  # REQ-2168
+    _check_written_table(body)
     bindings = _command_bindings(body)  # REQ-2168
-    stored = None
-    if operation is not None and operation.table is not None:
-        # REQ-1986: its table attribute is settled against what is stored.
-        async with state.model_db.acquire() as conn:
-            stored = await function_repo.get_function(conn, name)
-        if stored is None:
-            raise ApiError(
-                404, "actions.function_not_found", f"Function '{name}' not found", name=name
-            )
     body.name = name
     hidden = await _settle_table(request, body, operation, stored)  # REQ-1986
 
@@ -966,33 +1027,31 @@ async def update_function(
             )
         except data_product_repo.MembershipRefused as refused:
             raise ApiError(422, "actions.data_product_domain_mismatch", str(refused)) from refused
+        values = dict(
+            source_id=body.sourceId,
+            schema_name=body.schemaName,
+            function_name=body.functionName,
+            returns=body.returns,
+            arguments=_args_from_ui(body.arguments),
+            visible_to=body.visibleTo,
+            domain_id=body.domainId,
+            description=body.description,
+            kind=body.kind,
+            return_schema=body.returnSchema,
+            output_columns=body.outputColumns,  # REQ-1159
+            impl_kind=body.implKind,
+            binding=body.binding,
+            materialize=body.materialize,
+            requires_approval=body.requiresApproval,  # REQ-1924
+            writes_table=body.writesTable,  # REQ-1924, REQ-871
+            language_bindings=function_repo.stored_bindings(bindings),  # REQ-2168
+            source_type=_source_type_of(body),  # REQ-1986
+            exposed_as_table=body.exposedAsTable,  # REQ-1986
+            hints=body.hints.model_dump(),  # REQ-2478
+        )
+        _checked_function(name, _model_fields({**stored, **values}))
         try:
-            rowcount = await function_repo.update_function(
-                conn,
-                name,
-                dict(
-                    source_id=body.sourceId,
-                    schema_name=body.schemaName,
-                    function_name=body.functionName,
-                    returns=body.returns,
-                    arguments=_args_from_ui(body.arguments),
-                    visible_to=body.visibleTo,
-                    domain_id=body.domainId,
-                    description=body.description,
-                    kind=body.kind,
-                    return_schema=body.returnSchema,
-                    output_columns=body.outputColumns,  # REQ-1159
-                    impl_kind=body.implKind,
-                    binding=body.binding,
-                    materialize=body.materialize,
-                    requires_approval=body.requiresApproval,  # REQ-1924
-                    writes_table=body.writesTable,  # REQ-1924, REQ-871
-                    language_bindings=function_repo.stored_bindings(bindings),  # REQ-2168
-                    source_type=_source_type_of(body),  # REQ-1986
-                    exposed_as_table=body.exposedAsTable,  # REQ-1986
-                    hints=body.hints.model_dump(),  # REQ-2478
-                ),
-            )
+            rowcount = await function_repo.update_function(conn, name, values)
         except TemplateColumnNotReturned as refused:
             raise _template_refused(refused) from refused
 

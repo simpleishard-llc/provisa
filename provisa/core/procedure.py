@@ -58,6 +58,34 @@ class ProcedureParameter:
         return self.mode != IN
 
 
+#: The schemas that hold each database's own routines, in lower case. Some of those take SQL as an
+#: argument (sp_executesql, execute_prepared_stmt, ADMIN_CMD), so a command calls none of them.
+_OWN_SCHEMAS = {
+    "postgres": frozenset({"information_schema"}),
+    "mysql": frozenset({"mysql", "sys", "information_schema", "performance_schema"}),
+    "tsql": frozenset({"sys", "information_schema"}),
+    "db2": frozenset({"sqlj"}),
+    "oracle": frozenset(
+        "appqossys audsys ctxsys dbsfwuser dbsnmp dvf dvsys ggsys gsmadmin_internal gsmcatuser "
+        "gsmrootuser gsmuser lbacsys mdsys ojvmsys olapsys orddata ordplugins ordsys outln "
+        "remote_scheduler_agent si_informtn_schema sys system wmsys xdb".split()
+    ),
+}
+#: The prefixes each database keeps for its own schemas. A package named in a schema's place
+#: (DBMS_UTILITY) is Oracle's own under its public synonym.
+_OWN_PREFIXES = {
+    "postgres": ("pg_",),
+    "db2": ("sys",),
+    "oracle": ("apex_", "dbms_", "flows_", "sys.", "sys$", "utl_"),
+}
+
+
+def is_the_databases_own(dialect: str, schema: str) -> bool:
+    """Whether ``schema`` holds the routines a database of ``dialect`` ships with."""
+    name = schema.strip().lower()
+    return name in _OWN_SCHEMAS.get(dialect, ()) or name.startswith(_OWN_PREFIXES.get(dialect, ()))
+
+
 def procedure_binding(parameters: Iterable[ProcedureParameter]) -> dict:
     """The binding of a command calling a procedure with ``parameters``."""
     return {BINDING_KEY: [asdict(p) for p in parameters]}

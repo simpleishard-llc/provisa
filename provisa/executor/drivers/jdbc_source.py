@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from provisa.core import request_deadline
 from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.base import DirectResultStream
-from provisa.executor.drivers.procedures import run_on_cursor
+from provisa.executor.drivers.procedures import ProcedureNotCommitted, run_on_cursor
 from provisa.executor.drivers.row_load import RowLoad, RowsMayRemain
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.executor.result import QueryResult
@@ -76,6 +76,11 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         from provisa.jdbc_source.jdbc import is_jdbc
 
         return is_jdbc(self.settings.url)
+
+    @property
+    def is_sql_server(self) -> bool:
+        """Whether a jdbc: URL names SQL Server, whose dialect Sybase shares."""
+        return self.settings.url.startswith(("jdbc:sqlserver:", "jdbc:jtds:sqlserver:"))
 
     async def connect(
         self,
@@ -137,18 +142,50 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         return await super().execute(statement)
 
     def _jdbc_call(self, call: ProcedureCall) -> QueryResult:
+        """The call on the source's one connection, which every later statement runs on: a
+        transaction the procedure left open is rolled back before its turn ends."""
+        shield = request_deadline.shielded()
         with self._jdbc_lock:
-            cursor = self._jdbc.cursor()
-            # JPype's callproc registers an OUT parameter on its cursor, which has no such method;
-            # JDBC's is the statement's.
-            cursor.registerOutParameter = lambda at, code: cursor._statement.registerOutParameter(
-                at, code
-            )
+            failure: BaseException | None = None
             try:
-                with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
-                    return run_on_cursor(cursor, call, self.bind_style, advance=_jdbc_next)
+                return self._jdbc_called(call)
+            except BaseException as exc:
+                failure = exc
+                raise
             finally:
-                cursor.close()
+                # Not interrupted: a rollback cut short would leave the transaction to the next
+                # statement.
+                with shield.lock:
+                    shield.settle()
+                    left = self._jdbc_left_open(failure)
+                    if left and not request_deadline.spoiled(failure):
+                        raise ProcedureNotCommitted(call, failure) from failure
+
+    def _jdbc_called(self, call: ProcedureCall) -> QueryResult:
+        cursor = self._jdbc.cursor()
+        # JPype's callproc registers an OUT parameter on its cursor, which has no such method;
+        # JDBC's is the statement's.
+        cursor.registerOutParameter = lambda at, code: cursor._statement.registerOutParameter(
+            at, code
+        )
+        try:
+            with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
+                return run_on_cursor(cursor, call, self.bind_style, advance=_jdbc_next)
+        finally:
+            cursor.close()
+
+    def _jdbc_left_open(self, failure: BaseException | None) -> bool:
+        """Whether the call left a transaction open, which is rolled back."""
+        conn = self._jdbc._jcx
+        try:
+            return end_left_open(conn, self.dialect, failed=failure is not None)
+        except Exception:
+            # What it holds open is not known, so no later statement may run on it: closed, each
+            # one fails where it would be answered and never committed.
+            conn.close()
+            if failure is None:
+                raise
+            return False  # the caller is told why the call failed
 
     async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
         if self._jdbc is None:
@@ -281,6 +318,62 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
                 (c["name"], str(c["type"])) for c in inspector.get_columns(table, schema=schema)
             ]
         )
+
+
+#: MySQL's error for a savepoint that is not there (ER_SP_DOES_NOT_EXIST).
+_NO_SAVEPOINT = 1305
+
+
+def _ran(conn: Any, text: str) -> int | None:  # noqa: ANN401 -- a java.sql.Connection
+    """``text`` run as a statement of its own, and the one number it answers. Never prepared: a
+    T-SQL driver runs a prepared one inside a batch that may not end a transaction begun before."""
+    statement = conn.createStatement()
+    try:
+        if not statement.execute(text):
+            return None
+        rows = statement.getResultSet()
+        rows.next()
+        return int(rows.getInt(1))
+    finally:
+        statement.close()
+
+
+def _mysql_holds_open(conn: Any) -> bool:  # noqa: ANN401
+    """Whether a statement would run inside a transaction nothing commits. JDBC has no such
+    question, and MySQL's variables do not say: a savepoint is kept only inside one, or with
+    autocommit off."""
+    _ran(conn, "SAVEPOINT provisa_left_open")
+    try:
+        _ran(conn, "RELEASE SAVEPOINT provisa_left_open")
+    except Exception as exc:
+        code = getattr(exc, "getErrorCode", None)  # java.sql.SQLException's
+        if code is None or int(code()) != _NO_SAVEPOINT:
+            raise
+        return False
+    return True
+
+
+def end_left_open(conn: Any, dialect: str, *, failed: bool) -> bool:  # noqa: ANN401
+    """Roll back the transaction a procedure left open on ``conn``, a java.sql.Connection under
+    autocommit; whether there was one. In the server's own statements: JDBC's rollback() is refused
+    under autocommit. Db2, Oracle and PostgreSQL begin none that outlives a call the driver commits,
+    so there only a failed call's is ended."""
+    if dialect == "tsql":
+        if not _ran(conn, "SELECT @@TRANCOUNT"):
+            return False
+        _ran(conn, "ROLLBACK TRANSACTION")
+        return True
+    if dialect == "mysql":
+        if not _mysql_holds_open(conn):
+            return False
+        _ran(conn, "ROLLBACK")
+        _ran(conn, "SET autocommit = 1")
+        return True
+    if failed:
+        conn.setAutoCommit(False)
+        conn.rollback()
+        conn.setAutoCommit(True)
+    return False
 
 
 def _statement_cancel(cursor: Any) -> Callable[[], None]:

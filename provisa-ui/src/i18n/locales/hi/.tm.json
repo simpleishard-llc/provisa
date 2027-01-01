@@ -8967,6 +8967,7 @@
   "hi/serverErrors.json::serverErrors.actions.mask_constant_not_text": "A constant mask on a non-text column reads as NULL; only NULL can be saved: {{column}} ({{type}})",
   "hi/serverErrors.json::serverErrors.actions.mask_unreachable": "You have defined a mask that is not reachable: {{entries}}",
   "hi/serverErrors.json::serverErrors.actions.procedure_ambiguous": "Command '{{name}}': the source has more than one routine named '{{function}}'. Give the argument names of the one it calls.",
+  "hi/serverErrors.json::serverErrors.actions.procedure_not_listed": "Command '{{name}}': source '{{source}}' lists no stored procedure '{{function}}' that a command may call.",
   "hi/serverErrors.json::serverErrors.actions.source_not_connected": "Source '{{source}}' not connected",
   "hi/serverErrors.json::serverErrors.actions.statement_invalid": "Command {{name}}: {{reason}}",
   "hi/serverErrors.json::serverErrors.actions.system_command_not_found": "'{{name}}' is not a system command",

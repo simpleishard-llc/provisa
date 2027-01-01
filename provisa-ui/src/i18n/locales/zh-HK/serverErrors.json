@@ -20,7 +20,8 @@
       "system_command_not_found": "'{{name}}' 不是系統命令",
       "agent_exists": "已有名為「{{name}}」的代理，代理也是命令",
       "template_column_not_returned": "指令 {{name}}：其範本 {{template}} 需要欄 {{column}}，而該指令不傳回此欄",
-      "procedure_ambiguous": "命令 '{{name}}'：資料來源中有多個名為 '{{function}}' 的常式。請提供所呼叫常式的引數名稱。"
+      "procedure_ambiguous": "命令 '{{name}}'：資料來源中有多個名為 '{{function}}' 的常式。請提供所呼叫常式的引數名稱。",
+      "procedure_not_listed": "命令 '{{name}}'：來源 '{{source}}' 未列出可供命令呼叫的預存程序 '{{function}}'。"
     },
     "ai_models": {
       "vector_model_fields_required": "每個 vector_models 項目都需要 id、provider 及 dimensions",

@@ -20,7 +20,8 @@
       "system_command_not_found": "'{{name}}' не является системной командой",
       "agent_exists": "Агент, который тоже является командой, уже называется '{{name}}'",
       "template_column_not_returned": "Команда {{name}}: её шаблону {{template}} нужен столбец {{column}}, который команда не возвращает",
-      "procedure_ambiguous": "Команда '{{name}}': в источнике несколько подпрограмм с именем '{{function}}'. Укажите имена аргументов той, которую она вызывает."
+      "procedure_ambiguous": "Команда '{{name}}': в источнике несколько подпрограмм с именем '{{function}}'. Укажите имена аргументов той, которую она вызывает.",
+      "procedure_not_listed": "Команда '{{name}}': в источнике '{{source}}' нет хранимой процедуры '{{function}}', которую может вызвать команда."
     },
     "ai_models": {
       "vector_model_fields_required": "каждая запись vector_models требует id, provider и dimensions",
