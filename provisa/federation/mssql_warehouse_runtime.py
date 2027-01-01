@@ -153,8 +153,8 @@ def _connection_lost(exc: BaseException) -> bool:
 
 class _PooledRead:
     """One statement's cursor on a connection borrowed from ``pool``. The connection goes back once
-    the result is read to its end; one left before that has its statement cancelled and is closed,
-    since rows of it may still be on the wire. Dropping the read gives it up too: a stream never
+    the result is read to its end; one left before that is closed, since rows of it may still be
+    on the wire. Dropping the read gives it up too: a stream never
     begun runs no ``finally`` of its own."""
 
     def __init__(self, pool: BlockingPool[Any]) -> None:
@@ -179,8 +179,6 @@ class _PooledRead:
         if conn is None:
             return
         try:
-            if not completed:
-                self.cursor.cancel()
             self.cursor.close()
         except Exception as exc:  # allow-ble: the connection is closed whatever its cursor answered; the cause is logged
             _log.warning("ending a warehouse statement failed; its connection is closed: %s", exc)
