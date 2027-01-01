@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "Классы",
+    "section_class": "Свойства и связанные классы",
+    "classes": "Свойство классов",
+    "noClass": "Нет класса",
+    "properties": "Свойства",
+    "noProperties": "Нет свойств",
+    "refersTo": "Ссылается на",
+    "referredToBy": "На него ссылаются",
+    "more": "Ещё {{count}}"
+  }
+}

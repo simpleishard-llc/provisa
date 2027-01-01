@@ -165,6 +165,15 @@
   border-radius: 6px;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
 }
+/* A card that holds links takes the pointer, and scrolls where the stage has no room for it. */
+.p3d-tip.is-staying {
+  pointer-events: auto;
+  overflow-y: auto;
+  z-index: 3;
+}
+.p3d-tip.is-staying:focus {
+  outline: none;
+}
 .p3d-tip b {
   font-family: var(--mantine-font-family-monospace);
   font-weight: 500;

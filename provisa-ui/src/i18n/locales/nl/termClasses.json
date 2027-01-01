@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "Klassen",
+    "section_class": "Eigenschappen en gerelateerde klassen",
+    "classes": "Eigenschap van",
+    "noClass": "Geen klasse",
+    "properties": "Eigenschappen",
+    "noProperties": "Geen eigenschappen",
+    "refersTo": "Verwijst naar",
+    "referredToBy": "Waarnaar wordt verwezen door",
+    "more": "+{{count}} meer"
+  }
+}

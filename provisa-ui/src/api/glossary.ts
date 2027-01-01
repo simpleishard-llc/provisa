@@ -873,6 +873,33 @@ export async function listTermTables(termId: number): Promise<GlossaryTermTable[
   return res.json();
 }
 
+/** One Property of a Class: the Property term naming it, or (``term_id`` null) its column. */
+export interface ClassProperty {
+  term_id: number | null;
+  name: string | null;
+  table_id: number;
+  table_name: string;
+  alias: string | null;
+  domain_id: string;
+  column_name: string;
+  column_alias: string | null;
+}
+
+/** REQ-2141 (amended 2026-12-07, CLASSES AND PROPERTIES SHOWN): what a term's card and its page
+ * list, whole: a Property's Classes; a Class's Properties and its related Classes. */
+export interface ClassProperties {
+  classes: { term_id: number; name: string }[];
+  properties: ClassProperty[];
+  refers_to: { term_id: number; name: string }[];
+  referred_to_by: { term_id: number; name: string }[];
+}
+
+export async function fetchClassProperties(termId: number): Promise<ClassProperties> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/class-properties`);
+  if (!res.ok) throw await mutationError(res, "fetchClassProperties");
+  return res.json();
+}
+
 /** REQ-2141 (amended 2026-12-05): whether a term can be a table's Class -- the table is keyed
  * (declared or inferred) and every column the term holds is its key or a reference to it -- and
  * the columns that block it: those the caller reads, and how many it does not. */

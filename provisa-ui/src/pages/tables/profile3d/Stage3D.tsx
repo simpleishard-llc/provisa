@@ -14,7 +14,7 @@
 // a floor grid -- in the one stack every graph's canvas has (CanvasControls), bottom-left; the legend
 // stands beside it.
 
-import type { ReactNode } from "react";
+import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Loader } from "@mantine/core";
 import { Grid3x3, Rotate3d } from "lucide-react";
@@ -59,6 +59,35 @@ export interface StageTip {
   x: number;
   y: number;
   body: ReactNode;
+  /** A card that holds links: it takes the pointer and the focus, and opens towards the stage's
+   * larger side, no taller than the room there. */
+  stays?: {
+    ref: Ref<HTMLDivElement>;
+    left: boolean;
+    up: boolean;
+    room: number;
+    onMouseEnter: () => void;
+    onMouseLeave: (e: MouseEvent<HTMLDivElement>) => void;
+    onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
+  };
+}
+
+/** What makes a canvas a tab stop whose arrow keys step through its nodes. */
+export interface StageKeys {
+  onKeyDown: (e: KeyboardEvent<HTMLCanvasElement>) => void;
+  onBlur: (e: FocusEvent<HTMLCanvasElement>) => void;
+}
+
+/** Between the pointer and its card, in px. */
+export const TIP_GAP = 14;
+
+function tipStyle({ x, y, stays }: StageTip): CSSProperties {
+  const along = (at: number, back: boolean | undefined) =>
+    back ? `calc(${at - TIP_GAP}px - 100%)` : `${at + TIP_GAP}px`;
+  return {
+    transform: `translate(${along(x, stays?.left)}, ${along(y, stays?.up)})`,
+    ...(stays ? { maxHeight: stays.room } : {}),
+  };
 }
 
 export function Stage3D({
@@ -76,6 +105,7 @@ export function Stage3D({
   controls,
   bare = false,
   flat = false,
+  keys,
 }: StageRefs & {
   ready: boolean;
   error: string | null;
@@ -92,12 +122,25 @@ export function Stage3D({
   bare?: boolean;
   /** REQ-2174: a 2D view, panned and zoomed only: its hint says so. */
   flat?: boolean;
+  /** REQ-2141: the keyboard's way to the nodes' cards, where they hold links. */
+  keys?: StageKeys;
 }) {
   const { t } = useTranslation();
   return (
     // data-ready: the scene is drawn (three.js loads lazily), what a tour step waits for.
     <div className="p3d-stage" ref={wrapRef} data-testid={testId} data-ready={ready || undefined}>
-      <canvas ref={canvasRef} aria-label={canvasLabel} />
+      <canvas
+        ref={canvasRef}
+        aria-label={canvasLabel}
+        {...(keys
+          ? {
+              role: "application",
+              tabIndex: 0,
+              "aria-description": t("provisaGraph.keys"),
+              ...keys,
+            }
+          : {})}
+      />
       <div className="p3d-labels" ref={labelsRef} />
       {!ready && !error && (
         <div className="p3d-loading">
@@ -111,9 +154,18 @@ export function Stage3D({
       )}
       {tip && (
         <div
-          className="p3d-tip"
-          style={{ transform: `translate(${tip.x + 14}px, ${tip.y + 14}px)` }}
+          className={tip.stays ? "p3d-tip is-staying" : "p3d-tip"}
+          style={tipStyle(tip)}
           data-testid={`${testId}-tip`}
+          {...(tip.stays
+            ? {
+                ref: tip.stays.ref,
+                tabIndex: -1,
+                onMouseEnter: tip.stays.onMouseEnter,
+                onMouseLeave: tip.stays.onMouseLeave,
+                onKeyDown: tip.stays.onKeyDown,
+              }
+            : {})}
         >
           {tip.body}
         </div>

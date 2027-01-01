@@ -4,6 +4,7 @@
     "expandBox": "Espandi {{name}} nelle sue tabelle",
     "collapseBox": "Comprimi {{name}}",
     "hint": "Trascina per spostare · scorri per muoverti · Ctrl/⌘ + scorri per ingrandire",
+    "keys": "I tasti freccia scorrono i termini; Invio entra nella scheda di un termine, Esc la chiude.",
     "layingOut": "Disposizione in corso…",
     "type": {
       "product": "Prodotto dati",

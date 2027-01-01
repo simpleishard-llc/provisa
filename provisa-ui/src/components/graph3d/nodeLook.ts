@@ -108,6 +108,15 @@ export function kindKey(n: GraphNode): string {
   return n.type === "table" && n.stored ? "graph3d.look_stored" : `graph3d.type_${n.type}`;
 }
 
+/** A term's role marker on its node's name in 3D, where its shape says only that it is a term: told
+ * by its form, not its colour (REQ-2141). The legend keys it. */
+export const ROLE_MARK = { class: "\u25A0", property: "\u25CF", concept: "\u25CB" } as const;
+
+/** The i18n key naming what a node is in its card and its detail: a term by its role, where the
+ * graph read it (REQ-2141). */
+export const roleKey = (n: GraphNode): string =>
+  n.type === "term" && n.role ? `graph3d.look_${n.role}` : kindKey(n);
+
 /** One entry of a graph's shown list: what is drawn (an i18n key), in the colour its canvas draws
  * it, and how many. */
 export interface ShownKind {

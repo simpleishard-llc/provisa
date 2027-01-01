@@ -4,6 +4,7 @@
     "expandBox": "{{name}} をテーブルに展開",
     "collapseBox": "{{name}} を折りたたむ",
     "hint": "ドラッグで移動 · スクロールで送る · Ctrl/⌘ + スクロールでズーム",
+    "keys": "矢印キーで用語を順に移動し、Enter で用語のカードに入り、Escape で閉じます。",
     "layingOut": "レイアウト中…",
     "type": {
       "product": "データプロダクト",

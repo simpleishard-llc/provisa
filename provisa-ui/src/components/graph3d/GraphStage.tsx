@@ -11,10 +11,19 @@
 // REQ-2128: the data product graph's canvas — the scene loaded on first use, redrawn as the graph
 // shown changes, with its hover card and legend.
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   Stage3D,
+  TIP_GAP,
   type CameraCommand,
   type ViewControls,
 } from "../../pages/tables/profile3d/Stage3D";
@@ -22,8 +31,11 @@ import { useLazyScene } from "../../pages/tables/profile3d/useLazyScene";
 import type { GraphData, LayoutKind, NodeType } from "./graphModel";
 import type { GraphHover, GraphScene } from "./graphScene";
 import { GroundIcon } from "../GroundIcon";
-import { kindKey, labelClass, lookColour, nodeLook, type Look } from "./nodeLook";
-import { hoverBody } from "./hoverBody";
+import { ROLE_MARK, kindKey, labelClass, lookColour, nodeLook, type Look } from "./nodeLook";
+import { classCards, hasClassCard, hoverBody } from "./hoverBody";
+import { tabLeaves } from "../keepFocusIn";
+import { stepNode } from "../provisa-graph/keyNodes";
+import { TIP_LINGER_MS } from "../provisa-graph/tipLinger";
 import type { SourcesByEntity } from "./entitySources";
 import { GLYPH_OUTLINE, glyphClip, glyphPoints } from "./glyph";
 
@@ -46,6 +58,15 @@ export interface StageState {
   grid: boolean;
   /** The entities' confirmed sources (REQ-2459): what a line's card calls it. Null: not read. */
   sources: SourcesByEntity | null;
+}
+
+/** A card, and where it stands on a stage of that size. */
+interface TipAt {
+  h: GraphHover;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /** The legend's order; it lists only the node types drawn. */
@@ -84,11 +105,33 @@ export function GraphStage({
   bare?: boolean;
 }) {
   const { t } = useTranslation();
-  const [tip, setTip] = useState<{ h: GraphHover; x: number; y: number } | null>(null);
   const latest = useRef(s);
   useEffect(() => {
     latest.current = s;
   });
+  const [tip, setTip] = useState<TipAt | null>(null);
+  const [tipEl, setTipEl] = useState<HTMLDivElement | null>(null);
+  // What the scene's own callbacks, bound once, read of the card shown.
+  const held = useRef(tip);
+  const linger = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const keepTip = useCallback(() => {
+    if (linger.current !== null) clearTimeout(linger.current);
+    linger.current = null;
+  }, []);
+  useEffect(() => keepTip, [keepTip]);
+  const showTip = useCallback(
+    (next: TipAt | null) => {
+      keepTip();
+      held.current = next;
+      setTip(next);
+      latest.current.setHover(next?.h ?? null);
+    },
+    [keepTip],
+  );
+  /** Whether ``h``'s card holds links (REQ-2141): it stands where it opened, and stays a moment once
+   * the pointer leaves its node, so the pointer can reach it. */
+  const stays = (h: GraphHover) =>
+    h.kind === "node" && latest.current.graph.nodes.some((n) => n.id === h.id && hasClassCard(n));
   const { wrapRef, canvasRef, labelsRef, scene, error } = useLazyScene<GraphScene>(
     (canvas, labels, theme) =>
       import("./graphScene").then(({ GraphScene }) => {
@@ -97,8 +140,18 @@ export function GraphStage({
           labels,
           {
             onHover: (h, x, y) => {
-              setTip(h ? { h, x, y } : null);
-              latest.current.setHover(h);
+              const now = held.current;
+              if (now !== null && stays(now.h)) {
+                if (h === null) {
+                  if (linger.current === null)
+                    linger.current = setTimeout(() => showTip(null), TIP_LINGER_MS);
+                  return;
+                }
+                if (h.kind === now.h.kind && h.id === now.h.id) return keepTip();
+              }
+              showTip(
+                h ? { h, x, y, width: canvas.clientWidth, height: canvas.clientHeight } : null,
+              );
             },
             onSelect: (h) => {
               if (h.kind === "node") latest.current.setSelected(h.id);
@@ -152,6 +205,53 @@ export function GraphStage({
 
   const body = tip ? hoverBody(s.graph, tip.h, t, s.sources) : null;
 
+  const keyNodes = useMemo(() => classCards(s.graph), [s.graph]);
+  const onCanvasKey = (e: KeyboardEvent<HTMLCanvasElement>) => {
+    const next = stepNode(keyNodes, tip?.h.id ?? null, e.key);
+    if (next !== null) {
+      e.preventDefault();
+      if (!scene) return;
+      // A turning view stands still for the card, as it does for the pointer.
+      s.setRotate(false);
+      let at = scene.standsAt(next);
+      const { clientWidth: w, clientHeight: h } = e.currentTarget;
+      if (at === null) return;
+      if (at.x < 0 || at.y < 0 || at.x > w || at.y > h) {
+        scene.focus(next);
+        at = { x: w / 2, y: h / 2 };
+      }
+      showTip({ h: { kind: "node", id: next }, ...at, width: w, height: h });
+    } else if (e.key === "Enter" && tip && tipEl) {
+      e.preventDefault();
+      tipEl.focus({ preventScroll: true });
+    } else if (e.key === "Escape" && tip) {
+      e.stopPropagation();
+      showTip(null);
+    }
+  };
+  const onTipKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.key === "Escape") canvasRef.current?.focus({ preventScroll: true });
+    if (e.key === "Escape" || tabLeaves(e, canvasRef.current)) showTip(null);
+  };
+  const onTipLeave = (e: MouseEvent<HTMLDivElement>) => {
+    // Read from the keyboard, it stays until the focus leaves it.
+    if (!e.currentTarget.contains(document.activeElement)) showTip(null);
+  };
+  const up = tip !== null && tip.y > tip.height / 2;
+  const staying =
+    tip !== null && keyNodes.includes(tip.h.id)
+      ? {
+          ref: setTipEl,
+          left: tip.x > tip.width / 2,
+          up,
+          room: (up ? tip.y : tip.height - tip.y) - 2 * TIP_GAP,
+          onMouseEnter: keepTip,
+          onMouseLeave: onTipLeave,
+          onKeyDown: onTipKey,
+        }
+      : undefined;
+
   return (
     <Stage3D
       wrapRef={wrapRef}
@@ -160,13 +260,23 @@ export function GraphStage({
       ready={scene != null}
       error={error}
       canvasLabel={t("graph3d.canvasLabel")}
-      tip={tip && body ? { x: tip.x, y: tip.y, body } : null}
+      tip={tip && body ? { x: tip.x, y: tip.y, body, stays: staying } : null}
       scene={scene}
       exportName={exportName}
       testId={testId}
       controls={controls}
       bare={bare}
       flat={s.flat}
+      keys={
+        keyNodes.length > 0
+          ? {
+              onKeyDown: onCanvasKey,
+              onBlur: (e) => {
+                if (tip && !tipEl?.contains(e.relatedTarget)) showTip(null);
+              },
+            }
+          : undefined
+      }
       legend={<GraphLegend graph={s.graph} />}
     />
   );
@@ -206,6 +316,11 @@ export function GraphLegend({ graph }: { graph: GraphData }) {
                     }
               }
             />
+            {l.type === "term" && l.variant in ROLE_MARK && (
+              <b className="g3d-role-mark" data-testid={`legend-mark-${l.variant}`}>
+                {ROLE_MARK[l.variant as keyof typeof ROLE_MARK]}
+              </b>
+            )}
             {t(l.name)}
           </span>
         );

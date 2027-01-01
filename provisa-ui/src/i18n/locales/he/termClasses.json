@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "מחלקות",
+    "section_class": "תכונות ומחלקות קשורות",
+    "classes": "תכונה של",
+    "noClass": "אין מחלקה",
+    "properties": "תכונות",
+    "noProperties": "אין תכונות",
+    "refersTo": "מפנה אל",
+    "referredToBy": "מופנית מ־",
+    "more": "+{{count}} נוספים"
+  }
+}

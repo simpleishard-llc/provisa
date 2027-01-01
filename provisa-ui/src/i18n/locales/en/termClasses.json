@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "Classes",
+    "section_class": "Properties and related Classes",
+    "classes": "Property of",
+    "noClass": "No Class",
+    "properties": "Properties",
+    "noProperties": "No Properties",
+    "refersTo": "Refers to",
+    "referredToBy": "Referred to by",
+    "more": "+{{count}} more"
+  }
+}

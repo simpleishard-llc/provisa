@@ -29,7 +29,7 @@ import {
 import { useIsHere } from "./useIsHere";
 import { NodeFacts } from "./nodeFacts";
 import { nodeHref } from "./nodeHref";
-import { kindKey, shownKinds } from "./nodeLook";
+import { roleKey, shownKinds } from "./nodeLook";
 import { TableActions } from "./TableActions";
 
 /** One thing the picked node joins: its name, a link to its page (its name alone where that page is
@@ -190,7 +190,7 @@ export function GraphDetail({
                 </Anchor>
               )}
             </h4>
-            <span className="p3d-kind">{t(kindKey(node))}</span>
+            <span className="p3d-kind">{t(roleKey(node))}</span>
           </div>
           {node.definition && (
             <ClampedDetail testId={`${testId}-definition`}>

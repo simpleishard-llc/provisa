@@ -23,7 +23,7 @@ import { labelFit, loosen, type ViewNode } from "../../pages/tables/profile3d/be
 import { edgeClass } from "./layeredLayout";
 import { hiddenLabels, labelPx, LABEL_FONT_PX } from "./labelSize";
 import type { EdgeKind, GraphData, GraphEdge, GraphNode, NodeType } from "./graphModel";
-import { groundClass, labelClass, lookColour, nodeLook, type Shape } from "./nodeLook";
+import { ROLE_MARK, groundClass, labelClass, lookColour, nodeLook, type Shape } from "./nodeLook";
 
 export type GraphHover = { kind: "node"; id: string } | { kind: "edge"; id: string };
 
@@ -216,6 +216,15 @@ export class GraphScene extends BaseScene<GraphHover> {
     this.invalidate();
     this.selected = id;
     this.paint();
+  }
+
+  /** Where node ``id`` stands on the stage, in px; null when it is not drawn. */
+  standsAt(id: string): { x: number; y: number } | null {
+    const mesh = this.nodes.find((n) => n.node.id === id)?.mesh;
+    if (!mesh) return null;
+    const p = mesh.position.clone().project(this.camera);
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h };
   }
 
   setHover(h: GraphHover | null) {
@@ -561,6 +570,14 @@ export class GraphScene extends BaseScene<GraphHover> {
         () =>
           mesh.position.clone().add(this.camera.up.clone().multiplyScalar(r * this.sized + 0.3)),
       );
+      if (node.type === "term" && node.role) {
+        // REQ-2141: its role, marked on its name: every term is one shape.
+        const mark = document.createElement("span");
+        mark.className = "g3d-role-mark";
+        mark.style.color = lookColour(nodeLook(node).colour);
+        mark.textContent = ROLE_MARK[node.role];
+        label.prepend(mark);
+      }
       label.style.fontSize = `${labelPx(this.zoomNow())}px`;
       this.nodes.push({ node, mesh, radius: r, label });
     }

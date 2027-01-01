@@ -83,7 +83,12 @@ vi.mock("cytoscape", () => {
         forEach: (f: (e: unknown) => void) => record.elements.forEach((e) => f(drawnElement(e))),
       }),
       // Every node at the origin: where the lanes preset places them is lanes.test's to check.
-      getElementById: () => ({ ...none, position: () => 0 }),
+      getElementById: (id: string) => ({
+        ...none,
+        position: () => 0,
+        renderedBoundingBox: () => ({ x1: 0, y1: 0, x2: 0, y2: 0 }),
+        data: (k: string) => record.elements.find((e) => e.data.id === id)?.data[k],
+      }),
       add: vi.fn(),
       fit: vi.fn(),
       resize: vi.fn(),
@@ -133,7 +138,18 @@ class FakeObserver {
   disconnect() {}
 }
 vi.stubGlobal("IntersectionObserver", FakeObserver);
-vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ actingRoles: "analyst" }) }));
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ actingRoles: "analyst", capabilities: ["glossary_read"] }),
+}));
+vi.mock("../../../api/glossary", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../api/glossary")>()),
+  fetchClassProperties: async () => ({
+    classes: [{ term_id: 9, name: "Order" }],
+    properties: [],
+    refers_to: [],
+    referred_to_by: [],
+  }),
+}));
 // The ontology as read: the fixture, with Amount bound to orders.total and orders' placed column
 // bound to nothing (its "+N columns" node).
 const LANES_DATA = vi.hoisted(() => ({ data: null as unknown }));
@@ -164,7 +180,7 @@ import { productPreset, termPreset } from "../ontologyPresets";
 const DATA_READ = {
   nodes: [
     ...FACTS.nodes,
-    { id: "term:amount", type: "term" as const, label: "Amount" },
+    { id: "term:amount", type: "term" as const, label: "Amount", role: "property" as const },
     {
       id: "c:orders.placed",
       type: "column" as const,
@@ -431,6 +447,24 @@ describe("what each lane node says (EVERY LANE NODE INFORMS AND LINKS)", () => {
     expect(facts).toHaveTextContent("A person or company that has bought from us.");
     expect(facts).toHaveTextContent("Approved");
     expect(facts).toHaveTextContent("ada");
+  });
+
+  it("gives a Property's card its Classes, reached by keyboard and left by Escape", async () => {
+    await explorer();
+    const canvas = screen.getAllByRole("application").at(-1) as HTMLElement;
+    act(() => canvas.focus());
+    fireEvent.keyDown(canvas, { key: "ArrowRight" });
+    const card = await screen.findByTestId("graph3d-lanes-tip");
+    expect(card).toHaveTextContent("property");
+    expect(await within(card).findByRole("link", { name: "Order" })).toHaveAttribute(
+      "href",
+      "/context/ontology?term=9",
+    );
+    fireEvent.keyDown(canvas, { key: "Enter" });
+    expect(card).toHaveFocus();
+    fireEvent.keyDown(card, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("graph3d-lanes-tip")).toBeNull());
+    expect(canvas).toHaveFocus();
   });
 
   it("gives a column's card its type, its mask and a link to its table", async () => {

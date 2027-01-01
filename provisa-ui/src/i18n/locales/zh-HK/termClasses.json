@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "類",
+    "section_class": "屬性和相關類",
+    "classes": "所屬類",
+    "noClass": "沒有類",
+    "properties": "屬性",
+    "noProperties": "沒有屬性",
+    "refersTo": "引用",
+    "referredToBy": "被引用於",
+    "more": "還有 {{count}} 個"
+  }
+}

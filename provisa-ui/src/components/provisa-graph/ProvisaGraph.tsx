@@ -20,6 +20,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
+  type KeyboardEvent,
   type MutableRefObject,
   type ReactNode,
 } from "react";
@@ -35,6 +37,9 @@ import {
 } from "@mantine/core";
 import type { CyElement, CyInstance } from "../graph/cytoscape-types";
 import { TIP_MAX_WIDTH, TipSurface } from "../Tip";
+import { tabLeaves } from "../keepFocusIn";
+import { stepNode } from "./keyNodes";
+import { TIP_LINGER_MS } from "./tipLinger";
 import { arrangeLayered, nodesWithEdges, placeIsolatedGrid } from "./arrange";
 import {
   cytoscape,
@@ -162,6 +167,9 @@ export interface ProvisaGraphProps {
   edgeHasCard?: (id: string) => boolean;
   /** A hovered thing's card, null for none; undefined, or not given, its name and description. */
   hoverCard?: (h: GraphHover) => ReactNode;
+  /** REQ-2141: the nodes whose cards hold links, in the order the arrow keys step through them
+   * (keyNodes.ts): the canvas is then a tab stop, and each card is reached without a pointer. */
+  keyNodes?: readonly string[];
   /** The node the graph is about (a term's graph's term): the graph opens, and Reset view comes
    * back, with it in view (showFocus), the zoom the opening fit's. Null: it opens as fitted. */
   opensOn?: string | null;
@@ -191,8 +199,6 @@ export interface ProvisaGraphProps {
   capped?: { kind: CappedGraph; hint: (count: number, cap: number) => ReactNode };
 }
 
-/** How long a card stays once the pointer leaves its node: time to reach the card's links. */
-const TIP_LINGER_MS = 300;
 /** The card's padding and border around its content (the tip surface's). */
 const TIP_FRAME = 24;
 
@@ -231,6 +237,16 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
     }
   });
   return drawn;
+}
+
+/** What the default card says of the thing whose ``data`` is given. */
+function saidOf(data: (key: string) => unknown): Pick<TipAt, "name" | "description" | "clipped"> {
+  return {
+    name: String(data("name") ?? data("label") ?? ""),
+    description: String(data("description") ?? ""),
+    // A box's rows cut short to its width, whole (REQ-2239, THE SHARED NODE STYLE IS COMPACT).
+    clipped: ((data("clipped") as string[] | undefined) ?? []).filter((r) => r !== data("name")),
+  };
 }
 
 const NO_IDS: string[] = [];
@@ -303,6 +319,7 @@ function GraphCanvas({
   neighbourhood,
   edgeHasCard,
   hoverCard,
+  keyNodes = NO_IDS,
   opensOn = null,
   focused = NO_IDS,
   onFocused,
@@ -600,17 +617,8 @@ function GraphCanvas({
       change(next);
     });
     /** What the default card says of the thing under the pointer. */
-    const said = (evt: EventObject) => {
-      const data = (k: string) => (evt.target as { data?: (k: string) => unknown }).data?.(k);
-      return {
-        name: String(data("name") ?? data("label") ?? ""),
-        description: String(data("description") ?? ""),
-        // A box's rows cut short to its width, whole (REQ-2239, THE SHARED NODE STYLE IS COMPACT).
-        clipped: ((data("clipped") as string[] | undefined) ?? []).filter(
-          (r) => r !== data("name"),
-        ),
-      };
-    };
+    const said = (evt: EventObject) =>
+      saidOf((k) => (evt.target as { data?: (k: string) => unknown }).data?.(k));
     const enter = (h: GraphHover) => (evt: EventObject) => {
       // A node's card sits beside the node; a line's beside the pointer on it.
       const b =
@@ -900,6 +908,49 @@ function GraphCanvas({
   }, [placesRef]);
   usePlacesChanged(placedRef, drawnAt, onPlaces);
 
+  // ── the keyboard ─────────────────────────────────────────────────────────────────────────
+  /** Opens node ``id``'s card as hovering it does, the node brought into view if it is out of it. */
+  const stepTo = (id: string) => {
+    const cy = cyRef.current;
+    const box = boxRef.current;
+    if (!cy || !box) return;
+    const node = cy.getElementById(id) as unknown as NodeSingular;
+    let b = node.renderedBoundingBox({});
+    if (b.x1 < 0 || b.y1 < 0 || b.x2 > box.clientWidth || b.y2 > box.clientHeight) {
+      cy.center(cy.elements().filter((n) => n.id() === id));
+      b = node.renderedBoundingBox({});
+    }
+    keepTip();
+    setTip({
+      h: { kind: "node", id },
+      x: b.x1,
+      y: b.y1,
+      width: b.x2 - b.x1,
+      height: b.y2 - b.y1,
+      ...saidOf((k) => node.data(k)),
+    });
+    setHover({ kind: "node", id });
+  };
+  const onCanvasKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const next = stepNode(keyNodes, tip?.h.id ?? null, e.key);
+    if (next !== null) {
+      e.preventDefault();
+      stepTo(next);
+    } else if (e.key === "Enter" && tip && tipEl) {
+      e.preventDefault();
+      tipEl.focus({ preventScroll: true });
+    } else if (e.key === "Escape" && tip) {
+      e.stopPropagation();
+      dropTip();
+    }
+  };
+  const onTipKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.key === "Escape") boxRef.current?.focus({ preventScroll: true });
+    if (e.key === "Escape" || tabLeaves(e, boxRef.current)) dropTip();
+  };
+  const keyed = keyNodes.length > 0;
+
   // ── the card ─────────────────────────────────────────────────────────────────────────────
   useLayoutEffect(() => {
     const cy = cyRef.current;
@@ -1006,6 +1057,17 @@ function GraphCanvas({
           ref={setBox}
           className="pg-canvas"
           aria-label={ariaLabel}
+          {...(keyed
+            ? {
+                role: "application",
+                tabIndex: 0,
+                "aria-description": t("provisaGraph.keys"),
+                onKeyDown: onCanvasKey,
+                onBlur: (e: FocusEvent<HTMLDivElement>) => {
+                  if (!tipEl?.contains(e.relatedTarget)) dropTip();
+                },
+              }
+            : {})}
           data-scheme={isDark ? "dark" : "light"}
         />
         {layingOut && (
@@ -1072,7 +1134,11 @@ function GraphCanvas({
                 ref={setTipEl}
                 className="pg-tip"
                 onMouseEnter={keepTip}
-                onMouseLeave={dropTip}
+                onMouseLeave={(e) => {
+                  // Read from the keyboard, it stays until the focus leaves it.
+                  if (!e.currentTarget.contains(document.activeElement)) dropTip();
+                }}
+                {...(keyed ? { tabIndex: -1, onKeyDown: onTipKey } : {})}
                 data-testid={`${testId}-tip`}
               >
                 {body}

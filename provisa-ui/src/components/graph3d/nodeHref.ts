@@ -19,6 +19,9 @@ import type { GraphNode, NodeType } from "./graphModel";
 /** ``prefix:rest`` -> rest. */
 const rest = (id: string) => id.slice(id.indexOf(":") + 1);
 
+/** A term node's term. */
+export const termId = (n: GraphNode): number => Number(rest(n.id));
+
 /** A column's key, ``<table id>:<column>``: its table and its name. */
 function columnOf(key: string): [number, string] {
   const at = key.indexOf(":");

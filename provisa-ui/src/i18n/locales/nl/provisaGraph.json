@@ -4,6 +4,7 @@
     "expandBox": "{{name}} uitvouwen tot de tabellen",
     "collapseBox": "{{name}} samenvouwen",
     "hint": "Sleep om te verschuiven · scroll om te bewegen · Ctrl/⌘ + scroll om te zoomen",
+    "keys": "Met de pijltoetsen loopt u door de termen; Enter gaat de kaart van een term in, Escape sluit die.",
     "layingOut": "Indeling maken…",
     "type": {
       "product": "Dataproduct",

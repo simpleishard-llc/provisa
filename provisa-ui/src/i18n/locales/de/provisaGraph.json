@@ -4,6 +4,7 @@
     "expandBox": "{{name}} zu ihren Tabellen ausklappen",
     "collapseBox": "{{name}} einklappen",
     "hint": "Ziehen zum Verschieben · Scrollen zum Bewegen · Strg/⌘ + Scrollen zum Zoomen",
+    "keys": "Mit den Pfeiltasten wechseln Sie zwischen den Begriffen; die Eingabetaste führt in die Karte eines Begriffs, Escape schließt sie.",
     "layingOut": "Wird angeordnet…",
     "type": {
       "product": "Datenprodukt",

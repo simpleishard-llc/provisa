@@ -12,6 +12,7 @@
 // its type and lane, the lines between them, and the term links laid over the placed term lane.
 
 import type { EntityKind } from "../../api/entities";
+import type { TermRole } from "../../api/glossary";
 import type { GraphNode } from "./graphModel";
 import type { Lane, LaneDiagram } from "./laneDiagram";
 import type { GraphEdgeSpec, GraphNodeSpec, GraphSpec } from "../provisa-graph/model";
@@ -35,12 +36,22 @@ export function laneGraph(
   d: LaneDiagram,
   moreLabel: (count: number) => string,
   entityLabel: (kind: EntityKind) => string,
+  roleLabel: (role: TermRole) => string,
 ): GraphSpec {
   const g = d.graph;
   const placed = (id: string): Pick<GraphNodeSpec, "section" | "standing"> => {
     const section = d.section.get(id);
     if (section === undefined) return {};
     return section === "other" ? { section } : { section, standing: section };
+  };
+  // REQ-2141: a term's role, a key line naming it, so no role is told by its colour alone; REQ-2281
+  // (amended 2026-12-03): with an entity block, its entity badge, a key line naming its kind.
+  const termLines = (n: GraphNode): Pick<GraphNodeSpec, "lines"> => {
+    const lines = [
+      ...(n.role ? [roleLabel(n.role)] : []),
+      ...(n.entity ? [entityLabel(n.entity)] : []),
+    ];
+    return lines.length > 0 ? { lines: lines.map((text) => ({ text, key: true })) } : {};
   };
   const nodes: GraphNodeSpec[] = [
     ...g.nodes.map((n) => {
@@ -52,9 +63,7 @@ export function laneGraph(
         lane: d.lane.get(n.id) as Lane,
         ...placed(n.id),
         ...(status ? { status } : {}),
-        // REQ-2281 (amended 2026-12-03): a term with an entity block carries its entity badge,
-        // a key line naming its kind.
-        ...(n.entity ? { lines: [{ text: entityLabel(n.entity), key: true }] } : {}),
+        ...(n.type === "term" ? termLines(n) : {}),
       };
     }),
     ...d.more.map((m) => ({

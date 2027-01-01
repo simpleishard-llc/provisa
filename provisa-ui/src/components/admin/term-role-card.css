@@ -1,0 +1,33 @@
+/* REQ-2141: a term's role in the term list, and the card it opens (TermRoleCard.tsx). */
+.term-role-card {
+  position: relative;
+  display: inline-flex;
+}
+.term-role-card__icon {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--mantine-radius-xs);
+}
+/* What the card is placed by: the icon's own box, taking no press. */
+.term-role-card__anchor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.term-role-card__card {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.term-role-card__card:focus {
+  outline: none;
+}
+/* The names a card or the term's page lists, side by side. */
+.term-class-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--mantine-font-size-xs);
+}

@@ -4,6 +4,7 @@
     "expandBox": "Expandir {{name}} a sus tablas",
     "collapseBox": "Contraer {{name}}",
     "hint": "Arrastre para mover · desplácese para recorrer · Ctrl/⌘ + desplazamiento para ampliar",
+    "keys": "Las teclas de flecha recorren los términos; Intro entra en la tarjeta de un término y Escape la cierra.",
     "layingOut": "Organizando el diseño…",
     "type": {
       "product": "Producto de datos",

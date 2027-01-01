@@ -67,11 +67,15 @@ export function sectionMark(heading: string | null, page: number | null): string
   return null;
 }
 
+/** The section of a term's page listing its Classes, or its Properties and related Classes
+ * (REQ-2141), as a term link's ``section`` names it. */
+export const TERM_CLASS_SECTION = "class-properties";
+
 /** The link to ``kind`` ``id``: its panel's link, from detailHref (REQ-2240). A column is named by
  * its table and its name (``table`` and ``id``); a profile and a checker by the table they belong
  * to. A command's ``id`` is its ``commands`` id (commandId). A section is named by its document
  * (``id``) and its mark (``section``, sectionMark): its document's Sections tab, at the section;
- * with no mark, the tab's top. */
+ * with no mark, the tab's top. A term's ``section`` is a section of its page, opened and scrolled to. */
 export function entityHref(
   kind: EntityKind,
   id: string | number,
@@ -80,7 +84,9 @@ export function entityHref(
 ): string {
   switch (kind) {
     case "term":
-      return detailHref("ontology", id);
+      return section
+        ? detailHref("ontology", id, undefined, { section })
+        : detailHref("ontology", id);
     case "product":
       return detailHref("products", id);
     case "command":
