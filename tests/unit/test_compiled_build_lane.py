@@ -67,7 +67,7 @@ def test_the_lane_runs_every_shard_of_the_unit_suite_on_the_build() -> None:
     assert runs[tested].startswith("uv run --no-sync pytest ")
     env = shard["steps"][tested]["env"]
     assert env["PROVISA_COMPILED_BUILD"] == "${{ runner.temp }}/compiled-build"
-    assert shard["needs"] == ["build", "plan"]
+    assert shard["needs"] == ["build", "plan", "rust-toolchain"]
 
 
 def test_the_plain_builds_sql_is_written_before_the_compiled_build_is_in_place() -> None:

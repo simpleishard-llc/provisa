@@ -49,6 +49,17 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
+  # The Rust toolchain the code source tests build with, fetched once per pin and not by each shard.
+  rust-toolchain:
+    name: the pinned Rust toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: prime
+
   # Twenty-eight shards side by side, each its own runner with xdist across its cores. The
   # matrix list is the one place the count is stated. Twenty-eight, not more: GitHub runs 60 jobs at
   # once for this account, and the other workflows had 17 to 26 of them on a working day. The files
@@ -57,7 +68,7 @@ jobs:
   # check below.
   shard:
     name: pytest tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: plan
+    needs: [plan, rust-toolchain]
     runs-on: ubuntu-latest
     # A shard's tests take about ten minutes, after four to seven before pytest starts. The limit
     # is not the budget: the last step fails the shard by name above twenty minutes of tests and
@@ -84,6 +95,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: restore
 
       - uses: actions/download-artifact@v4
         with:

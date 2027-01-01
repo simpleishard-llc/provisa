@@ -188,6 +188,19 @@ def test_a_download_whose_connection_closes_midway_is_taken_up_again(server: _Se
     assert [asked.get("Range") for asked in server.asked] == [None, f"bytes={HALF}-"]
 
 
+def test_a_server_that_stops_after_its_headers_is_asked_again(server: _Server):
+    def answer(request: BaseHTTPRequestHandler, number: int) -> None:
+        if number == 0:
+            _send(request, 0, 0)
+            server.stall()
+        else:
+            whole(request, number)
+
+    server.answer = answer
+    assert _fetch(server.url) == FILE
+    assert [asked.get("Range") for asked in server.asked] == [None, None]
+
+
 def test_a_server_that_always_stops_ends_the_download_with_the_address_and_the_reason(
     server: _Server,
 ):

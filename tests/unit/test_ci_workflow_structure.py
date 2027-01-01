@@ -2436,6 +2436,7 @@ _PRIMED_ARTIFACT = {
     "./.github/actions/zaychik-image": "zaychik-image",
     "./.github/actions/duckdb-ext-wheels": "duckdb-ext-wheels",
     "./.github/actions/maven-jars": "maven-jars",
+    "./.github/actions/rust-toolchain": "rust-toolchain",
 }
 
 
@@ -2896,7 +2897,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 23
+    assert len(level_zero) == 24
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 

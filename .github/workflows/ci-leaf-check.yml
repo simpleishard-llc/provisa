@@ -337,6 +337,45 @@ jobs:
       - name: Every bundle is staged, none fetched
         run: uv run --no-sync python -m provisa.runtime_deps.pgwire_bundles
 
+  # The real key, primed, then a restore on a runner whose toolchain was removed: the tests' own
+  # fixture resolves it with every download refused.
+  rust-toolchain:
+    name: action / rust-toolchain (prime, then a restore that brings the toolchain back)
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prime
+        uses: ./.github/actions/rust-toolchain
+        with:
+          phase: prime
+      - uses: ./.github/actions/setup-python
+      - name: Remove the toolchain
+        run: rm -rf "$HOME/.cache/provisa/runtime_deps/code"
+      - name: Restore
+        uses: ./.github/actions/rust-toolchain
+        with:
+          phase: restore
+      - name: The toolchain compiles, none of it fetched
+        run: |
+          uv run --no-sync python - <<'EOF'
+          import subprocess
+
+          import httpx
+
+          def refuse(*args, **kwargs):
+              raise AssertionError(f"asked the network for {args}")
+
+          httpx.stream = refuse
+          from provisa.runtime_deps.pgwire_bundles import default_cache_root
+          from provisa.rustlang.toolchain import ensure_toolchain, host_triple, static_target
+
+          toolchain = ensure_toolchain(default_cache_root(), [static_target(host_triple())])
+          for tool in (toolchain.rustc, toolchain.cargo):
+              subprocess.run([str(tool), "--version"], check=True)
+          EOF
+
   # The real key of the tests' own jars, primed (a hit asks Maven Central for nothing; a miss
   # fetches each once and uploads them as the run's artifact), then a lane's restore on a runner
   # without them: what comes back, from the cache or from the run's artifact, is every jar, each
@@ -733,6 +772,7 @@ jobs:
       - python-runtime-wheels
       - local-pip-index
       - pgwire-bundles
+      - rust-toolchain
       - release-metadata
       - ensure-release-off
       - attach-release-assets-off
@@ -960,6 +1000,7 @@ jobs:
       - python-runtime-wheels
       - local-pip-index
       - pgwire-bundles
+      - rust-toolchain
       - release-metadata
       - ensure-release-off
       - attach-release-assets-off

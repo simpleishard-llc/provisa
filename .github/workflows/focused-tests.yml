@@ -88,6 +88,11 @@ jobs:
           done
           exit "$missing"
 
+      # Before setup-python: on a miss it sets up an environment of its own, without the client.
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: keep
+
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:

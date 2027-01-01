@@ -232,11 +232,10 @@ def test_runtime_download_failure_does_not_show_the_registry_login(monkeypatch):
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
-    def get(url: str, **kwargs) -> httpx.Response:
-        with httpx.Client(transport=httpx.MockTransport(refuse)) as client:
-            return client.get(url)
+    def stream(method: str, url: str, **_kwargs):
+        return httpx.Client(transport=httpx.MockTransport(refuse)).stream(method, url)
 
-    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(httpx, "stream", stream)
     with pytest.raises(code_runtimes.RuntimeUnavailable) as failed:
         code_runtimes.fetch_https("https://ci:PW-9@maven.internal/a")
     assert str(failed.value) == (
