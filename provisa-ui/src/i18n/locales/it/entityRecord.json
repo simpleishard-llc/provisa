@@ -33,7 +33,7 @@
       "surrogate": "Chiave surrogata"
     },
     "heldIn": "«{{value}}» in",
-    "equalTo": "uguale a «{{value}}» in",
+    "equalTo": "corrisponde a «{{value}}» in",
     "equalsMore": "e altri {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, punteggio {{score}}",

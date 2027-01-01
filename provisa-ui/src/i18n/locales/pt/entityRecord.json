@@ -33,7 +33,7 @@
       "surrogate": "Chave substituta"
     },
     "heldIn": "“{{value}}” em",
-    "equalTo": "igual a “{{value}}” em",
+    "equalTo": "corresponde a “{{value}}” em",
     "equalsMore": "e mais {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, pontuação {{score}}",

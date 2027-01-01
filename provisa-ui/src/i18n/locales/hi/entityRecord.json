@@ -33,7 +33,7 @@
       "surrogate": "सरोगेट कुंजी"
     },
     "heldIn": "“{{value}}”, स्थान:",
-    "equalTo": "“{{value}}” के बराबर, स्थान:",
+    "equalTo": "“{{value}}” से मेल खाता है, स्थान:",
     "equalsMore": "और {{n}} अन्य",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, स्कोर {{score}}",

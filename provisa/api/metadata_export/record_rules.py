@@ -29,41 +29,55 @@ if TYPE_CHECKING:
     from provisa.core.database import Connection
 
 
-async def _adopted(conn: "Connection") -> dict[int, str]:
-    """The entity whose golden records each materialized view made from one holds, by table id."""
+async def _registered(
+    conn: "Connection",
+) -> tuple[dict[tuple[str, ...], int], dict[tuple[str, ...], str]]:
+    """Each registered table's id, and the entity whose golden records each materialized view made
+    from one holds, by the address (source, schema, table) a snapshot table names it by."""
     from sqlalchemy import select
 
     from provisa.core.schema_org import registered_tables as rt
 
-    rows = await conn.execute_core(
-        select(rt.c.id, rt.c.golden_record).where(rt.c.golden_record.is_not(None))
+    rows = (
+        await conn.execute_core(
+            select(rt.c.id, rt.c.source_id, rt.c.schema_name, rt.c.table_name, rt.c.golden_record)
+        )
+    ).fetchall()
+    return (
+        {(r.source_id, r.schema_name, r.table_name): r.id for r in rows},
+        {
+            (r.source_id, r.schema_name, r.table_name): r.golden_record["entity"]
+            for r in rows
+            if r.golden_record is not None
+        },
     )
-    return {r.id: r.golden_record["entity"] for r in rows.fetchall()}
 
 
 async def entry_record_rules(
-    state: Any, snapshot: MetadataSnapshot, role: str, ids: dict[tuple[str, ...], int]
+    state: Any, snapshot: MetadataSnapshot, role: str
 ) -> list[RecordRules]:
     """The rules of each published view holding an entity's golden records, as ``role`` reads
-    them; none for an entity whose link tables that role is served none of. ``ids``: each
-    registered table's id by its address."""
+    them; none for an entity whose link tables that role is served none of."""
     from provisa.api.flight.catalog import role_visibility
     from provisa.entities import groundings
 
     assert state.model_db is not None  # the org's model store is bound with its runtime
     async with state.model_db.acquire() as acquired:
         conn = cast("Connection", acquired)
-        adopted = await _adopted(conn)
+        ids, adopted = await _registered(conn)
         views = [
-            (t, adopted[i]) for t in snapshot.tables if (i := ids[tuple(t.ref.parts)]) in adopted
+            (t, adopted[tuple(t.ref.parts)])
+            for t in snapshot.tables
+            if tuple(t.ref.parts) in adopted
         ]
+        if not views:
+            return []
         sources = {
             entity: await groundings.entity_sources(conn, entity)
             for entity in sorted({entity for _view, entity in views})
         }
-    if not views:
-        return []
     served = role_visibility(state, role)
+    # Every table of ``snapshot`` is registered: ``for_role`` keeps none it cannot address.
     sent = {ids[tuple(t.ref.parts)]: t for t in snapshot.tables}
     out = []
     for view, entity in views:

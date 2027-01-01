@@ -33,7 +33,7 @@
       "surrogate": "サロゲートキー"
     },
     "heldIn": "「{{value}}」、列",
-    "equalTo": "「{{value}}」と等しい、列",
+    "equalTo": "「{{value}}」と一致、列",
     "equalsMore": "他 {{n}} 件",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}、スコア {{score}}",

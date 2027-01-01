@@ -33,7 +33,7 @@
       "surrogate": "Clé de substitution"
     },
     "heldIn": "« {{value}} » dans",
-    "equalTo": "égal à « {{value}} » dans",
+    "equalTo": "correspond à « {{value}} » dans",
     "equalsMore": "et {{n}} de plus",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, score {{score}}",

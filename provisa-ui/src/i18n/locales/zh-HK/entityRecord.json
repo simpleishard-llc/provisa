@@ -33,7 +33,7 @@
       "surrogate": "代理鍵"
     },
     "heldIn": "「{{value}}」，所在欄",
-    "equalTo": "等於「{{value}}」，所在欄",
+    "equalTo": "與「{{value}}」配對，所在欄",
     "equalsMore": "另有 {{n}} 個",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}，分數 {{score}}",

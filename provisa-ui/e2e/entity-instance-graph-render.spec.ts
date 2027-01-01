@@ -332,7 +332,7 @@ async function readsTopDown(page: Page, shot: (name: string) => Promise<void>, w
   await expect(page.getByTestId("entity-record-source-r2")).toContainText("Alias match, score 0.9");
   await expect(
     page.getByTestId("entity-record-source-r2").getByTestId("entity-record-evidence"),
-  ).toContainText("equals “Acme Manufacturing Holdings” in crm.accounts.name");
+  ).toContainText("matches “Acme Manufacturing Holdings” in crm.accounts.name");
   await expect(page.getByTestId("entity-record-details")).toHaveCount(0);
   await expect(page.getByTestId("entity-instances-graph")).toBeVisible();
   await expect(page.getByTestId("entity-instances-reading")).toHaveCount(0);

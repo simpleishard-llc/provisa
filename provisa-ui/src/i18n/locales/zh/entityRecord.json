@@ -33,7 +33,7 @@
       "surrogate": "代理键"
     },
     "heldIn": "“{{value}}”，所在列",
-    "equalTo": "等于“{{value}}”，所在列",
+    "equalTo": "与“{{value}}”匹配，所在列",
     "equalsMore": "另有 {{n}} 个",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}，得分 {{score}}",

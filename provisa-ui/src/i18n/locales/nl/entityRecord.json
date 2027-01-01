@@ -33,7 +33,7 @@
       "surrogate": "Surrogaatsleutel"
     },
     "heldIn": "“{{value}}” in",
-    "equalTo": "gelijk aan “{{value}}” in",
+    "equalTo": "komt overeen met “{{value}}” in",
     "equalsMore": "en nog {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, score {{score}}",

@@ -43,12 +43,7 @@ export interface AdoptedView extends Omit<GoldenRecordView, "relationships"> {
 /** REQ-2375: the rule a source row belongs to its record by. A surrogate: no rule matched the row
  * to another, so the record is its own, under a key made for it. */
 export type MatchRule =
-  | "identity_relationship"
-  | "identifier"
-  | "key"
-  | "name"
-  | "alias"
-  | "surrogate";
+  "identity_relationship" | "identifier" | "key" | "name" | "alias" | "surrogate";
 
 /** A value of a source row that its rule compared, as the reader reads it, and where the record's
  * other rows hold its equal. */

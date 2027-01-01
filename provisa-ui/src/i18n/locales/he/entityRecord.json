@@ -33,7 +33,7 @@
       "surrogate": "מפתח חלופי"
     },
     "heldIn": "\"{{value}}\" ב-",
-    "equalTo": "שווה ל-\"{{value}}\" ב-",
+    "equalTo": "תואם ל-\"{{value}}\" ב-",
     "equalsMore": "ועוד {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, ציון {{score}}",

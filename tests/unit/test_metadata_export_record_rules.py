@@ -189,6 +189,9 @@ def test_a_rule_names_its_column_and_an_identifiers_kind_alone():
     assert (told.rule, told.column, told.key_space) == ("identity_relationship", None, None)
 
 
+ADOPTED = {"entity": "customer"}
+
+
 class _Conn:
     def __init__(self, rows):
         self._rows = rows
@@ -215,7 +218,9 @@ class _Db:
         return _Held()
 
 
-async def _entry(monkeypatch, served: dict[int, set[str]]) -> tuple[list[RecordRules], list]:
+async def _entry(
+    monkeypatch, served: dict[int, set[str]], adopted: dict | None = ADOPTED
+) -> tuple[list[RecordRules], list]:
     """The rules told a catalog whose role is served ``served``, and the reads made as it."""
     import types
 
@@ -223,8 +228,17 @@ async def _entry(monkeypatch, served: dict[int, set[str]]) -> tuple[list[RecordR
     from provisa.api.mcp import entity_tools
     from provisa.entities import groundings, served as entity_served
 
-    golden = types.SimpleNamespace(id=1, golden_record={"entity": "customer"})
-    state = types.SimpleNamespace(model_db=_Db([golden]), tables=[])
+    def registered(table_id: int, name: str, golden: dict | None) -> types.SimpleNamespace:
+        return types.SimpleNamespace(
+            id=table_id,
+            source_id="wh",
+            schema_name="public",
+            table_name=name,
+            golden_record=golden,
+        )
+
+    rows = [registered(1, "golden_customer", adopted), registered(2, "users", None)]
+    state = types.SimpleNamespace(model_db=_Db(rows), tables=[])
     reads: list[tuple[str, str]] = []
 
     async def _sources(_conn, entity):
@@ -245,8 +259,7 @@ async def _entry(monkeypatch, served: dict[int, set[str]]) -> tuple[list[RecordR
     monkeypatch.setattr(catalog, "role_visibility", lambda _s, _r: served)
     views = {(entity_served.LINKS, "sales"): 50, (entity_served.VALUES, "customer"): 51}
     monkeypatch.setattr(entity_served, "served_ids", lambda _tables: views)
-    ids = {("wh", "public", "golden_customer"): 1, ("wh", "public", "users"): 2}
-    return await record_rules.entry_record_rules(state, _snapshot(), "analyst", ids), reads
+    return await record_rules.entry_record_rules(state, _snapshot(), "analyst"), reads
 
 
 @pytest.mark.asyncio
@@ -264,3 +277,8 @@ async def test_the_rules_are_read_as_the_role_the_catalog_is_published_as(monkey
 @pytest.mark.asyncio
 async def test_a_role_served_no_link_table_is_told_nothing_and_reads_nothing(monkeypatch):
     assert await _entry(monkeypatch, {2: {"email"}}) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_sent_no_golden_record_makes_no_read(monkeypatch):
+    assert await _entry(monkeypatch, {2: {"email"}, 50: set()}, adopted=None) == ([], [])

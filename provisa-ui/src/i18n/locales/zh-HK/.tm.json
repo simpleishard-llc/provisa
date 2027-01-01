@@ -3452,7 +3452,7 @@
   "zh-HK/entityRecord.json::entityRecord.column": "Column",
   "zh-HK/entityRecord.json::entityRecord.columnLineage": "Column lineage of {{view}}:",
   "zh-HK/entityRecord.json::entityRecord.details": "Details",
-  "zh-HK/entityRecord.json::entityRecord.equalTo": "equals “{{value}}” in",
+  "zh-HK/entityRecord.json::entityRecord.equalTo": "matches “{{value}}” in",
   "zh-HK/entityRecord.json::entityRecord.equalsMore": "and {{n}} more",
   "zh-HK/entityRecord.json::entityRecord.excluded": "Excluded",
   "zh-HK/entityRecord.json::entityRecord.firstSeen": "First seen",

@@ -33,7 +33,7 @@
       "surrogate": "Суррогатный ключ"
     },
     "heldIn": "«{{value}}» в",
-    "equalTo": "равно «{{value}}» в",
+    "equalTo": "совпадает с «{{value}}» в",
     "equalsMore": "и ещё {{n}}",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, оценка {{score}}",

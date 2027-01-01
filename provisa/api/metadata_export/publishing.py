@@ -707,7 +707,7 @@ async def for_entry(
     return dataclasses.replace(
         published,
         profiles=await entry_profiles(state, published, role),
-        record_rules=await entry_record_rules(state, published, role, await _registered_ids(state)),
+        record_rules=await entry_record_rules(state, published, role),
     )
 
 

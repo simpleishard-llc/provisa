@@ -455,7 +455,7 @@ describe("the source records", () => {
     expect(contact).toHaveTextContent("Alias match, score 0.9");
     // REQ-2375: the value it was matched by, and where the record's other rows hold its equal.
     expect(within(contact).getByTestId("entity-record-evidence")).toHaveTextContent(
-      "“Bobby” in crm.contacts.cnameequals “Bob Martinez” in sales.users.name",
+      "“Bobby” in crm.contacts.cnamematches “Bob Martinez” in sales.users.name",
     );
     expect(within(contact).getByTestId("entity-record-alias")).toHaveTextContent(
       "“Bobby” is a steward's alias of “bob martinez”",
@@ -517,7 +517,7 @@ describe("the source records", () => {
       sources: [{ ...contact, evidence: { ...contact.evidence, values } }],
     });
     const told = screen.getByTestId("entity-record-evidence");
-    expect(told).toHaveTextContent("equals “Bob 4” in sales.users.name");
+    expect(told).toHaveTextContent("matches “Bob 4” in sales.users.name");
     expect(told).not.toHaveTextContent("Bob 5");
     expect(told).toHaveTextContent("and 7 more");
   });

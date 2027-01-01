@@ -252,14 +252,10 @@ async def test_an_entry_is_published_with_its_profiles(monkeypatch):
     monkeypatch.setattr(publishing, "role_reach", lambda state, role: lambda domain_id: True)
     monkeypatch.setattr(publishing, "entry_profiles", _profiles)
 
-    async def _ids(state):
-        return {("wh", "public", "orders"): 7}
-
-    async def _rules(state, published, role, ids):
-        assert (role, ids) == ("steward", {("wh", "public", "orders"): 7})
+    async def _rules(state, published, role):  # REQ-2375: test_metadata_export_record_rules.py
+        assert role == "steward"
         return []
 
-    monkeypatch.setattr(publishing, "_registered_ids", _ids)
     monkeypatch.setattr(publishing, "entry_record_rules", _rules)
 
     entry = await publishing.for_entry(object(), snapshot, ["sales"], "steward")

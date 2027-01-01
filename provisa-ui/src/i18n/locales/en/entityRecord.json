@@ -33,7 +33,7 @@
       "surrogate": "Surrogate key"
     },
     "heldIn": "“{{value}}” in",
-    "equalTo": "equals “{{value}}” in",
+    "equalTo": "matches “{{value}}” in",
     "equalsMore": "and {{n}} more",
     "ruleIn": "{{rule}} {{space}}",
     "match": "{{rule}}, score {{score}}",

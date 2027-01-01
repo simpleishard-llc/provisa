@@ -3452,7 +3452,7 @@
   "ja/entityRecord.json::entityRecord.column": "Column",
   "ja/entityRecord.json::entityRecord.columnLineage": "Column lineage of {{view}}:",
   "ja/entityRecord.json::entityRecord.details": "Details",
-  "ja/entityRecord.json::entityRecord.equalTo": "equals “{{value}}” in",
+  "ja/entityRecord.json::entityRecord.equalTo": "matches “{{value}}” in",
   "ja/entityRecord.json::entityRecord.equalsMore": "and {{n}} more",
   "ja/entityRecord.json::entityRecord.excluded": "Excluded",
   "ja/entityRecord.json::entityRecord.firstSeen": "First seen",
