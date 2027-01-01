@@ -20,7 +20,7 @@
   it was given, so a statement with no ephemeral involvement compiles as it does without it.
 """
 
-# Requirements: REQ-2176
+# Requirements: REQ-2176, REQ-665, REQ-603
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.join_guard import as_node_identity, as_session_rows
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher.parser import CypherParseError, has_write_clause
 from provisa.ephemeral import read, store, then
@@ -69,10 +70,55 @@ def expand(
     sql: exp.Expression, compiled_over: Any, model: Any, session: TempSession | None
 ) -> exp.Expression:
     """``sql``, compiled over ``compiled_over``, with the session's relations in place; ``sql``
-    itself when it was compiled over ``model``."""
+    itself when it was compiled over ``model``. What it reads of the session is marked for the
+    relationship guard: a relationship of the person's own session is approved in it (REQ-665)."""
     if session is None or compiled_over is model:
         return sql
-    return read.expand(sql, compiled_over, model, session)
+    before = {cte.alias for cte in sql.find_all(exp.CTE)}
+    sql = read.expand(sql, compiled_over, model, session)
+    for cte in sql.find_all(exp.CTE):
+        if cte.alias not in before:
+            _mark_session_rows(cte)
+    _mark_identities(sql, model)
+    return sql
+
+
+def _mark_session_rows(cte: exp.CTE) -> None:
+    """Mark ``cte``, one of read.expand's, and the session's relationships and nodes it reads."""
+    as_session_rows(cte)
+    for table in cte.find_all(exp.Table):
+        if table.db:
+            continue  # a model's table
+        if table.name == store.RELS:
+            as_session_rows(table, "from_id", "to_id")
+        elif table.name.startswith(store.DEFAULT_ANCHOR):
+            as_session_rows(table, store.NODE_ID)
+
+
+def _mark_identities(sql: exp.Expression, model: Any) -> None:
+    """Mark each model node's graph identity in ``sql``, as the compiler writes it of the node's
+    own table."""
+    from provisa.gql.select_builder import node_identity
+
+    by_table: dict[tuple[str, str, str], list[Any]] = {}
+    for nm in model.nodes.values():
+        by_table.setdefault((nm.catalog_name, nm.schema_name, nm.sql_table_name), []).append(nm)
+    for select in sql.find_all(exp.Select):
+        from_ = select.args.get("from_")
+        read_here = [from_, *(select.args.get("joins") or [])] if from_ is not None else []
+        written: set[exp.Expression] = set()
+        for item in read_here:
+            table = item.this
+            if isinstance(table, exp.Table):
+                for nm in by_table.get((table.catalog, table.db, table.name), ()):
+                    written.add(node_identity(table.alias_or_name, nm))
+                    if len(read_here) == 1:
+                        written.add(node_identity(None, nm))
+        if not written:
+            continue
+        for value in select.find_all(exp.DPipe):
+            if value in written and value.find_ancestor(exp.Select) is select:
+                as_node_identity(value)
 
 
 async def write(

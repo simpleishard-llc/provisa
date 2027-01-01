@@ -37,9 +37,16 @@ instance its SQL reads. A column the view's SQL gives as a constant, computes as
 takes from a value computed below it (a derived table's aggregate) is a column of that instance:
 an equality on it relates the other side to the view along the view's registered relationships,
 as an equality on any other column of it does.
+
+A relationship a person added in their own graph session is approved for that session (REQ-665):
+a Cypher pattern that walks one reads its rows, and each end is matched on a node's graph identity.
+The graph compiler marks what it reads of the session (:func:`as_session_rows`) and each model
+node's identity (:func:`as_node_identity`), and only those marks say so: a statement a client
+writes carries none, whatever its words. Two tables are related along such a relationship where
+one's rows are matched on one of its ends and the other's on the other, by those rows alone.
 """
 
-# Requirements: REQ-603
+# Requirements: REQ-603, REQ-665
 
 from __future__ import annotations
 
@@ -55,6 +62,28 @@ from sqlglot.optimizer.scope import Scope, build_scope
 
 from provisa.compiler import walk_checks
 from provisa.compiler.sql_selection import MOST_TAKEN, WALK
+from provisa.core.domain_policy import trusted_mark
+
+#: On a CTE the graph compiler wrote of a session's rows, and on each table of the session's own
+#: nodes and relationships it reads there. REQ-039: keyed, as every trusted mark is.
+_SESSION_ROWS = trusted_mark("provisa_session_rows")
+#: On the expression of a model node's graph identity: its label and its whole key.
+_IDENTITY_OF = trusted_mark("provisa_node_identity")  # REQ-039: keyed
+#: The column a model node's graph identity is traced as: no stored column's name.
+_IDENTITY = "\0identity"
+#: The table of the session's own rows, which is no registered one.
+_SESSION_TABLE = -1
+
+
+def as_session_rows(node: exp.CTE | exp.Table, *ends: str) -> None:  # REQ-665
+    """Mark ``node``, in place, as the graph compiler's reading of a session: a CTE of its rows,
+    or a table of its own nodes or relationships, whose columns ``ends`` hold graph identities."""
+    node.meta[_SESSION_ROWS] = ends
+
+
+def as_node_identity(expression: exp.Expr) -> None:  # REQ-665
+    """Mark ``expression``, in place, as the graph identity of the model row it reads the key of."""
+    expression.meta[_IDENTITY_OF] = True
 
 
 @dataclass(frozen=True)
@@ -321,14 +350,16 @@ class _Piece:
     seen: frozenset[int]  # its instances something beyond can be, or be related to
     reaches: frozenset[int]  # instances beyond it it is related to
     partners: frozenset[int]  # ``least``'s never-true partners beyond it, while not ``named``
+    held: bool = True  # it holds a registered table's instance, and not a session's rows alone
 
 
 def _kept(pieces: list[_Piece]) -> tuple[_Piece, ...]:
     """``pieces`` by least instance, all that can decide a refusal kept: a piece nothing beyond
     can be or be related to is final, and of those only the two least can be the two a refusal
     names -- the first piece of a set and the least apart from it. Kept whole, each disconnected
-    choice was its own pieces, and a refused statement multiplied them as before."""
-    ordered = sorted(pieces, key=lambda p: p.least)
+    choice was its own pieces, and a refused statement multiplied them as before. A final piece of
+    a session's rows alone is no table's: it relates nothing and is refused for nothing."""
+    ordered = sorted((p for p in pieces if p.held or p.seen or p.reaches), key=lambda p: p.least)
     final = [p for p in ordered if not p.seen and not p.reaches][:2]
     return tuple(p for p in ordered if p.seen or p.reaches or any(p is f for f in final))
 
@@ -349,7 +380,10 @@ class _Pieces:
     refusal. And a relation between two pieces need be found from one end alone, the other piece
     having it in ``reaches``: the end kept is a view's, which every branch of a union it reads
     shares, so a union's branches are one way of looking from beyond rather than one each, and
-    views read side by side do not multiply them."""
+    views read side by side do not multiply them.
+
+    ``links``, a session's own rows (REQ-665), connect the instances related to them in a set that
+    holds them, and need be connected to nothing themselves."""
 
     def __init__(
         self,
@@ -359,14 +393,17 @@ class _Pieces:
         shared: set[int],
         *,
         views: frozenset[int] | None = None,
+        links: Set[int] = frozenset(),
     ) -> None:
         self._views = views
+        self._links = links
+        members = members | links
         self._members = members
         self._shared = frozenset(shared)
         self._related: dict[int, set[int]] = {m: set() for m in members}
         self._partners: dict[int, set[int]] = {m: set() for m in members}
         for edge, into in [(e, self._related) for e in edges] + [
-            (e, self._partners) for e in never_true
+            (e, self._partners) for e in never_true if not e & links
         ]:
             if len(edge) == 2 and edge <= members:
                 a, b = tuple(edge)
@@ -404,7 +441,8 @@ class _Pieces:
                     left.discard(other)
                     piece.add(other)
                     frontier.append(other)
-            least = min(piece)
+            tables = piece - self._links
+            least = min(tables or piece)
             named = bool(self._partners[least] & held)
             seen = frozenset(i for i in piece if self._beyond_seen(i, private))
             reaches = frozenset(o for i in piece for o in self._related[i] if o not in private)
@@ -417,6 +455,7 @@ class _Pieces:
                     frozenset()
                     if named
                     else frozenset(p for p in self._partners[least] if p not in private),
+                    bool(tables),
                 )
             )
         return _kept(pieces)
@@ -450,7 +489,7 @@ class _Pieces:
             grouped.setdefault(root(i), []).append(piece)
         out: list[_Piece] = []
         for together in grouped.values():
-            lead = min(together, key=lambda p: p.least)
+            lead = min(together, key=lambda p: (not p.held, p.least))
             if len(together) == 1 and not lead.seen and not lead.reaches:
                 out.append(lead)  # final: nothing beyond it can change it
                 continue
@@ -468,6 +507,7 @@ class _Pieces:
                     frozenset()
                     if named
                     else frozenset(p for p in lead.partners if p not in private),
+                    lead.held,
                 )
             )
         return _kept(out)
@@ -524,8 +564,13 @@ class _Resolver:
         resolve_table_id: Any,
         columns_of: Any,
         stored_name: Callable[[int, str], str] | None = None,
+        session: bool = False,
     ) -> None:
         self._stored_name = stored_name
+        # REQ-665: whether a session's rows relate the tables they are matched with, and the
+        # instances that are such rows.
+        self._session = session
+        self.links: set[int] = set()
         self._number = statement_order(root)
         self._table_id = resolve_table_id
         self._columns_of = columns_of
@@ -607,6 +652,10 @@ class _Resolver:
         return source
 
     def _base(self, table: exp.Table) -> _Base | None:
+        if self._session and _SESSION_ROWS in table.meta:
+            instance = self.instance(table)
+            self.links.add(instance)
+            return _Base(instance, _SESSION_TABLE, "")
         table_id = self._table_id(table)
         if table_id is None:
             return None
@@ -728,7 +777,10 @@ class _Resolver:
         for source in sources:
             if isinstance(source, exp.Table):
                 base = self._base(source)
-                if base is not None:
+                if base is not None and base.instance in self.links:
+                    if column.name in source.meta[_SESSION_ROWS]:
+                        out.add(replace(base, column=column.name))
+                elif base is not None:
                     named = self.stored(base.table_id, column.name)
                     out.add(_Base(base.instance, base.table_id, named))
             elif isinstance(source, Scope):
@@ -777,6 +829,17 @@ class _Resolver:
                             out |= self.touched(branch, inner, seen)
         return out
 
+    def identity(self, scope: Scope, expression: exp.Expr) -> set[_Base]:
+        """The row whose graph identity ``expression`` of ``scope`` is (:func:`as_node_identity`):
+        the one instance its key's columns are of, a view's own where they are read through one."""
+        read = {
+            (b.views[-1] if b.views else b)
+            for column in expression.find_all(exp.Column)
+            for b in self.resolve(scope, column)
+        }
+        rows = {_Base(b.instance, b.table_id, _IDENTITY) for b in read}
+        return rows if len(rows) == 1 else set()
+
     def _projection(self, scope: Scope, name: str, seen: frozenset) -> set[_Base]:
         if scope.set_operation_scopes:
             return set().union(
@@ -798,6 +861,8 @@ class _Resolver:
                     own = _Base(instance, view_id, name)
                     passed = {replace(b, views=(*b.views, own)) for b in passed}
                 out |= passed
+            elif select.alias_or_name == name and self._session and _IDENTITY_OF in inner.meta:
+                out |= self.identity(scope, inner)
             elif select.alias_or_name == name and id(scope) in self._view_scopes:
                 # A constant or an expression a view gives: a column of the view itself.
                 instance, view_id = self._view_scopes[id(scope)]
@@ -868,6 +933,30 @@ def _read_by(select: exp.Expr) -> list[exp.Expr]:
     return [*([from_] if from_ is not None else []), *(select.args.get("joins") or [])]
 
 
+def _session_apart(tree: exp.Expr) -> exp.Expr | None:  # REQ-665
+    """``tree`` with each reading of a session's rows its own, or None where it walks no
+    relationship of a session.
+
+    The graph compiler reads two patterns of one label from one CTE. Related along a session's
+    relationship as one instance, every other pattern of the two labels would be related with it,
+    which nothing approves: so each reading is a derived table, with instances of its own."""
+    marked = [t for t in tree.find_all(exp.Table) if len(t.meta.get(_SESSION_ROWS, ())) > 1]
+    if not marked:
+        return None
+    tree = tree.copy()
+    bodies = {c.alias: c for c in tree.find_all(exp.CTE) if _SESSION_ROWS in c.meta}
+    for table in list(tree.find_all(exp.Table)):
+        if not table.db and table.name in bodies:
+            named = exp.TableAlias(this=exp.to_identifier(table.alias_or_name, quoted=True))
+            table.replace(exp.Subquery(this=bodies[table.name].this.copy(), alias=named))
+    for cte in bodies.values():
+        around = cte.parent
+        cte.pop()
+        if isinstance(around, exp.With) and not around.expressions:
+            around.pop()
+    return tree
+
+
 def unrelated_tables(
     tree: exp.Expr,
     *,
@@ -911,9 +1000,13 @@ def unrelated_tables(
     relationships are registered by -- itself where none is given.
 
     A Cypher walk that is one recursion over too many relationships to write out is judged on a few
-    of them first (:func:`_of_few_hops`): what refuses those refuses it."""
+    of them first (:func:`_of_few_hops`): what refuses those refuses it.
 
-    def judged(statement: exp.Expr) -> list[Unrelated]:
+    REQ-665: a statement so refused that walks a relationship of the caller's own session is
+    judged with each such relationship approved, for the rows it relates
+    (:func:`_session_apart`)."""
+
+    def judged(statement: exp.Expr, session: bool = False) -> list[Unrelated]:
         return _unrelated_tables(
             statement,
             resolve_table_id,
@@ -926,10 +1019,13 @@ def unrelated_tables(
             primary_keys or {},
             composite,
             stored_name,
+            session,
         )
 
     few = _of_few_hops(tree)
-    return (judged(few) if few is not None else []) or judged(tree)
+    found = (judged(few) if few is not None else []) or judged(tree)
+    apart = _session_apart(tree) if found else None
+    return found if apart is None else judged(apart, session=True)
 
 
 def _unrelated_tables(tree: exp.Expr, *rules: Any) -> list[Unrelated]:
@@ -1046,8 +1142,9 @@ def _unrelated_in(
     primary_keys: Mapping[int, frozenset[str]],
     composite: CompositeKeys,
     stored_name: Callable[[int, str], str] | None,
+    session: bool,
 ) -> list[Unrelated]:
-    resolver = _Resolver(root.expression, resolve_table_id, columns_of, stored_name)
+    resolver = _Resolver(root.expression, resolve_table_id, columns_of, stored_name, session)
     # (instance, instance) -> the composite-key column pairs the statement equates between them,
     # each in both directions as (table id, table id, column, column)
     part_of_key: dict[frozenset[int], set[tuple[int, int, str, str]]] = {}
@@ -1087,7 +1184,7 @@ def _unrelated_in(
         found[item] = min(at, found.get(item, at))
 
     def exempt(instance: int) -> bool:
-        return instance in unread or exempt_table(table_of[instance])
+        return instance in unread or instance in resolver.links or exempt_table(table_of[instance])
 
     def pair(
         left: set[_Base],
@@ -1098,6 +1195,10 @@ def _unrelated_in(
         """A pairing of columns the statement makes: registered, or refused -- naming the
         condition as written, and each side of it read through a derived table or a CTE
         (``sides``), when the statement writes one."""
+        if any(b.column == _IDENTITY for b in left | right):
+            # A node's identity is no column of its table, and equals none.
+            other_matching({b.instance for b in left | right})
+            return
         rights = _in_order(right)
         for a in _in_order(left):
             for b in rights:
@@ -1179,6 +1280,28 @@ def _unrelated_in(
             edges.update(frozenset({a, b}) for a in held for b in held if a < b)
         elif len(held) >= 2:
             refuse(Unrelated(tables[0], tables[-1], NOT_EQUALITY), held[0], held[1])
+
+    def session_matched(scope: Scope, left: exp.Expr, right: exp.Expr) -> bool:  # REQ-665
+        """Whether a condition equates an end of a session's relationship, or the identity of a
+        node of the session's own, with a node's identity or another end: the rows it relates."""
+        ends: list[set[_Base]] = []
+        for side in (left, right):
+            if isinstance(side, exp.Column):
+                ends.append(resolver.resolve(scope, side))
+            else:
+                ends.append(resolver.identity(scope, side) if _IDENTITY_OF in side.meta else set())
+        if not all(
+            held and all(b.column == _IDENTITY or b.instance in resolver.links for b in held)
+            for held in ends
+        ):
+            return False
+        pairs = [(a.instance, b.instance) for a in ends[0] for b in ends[1]]
+        if not any(i in resolver.links for p in pairs for i in p):
+            return False  # two model nodes' identities: no relationship is between them
+        edges.update(
+            frozenset(p) for p in pairs if p[0] != p[1] and not resolver.links.isdisjoint(p)
+        )
+        return True
 
     def columns_paired(scope: Scope, condition: exp.Expr, left: exp.Expr, right: exp.Expr) -> bool:
         """Whether ``condition`` equates two columns, ``left`` and ``right``, which pair() then
@@ -1309,6 +1432,12 @@ def _unrelated_in(
                     elif touching and drawn:
                         other_matching(touching | drawn)
                     continue
+            if (
+                session
+                and isinstance(condition, exp.EQ)
+                and session_matched(scope, condition.left.unnest(), condition.right.unnest())
+            ):
+                continue
             columns = [c for c in condition.find_all(exp.Column) if id(c) in mine]
             touching = set()
             for column in columns:
@@ -1407,10 +1536,16 @@ def _unrelated_in(
                     (table_of[source], table_of[target], constant, form) in constants
                 ):
                     related.add(frozenset({source, target}))
-    pieces = _Pieces(members, related, never_true, resolver.shared)
+    links = frozenset(resolver.links)
+    pieces = _Pieces(members, related, never_true, resolver.shared, links=links)
     # Never-true partners connect nothing and name a refusal, which this one makes none of.
     connection = _Pieces(
-        members, related, set(), resolver.shared, views=frozenset(resolver.view_instances)
+        members,
+        related,
+        set(),
+        resolver.shared,
+        views=frozenset(resolver.view_instances),
+        links=links,
     )
     for group in groups:
         if connection.connected(group):

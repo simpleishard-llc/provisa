@@ -29,6 +29,7 @@ from provisa.api.rest import cypher_router, graph_tools_router
 from provisa.bolt import session as bolt
 from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext
+from provisa.compiler.sql_validator import built_as_read
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.statement_warnings import collecting
 from provisa.ephemeral import seam
@@ -186,9 +187,9 @@ _ROWS = {5: "Person|1", 6: "Person|2", 7: "Pet|1"}
 async def test_the_relationship_guard_judges_each_two_kinds_of_node_apart(
     monkeypatch,
 ):
-    """Two tables no relationship of the model joins are related by no session relationship either,
-    for a role held to the model's (REQ-603), as a MATCH of it is refused. The type's others are
-    read apart from it: read at once they would be refused with it."""
+    """Two tables no relationship of the model joins are related by the session's own, which is
+    approved for the session (REQ-665), for a role held to the model's (REQ-603). Each two kinds
+    of node are read apart, and the same words as plain SQL are refused."""
     h = Session(monkeypatch, {n: (_COLUMNS, "(1, 'a'), (2, 'b')") for n in _TABLES})
     for statement in (
         "CREATE (:Starred:A {name: 'x'})-[:KNOWS]->(:C {name: 'y'})",
@@ -217,9 +218,11 @@ async def test_the_relationship_guard_judges_each_two_kinds_of_node_apart(
             tree = apply_graph_rewrites(tree, graph_vars, over)
             tree = seam.expand(tree, over, h.model, h.session)
             put = await node_numbers.put(tree, h.state, "analyst", over, ordered, {})
-            sql = put.tree.sql(dialect="postgres")
+            tree = built_as_read(put.tree)
+            plain = tree.sql(dialect="postgres")
             role = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
-            refused = validate_sql(sql, CompilationContext(), _GOVERNED, role, [])
+            assert validate_sql(tree, CompilationContext(), _GOVERNED, role, []) == [], statement
+            refused = validate_sql(plain, CompilationContext(), _GOVERNED, role, [])
             across = "(a:Person)" in statement and "(b:Pet)" in statement
             assert [v.code for v in refused] == (["V002"] if across else []), statement
             # What it reads, its ends asked for by the harness's own numbers of them.

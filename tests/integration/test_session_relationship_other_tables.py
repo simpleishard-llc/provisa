@@ -278,3 +278,61 @@ def test_a_role_held_to_registered_relationships_is_refused_by_name(server, held
         )
     assert held() == {(1, 1)}
     assert run(server, _HOPS, _WRITER) == [("makers-1", "parts-1")]
+
+
+def _http_drawn(server, shown: list[int], role: str) -> list[tuple]:
+    """The relationships the Cypher page draws among the nodes ``shown`` (REQ-345)."""
+    nodes = [{"label": "", "id": i} for i in shown]
+    answer = _request(server, "POST", "/data/impute-relationships", {"nodes": nodes}, role)
+    assert answer["unread"] == []
+    found = [r["node"] for r in answer["rows"] if "startNode" in r["node"]]
+    return sorted((e["type"], e["start"], e["end"]) for e in found)
+
+
+def _bolt_drawn(server, shown: list[int], role: str) -> list[tuple]:
+    """What Neo4j Browser's own probe draws among them."""
+    from neo4j import GraphDatabase
+
+    probe = "MATCH (a)-[r]->(b) WHERE id(a) IN $existingNodeIds AND id(b) IN $newNodeIds RETURN r"
+    with GraphDatabase.driver(
+        f"bolt://127.0.0.1:{server.ports['bolt']}", auth=(role, "")
+    ) as driver:
+        with driver.session() as session:
+            found = list(session.run(probe, existingNodeIds=[], newNodeIds=shown))
+    return sorted((r["r"].type, r["r"].start_node.id, r["r"].end_node.id) for r in found)
+
+
+@pytest.mark.parametrize(
+    "run, drawn", [(_http, _http_drawn), (_bolt, _bolt_drawn)], ids=["http", "bolt"]
+)
+@pytest.mark.parametrize("rel_type", ["HAS", "LIKES"])
+def test_a_sessions_own_relationship_is_approved_for_it(server, held, run, drawn, rel_type):
+    """REQ-665: a role held to registered relationships matches and is drawn the relationship its
+    session holds between two tables the model does not relate, and no other rows of them."""
+    matched = f"MATCH (m:Makers)-[:{rel_type}]->(t:Towns) RETURN m.name AS m, t.name AS t"
+    refused = "Invalid JOIN"
+    with pytest.raises(Exception, match=refused):
+        run(server, matched, _GUARDED)
+    run(
+        server,
+        f"MATCH (m:Makers {{id: 1}}), (t:Towns {{id: 1}}) CREATE (m)-[:{rel_type}]->(t)",
+        _WRITER,
+    )
+    assert run(server, matched, _GUARDED) == [("makers-1", "towns-1")]
+    ((maker,),) = run(server, "MATCH (m:Makers {id: 1}) RETURN id(m) AS i", _GUARDED)
+    ((town,),) = run(server, "MATCH (t:Towns {id: 1}) RETURN id(t) AS i", _GUARDED)
+    assert drawn(server, [maker, town], _GUARDED) == [(rel_type, maker, town)]
+    for other in (
+        "MATCH (m:Makers), (t:Towns) RETURN m.name AS m, t.name AS t",
+        "MATCH (m:Makers), (t:Towns) WHERE m.id = t.id RETURN m.name AS m, t.name AS t",
+        f"MATCH (:Makers)-[:{rel_type}]->(:Towns), (m:Makers), (t:Towns) "
+        "RETURN m.name AS m, t.name AS t",
+    ):
+        with pytest.raises(Exception, match=refused):
+            run(server, other, _GUARDED)
+    with pytest.raises(AssertionError, match=refused):
+        plain = "SELECT m.name, t.name FROM sales.makers m JOIN sales.towns t ON m.id = t.id"
+        _request(server, "POST", "/data/sql", {"sql": plain}, _GUARDED)
+    _request(server, "DELETE", "/data/cypher/session", None, _WRITER)
+    with pytest.raises(Exception, match=refused):
+        run(server, matched, _GUARDED)
