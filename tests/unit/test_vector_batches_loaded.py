@@ -38,10 +38,13 @@ from provisa.federation.pg_runtime import PgFederationRuntime
 from provisa.transpiler import function_macros
 from provisa.transpiler.transpile import transpile
 from provisa.vector import text_embedding
+from provisa.vector.chunks import Span
 from provisa.vector.text_embedding import (
     COMPANION_IR,
+    Chunk,
     Companion,
     Embedded,
+    Made,
     declare,
     vectors,
     vectors_by_hash,
@@ -54,10 +57,11 @@ NOW = "2026-12-12 12:00:00"
 DIMENSIONS = 384
 
 
-def _made(rows: int, dimensions: int = DIMENSIONS) -> list[tuple[str, str, list[float]]]:
+def _made(rows: int, dimensions: int = DIMENSIONS) -> list[Made]:
     draw = random.Random(1)
     return [
-        (f"k{i}", f"h{i}", [draw.gauss(0, 0.05) for _ in range(dimensions)]) for i in range(rows)
+        (f"k{i}", f"h{i}", [Chunk(0, 9, [draw.gauss(0, 0.05) for _ in range(dimensions)])])
+        for i in range(rows)
     ]
 
 
@@ -99,7 +103,7 @@ async def test_the_embedded_store_takes_the_vectors_as_arrow_and_no_statement_ho
     await declare(embedded.store, NOTES)
     await write(embedded.store, NOTES, "m", Embedded(made, []), held=[], held_refused=[], now=NOW)
     held = await vectors(embedded.store, NOTES, "m")
-    assert held == {k: _single(vector) for k, _, vector in made}
+    assert held == {k: [_single(c.vector) for c in chunks] for k, _, chunks in made}
     assert not [s for s in embedded.broker.statements if s.startswith("INSERT") and "k0" in s]
     table = embedded.store.table(NOTES.schema_name, NOTES.name).sql("duckdb")
     rows = embedded.broker.execute(f"SELECT DISTINCT model, embedded_at::TEXT FROM {table}")
@@ -108,7 +112,7 @@ async def test_the_embedded_store_takes_the_vectors_as_arrow_and_no_statement_ho
 
 async def test_a_vector_is_read_as_the_reals_its_column_holds_however_a_client_spells_them():
     """PostgreSQL and Trino send a REAL as its shortest digits, DuckDB as its exact value."""
-    vector = _made(1)[0][2]
+    vector = _made(1)[0][2][0].vector
     spelled = [float(text) for text in pa.array(vector, pa.float32()).cast(pa.string()).to_pylist()]
     assert spelled != _single(vector)
 
@@ -117,11 +121,12 @@ async def test_a_vector_is_read_as_the_reals_its_column_holds_however_a_client_s
             return exp.table_(table_name, db=schema_name, quoted=True)
 
         async def read(self, statement: exp.Expr) -> list[tuple]:
-            return [("k0", spelled)]
+            return [("k0", spelled) if len(statement.expressions) == 2 else ("k0", 0, 9, spelled)]
 
     store: Any = Store()
-    assert await vectors(store, NOTES, "m") == {"k0": _single(vector)}
-    assert await vectors_by_hash(store, NOTES, "m", ["k0"]) == {"k0": _single(vector)}
+    assert await vectors(store, NOTES, "m") == {"k0": [_single(vector)]}
+    by_hash = await vectors_by_hash(store, NOTES, "m", ["k0"])
+    assert by_hash == {"k0": {Span(0, 9): _single(vector)}}
 
 
 def test_a_batch_is_built_without_importing_a_module():
@@ -171,7 +176,7 @@ async def test_the_event_loop_answers_while_a_batch_is_stored(embedded):
 @pytest.mark.parametrize("dialect", ["duckdb", "trino", "clickhouse", "bigquery"])
 def test_a_statement_is_not_tried_for_a_name_at_each_of_its_numbers(dialect):
     made = _made(104)
-    said = "SELECT " + ", ".join(repr(v) for _, _, vector in made for v in vector)
+    said = "SELECT " + ", ".join(repr(v) for _, _, [c] in made for v in c.vector)
     assert not function_macros.mentioned(said[:200], dialect)  # its patterns compiled
     started = time.perf_counter()
     assert not function_macros.mentioned(said, dialect)
@@ -186,7 +191,7 @@ def test_no_step_of_a_lowering_reads_the_numbers_of_a_vector(dialect, monkeypatc
     monkeypatch.setattr(
         function_macros, "without_number_lists", lambda sql: read.append(elided(sql)) or read[-1]
     )
-    vector = text_embedding._vector(_made(1)[0][2])
+    vector = text_embedding._vector(_made(1)[0][2][0].vector)
     written = transpile(exp.select(vector), dialect, generated=False)
     assert read and max(map(len, read)) < 100 < len(written)
 
@@ -212,20 +217,24 @@ def test_a_vector_left_as_text_is_written_as_the_array_of_its_numbers(dialect):
     assert transpile(select, dialect, generated=False) == was
 
 
-def _batch(rows: list[tuple[str, str, list[float]]]) -> pa.RecordBatch:
+def _batch(rows: list[Made]) -> pa.RecordBatch:
     return text_embedding._batch(rows, 'it\'s "m"', NOW)
 
 
 def test_a_postgres_store_is_sent_a_copy_of_the_batch():
-    batch = _batch([("k,1", "", [0.5, -1e-7]), ('["a", "b"]', "h", [3.0, 0.1])])
+    long = [Chunk(0, 90, [0.5, -1e-7]), Chunk(80, 120, [1.0, 2.0])]
+    batch = _batch([("k,1", "", long), ('["a", "b"]', "h", [Chunk(0, 4, [3.0, 0.1])])])
     assert copy_statement("sales", "notes", batch.schema.names) == (
-        'COPY "sales"."notes" ("row_key", "vector", "text_hash", "model", "embedded_at") '
+        'COPY "sales"."notes" ("row_key", "chunk", "chunk_start", "chunk_stop", "vector", '
+        '"text_hash", "model", "embedded_at") '
         "FROM STDIN WITH (FORMAT csv)"
     )
     stamp, model = "2026-12-12 12:00:00.000000", 'it\'s ""m""'
     assert csv_rows(batch).read().decode().splitlines() == [
-        f'"k,1","{{0.5,-1e-7}}","","{model}","{stamp}"',
-        f'"[""a"", ""b""]","{{3,0.1}}","h","{model}","{stamp}"',
+        # Each row's chunk 0 after every other chunk (REQ-427).
+        f'"k,1","1","80","120","{{1,2}}","","{model}","{stamp}"',
+        f'"k,1","0","0","90","{{0.5,-1e-7}}","","{model}","{stamp}"',
+        f'"[""a"", ""b""]","0","0","4","{{3,0.1}}","h","{model}","{stamp}"',
     ]
 
 
@@ -279,7 +288,7 @@ async def test_the_clickhouse_engine_inserts_the_batch_itself():
             "SELECT row_key, vector, toString(embedded_at) FROM vector_batches.notes ORDER BY row_key"
         )
         assert [(r[0], list(r[1]), r[2]) for r in rows] == [
-            (k, _single(vector), f"{NOW}.000000") for k, _, vector in made
+            (k, _single(c.vector), f"{NOW}.000000") for k, _, [c] in made
         ]
     finally:
         runtime._backend.command("DROP DATABASE IF EXISTS vector_batches")
@@ -299,7 +308,8 @@ async def test_the_duckdb_engine_writes_an_attached_store_from_the_batch():
     runtime._con.execute("ATTACH ':memory:' AS mat_store")
     runtime._con.execute("CREATE SCHEMA mat_store.sales")
     runtime._con.execute(
-        "CREATE TABLE mat_store.sales.notes (row_key TEXT, vector FLOAT[], text_hash TEXT, "
+        "CREATE TABLE mat_store.sales.notes (row_key TEXT, chunk BIGINT, chunk_start BIGINT, "
+        "chunk_stop BIGINT, vector FLOAT[], text_hash TEXT, "
         "model TEXT, embedded_at TIMESTAMP)"
     )
     made = _made(3, 4)
@@ -309,7 +319,7 @@ async def test_the_duckdb_engine_writes_an_attached_store_from_the_batch():
     rows = runtime._con.execute(
         "SELECT row_key, vector FROM mat_store.sales.notes ORDER BY row_key"
     ).fetchall()
-    assert rows == [(k, _single(vector)) for k, _, vector in made]
+    assert rows == [(k, _single(c.vector)) for k, _, [c] in made]
 
 
 @pytest.mark.parametrize(

@@ -53443,7 +53443,10 @@
     at all over who may do what. (Amended 2026-11-14, THE OWNER''S RIGHTS APPLY UNDER ROLE: ALL ONLY:) Maintainer
     2026-11-14. Acting as one picked role in an environment the member owns shows and allows exactly that
     role. What owning the environment confers is added only when the member acts as all their roles. The
-    UI and the server agree.'
+    UI and the server agree. (Amended 2027-01-01, lead: WHAT ALL ROLES MEANS, as built:) "all roles" is
+    every role the sign-in lets the caller name, or every data-plane role held in the environment acted
+    on. A role that reaches no domain counts. A person who names no role acts as all they hold; a person
+    who names one acts as that one alone.'
   use_case: A developer with read-only rights in the org creates a dev environment, rebuilds half the
     governed model inside it, and proposes it to prod for review, without anyone granting them org_admin,
     and without their environment being able to write to a production database, because it is not bound
@@ -100161,8 +100164,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then only pairs sharing a block are compared, and a block past the size limit is reported, not compared whole'
 
 - id: REQ-2375
-  status: accepted
-  target: 2027-Q1
+  status: complete
   group: 3. Source Registration & Data Modeling
   category: Entity Resolution
   feature: glossary-tags-ontology-entity-resolution-quality
@@ -100180,7 +100182,28 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     of REQ-2373. The size limit is a setting of its own, "Merge size limit", 1000 by default and 2 at least,
     not the block size limit. Held means none of the group merges. A decision takes effect at the next refresh.
     A held merge is shown only to a steward who reaches every domain it gathers from and reads every value
-    of the entity unmasked; others see a count.'
+    of the entity unmasked; others see a count. (Amended 2027-01-01, THE EXPLANATION AS BUILT: recommended
+    options, applied 2027-01-01.) There is a sixth rule, key: the authoritative key. Surrogate means a row
+    no rule matched to another. An MDM crosswalk match counts as an identity relationship. The metadata
+    exports carry the rule, the source column, the row count and the lowest and highest score, never a row''s
+    values (REQ-1385), and only for rows in the domains the export''s entry serves.'
+  code:
+  - provisa/entities/record_rules.py
+  - provisa/entities/record_view.py
+  - provisa/entities/build.py
+  - provisa/api/mcp/entity_tools.py
+  - provisa/api/metadata_export/record_rules.py
+  - provisa-ui/src/pages/context/HeldHubRowsCard.tsx
+  - provisa-ui/src/pages/context/RecordView.tsx
+  tests:
+  - provisa-ui/src/pages/context/__tests__/HeldHubRowsCard.test.tsx
+  - provisa-ui/src/pages/context/__tests__/RecordView.test.tsx
+  - tests/integration/test_mcp_entity_tools_e2e.py
+  - tests/unit/test_entities_build.py
+  - tests/unit/test_entity_record_router.py
+  - tests/unit/test_mcp_entity_tools.py
+  - tests/unit/test_metadata_export_record_rules.py
+  since: 2027-01
   scenario: 'Given rows that chain through shared names into a hub row past the entity''s size limit
 
     When the entity is refreshed
