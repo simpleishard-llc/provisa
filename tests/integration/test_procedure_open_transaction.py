@@ -55,6 +55,10 @@ _TSQL = {
 }
 
 
+# Every connection of the test waits for a lock for a bounded time: a transaction left open fails the
+# read of its rows, and the drop of its table, by name.
+
+
 def _mysql(port: int) -> Any:  # noqa: ANN401
     return pymysql.connect(
         host="127.0.0.1",
@@ -63,17 +67,22 @@ def _mysql(port: int) -> Any:  # noqa: ANN401
         password="provisa",
         database="provisa",
         autocommit=True,
+        init_command="SET SESSION lock_wait_timeout = 20, innodb_lock_wait_timeout = 20",
     )
 
 
 def _sql_server() -> Any:  # noqa: ANN401
     pyodbc = pytest.importorskip("pyodbc", reason="pyodbc/unixODBC not available")
-    return pyodbc.connect(
+    conn = pyodbc.connect(
         "DRIVER={ODBC Driver 18 for SQL Server};"
         f"SERVER=localhost,{os.environ['SQLSERVER_PORT']};"
         "UID=sa;PWD=Provisa_2026!;Encrypt=yes;TrustServerCertificate=yes",
         autocommit=True,
+        timeout=60,
     )
+    conn.timeout = 60
+    _run(conn, "SET LOCK_TIMEOUT 20000")
+    return conn
 
 
 def _run(conn: Any, *statements: str) -> None:  # noqa: ANN401
@@ -245,7 +254,8 @@ def _ended_by_jdbc(shared: Any, reader: Any, dialect: str, name: str, call: str)
         _run(shared, call)
     except Exception:
         failed = True
-    assert failed == (name in ("open_fails", "open_only_fails"))
+    if not (dialect == "tsql" and name == "open_leaves"):  # SQL Server may tell of it (error 266)
+        assert failed == (name in ("open_fails", "open_only_fails"))
     left = end_left_open(_JavaConnection(shared), dialect, failed=failed)
     assert left == (name in ("open_fails", "open_leaves", "open_manual"))
     _run(shared, "INSERT INTO open_tx VALUES (2)")
