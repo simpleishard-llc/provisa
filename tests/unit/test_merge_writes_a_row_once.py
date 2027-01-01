@@ -273,6 +273,27 @@ async def test_the_client_is_told_postgresqls_error(tmp_path):
         assert con.execute("FROM a.t").fetchall() == [(1, 0)]
 
 
+async def test_a_merge_reports_the_rows_it_wrote_as_its_count(tmp_path):
+    """As an UPDATE does: not as the one-row ``Count`` result DuckDB answers it with."""
+    from provisa.executor.drivers.duckdb_driver import DuckDBDriver
+    from provisa.transpiler.bind_style import DOLLAR
+    from provisa.transpiler.transpile import Lowered, lowered
+
+    path = tmp_path / "shop.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE SCHEMA a; CREATE SCHEMA b; CREATE TABLE a.t (id INTEGER, v INTEGER)")
+        con.execute("CREATE TABLE b.t (id INTEGER, v INTEGER); INSERT INTO a.t VALUES (1, 0)")
+        con.execute("INSERT INTO a.t VALUES (2, 0); INSERT INTO b.t VALUES (1, 5), (2, 6)")
+    statement = Lowered(lowered(_BY_ID, "duckdb", generated=False), "duckdb").bound(DOLLAR, [])
+    driver = DuckDBDriver()
+    await driver.connect("", 0, str(path), "", "")
+    try:
+        written = await driver.execute(statement)
+    finally:
+        await driver.close()
+    assert (written.rowcount, written.rows, written.column_names) == (2, [], [])
+
+
 @pytest.mark.parametrize(
     "sql",
     [
