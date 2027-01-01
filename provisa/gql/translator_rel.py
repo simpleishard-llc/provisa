@@ -97,6 +97,7 @@ class _RelJoinMixin:  # mixin for _Translator
         # Guarded, because a stub method defined unconditionally would sit ahead of the real one in
         # the MRO -- ``_RelJoinMixin`` precedes ``_UnionMixin`` -- and shadow it at runtime.
         from provisa.gql.label_map import CypherLabelMap, JunctionMapping
+        from provisa.gql.written_walk import WrittenWalk
         from provisa.gql.ir import MatchClause as _MatchClause
         from provisa.gql.ir import NodePattern as _NodePattern
 
@@ -168,6 +169,7 @@ class _RelJoinMixin:  # mixin for _Translator
             domain_name: str,
             only: "NodeMapping | None" = None,
             apart_from: "list[NodeMapping] | None" = None,
+            walked: "WrittenWalk | None" = None,
         ) -> exp.Expression: ...
 
         def _build_all_rels_union(

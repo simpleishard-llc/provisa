@@ -73,6 +73,47 @@ def _join(column: str, target: TableMeta) -> JoinMeta:
     )
 
 
+def node_of(s: Session, label: str):
+    """The model's node of the label ``label``, whatever its type is named."""
+    (type_name,) = s.model.nodes_by_table[label]
+    return s.model.nodes[type_name]
+
+
+def violations(s: Session, walk: str) -> list:
+    """What governance refuses of ``walk`` for a role bound to the approved relationships."""
+    person, pet = list(_PERSON.items()), list(_PET.items())
+    gov = GovernanceContext(
+        rls_rules={},
+        masking_rules={},
+        visible_columns={1: frozenset(_PERSON), 2: frozenset(_PET)},
+        table_map={"s.person": 1, "memory.s.person": 1, "s.pet": 2, "memory.s.pet": 2},
+        all_columns={1: person, 2: pet},
+        limit_ceiling=None,
+        sample_size=None,
+    )
+    role = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
+    ctx = CompilationContext()
+    ctx.tables = {name: _meta(i, name) for i, name in ((1, "person"), (2, "pet"))}
+    ctx.joins = {
+        ("Person", "pet"): _join("petId", ctx.tables["pet"]),
+        ("Person", "boss"): _join("bossId", ctx.tables["person"]),
+    }
+    keyed = [
+        {
+            "id": i,
+            "columns": [
+                {"column_name": "id", "is_primary_key": bool(node_of(s, label).pk_columns)}
+            ],
+        }
+        for i, label in ((1, "Person"), (2, "Pet"))
+    ]
+    token = temp_tables.bind(s.session)
+    try:
+        return validate_sql(s.sql(walk), ctx, gov, role, keyed)
+    finally:
+        temp_tables.unbind(token)
+
+
 def _bag(rows: list[dict]) -> list[str]:
     return sorted(map(repr, rows))
 
@@ -374,29 +415,7 @@ def test_a_type_the_session_tags_none_of_reads_no_labels_relation(s, walk):
 def test_the_reads_pass_governance(s, walk):
     s.run("CREATE (:Man {name: 'Di'})-[:HAS]->(:Hat {name: 'fedora'})")
     s.run("MATCH (p:Person) SET p:Star")
-    person, pet = list(_PERSON.items()), list(_PET.items())
-    gov = GovernanceContext(
-        rls_rules={},
-        masking_rules={},
-        visible_columns={1: frozenset(_PERSON), 2: frozenset(_PET)},
-        table_map={"s.person": 1, "memory.s.person": 1, "s.pet": 2, "memory.s.pet": 2},
-        all_columns={1: person, 2: pet},
-        limit_ceiling=None,
-        sample_size=None,
-    )
-    role = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
-    ctx = CompilationContext()
-    ctx.tables = {name: _meta(i, name) for i, name in ((1, "person"), (2, "pet"))}
-    ctx.joins = {
-        ("Person", "pet"): _join("petId", ctx.tables["pet"]),
-        ("Person", "boss"): _join("bossId", ctx.tables["person"]),
-    }
-    keyed = [{"id": i, "columns": [{"column_name": "id", "is_primary_key": True}]} for i in (1, 2)]
-    token = temp_tables.bind(s.session)
-    try:
-        assert validate_sql(s.sql(walk), ctx, gov, role, keyed) == []
-    finally:
-        temp_tables.unbind(token)
+    assert violations(s, walk) == []
 
 
 _READ_INSIDE = [

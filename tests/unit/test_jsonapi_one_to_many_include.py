@@ -29,6 +29,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
+from provisa.security.masking import MaskingRule, MaskType
 from tests.role_state import with_surfaces
 from tests.unit.test_jsonapi_no_pk_include import _batches
 from tests.helpers import stand_in_plan
@@ -97,7 +98,7 @@ def _schema_input(item_pk: list[str]) -> SchemaInput:
     )
 
 
-def _client(monkeypatch, item_pk: list[str]) -> httpx.AsyncClient:
+def _client(monkeypatch, item_pk: list[str], masks: dict | None = None) -> httpx.AsyncClient:
     """The JSON:API router over a real apollo-convention schema and context.
 
     # unit: mock-justified — the engine is the external boundary; the router's include plan and
@@ -112,7 +113,11 @@ def _client(monkeypatch, item_pk: list[str]) -> httpx.AsyncClient:
     real = json_encoders.jsonapi
 
     def encode(batches, columns, *args, **kwargs):
-        return real(_batches(columns, _orders()), columns, *args, **kwargs)
+        rows = _orders()
+        if masks:  # the engine answers the masked statement: every order_id reads as NULL
+            for row in (*rows, *(i for order in rows for i in order["orderItems"])):
+                row["orderId"] = None
+        return real(_batches(columns, rows), columns, *args, **kwargs)
 
     monkeypatch.setattr(json_encoders, "jsonapi", encode)
 
@@ -141,7 +146,7 @@ def _client(monkeypatch, item_pk: list[str]) -> httpx.AsyncClient:
         }
     }
     with_surfaces(state)
-    state.masking_rules = {}
+    state.masking_rules = masks or {}
     state.source_types = {"shop-sqlite": "sqlite"}
     state.source_dialects = {"shop-sqlite": "sqlite"}
 
@@ -227,3 +232,17 @@ async def test_a_primary_key_left_out_by_fields_is_still_read_for_the_id(monkeyp
     )
     assert [i["id"] for i in body["included"]] == ["1:1", "1:2", "1:3", "2:1", "2:2"]
     assert [i["attributes"] for i in body["included"]][0] == {"sku": "A"}
+
+
+@pytest.mark.anyio
+async def test_a_primary_key_read_as_null_identifies_no_row_and_loses_none(monkeypatch):
+    """REQ-742, REQ-2131: a key may be masked as NULL. Every row would then have the one id
+    "null", and a parent's children collapse into one; each has its position instead, and the key
+    is the null attribute the role reads it as."""
+    nulled = (MaskingRule(mask_type=MaskType.constant, value=None), "integer")
+    masks = {(table, "org_admin"): {"order_id": nulled} for table in (1, 2)}
+    body = await _orders_with_items(_client(monkeypatch, ["order_id", "line_no"], masks))
+    assert [d["id"] for d in body["data"]] == ["0", "1"]
+    assert [d["attributes"]["order_id"] for d in body["data"]] == [None, None]
+    assert [i["attributes"]["sku"] for i in body["included"]] == ["A", "B", "C", "D", "E"]
+    assert _linkage(body) == [["0:0", "0:1", "0:2"], ["1:0", "1:1"]]
