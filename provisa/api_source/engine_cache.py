@@ -159,23 +159,26 @@ def resolved_cache_catalog(engine: Any) -> str:  # REQ-318
 
 
 def _scope() -> str:
-    """The acting org, environment and loaded model: the scope every cache is kept under."""
+    """The acting org and environment, and the build its model is of: the scope a call's answer
+    is kept under."""
     from provisa.cache import tenancy
 
-    return tenancy.acting_scope()
+    return tenancy.acting_call_scope()
 
 
 def cache_table_name(  # REQ-318, REQ-309, REQ-327
     source_id: str, operation_id: str, native_args: dict
 ) -> str:
-    """Stable table name for a given API call signature, in the acting org, environment and
-    model.
+    """Stable table name for a given API call signature, in the acting org and environment and
+    the build its model is of.
 
     The scope is part of the name because the call alone does not say whose rows these are: a
     source id is an org's own, a branch may bind it to another host, and the endpoint's
     definition (path, response root, columns) is model that can change under the same
-    operation. An endpoint definition is a model row, so changing it advances the model stamp
-    and, with it, this name. Callers pass only the call; nothing else may name a cache table.
+    operation. An endpoint definition is a model row the build reads, so changing it advances
+    the ``build`` stamp and, with it, this name. A change no build reads advances only the
+    ``model`` stamp and leaves the name, so the answer kept is served for its TTL (REQ-318).
+    Callers pass only the call; nothing else may name a cache table.
     """
     key = json.dumps(
         {

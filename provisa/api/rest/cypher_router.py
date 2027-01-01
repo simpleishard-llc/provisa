@@ -1792,6 +1792,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=False,
             )
+            executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
         except ParameterRequired as exc:
             # A parameterized table: a count gives no parameter, so the read is refused -- said,
             # with that refusal's reason.
@@ -1804,7 +1805,11 @@ async def _graph_counts(request: Request) -> JSONResponse:
             # of that one read -- is that label's entry, not a 403 for every label of the page.
             log.warning("graph-counts: %s not counted: %s", cypher, exc)
             return {"count": None, "error": client_text(str(exc))}
-        executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
+        except ReadRefused as exc:
+            # So is one the deployment cannot answer now: a view whose first build has not
+            # finished (REQ-1922), or a source that is down, leaves the other labels counted.
+            log.warning("graph-counts: %s not counted: %s", cypher, exc)
+            return {"count": None, "error": client_text(str(exc))}
         if isinstance(executed, Response):
             # A label the engine cannot count (its catalog is not attached on this engine): said,
             # with the engine's reason.
