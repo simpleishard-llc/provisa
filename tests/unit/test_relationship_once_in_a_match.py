@@ -292,14 +292,33 @@ def test_two_shortest_paths_take_one_relationship():
         assert any(b == c and hops == 1 for _, b, c, hops in rows) or not rows, seed
 
 
+#: How each engine reads the names of a trail of two, its fields 2 and 3: split_part, which is
+#: written for Trino of its own split, as PostgreSQL answers a field past the end (REQ-2171).
+_TRAIL_NAMES = {
+    "postgres": ["SPLIT_PART(_t2.\"trail\", '|', 2)", "SPLIT_PART(_t2.\"trail\", '|', 3)"],
+    "duckdb": ["SPLIT_PART(_t2.\"trail\", '|', 2)", "SPLIT_PART(_t2.\"trail\", '|', 3)"],
+    "trino": [
+        "ELEMENT_AT(CONCAT(SPLIT(_t2.\"trail\", '|'), ARRAY['']), 2)",
+        "ELEMENT_AT(CONCAT(SPLIT(_t2.\"trail\", '|'), ARRAY['', '']), 3)",
+    ],
+}
+
+
 @pytest.mark.parametrize("target", ["postgres", "trino", "duckdb"])
 @pytest.mark.parametrize("match", ["walk, hop from its start", "two walks", "hop of no type"])
 def test_no_engine_is_given_a_function_of_another(match, target):
-    """What holds a walk apart is written in functions every engine has: no list is split."""
+    """What holds a walk apart is written in the engine's own functions, and a trail is split only to
+    tell two walks apart."""
     patterns = _MATCHES[match]
     sql, _ = sql_of(f"MATCH {_text(patterns)} RETURN {_names(patterns)}", target=target)
     assert not {"STRING_SPLIT", "LIST_FILTER", "UNNEST"} & set(re.findall(r"[A-Z_]+", sql))
-    assert ("SPLIT_PART" in sql) == (match == "two walks")
+    split = re.findall(r"\b(?:SPLIT_PART|SPLIT|ELEMENT_AT)\(", sql)
+    if match != "two walks":
+        assert not split
+        return
+    names = _TRAIL_NAMES[target]
+    assert [sql.count(name) for name in names] == [1, 1]
+    assert len(split) == sum(len(re.findall(r"SPLIT_PART|SPLIT|ELEMENT_AT", n)) for n in names)
 
 
 _IN_DOMAIN = ("x", "Social")
