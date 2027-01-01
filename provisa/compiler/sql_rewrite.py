@@ -2109,6 +2109,34 @@ def read_document_paths(tree: exp.Expr, paths: DocumentPaths) -> bool:  # REQ-03
     live on Trino) and columns. A column read off a derived table is left as it is: only a read off
     the table itself is the document's. In a select list the value keeps the column's name.
     Whether it changed."""
+
+    def at_path(col: exp.Column, qualifier: str, path: str) -> exp.Expr:
+        return _document_path(qualifier, path)
+
+    return _reads_off_tables(tree, paths, at_path)
+
+
+def read_stored_names(tree: exp.Expr, names: DocumentPaths) -> bool:  # REQ-301, REQ-913
+    """The statement ``tree``, in place, with each read of a column off a table of ``names`` read
+    by the name the table holds it under there: ``names`` gives, per table, that name by the one
+    the statement reads. In a select list the value keeps the name it was read by. Whether it
+    changed."""
+
+    def stored(col: exp.Column, qualifier: str, name: str) -> exp.Expr:
+        read = col.copy()  # what governance and typing marked on it goes with it
+        read.set("this", exp.to_identifier(name, quoted=True))
+        return read
+
+    return _reads_off_tables(tree, names, stored)
+
+
+def _reads_off_tables(
+    tree: exp.Expr,
+    paths: DocumentPaths,
+    value_of: Callable[[exp.Column, str, str], exp.Expr],
+) -> bool:
+    """``tree``, in place, with each read of a column ``paths`` holds for the table it is read off
+    replaced by ``value_of`` it, its qualifier and what ``paths`` gives. Whether it changed."""
     if not paths:
         return False
     changed = False
@@ -2134,7 +2162,7 @@ def read_document_paths(tree: exp.Expr, paths: DocumentPaths) -> bool:  # REQ-03
         path = (paths.get(physical) or {}).get(col.name.lower()) if physical else None
         if path is None:
             continue
-        value = _document_path(qualifier, path)
+        value = value_of(col, qualifier, path)
         if col.parent is select and col.arg_key == "expressions":
             value = exp.alias_(value, col.name, quoted=True)
         col.replace(value)
