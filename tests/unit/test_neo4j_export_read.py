@@ -52,18 +52,24 @@ CREATE TABLE public.counted (n integer);
 INSERT INTO public.counted VALUES (0);
 CREATE FUNCTION public.count_up(i integer) RETURNS TABLE(done integer)
     LANGUAGE sql SECURITY DEFINER AS
+    $$ UPDATE public.counted SET n = n + 1 RETURNING n $$;
+CREATE FUNCTION public.other_up(i integer) RETURNS TABLE(done integer)
+    LANGUAGE sql SECURITY DEFINER AS
+    $$ UPDATE public.counted SET n = n + 1 RETURNING n $$;
+CREATE FUNCTION public.hidden_up(i integer) RETURNS TABLE(done integer)
+    LANGUAGE sql SECURITY DEFINER AS
     $$ UPDATE public.counted SET n = n + 1 RETURNING n $$
 """
 
 _DB = "provisa_neo4j_read"
 
 
-def _command(name: str, kind: str) -> dict[str, Any]:
+def _command(name: str, kind: str, function: str = "count_up") -> dict[str, Any]:
     return {
         "name": name,
         "source_id": "sales-pg",
         "schema": "public",
-        "function_name": "count_up",
+        "function_name": function,
         "returns": "",
         "kind": kind,
         "domain_id": "sales",
@@ -175,6 +181,7 @@ def server(postgres):  # noqa: F811
         functions=[
             _command("count_up", "mutation"),
             _command("count_read", "query"),
+            _command("bump", "mutation", "other_up"),
             _TAKES_A_RELATION,
         ],
         relationships=[
@@ -443,6 +450,71 @@ def test_a_statement_handed_to_a_projection_runs_nothing(
     status, said = _sent(server, path, asked)
     assert counted() == before, said
     assert (status, said["code"]) == (400, code), said
+    assert neo4j.calls == []
+
+
+#: The names a statement may call the functions of the source by: a command's own in any case and
+#: with a schema, the function ``other_up`` behind the command ``bump``, and ``hidden_up``, which
+#: nobody registered.
+_NAMED = {
+    "count_up": "cypher.export_runs_command",
+    "COUNT_UP": "cypher.export_runs_command",
+    "Count_Up": "cypher.export_runs_command",
+    '"count_up"': "cypher.export_runs_command",
+    "public.COUNT_UP": "cypher.export_runs_command",
+    "pg_catalog.count_up": "cypher.export_runs_command",
+    "bump": "cypher.export_runs_command",
+    "other_up": "cypher.export_runs_command",
+    "OTHER_UP": "cypher.export_runs_command",
+    "public.other_up": "cypher.export_runs_command",
+    "hidden_up": "cypher.command_call_refused",
+    "public.hidden_up": "cypher.command_call_refused",
+}
+
+
+@pytest.mark.parametrize("path", ["/data/neo4j-export", "/data/neo4j-export/script"])
+@pytest.mark.parametrize("name", list(_NAMED))
+@pytest.mark.parametrize(
+    "query", ["CALL score($s) YIELD done MATCH (n:Orders) RETURN n", _projects(_SCORES, "{s: $s}")]
+)
+def test_a_function_of_the_source_is_run_by_no_name(
+    server, neo4j, session, counted, path, name, query
+):
+    refused = (400, _NAMED[name])
+    # A relation nobody registered is refused where it is read.
+    unread = (403, "data.governance_refused") if "hidden" in name else refused
+    for statement, expected in (
+        (f"SELECT {name}(id) AS id FROM sales.orders", refused),
+        (f"SELECT * FROM {name}(1)", unread),
+    ):
+        before = counted()
+        asked = _query(query, s=statement)
+        if not path.endswith("script"):
+            asked |= {**_LOGIN, "url": neo4j.url}
+        status, said = _sent(server, path, asked)
+        assert counted() == before, (statement, said)
+        assert (status, said["code"]) == expected, (statement, said)
+        assert neo4j.calls == []
+
+
+@pytest.mark.parametrize("path", ["/data/neo4j-export", "/data/neo4j-export/script"])
+@pytest.mark.parametrize("name", ["COUNT_UP", "public.COUNT_UP", "other_up", "hidden_up"])
+@pytest.mark.parametrize(
+    ("query", "refused"),
+    [
+        ("MATCH (n:Orders) CALL {f}(1) YIELD done RETURN n", 404),  # no command of that name
+        ("MATCH (n:Orders) RETURN n, {f}(1) AS c", 400),
+        ("MATCH (n:Orders) WHERE {f}(1) = 1 RETURN n", 400),
+    ],
+)
+def test_nor_by_one_the_query_itself_calls(server, neo4j, counted, path, name, query, refused):
+    before = counted()
+    asked = _query(query.format(f=name))
+    if not path.endswith("script"):
+        asked |= {**_LOGIN, "url": neo4j.url}
+    status, said = _sent(server, path, asked)
+    assert counted() == before, said
+    assert status == refused, said
     assert neo4j.calls == []
 
 

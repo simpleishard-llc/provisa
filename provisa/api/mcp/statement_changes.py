@@ -30,6 +30,10 @@ value is not known here is refused (:class:`NotJudged`). A text its language doe
 judged here: what runs it refuses it, with the reason. As a command's argument it is refused, since
 the command writes it into a statement of its own.
 
+What a SQL statement calls is told by the one rule of what a statement may call
+(``compiler.called_functions``): a command by every name that runs it, its function's in its
+source included. In SQL handed to a command, a function that rule does not know is refused too.
+
 The rule is the chat's. Every other MCP client's call runs as before. An export of a Cypher
 query's answer (REQ-713) asks a stricter one (:func:`refuse_no_query_commands`): it runs no command
 but a query, not even one that acts on the caller's own graph session alone.
@@ -65,9 +69,12 @@ class _Unreadable(Exception):
 #: value of a variable that is given none, which a document's arguments hold as it reads them.
 _UNKNOWN = Undefined
 
-#: How many queries the projections of one statement may hold, one within another. A parameter
-#: hands a query on without writing it again, so a query can hold itself.
-_PROJECTED_QUERIES = 32
+#: How deep the queries of projections may be, one within another. A parameter hands a query on
+#: without writing it again, so a query can hold itself.
+_PROJECTED_DEPTH = 32
+#: How many of them are judged for one statement in all: where each query projects the next one
+#: twice, a short statement holds millions.
+_PROJECTED_IN_ALL = 1000
 
 
 @dataclasses.dataclass
@@ -76,8 +83,23 @@ class _Rule:
 
     #: Which commands it may not call.
     refused: Callable[[dict], bool]
-    #: The queries of projections judged so far.
+    #: The queries of projections judged so far, and how many the one being judged is within.
     projected: int = 0
+    depth: int = 0
+
+    def enter_projection(self, command: dict) -> None:
+        self.projected += 1
+        self.depth += 1
+        if self.depth > _PROJECTED_DEPTH:
+            raise NotJudged(
+                f"{command['name']} projects queries more than {_PROJECTED_DEPTH} deep, one within "
+                "another"
+            )
+        if self.projected > _PROJECTED_IN_ALL:
+            raise NotJudged(
+                f"The statement projects more than {_PROJECTED_IN_ALL} queries in all, those its "
+                "projections' own queries project included"
+            )
 
 
 _ON_PAGE = {
@@ -131,12 +153,7 @@ def _judge_arguments(
         given = {}
         if language == "cypher":
             given = {"params": _projection_parameters(command, arguments)}
-            rule.projected += 1
-            if rule.projected > _PROJECTED_QUERIES:
-                raise NotJudged(
-                    f"{command['name']} projects more than {_PROJECTED_QUERIES} queries here, one "
-                    "within another"
-                )
+            rule.enter_projection(command)
         try:
             _JUDGES[language](state, role, str(value), rule, whole=True, **given)
         except _Unreadable as why:
@@ -144,6 +161,8 @@ def _judge_arguments(
                 f"{command['name']} takes one {language} query that reads as {name}, and this is "
                 f"not one: {why}"
             ) from None
+        if language == "cypher":
+            rule.depth -= 1
 
 
 def _not_known(command: dict, name: str) -> NotJudged:
@@ -286,10 +305,40 @@ def _judge_sql(state: Any, role: str, text: str, rule: _Rule, *, whole: bool = F
             unread = _Unreadable(str(statement.error()))
             continue
         _judge_sql_statement(state, role, statement, tree, own, rule)
+        if whole:
+            _refuse_functions_not_known(state, role, statement)
     if unread is not None:
         raise unread
     if whole and len(statements) != 1:
         raise _Unreadable(f"it holds {len(statements)} statements")
+
+
+def _refuse_functions_not_known(state: Any, role: str, statement: Any) -> None:
+    """Refuse ``statement``, handed to a command, where it calls a function its role may not."""
+    from provisa.compiler.called_functions import refused_calls
+    from provisa.pgwire.call_rights import commands_judged
+
+    refused = refused_calls(
+        statement.as_written(statement.text),
+        commands_judged(state, role),
+        lambda: state.federation_engine.dialect,
+        # What reads the server is refused where the statement runs, which knows if it is one of
+        # the catalog.
+        of_the_catalog=True,
+    )
+    if refused:
+        raise NotJudged("; ".join(r.message for r in refused))
+
+
+def _commands_called(commands: Any, call: Any) -> list[dict]:
+    """The commands of its role the call ``call`` names."""
+    from provisa.compiler.called_functions import written
+
+    name = written(call)
+    # A call on its own is answered as the command of its bare name whatever schema it is written
+    # in, PostgreSQL's own too (command_localize.called_name).
+    named = commands.named(name) or commands.named(name._replace(schema=None))
+    return [c for c in named if any(c is u for u in commands.usable)]
 
 
 def _judge_sql_statement(
@@ -297,12 +346,11 @@ def _judge_sql_statement(
 ) -> None:
     import sqlglot.expressions as exp
 
-    from provisa.api.data.action_exec import usable_commands
     from provisa.compiler.write_admission import WRITES
-    from provisa.executor.command_localize import called_name
+    from provisa.pgwire.call_rights import commands_judged
     from provisa.pgwire.function_call import standalone_call
 
-    commands = usable_commands(state, role)
+    commands = commands_judged(state, role)
     if isinstance(tree, exp.Command) and tree.name.upper() == "CALL":
         call = standalone_call(statement, state, role)
         if call is None:
@@ -310,7 +358,7 @@ def _judge_sql_statement(
                 f"{statement.text} calls no command the user's role is served; read list_commands"
             )
         name, values = call
-        command = next(c for c in commands.values() if c["name"] == name)
+        command = next(c for c in commands.usable if c["name"] == name)
         given = _by_position(command, [_sql_value(v) for v in values])
         _judge_command(state, role, command, given, "sql", rule)
         return
@@ -320,10 +368,10 @@ def _judge_sql_statement(
             _refuse_write(_verb(node), "sql")
         if isinstance(node, exp.Into):
             _refuse_write("SELECT INTO", "sql")
-        if isinstance(node, exp.Anonymous) and (called := called_name(node, commands)):
-            command = commands[called]
+        if isinstance(node, exp.Anonymous):
             values = [_sql_value(v) for v in node.expressions]
-            _judge_command(state, role, command, _by_position(command, values), "sql", rule)
+            for command in _commands_called(commands, node):
+                _judge_command(state, role, command, _by_position(command, values), "sql", rule)
     if temporary or isinstance(tree, (exp.Query, exp.Values)):
         return
     raise ChangeNotRun(

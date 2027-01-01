@@ -679,6 +679,43 @@ class TestAProjectionsOwnParameters:
             await self._call(org, {"parameters": {"q": itself}}, itself, itself)
         assert projected == []
 
+    def test_projections_side_by_side_are_not_one_within_another(self, org):
+        call = f'CALL gds.graph.project.cypher("g{{i}}", "{_ENDS}", "{_ENDS}", {{{{}}}}) YIELD graphName AS g{{i}}'
+        calls = " ".join(call.format(i=i) for i in range(40))
+        asked = f"{calls} MATCH (o:Orders) RETURN o"
+        statement_changes.refuse_change(org, "analyst", "cypher", asked)
+        statement_changes.refuse_no_query_commands(org, "analyst", asked, {})
+
+    @pytest.mark.parametrize(("levels", "refused"), [(32, False), (33, True)])
+    def test_as_deep_as_32_is_judged(self, org, levels, refused):
+        """Each query projects the next: ``q1`` is handed ``q2``, and so on."""
+        asked = _ENDS
+        given: dict = {}
+        for _ in range(levels):
+            given = {"q": asked, "p": given}
+            asked = (
+                "CALL gds.graph.project.cypher('g', $q, 'MATCH (o:Orders) RETURN id(o) AS source, "
+                "id(o) AS target', {parameters: $p}) YIELD graphName RETURN graphName AS id"
+            )
+        if refused:
+            with pytest.raises(statement_changes.NotJudged, match="32 deep, one within another"):
+                statement_changes.refuse_no_query_commands(org, "analyst", asked, given)
+        else:
+            statement_changes.refuse_no_query_commands(org, "analyst", asked, given)
+
+    def test_how_many_are_judged_in_all_is_bounded(self, org):
+        """Two projections in each of 20 queries, one within another, are a million queries."""
+        asked = _ENDS
+        given: dict = {}
+        for _ in range(20):
+            given = {"q": asked, "p": given}
+            asked = (
+                "CALL gds.graph.project.cypher('g', $q, $q, {parameters: $p}) "
+                "YIELD graphName RETURN graphName AS id"
+            )
+        with pytest.raises(statement_changes.NotJudged, match="in all"):
+            statement_changes.refuse_no_query_commands(org, "analyst", asked, given)
+
     async def test_a_read_still_runs(self, org, projected):
         await self._call(org, {"parameters": {"s": _READS}})
         await self._call(org, {"parameters": {"s": "sales.orders"}})
@@ -784,3 +821,79 @@ class TestNoCommandButAQuery:
     def test_the_chat_still_runs_what_acts_on_the_persons_own_session(self, org):
         query = "CALL provisa.graph_clear() YIELD cleared MATCH (o:Orders) RETURN o"
         statement_changes.refuse_change(org, "analyst", "cypher", query)
+
+
+#: A command whose function its source holds by another name.
+_BUMP = {
+    "name": "bump",
+    "domain_id": "sales",
+    "source_id": "sales-pg",
+    "schema_name": "public",
+    "function_name": "other_up",
+    "kind": "mutation",
+    "arguments": [{"name": "i", "type": "integer"}],
+    "visible_to": ["analyst"],
+}
+
+
+class TestTheNameACommandIsCalledBy:
+    """A command is known by every name that runs it: its own in any case and under a schema, and
+    its function's in its source."""
+
+    @pytest.fixture
+    def org(self, org):
+        org.tracked_functions["bump"] = _BUMP
+        org.federation_engine = SimpleNamespace(dialect="duckdb")
+        return org
+
+    @pytest.mark.parametrize(
+        ("name", "command"),
+        [
+            ("ARCHIVE_ORDERS", "archive_orders"),
+            ('"archive_orders"', "archive_orders"),
+            ("public.Archive_Orders", "archive_orders"),
+            ("pg_catalog.archive_orders", "archive_orders"),
+            ("BUMP", "bump"),
+            ("other_up", "bump"),
+            ("public.OTHER_UP", "bump"),
+        ],
+    )
+    @pytest.mark.parametrize("sql", ["SELECT {f}(id) FROM sales.orders", "SELECT * FROM {f}(1)"])
+    def test_is_told(self, org, name, command, sql):
+        sql = sql.format(f=name)
+        with pytest.raises(statement_changes.ChangeNotRun, match=f"{command} changes data"):
+            statement_changes.refuse_change(org, "analyst", "sql", sql)
+        for refuse in (
+            lambda: statement_changes.refuse_change(
+                org, "analyst", "sql", f"SELECT * FROM score_orders('{sql}')"
+            ),
+            lambda: statement_changes.refuse_no_query_commands(
+                org, "analyst", "CALL score_orders($s) YIELD score RETURN score", {"s": sql}
+            ),
+        ):
+            with pytest.raises(statement_changes.ChangeNotRun, match=f"{command} changes data"):
+                refuse()
+
+    @pytest.mark.parametrize("name", ["hidden_up", "public.hidden_up", "pg_catalog.hidden_up"])
+    def test_a_function_nobody_registered_is_handed_to_no_command(self, org, name):
+        handed = {"s": f"SELECT {name}(id) FROM sales.orders"}
+        with pytest.raises(statement_changes.NotJudged, match="hidden_up' is not served"):
+            statement_changes.refuse_no_query_commands(
+                org, "analyst", "CALL score_orders($s) YIELD score RETURN score", handed
+            )
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT upper(region), count(*) FROM sales.orders GROUP BY 1",
+            "SELECT pg_catalog.lower(region) FROM sales.orders",
+            "SELECT list_sort(array_agg(id)) FROM sales.orders",
+            "SELECT * FROM count_orders()",
+            "SELECT * FROM generate_series(1, 3)",
+            "SELECT current_setting('server_version')",
+        ],
+    )
+    def test_a_statement_that_reads_is_handed_on(self, org, sql):
+        statement_changes.refuse_no_query_commands(
+            org, "analyst", "CALL score_orders($s) YIELD score RETURN score", {"s": sql}
+        )
