@@ -377,7 +377,7 @@ mutation {
 
 ### Hasura / DDN 导入 {: #hasura-ddn-import }
 
-通过管理界面或 API 把现有的 Hasura v2 或 Hasura DDN 项目转换为 Provisa 配置，在你批准之前不会有任何内容落库。
+通过管理界面（管理 → 迁移）或 API 把现有的 Hasura v2 或 Hasura DDN 项目转换为 Provisa 配置，在你批准之前不会有任何内容落库。
 
 ```http
 POST /admin/import/hasura/preview

@@ -1672,7 +1672,7 @@ FEATURES: tuple[Feature, ...] = (
 _UNTYPED_NULL = "Nullable(String)"
 
 #: The type an untyped NULL column PostgreSQL types is sent as (REQ-2236): one Arrow writes as a
-#: binary, as embedded ClickHouse writes a Nothing, which pgwire reads as a column the engine
+#: binary, as ClickHouse before 26.11 writes a Nothing, which pgwire reads as a column the engine
 #: could not type (server._UNTYPED_RESULTS) and describes by PostgreSQL's type of the column
 #: (cast_types.statement_casts). No ClickHouse type of PostgreSQL's would do in its place: an Array
 #: is never Nullable, and 24.3 has no Variant.

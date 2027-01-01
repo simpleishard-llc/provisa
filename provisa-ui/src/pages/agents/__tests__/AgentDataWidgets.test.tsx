@@ -100,6 +100,7 @@ const LAYOUT = [
   block("question_box", { placeholder: "" }),
 ];
 const ADDED = block("table", {
+  result: "profit",
   source: source("query", { sql: "SELECT region, profit FROM finance.profit" }),
   filters: {},
   label: "",
@@ -331,7 +332,12 @@ describe("a profitability agent with data widgets", () => {
     fireEvent.click(await screen.findByTestId("agent-add-query-1-table"));
     await waitFor(() =>
       expect(pinned).toEqual([
-        { widget: "table", sql: "SELECT region, profit FROM finance.profit" },
+        {
+          widget: "table",
+          sql: "SELECT region, profit FROM finance.profit",
+          question: "Profit everywhere?",
+          result: null,
+        },
       ]),
     );
     const added = await screen.findByTestId(`agent-widget-${LAYOUT.length}`);
