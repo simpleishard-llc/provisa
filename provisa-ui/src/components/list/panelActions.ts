@@ -21,6 +21,10 @@ export const PanelActionsContext = createContext<HTMLElement | null | undefined>
 // which is drawn outside the head.
 export const PanelLockedContext = createContext(false);
 
+// REQ-2366: whether the panel is expanded to the full width with its own control, which can restore
+// it: a detail that shows its sections in tabs shows them together then.
+export const PanelExpandedContext = createContext(false);
+
 // Where a form in a detail panel says what is wrong with it: one line under the panel's pinned
 // head, in view however far the form is scrolled. Same three values as the actions' slot.
 export const PanelNoticeContext = createContext<HTMLElement | null | undefined>(undefined);

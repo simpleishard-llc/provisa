@@ -118,7 +118,7 @@ def _run(terminal: str, rt: EngineRuntime, statement, auth, monkeypatch, seen: l
         )
         monkeypatch.setattr(rt, "_pg_passthrough_stream", lambda pr: pr)
         rt.execute_pg_engine_passthrough(
-            "SELECT 1", None, [], described_oids=None, authorization=auth
+            "SELECT 1", None, [], tree=statement.lowered, described_oids=None, authorization=auth
         )
     else:
         raise AssertionError(terminal)

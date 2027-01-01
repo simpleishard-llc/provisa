@@ -3856,6 +3856,12 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     _rt.build_stamp = _stamps[_config_stamp.BUILD]
     _rt.sources_at = _stamps[_config_stamp.MODEL]
 
+    # REQ-2100, REQ-2267: what a schema build tells the engine's connectors of the env's code
+    # sources is the env's own (REQ-1529), and PROD's build told them PROD's alone.
+    from provisa.codesource.attach import prepare as _prepare_code_hosts
+
+    await _prepare_code_hosts(state)
+
     # --- Schema versioning ---
     next_schema_version()
 
@@ -4583,6 +4589,10 @@ async def _rebuild_schemas_impl(
             rls_rules, tables, state.entity_held_inputs, roles, state.masking_rules
         )
         state.masking_rules = held_masks
+        # REQ-2281 (amended 2026-12-20): no key map of two domains by values its reader is masked.
+        from provisa.entities.governance import without_masked_pairs
+
+        without_masked_pairs(tables, state.masking_rules, {})
         # REQ-2282 GOVERNANCE: a schema mention in a link table only for a role that sees the
         # table or column it names.
         from provisa.entities.served import LINKS, served_ids
@@ -5383,10 +5393,14 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     # REQ-1574: teach the encryption accessor how to find the bound org, and record which orgs hold
     # a key ring of their own. The roster is what makes selection fail closed -- an org named here
     # is served its own key or refused, never quietly written under the deployment's.
+    # The boot org's ring is resolved here, once its build has configured the deployment's service
+    # that unwraps it: ensure_serving_runtime does not resolve it, and resolving it later, at the
+    # first reload of the model, ended every read kept until then (REQ-2404).
     if state.admin_db is not None:
         from provisa.core.org_encryption import ring_owner_org_ids
         from provisa.encryption.runtime import bind_org_selector, note_org_rings
 
+        await ensure_org_encryption(_scope)
         bind_org_selector(current_org.get)
         note_org_rings(await ring_owner_org_ids(state.admin_db))
 

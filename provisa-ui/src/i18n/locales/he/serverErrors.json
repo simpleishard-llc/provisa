@@ -19,7 +19,10 @@
       "system_command_read_only": "'{{name}}' היא פקודת מערכת: אי אפשר לערוך את ההגדרה שלה",
       "system_command_not_found": "'{{name}}' אינה פקודת מערכת",
       "agent_exists": "סוכן, שהוא גם פקודה, נקרא '{{name}}'",
-      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה"
+      "template_column_not_returned": "הפקודה {{name}}: התבנית {{template}} שלה זקוקה לעמודה {{column}}, שהפקודה אינה מחזירה",
+      "definition_refused": "לא ניתן לשמור את הפקודה '{{name}}': {{reason}}",
+      "procedure_ambiguous": "פקודה '{{name}}': למקור יש יותר משגרה אחת בשם '{{function}}'. ציינו את שמות הארגומנטים של השגרה שהפקודה קוראת לה.",
+      "procedure_not_listed": "פקודה '{{name}}': המקור '{{source}}' אינו מציג פרוצדורה שמורה '{{function}}' שפקודה רשאית לקרוא לה."
     },
     "ai_models": {
       "vector_model_fields_required": "כל רשומת vector_models דורשת id, provider ו-dimensions",
@@ -270,7 +273,8 @@
       "no_plain_list": "אף פעולה של המקור '{{source_id}}' ללא פרמטר חובה אינה מחזירה את השורות של '{{operation}}', ולכן הטבלה שלה נשארת מופעלת",
       "plain_list_unregistered": "'{{operation}}' של המקור '{{source_id}}' מחזירה את השורות של הרשימה שלה {{lists}}; יש לרשום תחילה את הרשימה הזו כטבלה",
       "table_has_dependents": "אובייקטים אחרים עדיין מפנים לטבלה '{{table}}' של הפונקציה '{{name}}'; יש להסיר תחילה את ההפניות האלה",
-      "statement_failed": "הפקודה '{{name}}' נכשלה: {{error}}"
+      "statement_failed": "הפקודה '{{name}}' נכשלה: {{error}}",
+      "procedure_not_committed": "הפקודה '{{name}}' לא נשמרה במסד הנתונים: {{reason}}"
     },
     "graphql_remote": {
       "introspection_failed": "Introspection נכשל: {{error}}",
@@ -775,7 +779,8 @@
       "relationship_unread": "לא ניתן היה לקרוא קשר, ולכן הקשתות שלו אינן מוצגות: {{statement}}: {{reason}}",
       "_modelPartKept": "נתוני המודל שהצהרה זו כתבה לפני שנכשלה נשמרים; מה שכתבה במפגש הגרף בוטל.",
       "nested_too_deep": "השאילתה מקוננת עמוק מכדי שמנוע זה יוכל לתכנן אותה. כל קפיצה במסלול מוסיפה רמה: תנו למסלול מגבלת קפיצות, או מגבלה נמוכה יותר.",
-      "too_many_stages": "בשאילתה יש יותר שלבים ממה שמנוע זה מריץ בשאילתה אחת. כל קפיצה במסלול מוסיפה שלבים: תנו למסלול מגבלת קפיצות נמוכה יותר, או ציינו פחות סוגי קשרים."
+      "too_many_stages": "בשאילתה יש יותר שלבים ממה שמנוע זה מריץ בשאילתה אחת. כל קפיצה במסלול מוסיפה שלבים: תנו למסלול מגבלת קפיצות נמוכה יותר, או ציינו פחות סוגי קשרים.",
+      "relationship_kept_in_session": "הקשר {{type}} נשמר בהפעלה בלבד: {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "הזכות שלכם לאשר קשרים אינה מגיעה לאף דומיין שהבקשה הזו נוגעת בו ({{domains}})",
@@ -1173,7 +1178,10 @@
       "mdm_mapping_withdrawn": "{{table}} מסומנת כמיפוי MDM והוסרה משימוש. יש לשחזר אותה או לבטל את הסימון.",
       "unknown_text_type": "{{type}} אינו סוג של שם שנמצא בטקסט.",
       "text_type_keyed": "לישות {{entity}} יש מפתח: רק המקור המוסמך שלה מוסיף לה שורות.",
-      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}."
+      "text_type_taken": "שמות מסוג {{type}} שנמצאו בטקסט הם כבר רשומות של הישות {{entity}}.",
+      "bad_hub_size_limit": "מגבלת גודל מיזוג היא מספר שלם של 2 שורות לפחות, לא {{limit}}.",
+      "bad_held_decision": "מיזוג מעוכב משוחרר או מושאר בנפרד, לא {{decision}}.",
+      "held_not_found": "ל-{{entity}} אין מיזוג מעוכב {{key}} שאתם רשאים להחליט עליו."
     },
     "channel": {
       "already_invited": "ל-{{invitee}} כבר יש הזמנה ל-#{{channel}}",
@@ -1216,12 +1224,12 @@
     "agents": {
       "database_unavailable": "מישור הבקרה אינו זמין",
       "not_found": "אין סוכן בשם {{name}}",
+      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
+      "name_taken": "לא נשמר: {{reason}}",
       "invalid": "הסוכן אינו תקין: {{reason}}",
       "unknown_reference": "הסוכן מציין פריט ({{kind}}) שאינו קיים: {{names}}",
       "change_not_permitted": "פעולה זו תשנה את הסוכן {{name}}: נדרש {{right}} ב-{{domains}}",
       "setting_refused": "ההגדרה {{setting}} לא נשמרה: {{reason}}",
-      "no_chat_page": "לסוכן {{name}} אין עמוד צ'אט",
-      "name_taken": "לא נשמר: {{reason}}",
       "no_widget": "לדף של {{name}} אין בלוק {{at}}",
       "no_source": "בלוק {{at}} בדף של {{name}} אינו קורא שורות ממקור משלו",
       "value_refused": "ערך של הדף נדחה: {{reason}}",

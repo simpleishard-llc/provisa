@@ -4149,9 +4149,23 @@ async def _introspect_available_columns(
 
 
 async def offered_tables(source_id: str, schema_name: str) -> list[AvailableTableType]:
-    """The tables a source offers under ``schema_name``: native introspection first, else the
-    bound engine's listing. What the Register Table form offers, and what a files source's
-    registration is checked against (REQ-788)."""
+    """The tables a source offers under ``schema_name``. What the Register Table form offers, and
+    what a files source's registration is checked against (REQ-788)."""
+    from provisa.api.app import state
+
+    listed = await _tables_as_listed(source_id, schema_name)
+    if state.source_types.get(source_id) != "files":
+        return listed
+    from provisa.api.admin._file_glob import tables_inside
+
+    pool = await _get_pool()
+    async with pool.acquire() as config_conn, _bound_to_request_org():
+        return await tables_inside(config_conn, source_id, listed)
+
+
+async def _tables_as_listed(source_id: str, schema_name: str) -> list[AvailableTableType]:
+    """The tables listed under ``schema_name``: native introspection first, else the bound
+    engine's listing."""
     from provisa.api.app import state
     from provisa.api.admin.introspect import native_tables
 

@@ -7,6 +7,7 @@
 // REQ-2071 (amended 2026-12-24): Polly's navigate to the Python or Notebook tab hands over the code
 // and answers with what the screen shows. The person runs it, so there is no run to wait for.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
 import { readBack } from "../mcp/readBack";
@@ -25,6 +26,8 @@ function ctx() {
     presentChoice: vi.fn(),
     runAdminMutation: vi.fn(),
     chooseFile: vi.fn(),
+    refusals: new RefusedChanges(),
+    refusedBefore: String,
     changed: vi.fn(),
   };
   return { c, go };

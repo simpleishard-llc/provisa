@@ -63,7 +63,11 @@ vi.mock("../../GovernedTableViewer", () => ({
 }));
 
 const keepFavorite = vi.hoisted(() => vi.fn(async (label: string) => ({ label })));
-vi.mock("../../../hooks/useFavorites", () => ({ keepFavorite }));
+vi.mock("../../../hooks/useFavorites", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useFavorites")>()),
+  keepFavorite,
+  useFavorites: () => ({ favorites: [], error: "" }),
+}));
 
 import { ReportsTab } from "../ReportsTab";
 

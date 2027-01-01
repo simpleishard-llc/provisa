@@ -12,6 +12,7 @@
 // what a later question changes in them, the conversation, and the form beside its live view. The
 // agent, its page and its form are the server's own; only the model's turns are answered here.
 
+import type { APIRequestContext, TestInfo } from "@playwright/test";
 import { test, expect, BACKEND_URL, type Page } from "./coverage";
 
 test.describe.configure({ timeout: 180_000 });
@@ -70,23 +71,33 @@ const TURNS = [
   [version("Sales by region, May, returns taken off", "Returns are taken off", 0.8), "Done."],
 ] as const;
 
+const headers = { "x-provisa-role": ROLE };
+
+const shots = (page: Page, testInfo: TestInfo, width: number) => async (name: string) => {
+  await testInfo.attach(`${name}-${width}.png`, {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await noWiderThanTheWindow(page);
+};
+
+/** A domain of the demo's own. */
+async function domainOf(request: APIRequestContext): Promise<string> {
+  const model = await request.post(`${BACKEND_URL}/admin/graphql`, {
+    headers,
+    data: { query: "{ domains { id } }" },
+  });
+  expect(model.status(), await model.text()).toBe(200);
+  const { data } = (await model.json()) as { data: { domains: { id: string }[] } };
+  const domain = data.domains.map((d) => d.id).find((id) => id !== "" && !SYSTEM.has(id));
+  if (domain === undefined) throw new Error("the demo has no domain of its own");
+  return domain;
+}
+
 for (const width of [1280, 1900]) {
   test(`an agent's page and its form fit at ${width}px`, async ({ page, request }, testInfo) => {
-    const shot = async (name: string) => {
-      await testInfo.attach(`${name}-${width}.png`, {
-        body: await page.screenshot({ fullPage: true }),
-        contentType: "image/png",
-      });
-      await noWiderThanTheWindow(page);
-    };
-    const headers = { "x-provisa-role": ROLE };
-    const model = await request.post(`${BACKEND_URL}/admin/graphql`, {
-      headers,
-      data: { query: "{ domains { id } }" },
-    });
-    expect(model.status(), await model.text()).toBe(200);
-    const { data } = (await model.json()) as { data: { domains: { id: string }[] } };
-    const domain = data.domains.map((d) => d.id).find((id) => id !== "" && !SYSTEM.has(id));
+    const shot = shots(page, testInfo, width);
+    const domain = await domainOf(request);
     const saved = await request.put(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
       headers,
       data: {
@@ -148,6 +159,10 @@ for (const width of [1280, 1900]) {
     await shot("agents");
     await page.getByTestId(`agent-${NAME}-open`).click();
     await expect(page.getByTestId("agent-question")).toBeVisible();
+    // Every action of its header is on the screen, none past the right edge.
+    for (const action of ["agent-new-conversation", "agent-edit"]) {
+      await expect(page.getByTestId(action)).toBeInViewport({ ratio: 1 });
+    }
     await shot("agent-empty");
 
     await page.getByTestId("agent-question").fill("How did May go?");
@@ -156,8 +171,11 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("agent-answer-shows")).toContainText("Sales by region, May");
     await expect(page.getByRole("img", { name: "amount by region" })).toBeVisible();
     await shot("agent-results");
-    await page.getByTestId("agent-question").fill("Take the returns off");
-    await page.getByTestId("agent-ask").click();
+    // Once there is a conversation its box is the one place to type (REQ-2465).
+    await expect(page.getByTestId("agent-question")).toHaveCount(0);
+    const prompt = page.getByTestId("agent-conversation").getByRole("textbox");
+    await prompt.fill("Take the returns off");
+    await prompt.press("Enter");
     await expect(page.getByTestId("agent-answer-shows")).toContainText("returns taken off");
     await shot("agent-changed");
     await page.getByTestId("agent-view").getByText(/^Chat/).click();
@@ -259,10 +277,26 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("agent-section-steps").click();
     await expect(page.getByTestId("agent-step-1")).toBeVisible({ timeout: 60_000 });
     await shot("agent-steps-fixed");
-    // A new agent has the whole form from the start and is saved once (REQ-2465).
+    const removed = await request.delete(definition, { headers });
+    expect(removed.ok()).toBe(true);
+  });
+
+  test(`a new agent is one whole form, saved once, at ${width}px`, async ({
+    page,
+    request,
+  }, testInfo) => {
+    const shot = shots(page, testInfo, width);
+    const domain = await domainOf(request);
+    const created = `${NAME}_new`;
+    // A try that ended before its last step left the agent, and its name would be taken.
+    const left = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${created}`, {
+      headers,
+    });
+    expect([200, 404]).toContain(left.status());
+    await page.setViewportSize({ width, height: 1000 });
+    // It has the whole form from the start (REQ-2465).
     await page.goto(`/commands?command=${encodeURIComponent("agent:ask_your_data")}`);
     await page.getByTestId("command-duplicate-agent").click();
-    const created = `${NAME}_new`;
     await page.getByTestId("agent-name").fill(created);
     for (const section of ["command", "steps", "instructions", "contract", "page"]) {
       await page.getByTestId(`agent-section-${section}`).click();
@@ -290,9 +324,5 @@ for (const width of [1280, 1900]) {
       headers,
     });
     expect(dropped.ok()).toBe(true);
-    const removed = await request.delete(`${BACKEND_URL}/admin/agent-definitions/${NAME}`, {
-      headers,
-    });
-    expect(removed.ok()).toBe(true);
   });
 }

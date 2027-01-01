@@ -304,7 +304,10 @@ PAGES: dict[str, PollyPage] = {
         "holder of the Context Sync right, and for an entity steward identifier conflicts "
         "health-vetoes, oversized blocks health-blocks: each entity's blocks past its block "
         "size limit, never compared by fuzzy matching, with key, value and size "
-        "health-blocks-block-<n>, and entity tables without a key health-unresolvable: tables "
+        "health-blocks-block-<n>, merges held for review health-held: merges past the entity's merge "
+        "size limit or gathering different identifiers of one kind from one domain, each "
+        "health-held-row-<n>, released with health-held-release-<n> or kept separate with "
+        "health-held-apart-<n>, and entity tables without a key health-unresolvable: tables "
         "feeding an entity whose rows cannot be located, each health-unresolvable-table-<i>); in "
         "health-relationships a glossary curator accepts the suggested term edges of the uncovered "
         "table relationships together (health-bulk-accept-open previews each, "
@@ -424,6 +427,7 @@ PAGES: dict[str, PollyPage] = {
         "exact matching only), entity-name-frequency-threshold (a share of the name rows above "
         "which an equal name is a scored candidate, never a merge; blank: every equal name "
         "merges), entity-block-size-limit (a block of more rows is never compared and is listed "
+        "on /context/health), entity-hub-size-limit (a merge into more rows is held for a steward "
         "on /context/health), the blocking keys (phonetic key, first or last word, a name's or "
         "an identifier kind's first characters; none picked: a name's phonetic key and first "
         "word), the canonical sources in order of precedence as picked, "
@@ -523,7 +527,7 @@ PAGES: dict[str, PollyPage] = {
         "expanded=<entity names or all> (the boxes expanded to their tables)",
         "inputs: tab, view, entity, entities, erdView, collapsed, expanded, layout, layoutUnsaved",
     ),
-    "/admin/import": PollyPage("import"),
+    "/admin/migrations": PollyPage("migrations"),
     "/admin/tags": PollyPage(
         "the tag editor"
         + about("createTag")

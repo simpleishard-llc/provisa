@@ -51,30 +51,21 @@ def _is_fsspec_uri(path: str) -> bool:
 
 
 def _walk_local(root: str, max_depth: int | None) -> list[str]:
-    """Walk a local directory and return matching file paths."""
+    """The files of a local directory a reader is known for, by path."""
     root_path = Path(root)
     if not root_path.is_dir():
         raise ValueError(f"Not a directory: {root!r}")
 
-    results: list[str] = []
-    _walk_local_recursive(root_path, root_path, 0, max_depth, results)
-    return results
+    from provisa.file_source.files_glob import local_tree
 
-
-def _walk_local_recursive(
-    root: Path,
-    current: Path,
-    depth: int,
-    max_depth: int | None,
-    results: list[str],
-) -> None:
-    if max_depth is not None and depth > max_depth:
-        return
-    for entry in sorted(current.iterdir()):
-        if entry.is_file() and entry.suffix.lower() in SUPPORTED_EXTENSIONS:
-            results.append(str(entry))
-        elif entry.is_dir():
-            _walk_local_recursive(root, entry, depth + 1, max_depth, results)
+    # REQ-788: a file reached through a link that leads out of the folder is not one of its files.
+    return sorted(
+        str(root_path / name)
+        for name, leads_out in local_tree(root)
+        if leads_out is False
+        and (max_depth is None or name.count("/") <= max_depth)
+        and Path(name).suffix.lower() in SUPPORTED_EXTENSIONS
+    )
 
 
 def _walk_fsspec(

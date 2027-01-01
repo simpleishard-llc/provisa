@@ -43,6 +43,7 @@ from provisa.transpiler import (
     clickhouse_case_fold,
     clickhouse_quantified,
     dialects,
+    digests,
     distinct_rows,
     duckdb_quantified,
     function_macros,
@@ -681,12 +682,17 @@ def _rewrite_empty_json_list_for_trino(tree: exp.Expr) -> exp.Expr:
 def _nested_json_for_trino(tree: exp.Expr) -> exp.Expr:
     """A relationship field nested in another's object (sql_selection.grouped_read), or a declared
     object in it, is the JSON it is, not a string of it: Trino holds either as text, which
-    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404)."""
+    JSON_OBJECT embeds as a string unless told FORMAT JSON. So the answer's bytes are the engine's own (REQ-2404).
+    So is a node a graph walk's rows hold, in the relationship that names it."""
+    from provisa.compiler.sql_selection import is_walk_json
+
     for pair in tree.find_all(exp.JSONKeyValue):
         value = pair.expression
         read = value.this if isinstance(value, exp.Coalesce) else value
-        if isinstance(value, exp.JSONObject) or (
-            isinstance(read, exp.Column) and _is_json_text_aggregate(read)
+        if (
+            isinstance(value, exp.JSONObject)
+            or (isinstance(read, exp.Column) and _is_json_text_aggregate(read))
+            or is_walk_json(value)
         ):
             pair.set("expression", exp.FormatJson(this=value))
     return tree
@@ -2893,6 +2899,21 @@ def _traced(target_dialect: str, result: str) -> None:
     trace_stage(f"transpile.{target_dialect}", result)
 
 
+#: The dialects whose WITH takes PostgreSQL's [NOT] MATERIALIZED, and the products of one of them
+#: whose does not.
+_SAYS_MATERIALIZED = frozenset({"postgres", "duckdb", "sqlite"})
+_SAYS_IT_NOT = frozenset({"greenplum", "opengauss"})
+
+
+def _without_materialized(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` with no WITH query marked MATERIALIZED or NOT, for an engine whose grammar has no
+    such words: how a query is computed, never what it answers."""
+    if "materialized" in said.lower():
+        for cte in tree.find_all(exp.CTE):
+            cte.set("materialized", None)
+    return tree
+
+
 class JoinGroupRefused(ValueError):  # REQ-039, REQ-263
     """A parenthesised join group with no flat form, or in a FROM with a condition that reads a name
     from outside its join, on ClickHouse. It would read a name of the group's (``trips.fare``) as a
@@ -3007,6 +3028,8 @@ def _lowered(
     # too (materialize_exec.py's `build_table`, `quoted_name(..., quote=True)`) so both sides of
     # the seam agree on always-quoted.
     identify = identifies(target_dialect, quote_identifiers)
+    if target_dialect not in _SAYS_MATERIALIZED or engine_kind in _SAYS_IT_NOT:
+        tree = _without_materialized(said, tree)
     if target_dialect in ("trino", "athena") and isinstance(tree, (exp.Insert, exp.Update)):
         # REQ-1981: Trino's INSERT and UPDATE grammar has no target alias (``UPDATE t AS x SET``
         # is a syntax error, verified live on Athena); a DIRECT write reaches here with the
@@ -3148,6 +3171,8 @@ def _lowered(
         # REQ-2236: last, so a lower() or upper() any step wrote folds every letter as PostgreSQL's
         # does, in the form the ClickHouse product (engine_kind) runs.
         tree = clickhouse_case_fold.folded(tree, engine_kind)
+    # REQ-2135: after every step that reads a function's name or a lower(), so none reads a form's.
+    tree = digests.lower(said, tree, target_dialect, engine_kind)
     # REQ-2404: after every step that writes an ORDER BY or a relation it reads.
     tree = null_order.plain_keys(tree, target_dialect)
     if json_build_object:

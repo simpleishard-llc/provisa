@@ -15,7 +15,8 @@ list sends the statement to the engine, naming the construct and the source.
 One list, per dialect, of the constructs a semantic statement can hold: common table expressions,
 joins, GROUP BY, window functions, a subquery read as a value, EXISTS, JSON aggregation and
 object construction, JSON path extraction, the engine-only functions a Cypher read is lowered to
-(REQ-345), cosine similarity (REQ-423) and split_part, which several dialects have no form of. A
+(REQ-345), cosine similarity (REQ-423), split_part, which several dialects have no form of, and
+SPARQL's hash functions and ENCODE_FOR_URI, by the forms of transpiler.digests (REQ-2135). A
 dialect missing from the list supports none of them: a plain read of one table still goes direct to
 it, anything more is the engine's."""
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
+from provisa.transpiler.digests import uncomputed
 from provisa.transpiler.engine_functions import uncomputable
 from provisa.transpiler.sqlglot_nodes import SqlJsonCall
 
@@ -163,4 +165,4 @@ def unsupported(
     for construct in _constructs(tree, said, json_path, dialect):
         if construct not in supported:
             return construct
-    return None
+    return uncomputed(said, tree, dialect, source_type)
