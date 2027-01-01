@@ -13,7 +13,7 @@
 The ``test`` instance: an isolated server on DuckDB with its own control plane, its models pointed
 at an OpenAI-compatible endpoint this test serves, so everything after the model's reply is the
 product's own: the governed run, its plan and its record. A question joining two tables, one under a row
-rule that reads a third the role is not served, is asked strict and not, by a reader and by a role
+rule that reads a third the role is not served, is asked under each choice, by a reader and by a role
 that administers rules."""
 
 # Requirements: REQ-2427
@@ -186,7 +186,7 @@ def server(model):
                     "description": "Test role.",
                     "capabilities": ["query_development", "full_results", *more],
                     "domain_access": ["sales"],
-                    # REQ-603: may ask non-strict, so both generations are asked for.
+                    # REQ-603: may ask with any join, so every choice is asked for.
                     "relationship_guard": False,
                 }
                 for role, more in ((_CLERK, []), (_STEWARD, ["access_config"]))
@@ -225,14 +225,14 @@ def server(model):
         boot.cleanup()
 
 
-def _ask(boot, role: str, *, strict: bool, question: str = "parcels per person") -> dict[str, dict]:
+def _ask(boot, role: str, *, choice: str, question: str = "parcels per person") -> dict[str, dict]:
     """The branches the job's stream carries, by language, asked as the page asks: the role, or
     several, in the header alone."""
     base = f"http://127.0.0.1:{boot.ports['http']}/query/nl"
     headers = {"Content-Type": "application/json", "x-provisa-role": role}
     asked = urllib.request.Request(
         base,
-        data=json.dumps({"q": question, "strict": strict}).encode(),
+        data=json.dumps({"q": question, "strict": choice}).encode(),
         headers=headers,
         method="POST",
     )
@@ -248,9 +248,9 @@ def _ask(boot, role: str, *, strict: bool, question: str = "parcels per person")
 
 
 @pytest.mark.parametrize("role", _BOTH)
-@pytest.mark.parametrize("strict", [True, False], ids=["strict", "best_effort"])
-def test_the_answer_says_how_it_was_reached(server, role, strict):
-    branches = _ask(server, role, strict=strict)
+@pytest.mark.parametrize("choice", ["api", "sql_cypher", "any_join"])
+def test_the_answer_says_how_it_was_reached(server, role, choice):
+    branches = _ask(server, role, choice=choice)
     sql = branches["sql"]
     assert sql["error"] is None, sql
     assert "bo" not in json.dumps(sql["result"]), "the row rule was not applied"
@@ -282,7 +282,7 @@ def test_the_answer_says_how_it_was_reached(server, role, strict):
 
 def test_several_roles_asked_as_one_are_each_named(server):
     """The page's "Role: All": the header names every role held and the job runs as them all."""
-    sql = _ask(server, ",".join(_BOTH), strict=True)["sql"]
+    sql = _ask(server, ",".join(_BOTH), choice="api")["sql"]
     assert sql["error"] is None, sql
     assert "bo" not in json.dumps(sql["result"]), "the row rule was not applied"
     security = sql["how"]["row_security"]
@@ -291,18 +291,18 @@ def test_several_roles_asked_as_one_are_each_named(server):
     assert limited["table"] == "people" and "badges" in limited["rule"]
 
 
-def test_best_effort_cypher_has_its_own_account(server):
-    cypher = _ask(server, _CLERK, strict=False)["cypher"]
+def test_cypher_written_on_its_own_has_its_own_account(server):
+    cypher = _ask(server, _CLERK, choice="sql_cypher")["cypher"]
     assert cypher["error"] is None, cypher
     assert sorted(cypher["how"]["tables"]) == ["parcels", "people"]
     assert len(cypher["how"]["joins"]) == 1
     assert cypher["how"]["row_security"]["applied"] is True
 
 
-@pytest.mark.parametrize("strict", [True, False], ids=["strict", "best_effort"])
-def test_every_served_column_is_answered_masked_where_the_role_reads_it_masked(server, strict):
+@pytest.mark.parametrize("choice", ["api", "sql_cypher", "any_join"])
+def test_every_served_column_is_answered_masked_where_the_role_reads_it_masked(server, choice):
     _SENT.clear()
-    sql = _ask(server, _CLERK, strict=strict, question=_PEOPLE)["sql"]
+    sql = _ask(server, _CLERK, choice=choice, question=_PEOPLE)["sql"]
     assert sql["error"] is None, sql
     assert sql["result"]["columns"] == ["id", "name", "email"]
     (row,) = sql["result"]["rows"]
@@ -312,12 +312,12 @@ def test_every_served_column_is_answered_masked_where_the_role_reads_it_masked(s
     assert _SENT and "ssn" not in "\n".join(_SENT) and "ssn" not in json.dumps(sql)
 
 
-@pytest.mark.parametrize("strict", [True, False], ids=["strict", "best_effort"])
-def test_the_answer_lists_the_served_columns_it_leaves_out(server, strict):
-    sql = _ask(server, _CLERK, strict=strict, question=_SOME_PEOPLE)["sql"]
+@pytest.mark.parametrize("choice", ["api", "sql_cypher", "any_join"])
+def test_the_answer_lists_the_served_columns_it_leaves_out(server, choice):
+    sql = _ask(server, _CLERK, choice=choice, question=_SOME_PEOPLE)["sql"]
     assert sql["error"] is None, sql
     assert sql["how"]["left_out"] == [{"table": "people", "columns": ["email"]}]
 
 
 def test_a_grouping_lists_none(server):
-    assert _ask(server, _CLERK, strict=False)["sql"]["how"]["left_out"] == []
+    assert _ask(server, _CLERK, choice="sql_cypher")["sql"]["how"]["left_out"] == []

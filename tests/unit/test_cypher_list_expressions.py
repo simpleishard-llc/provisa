@@ -106,7 +106,7 @@ def _expected(listed: Any, wanted: bool) -> list[int]:
 
 
 def _http(boot: WorkerBoot, query: str, given: dict[str, Any]) -> list[int] | tuple[int, Any]:
-    status, document = _sent(boot, "/data/cypher", {"query": query, "params": given})
+    status, document = _sent(boot, "/data/cypher", {"query": query, "variables": given})
     return [row["id"] for row in document["rows"]] if status == 200 else (status, document)
 
 

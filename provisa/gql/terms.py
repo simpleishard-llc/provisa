@@ -241,16 +241,16 @@ class TermsMixin:  # REQ-2135
             return iri_term(value.iri)
         # REQ-2136: an IRI an OPTIONAL binds (BIND(rel:X AS ?r) inside it) is that IRI where the
         # OPTIONAL matched and unbound where not: the term is chosen by the condition, the IRI
-        # itself never compared in SQL.
+        # itself never compared in SQL. So is what an OPTIONAL binds from the ontology's axioms.
         if (
             isinstance(value, Case)
             and value.subject is None
             and value.default is None
-            and all(isinstance(v, IriConst) for _, v in value.whens)
+            and all(isinstance(v, (IriConst, TermIri, AxiomObject)) for _, v in value.whens)
         ):
             return exp.Case(
                 ifs=[
-                    exp.If(this=self._lower_expr(c), true=iri_term(v.iri))  # type: ignore[union-attr]
+                    exp.If(this=self._lower_expr(c), true=self._term_sql(Term(v)))
                     for c, v in value.whens
                 ]
             )

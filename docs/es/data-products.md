@@ -42,7 +42,7 @@ El hook de solicitud de la organización es una URL y un secreto, que se estable
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
 Una cancelación lleva los términos de la puja, `"kind": "cancel"` y el id de la solicitud que cancela en `cancels`.
@@ -96,7 +96,7 @@ La exportación ODPS escribe un puerto de salida por oferta y conjunto de datos,
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Las ofertas, cada una con sus contratos y el resumen de ampliación de quien llama |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` en el dominio | Los roles que quien llama puede poner en una oferta |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` en el dominio, y las reglas de filas del producto | Añadir, cambiar o quitar una oferta. Quitar una rechaza sus pujas pendientes |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un solicitante con sesión iniciada | Pujar, indicando `reason`; dispara el hook de solicitud. Se rechaza para una oferta abierta (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | un solicitante con sesión iniciada | Pujar, indicando `purpose`; dispara el hook de solicitud. Se rechaza para una oferta abierta (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | el rol propietario ve todas las pujas, cualquier otro las suyas | Las pujas, de la más reciente a la más antigua |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (con `reason`) | `data_product_read` y el rol propietario del producto | Decidir una puja en la cola local, mediante el hook de decisión |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (con `reason`) | `data_product_read`, como el solicitante | Cancelar una puja pendiente o una aceptada |

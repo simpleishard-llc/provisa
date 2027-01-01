@@ -5,8 +5,6 @@
     "newTab": "New query tab",
     "detachedBadge": "detached",
     "nlPlaceholder": "Ask in plain English to generate SQL…",
-    "nlStrict": "Strict",
-    "nlStrictHint": "Strict: generate via the schema-validated GraphQL compiler (approved joins/aggregates only). Off: direct-SQL generation (more expressive, validated by retry checks only).",
     "nlCypherBadge": "Cypher available. Click to copy.",
     "clear": "Clear",
     "generate": "Generate SQL",

@@ -15,30 +15,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import httpx
 import pyarrow as pa
 import pyarrow.flight as fl
 
 from provisa_client.client import flight_location
+from provisa_client.dbapi import _auth_login, _require_named, _variables
 from provisa_client.encryption import ClientEncryptionService, build_client_encryption
-
-
-def _auth_login(base_url: str, user: str, password: str) -> tuple[str | None, str | None]:
-    """POST /auth/login and return (token, role), or (None, None) on failure."""
-    try:
-        r = httpx.post(
-            f"{base_url}/auth/login",
-            json={"username": user, "password": password},
-        )
-        if r.status_code == 200:
-            body = r.json()
-            # The key is ``access_token`` — both the basic and simple providers' /auth/login
-            # answer with the OAuth2 field name. Reading ``token`` here always yielded None,
-            # so every authenticated connection silently fell through to the unauthed path.
-            return body.get("access_token"), body.get("role")
-    except httpx.HTTPError:
-        pass
-    return None, None
 
 
 def adbc_connect(
@@ -73,15 +55,17 @@ def adbc_connect(
     scheme — a deployment that serves its API over https serves Flight over TLS from the same
     certificate — so reaching a TLS listener needs no extra argument. Pass it explicitly to
     override, e.g. an https API in front of a plaintext Flight port on a private network.
+
+    A refused sign-in, or a server that cannot be reached, raises
+    :class:`provisa_client.dbapi.OperationalError`.
     """
     base_url = url.rstrip("/")
     token, auth_role = _auth_login(base_url, user, password)
     if token:
         resolved_role: str | None = role or auth_role
     else:
-        resolved_role = role or (
-            user if user else None
-        )  # design: username is role for unauthed access (REQ-AK5)
+        # REQ-486: a deployment with no sign-in is asked for the username as the role.
+        resolved_role = role or user or None
 
     flight_client = fl.connect(flight_location(base_url, port, flight_tls))  # pyright: ignore[reportPrivateImportUsage]
 
@@ -150,7 +134,7 @@ class AdbcCursor:
         self._pos: int = 0
         self._closed = False
 
-    def _build_ticket(self, query: str) -> fl.Ticket:  # pyright: ignore[reportPrivateImportUsage]
+    def _build_ticket(self, query: str, parameters: Any = None) -> fl.Ticket:  # pyright: ignore[reportPrivateImportUsage]
         # REQ-273: no mode; role sent only when requested and validated server-side against
         # the token's assignments.
         data: dict = {"query": query}
@@ -160,14 +144,19 @@ class AdbcCursor:
             data["org"] = self._conn._org
         if self._conn._token:
             data["token"] = self._conn._token
+        _require_named(parameters)
+        if parameters:
+            data["variables"] = _variables(parameters)
         return fl.Ticket(json.dumps(data).encode())  # pyright: ignore[reportPrivateImportUsage]
 
     def execute(self, query: str, parameters: Any = None) -> None:
+        """Run ``query``. ``parameters`` are a GraphQL or Cypher query's variables, by name, sent
+        beside its text in the ticket. The Flight server binds none in a SQL statement."""
         if self._closed:
             raise RuntimeError("Cursor is closed")
         if self._conn._closed:
             raise RuntimeError("Connection is closed")
-        ticket = self._build_ticket(query)
+        ticket = self._build_ticket(query, parameters)
         self._stream = self._conn._flight_client.do_get(ticket)
         self._table = None
         self._rows = None

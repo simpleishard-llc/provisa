@@ -92,6 +92,11 @@
         "jsonapi": "Contar {{name}} en JSON:API",
         "mcp": "Contar {{name}} en MCP"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} es el lado «uno» de esta relación, pero {{count}} de sus valores aparece en más de una fila.",
+    "oneSideRepeats_many": "{{column}} es el lado «uno» de esta relación, pero {{count}} de sus valores aparecen en más de una fila.",
+    "oneSideRepeats_other": "{{column}} es el lado «uno» de esta relación, pero {{count}} de sus valores aparecen en más de una fila.",
+    "oneSideRepeatsFix": "Corrija la cardinalidad o convierta la relación en muchos a muchos mediante una tabla de unión.",
+    "oneSideUnread": "No se comprobó si hay valores repetidos: no puede leer la columna del lado «uno» o la lee enmascarada."
   }
 }

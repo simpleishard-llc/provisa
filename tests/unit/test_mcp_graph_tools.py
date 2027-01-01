@@ -344,7 +344,7 @@ async def test_generate_explore_queries_answers_all_nine_surfaces_under_the_call
         app_state,
         job_store,
         llm,
-        strict=False,
+        choice=None,
         *,
         deliver,
         scope,
