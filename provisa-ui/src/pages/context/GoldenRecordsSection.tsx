@@ -247,6 +247,11 @@ export function GoldenRecordsSection({ entity }: { entity: EntityDetail }) {
                   })}
                 </Text>
               ))}
+              {v.kept_hidden > 0 && (
+                <Text fz="xs" c="dimmed" data-testid={`entity-golden-kept-hidden-${v.table_id}`}>
+                  {t("entitiesPage.aliasReview.hidden", { count: v.kept_hidden })}
+                </Text>
+              )}
               {v.relationships.length > 0 && (
                 <Text fz="xs" component="div" data-testid={`entity-golden-related-${v.table_id}`}>
                   {t("entitiesPage.goldenRelationships")}

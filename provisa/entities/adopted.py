@@ -14,7 +14,10 @@ golden records as, each written again from the entity.
 The SQL of an adopted view is the entity's golden record's, whole: no one edits it. The columns it
 registers are the adopter's choice of them, so what they left out stays out and what they named,
 masked or granted stays so. A column is new to the view when the entity did not offer it at the last
-sync, which the view's ``golden_record`` records (``GoldenRecord.columns``).
+sync and the adopter did not leave it out, which the view's ``golden_record`` records
+(``GoldenRecord.columns``). One its entity lost and offers again is the same column: it returns with
+the readers, masks and name it had. No column takes a name the view holds: another column's, a
+computed column's, or a retired column's.
 
 A view follows what feeds its columns too: a source its entity gained since gives its rules, once,
 to the columns it feeds (REQ-1922, :func:`provisa.mv.source_rules.copy_source_rules`)."""
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import sqlglot
 from sqlalchemy import select
@@ -130,6 +133,10 @@ async def follow(conn: "Connection", golden: Mapping[str, "Declared"]) -> bool:
     }
     if not following:
         return False
+    # Before the rules are read: a returning column has the record of those it was given, so it is
+    # given none of them again over what its owner made of them.
+    for table_id, declared in following.items():
+        await _restore_returned(conn, table_id, declared)
     before = await stored_rules(conn)
     changed = False
     for table_id, declared in following.items():
@@ -141,44 +148,136 @@ async def follow(conn: "Connection", golden: Mapping[str, "Declared"]) -> bool:
     return changed or any(after.columns.get(i) != before.columns.get(i) for i in following)
 
 
+def _offered(declared: "Declared") -> list[str]:
+    return [name for name, _type in declared.view.columns]
+
+
+def _served_name(column: Mapping[str, Any]) -> str:
+    return column["alias"] or column["column_name"]
+
+
+def _known(
+    stored: Mapping[str, Any], retired: Iterable[Mapping[str, Any]], offered: list[str]
+) -> list[str] | None:
+    """The columns that are not new to the view ``stored`` should its entity offer them: those the
+    entity offered when it was last written, and those its adopter left out. None for a view that
+    waits: it has a column its entity does not offer and its SQL does not give."""
+    from provisa.compiler.view_expand import parsed_view
+    from provisa.core.models import GoldenRecord
+
+    definition = parsed_view(stored["view_sql"])
+    assert isinstance(definition, exp.Query)
+    held = {c["column_name"] for c in stored["columns"]}
+    recorded = GoldenRecord.model_validate(stored["golden_record"]).columns
+    if recorded is not None:
+        # One kept empty at the last sync that the view has no more was taken out of it since.
+        empty = [
+            item.alias
+            for item in definition.selects
+            if isinstance(item, exp.Alias)
+            and isinstance(item.this, exp.Cast)
+            and isinstance(item.this.this, exp.Null)
+        ]
+        return recorded + [n for n in empty if n not in held and n not in recorded]
+    # None recorded: adopting writes the entity's whole record, so the SQL gives what it offered
+    # then. SQL that does not give the view's own columns is not that record, and what its adopter
+    # left out of it is not known: the view is given none of what it lacks.
+    given = definition.named_selects
+    if not held <= set(given):
+        if not held <= set(offered):
+            return None
+        given = offered
+    return list(dict.fromkeys([*given, *(c["column_name"] for c in retired)]))
+
+
+def _holder(
+    name: str,
+    columns: Iterable[Mapping[str, Any]],
+    computed: Iterable[str],
+    retired: Iterable[Mapping[str, Any]],
+) -> str | None:
+    """What of the view has the name ``name``: of ``columns``, of ``computed``, or of ``retired``,
+    whose names stay theirs (REQ-2248). None where it is free."""
+    for column in columns:
+        if _served_name(column) == name:
+            return f"column {column['column_name']!r}"
+    if name in computed:
+        return f"computed column {name!r}"
+    for column in retired:
+        if _served_name(column) == name:
+            return f"retired column {column['column_name']!r}"
+    return None
+
+
+async def _restore_returned(conn: "Connection", table_id: int, declared: "Declared") -> None:
+    """Restore each retired column of the view that its entity offers again, as it was: its
+    readers, masks and name. One its adopter left out stays out, and one whose name something else
+    of the view has now stays retired."""
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.repositories.computed_column import computed_names
+
+    retired = await table_repo.retired_columns(conn, table_id)
+    if not retired:
+        return
+    offered = _offered(declared)
+    stored = await table_repo.get(conn, table_id)
+    assert stored is not None  # read in this transaction
+    known = _known(stored, retired, offered)
+    if known is None:
+        return
+    columns = list(stored["columns"])
+    computed = await computed_names(conn, table_id)
+    for column in retired:
+        name = column["column_name"]
+        if name not in offered or name in known:
+            continue
+        others = [c for c in retired if c["column_name"] != name]
+        if _holder(_served_name(column), columns, computed, others) is None:
+            await table_repo.restore_column(conn, table_id, name)
+            columns.append(column)
+
+
 async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bool:
     from provisa.core.models import Column, GoldenRecord, Table
     from provisa.core.repositories import table as table_repo
+    from provisa.core.repositories.computed_column import computed_names
 
     stored = await table_repo.get(conn, table_id)
     assert stored is not None  # read in this transaction
+    retired = {c["column_name"]: c for c in await table_repo.retired_columns(conn, table_id)}
+    computed_columns = await computed_names(conn, table_id)
     marker = GoldenRecord.model_validate(stored["golden_record"])
     held = {c["column_name"]: c for c in stored["columns"]}
-    offered = [name for name, _type in declared.view.columns]
-    if marker.columns is None and (absent := [name for name in held if name not in offered]):
+    offered = _offered(declared)
+    known = _known(stored, retired.values(), offered)
+    if known is None:
         # Declared with a column its entity does not offer: what feeds it may not be registered
         # yet, as at the first load of an org. Nothing its file states of the column is dropped.
         log.info(
             "adopted view %r waits to be written from entity %r, which has no %s",
             stored["table_name"],
             marker.entity,
-            ", ".join(absent),
+            ", ".join(name for name in held if name not in offered),
         )
         return False
-    # A marker that records none is a view adopted before they were: which of the columns it lacks
-    # its adopter left out is not known, so it is given none of them.
-    known = set(offered if marker.columns is None else marker.columns)
 
     said: list[tuple] = []  # told once, when the view is written, not by every model build after it
-    named = {(c["alias"] or name): name for name, c in held.items()}
     gained = []
     for name in offered:
         if name in held or name in known:
             continue
-        if name in named:
+        # A retired column returns under the name it had.
+        takes = _served_name(retired[name]) if name in retired else name
+        others = [c for c in retired.values() if c["column_name"] != name]
+        holder = _holder(takes, stored["columns"], computed_columns, others)
+        if holder is not None:
             said.append(
                 (
-                    "adopted view %r is given no column %r of entity %r: its column %r has "
-                    "that name",
+                    "adopted view %r is given no column %r of entity %r: its %s has that name",
                     stored["table_name"],
-                    name,
+                    takes,
                     marker.entity,
-                    named[name],
+                    holder,
                 )
             )
             continue
@@ -201,8 +300,10 @@ async def _follow(conn: "Connection", table_id: int, declared: "Declared") -> bo
             )
 
     sql = with_kept(declared.sql, kept)
-    # One refused its name is not recorded: it is still new when the name is free.
+    # One refused its name is not recorded: it is still new when the name is free. One the adopter
+    # left out stays recorded though the entity has it no more.
     recorded = [n for n in offered if n in held or n in known or n in gained]
+    recorded += [n for n in known if n not in held and n not in offered]
     columns = [n for n in held if n in offered or n in kept] + gained
     if sql == stored["view_sql"] and recorded == marker.columns and columns == list(held):
         return False

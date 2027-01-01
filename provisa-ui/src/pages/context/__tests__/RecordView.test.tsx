@@ -84,6 +84,8 @@ const VIEW = {
   made_by: "ann",
   made_at: null,
   refresh_interval: 900,
+  kept: [],
+  kept_hidden: 0,
   columns: [{ name: "display_name", lineage: "sales.golden_customer.display_name" }],
 };
 
