@@ -1485,9 +1485,10 @@ def _unrelated_in(
         while at is not None and instance not in resolver.choices(at).reach:
             inside.append(at)
             at = at.parent
-        if at is None:
-            return  # read beside it, not around it: judged with it alone
-        around = resolver.around(at, {id(s) for s in inside})
+        if at is None:  # of no query around it: that row alone, with what ``scope`` gives
+            inside, around = [scope], resolver.one(frozenset({instance}))
+        else:
+            around = resolver.around(at, {id(s) for s in inside})
         for between in inside:
             if isinstance(between.expression, exp.Select):
                 given = unmatched(between)
