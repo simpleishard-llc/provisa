@@ -972,13 +972,15 @@ async def test_a_walks_check_with_another_number_is_refused_once_the_check_is_ke
     (few,) = re.findall(r'(\w+)\."__hops" < 1 ', check)
     (many,) = set(re.findall(r'(\w+)\."__trail"', check)) - {few}
 
-    async def govern(said: str):
+    def reading(view: str, said: str) -> str:
         text = _BY_A_NUMBER[shape].format(few=few, many=many, check=said)
         if as_view:
-            views["public.leak"] = text
-            text = "SELECT * FROM public.leak"
-        return await govern_statement(text, "admin")
+            views[f"public.{view}"] = text
+            return f"SELECT v.name FROM public.{view} AS v"
+        return text
 
-    await govern(check)
-    with pytest.raises(GovernanceRefused):
-        await govern(check.replace("< 1 ", "< 99 "))
+    as_recorded = reading("recorded", check)
+    another = reading("another", check.replace("< 1 ", "< 99 "))
+    await govern_statement(as_recorded, "admin")
+    with pytest.raises(GovernanceRefused, match="something other than an equality"):
+        await govern_statement(another, "admin")
