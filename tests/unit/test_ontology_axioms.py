@@ -221,9 +221,7 @@ async def test_a_term_retired_from_its_columns_or_tables_keeps_their_domains(
     try:
         async with db.acquire() as conn:
             await _seed(conn)
-            if domain != "sales":
-                await conn.execute_core(insert(domains).values(id=domain, description=""))
-                await conn.execute_core(update(registered_tables).values(domain_id=domain))
+            await conn.execute_core(update(registered_tables).values(domain_id=domain))
             await conn.execute(_adapt_view_ddl(_META_TABLE_VIEWS["table_columns"]))
             for ddl in ONTOLOGY_TABLE_VIEWS.values():
                 await conn.execute(_adapt_view_ddl(ddl))
