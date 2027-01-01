@@ -34,6 +34,11 @@ for it. A table a registered relationship already joins to the hub generates nei
 THE GOLDEN RECORD IS SERVED (amended 2026-12-25): each source table related to the hub is related
 through the same link table to the entity's golden record and to each view a domain adopted its
 golden records as, both ways (``served.golden_relationships``).
+
+ACROSS DOMAINS (amended 2026-12-20): the grounded tables of two domains grounding one entity are
+related to each other, both ways, through the two domains' link tables joined on ``hub_key``
+(:func:`cross_domain`). A relationship has one junction, so the two link tables are read as one:
+the pair's key map (``served.pair_table``), a plain view that stores nothing.
 """
 
 # Requirements: REQ-2281
@@ -85,6 +90,9 @@ class GeneratedRelationship:
     # A field pinned for the relationship, as a steward pins a registered one's: served in place of
     # the derived field (``compiler.naming.relationship_field_name``). None derives it.
     graphql_alias: str | None = None
+    # Whether a reader of one end is described the other in the catalog, as by any relationship
+    # (REQ-1132). Not across domains: one a reader cannot read drops out with nothing said.
+    describes_ends: bool = True
 
     def as_row(
         self, *, target_table_name: str, via_table_name: str | None, naming_rules: list[dict]
@@ -132,6 +140,7 @@ class GeneratedRelationship:
             "graphql_alias": field,
             "disable_cypher": False,
             "hide_target_meta": False,
+            "hide_ends_meta": not self.describes_ends,
             "same_entity": False,
             "via_table_id": self.via_table_id,
             "via_source_column": self.via_source_column,
@@ -168,6 +177,53 @@ class GeneratedRelationship:
             alias=alias,
             graphql_alias=graphql_alias,
         )
+
+
+def cross_domain(
+    entity_name: str,
+    source: GeneratedRelationship,
+    target: GeneratedRelationship,
+    *,
+    id: str,
+    alias: str,
+    graphql_alias: str,
+    pair_table_id: int,
+    forward: bool,
+) -> GeneratedRelationship:
+    """REQ-2281 (amended 2026-12-20, CROSS-DOMAIN THROUGH OPTIONAL RELATIONSHIPS): the one-to-many
+    from ``source``'s grounded table to ``target``'s, each a table's relationship to
+    ``entity_name``'s hub, through the key map of their two domains (``pair_table_id``).
+    ``forward``: whether ``source``'s domain is the pair's first."""
+    first, second = (source, target) if forward else (target, source)
+    assert first.via_type_value is not None and second.via_type_value is not None
+    ends = ("first_value", "second_value")
+    from_value, to_value = ends if forward else ends[::-1]
+    return GeneratedRelationship(
+        id=id,
+        source_table_id=source.source_table_id,
+        source_column=source.source_column,
+        target_table_id=target.source_table_id,
+        target_column=target.source_column,
+        via_table_id=pair_table_id,
+        via_source_column=from_value,
+        via_target_column=to_value,
+        via_type_column="pair",
+        via_type_value=pair_value(entity_name, first.via_type_value, second.via_type_value),
+        cardinality="one-to-many",
+        alias=alias,
+        graphql_alias=graphql_alias,
+        describes_ends=False,
+    )
+
+
+#: What joins the parts of a key map's discriminator (:func:`pair_value`).
+PAIR_SEPARATOR = ":"
+
+
+def pair_value(entity_name: str, first_ref: str, second_ref: str) -> str:
+    """The discriminator of a key map's rows (its ``pair`` column, ``served.PAIR_COLUMNS``): the
+    entity and the ``source_ref`` of each side's link."""
+    return PAIR_SEPARATOR.join((entity_name, first_ref, second_ref))
 
 
 def relationship_id(entity_name: str, table_name: str) -> str:
