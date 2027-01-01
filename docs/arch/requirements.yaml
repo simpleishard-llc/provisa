@@ -74901,7 +74901,13 @@
     is in, and who opened it where the tool''s history says. What could not be told (a model whose table
     was not resolved, a region that is not known) is listed as not known, never as clear. The documentation
     says which common data residency rules access rules and homing meet, which they do not, and who answers
-    for the rest: BI tools and personal devices.'
+    for the rest: BI tools and personal devices. (Amended 2027-01-01, maintainer, PROVISA''S SCREENS OFFER
+    NO WAY TO KEEP A HOMED TABLE''S ROWS OUTSIDE ITS REGION:) When an answer includes a homed table and
+    the reader is outside the table''s home region, Provisa''s own screens show the rows and offer neither
+    download nor copy of them, a file the assistant makes from them included, and say why. The answer over
+    HTTP carries Cache-Control: no-store, so a browser keeps no copy. This is on by default for every homed
+    table. In the home region nothing changes. It limits what the screens offer; it does not prevent a screenshot,
+    nor what another client does with rows it was allowed to read, and the documentation says so.'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
