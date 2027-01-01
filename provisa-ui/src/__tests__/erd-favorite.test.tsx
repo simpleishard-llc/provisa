@@ -15,9 +15,11 @@
 
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { notifications } from "@mantine/notifications";
 import { render } from "../test-utils/render";
+import { useNavPayload } from "../hooks/useNavPayload";
 import type { ErdDiagramState, LayoutArrangement } from "../api/erdLayouts";
 import type { OpenedFavorite } from "../api/favorites";
 import * as favoritesApi from "../api/favorites";
@@ -339,6 +341,28 @@ describe("a diagram favorite opened", () => {
     // It makes no shared layout: the menu says Automatic, unsaved.
     expect(screen.getByTestId("erd-layout-menu").textContent).toContain("Automatic");
     expect(screen.getByTestId("erd-layout-unsaved")).toBeInTheDocument();
+  });
+
+  it("is put back on a page that draws its diagram only once its list is read", async () => {
+    function LoadingPage() {
+      useNavPayload(() => undefined);
+      const [loaded, setLoaded] = useState(false);
+      return loaded ? (
+        <ErdView page="tables" onOpen={() => undefined} />
+      ) : (
+        <button data-testid="loaded" onClick={() => setLoaded(true)} />
+      );
+    }
+    render(
+      <>
+        <LoadingPage />
+        <Where />
+      </>,
+      { initialEntries: [PRESSED] },
+    );
+    fireEvent.click(screen.getByTestId("loaded"));
+    await waitFor(() => expect(link().get("erdFilter")).toBe("orders"));
+    expect(selectDomains).toHaveBeenCalledWith(["sales"]);
   });
 
   it("offers a table new since the save that matches in the tray, and no other", async () => {
