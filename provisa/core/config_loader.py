@@ -3235,10 +3235,12 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
         entity_column_rules,
         entity_exclusions,
         entity_groundings,
+        entity_held_decisions,
     )
 
     for entity_table in (
         entity_exclusions,
+        entity_held_decisions,
         entity_column_rules,
         entity_groundings,
         entities,  # its aliases go with it (ON DELETE CASCADE)
