@@ -83,9 +83,11 @@ def _is_read_value(node: exp.Expr) -> bool:
 
 
 def _is_built(node: exp.Expr, built: set[int]) -> bool:
-    """Whether ``node`` is JSON text this pass wrote or a grouped read holds."""
+    """Whether ``node`` is JSON text this pass wrote, or a grouped read or a graph walk holds."""
+    from provisa.compiler.sql_selection import is_walk_json
+
     node = node.unnest()
-    if id(node) in built or _is_read_value(node):
+    if id(node) in built or _is_read_value(node) or is_walk_json(node):
         return True
     if isinstance(node, exp.Coalesce):
         return all(_is_built(e, built) for e in [node.this, *node.expressions])

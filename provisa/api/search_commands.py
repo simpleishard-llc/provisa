@@ -158,7 +158,15 @@ def catalog_from_rows(rows: list[dict]) -> list[dict]:
 # -- search_terms -----------------------------------------------------------------------------
 
 #: The columns of a term hit that hold a list, each one JSON text in a row.
-_TERM_LISTS = ("refs", "bindings", "experts", "domains", "paths", "links_not_grounding")
+_TERM_LISTS = (
+    "commands",
+    "refs",
+    "bindings",
+    "experts",
+    "domains",
+    "paths",
+    "links_not_grounding",
+)
 
 
 async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) -> list[dict]:
@@ -167,8 +175,11 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
     Matches term names and definitions among approved terms on a path to data and defined drafts
     on a path holding an approved term; each hit carries its status, grounding, physical refs,
     experts and its paths down to data, an undefined term on them an anonymous hop, and its links
-    that conduct no grounding (REQ-2385) with the other term's grounding.
+    that conduct no grounding (REQ-2385) with the other term's grounding. ``commands`` are those
+    that carry it out and that the role may call (REQ-2178), by the names ``list_commands`` gives
+    them; an approved term with one is found whether or not it is on a path to data.
     """
+    from provisa.api.catalog_commands import list_commands
     from provisa.api.mcp.tools import require_role
 
     role = require_role(role, state)
@@ -184,6 +195,9 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
     # domain_access is read directly rather than through a request's claims. ``None`` back from
     # domains_within is an unlimited role — the one place that decides what ``*`` means.
     allowed = domains_within(sorted(domain_access_for_claims([role], state.roles)))
+    commands = {
+        c["command"]: {"name": c["name"], "mcp": c["mcp"]} for c in list_commands(state, role)
+    }
     pool = state.model_db
     assert pool is not None
     async with pool.acquire() as conn:
@@ -191,6 +205,7 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
             conn,
             query.strip(),
             limit=limit,
+            commands=commands,
             # REQ-2253: an AI-assisted call searches only the selected domains' vocabulary.
             # REQ-2376: a search is a wildcard, reaching only the domain filter's selection.
             domains=wildcard_narrowed(narrowed(None if allowed is None else frozenset(allowed))),
@@ -198,8 +213,8 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
 
 
 async def search_terms_command(args: dict, state: Any, role: str) -> list[dict]:
-    """The built-in ``provisa.search_terms(query, limit)``: one row per term, its refs,
-    bindings, experts, domains, paths and links_not_grounding as JSON."""
+    """The built-in ``provisa.search_terms(query, limit)``: one row per term, its commands,
+    refs, bindings, experts, domains, paths and links_not_grounding as JSON."""
     return terms_to_rows(
         await search_terms(state, role, str(args["query"]), limit=int(args["limit"]))
     )
