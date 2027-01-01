@@ -2724,11 +2724,20 @@ export async function explainSql(
 }
 
 /** REQ-2377: one surface's equivalent of a SQL statement: its query (text, or a gRPC or MCP
- * call), or the clause of the statement with none there and why. */
+ * call), or why it has none there, with the part of the statement to blame. ``clause`` is null
+ * where no part of it is: the statement lacks something, or is refused as a whole. */
 export interface SqlEquivalent<Q = string> {
   query: Q | null;
   clause: string | null;
   reason: string | null;
+}
+
+/** REQ-2377: a JSON:API request reads a page. ``first_page`` is set where the statement reads more
+ * rows than one holds: the request reads its first ``rows``. The rest are at the answer's
+ * ``links.next`` where it is ``linked``, else at the next ``page[number]``, up to the statement's
+ * own ``limit`` where it has one. */
+export interface JsonApiEquivalent extends SqlEquivalent {
+  first_page: { rows: number; limit: number | null; linked: boolean } | null;
 }
 
 /** A gRPC call as the server writes it: the root field its method is named from, the method's
@@ -2749,7 +2758,7 @@ export interface McpCall {
 export interface SqlConversion {
   graphql: SqlEquivalent;
   rest: SqlEquivalent;
-  jsonapi: SqlEquivalent;
+  jsonapi: JsonApiEquivalent;
   grpc: SqlEquivalent<GrpcCall>;
   mcp: SqlEquivalent<McpCall>;
   cypher: SqlEquivalent;

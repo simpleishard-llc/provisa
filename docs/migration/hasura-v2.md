@@ -26,7 +26,7 @@
    ```
 
    The bare object and the `{resource_version, metadata}` envelope both work. The admin
-   import (Admin, Import Hasura Config) takes this form; the command-line converter below
+   migration (Admin → Migrations) takes this form; the command-line converter below
    reads directories.
 3. Python 3.11+ with the `provisa` package installed.
 
@@ -83,7 +83,7 @@ The conversion ends with a report in three parts:
 2. **Mapped to a better Provisa feature.** Each item says why the Provisa feature does the job better.
 3. **Redo by hand.** Each item says what to do. These are the warnings.
 
-The command-line converter prints the report to stderr as `Carried as`, `Mapped to` and `Redo by hand`, each with a count, when anything is left to redo. The admin import returns the three lists with the preview.
+The command-line converter prints the report to stderr as `Carried as`, `Mapped to` and `Redo by hand`, each with a count, when anything is left to redo. The admin migration returns the three lists with the preview.
 
 ## Feature Parity Matrix
 

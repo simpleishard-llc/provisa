@@ -25,8 +25,8 @@
      -d '{"type":"export_metadata","args":{}}' > metadata.json
    ```
 
-   裸对象和 `{resource_version, metadata}` 信封都可使用。管理端导入
-   （Admin、Import Hasura Config）使用此形式；下面的命令行转换器
+   裸对象和 `{resource_version, metadata}` 信封都可使用。管理端迁移
+   （管理 → 迁移）使用此形式；下面的命令行转换器
    读取目录。
 3. 已安装 `provisa` 包的 Python 3.11+。
 
@@ -82,7 +82,7 @@ default:
 2. **映射到更好的 Provisa 功能。** 每一项都会说明为什么 Provisa 功能做得更好。
 3. **需手工重做。** 每一项都会说明该怎么做。这些就是警告。
 
-命令行转换器在仍有需重做的内容时，把报告输出到 stderr，标题为 `Carried as`、`Mapped to` 和 `Redo by hand`，各带一个计数。管理端导入随预览返回这三个列表。
+命令行转换器在仍有需重做的内容时，把报告输出到 stderr，标题为 `Carried as`、`Mapped to` 和 `Redo by hand`，各带一个计数。管理端迁移随预览返回这三个列表。
 
 ## 功能对等表 {: #feature-parity-matrix }
 
