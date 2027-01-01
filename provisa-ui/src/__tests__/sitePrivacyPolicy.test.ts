@@ -1,4 +1,5 @@
 // Copyright (c) 2027 Kenneth Stott
+// Canary: c25775dd-b9e6-4405-a928-c82877261e89
 //
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
